@@ -73,10 +73,22 @@ function isNotFound(cause: unknown): boolean {
 }
 
 const unsupportedAccessors = new WeakMap<AiModelsController, () => boolean>();
+const errorKindAccessors = new WeakMap<
+  AiModelsController,
+  (provider: string) => "in_use" | "update_failed" | undefined
+>();
 
 /** @internal Reports whether the controller's models endpoint responded with 404 / NOT_FOUND. */
 export function isModelsControllerUnsupported(controller: AiModelsController): boolean {
   return unsupportedAccessors.get(controller)?.() ?? false;
+}
+
+/** @internal Returns the structured error kind for a provider's latest failed model toggle. */
+export function getModelsControllerErrorKind(
+  controller: AiModelsController,
+  provider: string,
+): "in_use" | "update_failed" | undefined {
+  return errorKindAccessors.get(controller)?.(provider);
 }
 
 function withEntry<V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined): ReadonlyMap<string, V> {
@@ -90,6 +102,9 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
   const [entries, setEntries] = createSignal<ReadonlyMap<string, AiProviderDiscoveryState>>(new Map());
   const [toggles, setToggles] = createSignal<ReadonlyMap<string, AiModelEnabledWrite>>(new Map());
   const [errors, setErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
+  const [errorKinds, setErrorKinds] = createSignal<
+    ReadonlyMap<string, "in_use" | "update_failed">
+  >(new Map());
   // Older servers send `modelSettings` without serving the models endpoint.
   const [unsupported, setUnsupported] = createSignal(false);
   const lookups = new Map<string, { refresh: boolean; request: AbortController; done: Promise<void> }>();
@@ -180,7 +195,9 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
         failed = true;
         batch(() => {
           settle();
-          setErrors((map) => withEntry(map, write.provider, isConflict(cause)
+          const conflict = isConflict(cause);
+          setErrorKinds((map) => withEntry(map, write.provider, conflict ? "in_use" : "update_failed"));
+          setErrors((map) => withEntry(map, write.provider, conflict
             ? "This model is in use. Change the active route first."
             : "Could not update this model. Try again."));
         });
@@ -215,6 +232,7 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
       batch(() => {
         setToggles((map) => withEntry(map, routeKey(write), write));
         setErrors((map) => withEntry(map, provider, undefined));
+        setErrorKinds((map) => withEntry(map, provider, undefined));
       });
       queued += 1;
       const result = queue.then(() => send(write, run));
@@ -251,10 +269,12 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
         setEntries(new Map());
         setToggles(new Map());
         setErrors(new Map());
+        setErrorKinds(new Map());
       });
       for (const request of requests) request.abort();
     },
   };
   unsupportedAccessors.set(controller, unsupported);
+  errorKindAccessors.set(controller, (provider) => errorKinds().get(provider));
   return controller;
 }

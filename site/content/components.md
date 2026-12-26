@@ -38,7 +38,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **AI Settings** | `AiSettingsPanel`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
-| **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints` |
+| **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints`, `PelenUiProvider`, `usePelenUi`, `getPelenUiMessages`, `PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE` |
 
 Shared utilities exported alongside components: `cn()` (`clsx` + `tailwind-merge`), `createTheme()`, `buttonVariants`, `badgeVariants`, and 68 geometric icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, and more).
 
@@ -145,6 +145,30 @@ export function JobChat() {
 ```
 
 Pass the same registry directly to a standalone full-page `<ChatPanel>` to reuse its cards.
+
+## Localization (i18n)
+
+Wrap your app in `<PelenUiProvider locale={locale()} messages={overrides}>` to localize built-in chrome, labels, empty states, ARIA strings, and number/currency formatting across `@pelen/kit/ui` without remounting. Built-in dictionaries ship for English (`"en"`, the default when no provider is mounted) and German (`"de"`). Pass `messages` for typed partial overrides or custom locales, and read the active locale or dictionary in custom components with `usePelenUi()` or `getPelenUiMessages(locale)`.
+
+```tsx
+import { createSignal } from "solid-js";
+import { PelenUiProvider, ThemeSwitcher, type PelenUiLocale } from "@pelen/kit/ui";
+
+export function LocalizedHeader() {
+  const [locale, setLocale] = createSignal<PelenUiLocale>("de");
+  return (
+    <PelenUiProvider
+      locale={locale()}
+      messages={{ chat: { newChat: "Neuer Verlauf" } }}
+    >
+      <button type="button" onClick={() => setLocale((l) => (l === "en" ? "de" : "en"))}>
+        {locale().toUpperCase()}
+      </button>
+      <ThemeSwitcher />
+    </PelenUiProvider>
+  );
+}
+```
 
 ## Rules of thumb
 

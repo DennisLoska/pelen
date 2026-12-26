@@ -82,6 +82,7 @@ import {
   ModelPicker,
   PageHeader,
   PelenApiProvider,
+  PelenUiProvider,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -133,6 +134,8 @@ import {
   pelenEndpoints,
   toast,
   usePelenApi,
+  usePelenUi,
+  type PelenUiLocale,
   type AiModelsController,
   type AiProviderDiscoveryState,
   type ChatPanelProps,
@@ -1609,6 +1612,44 @@ function ApiEndpoints() {
   );
 }
 
+function LocalizedSample() {
+  const ui = usePelenUi();
+  return (
+    <div class="flex flex-wrap items-center gap-3 text-sm">
+      <Badge variant="outline">{ui.locale()}</Badge>
+      <CostBadge costUsd={1.25} tokens={4_200} />
+      <span class="text-muted-foreground">{ui.messages().chat.newChat}</span>
+    </div>
+  );
+}
+
+function PelenUiProviderPreview() {
+  const [locale, setLocale] = createSignal<PelenUiLocale>("en");
+  return (
+    <div class="grid gap-3">
+      <div class="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant={locale() === "en" ? "default" : "outline"}
+          onClick={() => setLocale("en")}
+        >
+          English
+        </Button>
+        <Button
+          size="sm"
+          variant={locale() === "de" ? "default" : "outline"}
+          onClick={() => setLocale("de")}
+        >
+          Deutsch
+        </Button>
+      </div>
+      <PelenUiProvider locale={locale()}>
+        <LocalizedSample />
+      </PelenUiProvider>
+    </div>
+  );
+}
+
 function CostBadgePreview() {
   return (
     <div class="flex flex-wrap items-center gap-2">
@@ -1825,4 +1866,5 @@ export const previews: Record<string, Component> = {
       <ApiEndpoints />
     </PelenApiProvider>
   ),
+  "pelen-ui-provider": PelenUiProviderPreview,
 };

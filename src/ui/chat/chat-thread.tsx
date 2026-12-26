@@ -3,6 +3,7 @@ import {
 } from "solid-js";
 import type { UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconArrowDown } from "../icons.js";
 import { ChatMessage, type ChatMessageProps } from "./chat-message.js";
 import { ChatRendererScope, type ChatRendererProps } from "./chat-renderers.js";
@@ -96,6 +97,7 @@ function trackMessages(messages: UiMessage[]): void {
  * ```
  */
 export function ChatThread(props: ChatThreadProps): JSX.Element {
+  const ui = usePelenUi();
   const [stick, setStick] = createSignal(true);
   const emptyState = children(() => props.emptyState);
   let logEl: HTMLDivElement | undefined;
@@ -219,7 +221,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
           class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground shadow transition-colors hover:bg-secondary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <IconArrowDown size={14} />
-          <span>Jump to latest</span>
+          <span>{ui.messages().chat.jumpToLatest}</span>
         </button>
       </Show>
     </div>

@@ -1,14 +1,18 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
 import type { AiCatalogModel, AiModelSettings, AiProviderStatus } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../primitives/card.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
 import { Select } from "../primitives/select.js";
-import type { AiModelsController } from "./create-models-controller.js";
-import { issueMessages, sourceLabels } from "./discovery-labels.js";
+import {
+  getModelsControllerErrorKind,
+  type AiModelsController,
+} from "./create-models-controller.js";
+import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
 import { keepOrder, managedModels, routeKey, type SelectableModel } from "./merge-models.js";
 import { formatCooldownTime } from "./provider-status-list.js";
 
@@ -27,10 +31,6 @@ export interface ModelManagerProps {
 }
 
 const ALL_PROVIDERS = "*";
-const usedByReasons = {
-  override: "Used by the active model override.",
-  ladder: "Used by the fallback ladder. Change the ladder first.",
-} as const;
 
 interface ProviderSectionProps extends Omit<ModelManagerProps, "providers" | "class"> {
   provider: string;
@@ -40,6 +40,8 @@ interface ProviderSectionProps extends Omit<ModelManagerProps, "providers" | "cl
 }
 
 function ProviderSection(props: ProviderSectionProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
   const entry = () => props.models.entry(props.provider);
   const rows = createMemo<SelectableModel[]>(
     (previous) => keepOrder(
@@ -58,30 +60,42 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
       .map(routeKey);
   });
   const enabledCount = () => rows().filter((row) => !disabled().has(routeKey(row))).length;
+  const localizedError = () => {
+    const kind = getModelsControllerErrorKind(props.models, props.provider);
+    if (kind === "in_use") return t().modelInUseError;
+    if (kind === "update_failed") return t().modelUpdateError;
+    return props.models.error(props.provider);
+  };
 
   return (
-    <section aria-label={`${props.name} models`} class="grid min-w-0 gap-2">
+    <section aria-label={t().providerModelsSection(props.name)} class="grid min-w-0 gap-2">
       <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <span class="text-sm font-medium text-foreground">{props.name}</span>
         <span class="text-xs text-muted-foreground">
-          {`${enabledCount()} of ${rows().length} enabled`}
+          {t().enabledCount(enabledCount(), rows().length)}
           <Show when={entry().result?.checkedAt}>
             {(checkedAt) => (
-              <> · Last checked <time datetime={checkedAt()}>{formatCooldownTime(checkedAt())}</time></>
+              <>
+                {" · "}
+                {t().lastChecked}{" "}
+                <time datetime={checkedAt()}>
+                  {formatCooldownTime(checkedAt(), ui.formatLocale())}
+                </time>
+              </>
             )}
           </Show>
         </span>
       </div>
       <Show when={entry().loading}>
-        <p class="text-xs text-muted-foreground">Loading models…</p>
+        <p class="text-xs text-muted-foreground">{t().loadingModels}</p>
       </Show>
       <Show when={entry().failed}>
-        <p class="text-xs text-muted-foreground">{issueMessages.unavailable}</p>
+        <p class="text-xs text-muted-foreground">{discoveryIssueMessage("unavailable", t())}</p>
       </Show>
       <For each={entry().result?.issues}>
-        {(issue) => <p class="text-xs text-muted-foreground">{issueMessages[issue]}</p>}
+        {(issue) => <p class="text-xs text-muted-foreground">{discoveryIssueMessage(issue, t())}</p>}
       </For>
-      <Show when={props.models.error(props.provider)}>
+      <Show when={localizedError()}>
         {(message) => (
           <p role="alert" class="rounded-md border border-destructive/50 px-3 py-2 text-sm text-destructive">
             {message()}
@@ -90,11 +104,11 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
       </Show>
       <Show
         when={shown().length > 0}
-        fallback={<p class="text-sm text-muted-foreground">No models match</p>}
+        fallback={<p class="text-sm text-muted-foreground">{t().noModelsMatch}</p>}
       >
         <ul
           role="list"
-          aria-label={`${props.name} model list`}
+          aria-label={t().providerModelsList(props.name)}
           tabIndex={props.modelSettings.editable ? undefined : 0}
           class="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -106,7 +120,9 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                   const enabled = () => !disabled().has(key);
                   const reason = () => props.modelSettings.inUse
                     .filter((route) => routeKey(route) === key)
-                    .map((route) => usedByReasons[route.usedBy])
+                    .map((route) =>
+                      route.usedBy === "override" ? t().usedByOverride : t().usedByLadder,
+                    )
                     .join(" ");
                   const locked = () => enabled() && reason() !== "";
                   const toggle = async (): Promise<void> => {
@@ -114,7 +130,7 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                     const { provider, model } = row();
                     const next = !enabled();
                     if (await props.models.setEnabled({ provider, model, enabled: next })) {
-                      props.announce(`${model} ${next ? "enabled" : "disabled"}.`);
+                      props.announce(t().modelEnabledAnnouncement(model, next));
                     }
                   };
                   return (
@@ -126,10 +142,18 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                         <span class="break-all font-mono text-xs text-foreground">{row().model}</span>
                         <div class="flex flex-wrap gap-1 empty:hidden">
                           <Show when={row().source}>
-                            {(source) => <Badge variant="outline">{sourceLabels[source()]}</Badge>}
+                            {(source) => (
+                              <Badge variant="outline">
+                                {discoverySourceLabel(source(), t())}
+                              </Badge>
+                            )}
                           </Show>
-                          <Show when={reason()}><Badge variant="secondary">In use</Badge></Show>
-                          <Show when={!enabled()}><Badge variant="outline">Disabled</Badge></Show>
+                          <Show when={reason()}>
+                            <Badge variant="secondary">{t().inUseBadge}</Badge>
+                          </Show>
+                          <Show when={!enabled()}>
+                            <Badge variant="outline">{t().disabledBadge}</Badge>
+                          </Show>
                         </div>
                         <Show when={reason()}>
                           <span id={reasonId} class="text-xs text-muted-foreground">{reason()}</span>
@@ -143,7 +167,7 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                           aria-disabled={locked() ? "true" : undefined}
                           aria-busy={props.models.pending(row()) ? "true" : undefined}
                           aria-describedby={reason() ? reasonId : undefined}
-                          aria-label={`Enable ${row().model} from ${props.name}`}
+                          aria-label={t().enableModelAria(row().model, props.name)}
                           onClick={() => void toggle()}
                           class={cn(
                             "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md",
@@ -210,6 +234,8 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
  * ```
  */
 export function ModelManager(props: ModelManagerProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
   const searchId = createUniqueId();
   const [query, setQuery] = createSignal("");
   const [filter, setFilter] = createSignal(ALL_PROVIDERS);
@@ -231,41 +257,39 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
     if (disposed) return;
     setRefreshing(false);
     setAnnouncement(ids.some((id) => props.models.entry(id).failed)
-      ? "Some providers could not be refreshed."
-      : "Models refreshed.");
+      ? t().modelsRefreshPartialFailureAnnouncement
+      : t().modelsRefreshedAnnouncement);
   };
 
   return (
     <Card class={props.class}>
       <CardHeader>
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Models</CardTitle>
+          <CardTitle>{t().modelsTitle}</CardTitle>
           <Button variant="outline" size="sm" loading={refreshing()} onClick={() => void refresh()}>
-            Refresh models
+            {t().refreshModels}
           </Button>
         </div>
-        <CardDescription>
-          Choose which models can be selected. New models are enabled automatically.
-        </CardDescription>
+        <CardDescription>{t().modelsDescription}</CardDescription>
       </CardHeader>
       <CardContent class="@container grid gap-5">
         <div class="grid items-end gap-3 @md:grid-cols-[minmax(0,1fr)_14rem]">
           <div class="grid gap-2">
-            <Label for={searchId}>Search models</Label>
+            <Label for={searchId}>{t().searchModels}</Label>
             <Input
               id={searchId}
               type="text"
-              placeholder="Filter by model or label…"
+              placeholder={t().filterModelsPlaceholder}
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
           </div>
           <Select
-            ariaLabel="Provider"
+            ariaLabel={t().providerLabel}
             value={filter()}
             onChange={setFilter}
             options={[
-              { value: ALL_PROVIDERS, label: "All providers" },
+              { value: ALL_PROVIDERS, label: t().allProviders },
               ...props.providers.map(({ id }) => ({ value: id, label: nameOf(id) })),
             ]}
           />

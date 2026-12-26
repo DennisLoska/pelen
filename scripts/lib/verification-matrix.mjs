@@ -376,6 +376,8 @@ export const PATH_RULES = Object.freeze([
       "src/chat/highlight/jsx.ts",
       "src/chat/highlight/markup.ts",
       "src/ui/chat/tool-call-pill.tsx",
+      "src/ui/i18n/de.ts",
+      "src/ui/i18n/merge.ts",
       "src/ui/icons/catalog.tsx",
       "src/ui/primitives/color-input.tsx",
       "src/ui/primitives/combobox.tsx",

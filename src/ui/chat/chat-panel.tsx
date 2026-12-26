@@ -2,6 +2,7 @@ import { children, createMemo, For, Show, type JSX } from "solid-js";
 import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { CostBadge } from "../ai/cost-badge.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { ChatComposer, type ChatComposerProps } from "./chat-composer.js";
 import type { ChatMessageProps } from "./chat-message.js";
 import {
@@ -97,6 +98,7 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
  * ```
  */
 export function ChatPanel(props: ChatPanelProps): JSX.Element {
+  const ui = usePelenUi();
   // Read `chat` once per change: an inline `chat={createPelenChat(...)}` compiles to a
   // getter that would otherwise build a fresh chat on every access.
   const chat = createMemo(() => props.chat);
@@ -171,7 +173,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
       <div class="flex flex-col items-center justify-center gap-4 p-6 text-center">
         {content}
         <Show when={hasSuggestions()}>
-          <ul aria-label="Suggestions" class="flex flex-wrap justify-center gap-2">
+          <ul aria-label={ui.messages().chat.suggestions} class="flex flex-wrap justify-center gap-2">
             <For each={props.suggestions}>
               {(suggestion) => (
                 <li>
@@ -306,7 +308,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
               data-chat-session-usage
               class="flex shrink-0 items-center justify-between gap-2 border-t border-border/60 px-4 py-1.5 text-xs text-muted-foreground"
             >
-              <span>Session</span>
+              <span>{ui.messages().chat.session}</span>
               <CostBadge
                 {...(usage().costUsd !== undefined ? { costUsd: usage().costUsd } : {})}
                 {...(usage().tokens !== undefined ? { tokens: usage().tokens } : {})}

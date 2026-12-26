@@ -1,6 +1,7 @@
 import { children, createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconAudio, IconChevronDown, IconPlay } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Checkbox } from "../primitives/checkbox.js";
@@ -191,6 +192,8 @@ function CardSectionBlock(props: { section: MediaCardSection }): JSX.Element {
  * ```
  */
 export function MediaCard(props: MediaCardProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().media;
   const resolvedActions = children(() => props.actions);
   const resolvedBody = children(() => props.children);
   const resolvedFooter = children(() => props.footer);
@@ -292,7 +295,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
       fallback={
         <div class="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-muted/60 p-4 text-center text-xs text-muted-foreground">
           <IconAlert size={18} />
-          <span>Unavailable media</span>
+          <span>{t().unavailableMedia}</span>
         </div>
       }
     >
@@ -343,7 +346,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
               <div class="relative h-full w-full bg-black">
                 <button
                   type="button"
-                  aria-label={videoPlaying() ? `Pause ${props.item.title}` : `Play ${props.item.title}`}
+                  aria-label={videoPlaying() ? t().pauseItem(props.item.title) : t().playItem(props.item.title)}
                   aria-pressed={videoPlaying()}
                   onClick={toggleCardVideo}
                   class="relative block h-full w-full cursor-pointer bg-black p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -433,7 +436,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
           {(openHandler) => (
             <button
               type="button"
-              aria-label={`Open ${props.item.title}`}
+              aria-label={t().openItem(props.item.title)}
               onClick={() => openHandler()(props.item)}
               class="block h-full w-full cursor-pointer overflow-hidden p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
@@ -456,7 +459,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
               hideLabel
               checked={props.selected ?? false}
               onChange={(next) => props.onSelectChange?.(next)}
-              label={`Select ${props.item.title}`}
+              label={t().selectItem(props.item.title)}
             />
           </div>
         </Show>

@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import type { ToolPart } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconChevronRight } from "../icons.js";
 import { ToolCallPill } from "./tool-call-pill.js";
 
@@ -16,19 +17,15 @@ export interface ChatActivityIndicatorProps {
   class?: string;
 }
 
-function humanizeToolName(name: string): string {
+function humanizeToolName(name: string, fallback: string): string {
   const cleaned = name
     .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (cleaned.length === 0) {
-    return "Working…";
+    return fallback;
   }
   return `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}…`;
-}
-
-function stepCountLabel(count: number): string {
-  return count === 1 ? "1 step" : `${count} steps`;
 }
 
 /**
@@ -49,6 +46,7 @@ function stepCountLabel(count: number): string {
  * ```
  */
 export function ChatActivityIndicator(props: ChatActivityIndicatorProps): JSX.Element {
+  const ui = usePelenUi();
   const [expanded, setExpanded] = createSignal(false);
 
   const activeRunningStep = createMemo<ToolPart | undefined>(() => {
@@ -66,16 +64,17 @@ export function ChatActivityIndicator(props: ChatActivityIndicatorProps): JSX.El
   );
 
   const liveLabel = createMemo(() => {
+    const t = ui.messages().chat;
     const running = activeRunningStep();
     if (running) {
       const runningLabel = running.activityLabel?.trim();
-      return runningLabel || humanizeToolName(running.name);
+      return runningLabel || humanizeToolName(running.name, t.working);
     }
     const explicit = props.label?.trim();
     if (explicit) {
       return explicit;
     }
-    return "Thinking…";
+    return t.thinking;
   });
 
   const hasContent = createMemo(() => Boolean(props.streaming) || completedSteps().length > 0);
@@ -107,7 +106,7 @@ export function ChatActivityIndicator(props: ChatActivityIndicatorProps): JSX.El
                 size={12}
                 class={cn("transition-transform duration-150", expanded() && "rotate-90")}
               />
-              <span>{stepCountLabel(completedSteps().length)}</span>
+              <span>{ui.messages().chat.stepCount(completedSteps().length)}</span>
             </button>
 
             <Show when={expanded()}>

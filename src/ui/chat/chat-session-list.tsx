@@ -16,6 +16,7 @@ import {
   type ChatSessionSummary,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import {
   IconCheck,
   IconMessage,
@@ -98,7 +99,7 @@ export interface ChatSessionListProps {
 const SKELETON_ROWS = [0, 1, 2] as const;
 
 /** Formats an `updatedAt` epoch-millisecond timestamp using a locale-aware 6-digit numeric date. */
-function defaultFormatDate(updatedAt: number): string | undefined {
+function defaultFormatDate(updatedAt: number, locale?: string): string | undefined {
   if (!Number.isFinite(updatedAt) || updatedAt <= 0) {
     return undefined;
   }
@@ -106,17 +107,26 @@ function defaultFormatDate(updatedAt: number): string | undefined {
   if (Number.isNaN(date.getTime())) {
     return undefined;
   }
-  return date.toLocaleDateString(undefined, {
-    day: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-  });
+  try {
+    return date.toLocaleDateString(locale, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+    });
+  } catch {
+    return date.toLocaleDateString(undefined, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+    });
+  }
 }
 
 /** Resolves the formatted date label and optional ISO datetime string for a session row. */
 function resolveSessionDate(
   session: ChatSessionSummary,
   formatDate?: (updatedAt: number, session: ChatSessionSummary) => string | undefined,
+  locale?: string,
 ): { label: string; iso?: string } | undefined {
   const validDate =
     Number.isFinite(session.updatedAt) && session.updatedAt > 0
@@ -132,12 +142,8 @@ function resolveSessionDate(
     return { label: custom, iso };
   }
 
-  const label = defaultFormatDate(session.updatedAt);
+  const label = defaultFormatDate(session.updatedAt, locale);
   return label ? { label, iso } : undefined;
-}
-
-function messageCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "message" : "messages"}`;
 }
 
 function isComposing(e: KeyboardEvent): boolean {
@@ -170,12 +176,13 @@ function SessionMeta(props: {
   messageCount: number;
   updated?: { label: string; iso?: string };
 }): JSX.Element {
+  const ui = usePelenUi();
   return (
     <span
       id={props.id}
       class="flex w-full items-center gap-1.5 truncate text-xs text-muted-foreground"
     >
-      <span class="shrink-0">{messageCountLabel(props.messageCount)}</span>
+      <span class="shrink-0">{ui.messages().chat.messageCount(props.messageCount)}</span>
       <Show when={props.updated}>
         {(info) => (
           <>
@@ -233,6 +240,8 @@ function SessionMeta(props: {
  * ```
  */
 export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
   const idPrefix = createUniqueId();
   let rootEl: HTMLDivElement | undefined;
   const [internalCollapsed, setInternalCollapsed] = createSignal(false);
@@ -481,7 +490,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
           <IconButton
             variant="ghost"
             size="sm"
-            label="Expand sessions"
+            label={t().expandSessions}
             onClick={() => updateCollapsed(false)}
           >
             <IconPanelLeftOpen size={14} />
@@ -489,7 +498,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
           <IconButton
             variant="outline"
             size="sm"
-            label="New chat"
+            label={t().newChat}
             onClick={() => props.onNew()}
           >
             <IconPlus size={14} />
@@ -520,7 +529,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
             fallback={
               <>
                 <span class="truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Chats
+                  {t().chats}
                 </span>
                 <div class="flex shrink-0 items-center gap-1">
                   <Show when={canBulkDelete()}>
@@ -530,13 +539,13 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                       onClick={enterSelectionMode}
                       class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Select
+                      {t().select}
                     </button>
                   </Show>
                   <IconButton
                     variant="ghost"
                     size="sm"
-                    label="New chat"
+                    label={t().newChat}
                     onClick={() => {
                       clearRowState();
                       props.onNew();
@@ -548,7 +557,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                     <IconButton
                       variant="ghost"
                       size="sm"
-                      label="Collapse sessions"
+                      label={t().collapseSessions}
                       onClick={() => updateCollapsed(true)}
                     >
                       <IconPanelLeftClose size={14} />
@@ -563,18 +572,18 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
               onChange={toggleSelectAll}
               label={
                 <span class="text-xs font-medium text-foreground">
-                  {selectedCount() > 0 ? `${selectedCount()} selected` : "Select all"}
+                  {selectedCount() > 0 ? t().selectedCount(selectedCount()) : t().selectAll}
                 </span>
               }
             />
             <button
               type="button"
               data-slot="selection-cancel"
-              aria-label="Cancel selection"
+              aria-label={t().cancelSelection}
               onClick={() => exitSelectionMode(true)}
               class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Done
+              {t().done}
             </button>
           </Show>
         </div>
@@ -603,15 +612,15 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                   <IconMessage size={16} />
                 </div>
                 <div class="flex flex-col items-center gap-1">
-                  <p class="text-sm font-medium text-foreground/80">No conversations yet</p>
+                  <p class="text-sm font-medium text-foreground/80">{t().noConversationsTitle}</p>
                   <p class="max-w-[20ch] text-xs leading-relaxed text-muted-foreground/80">
-                    Start a new chat to see it here.
+                    {t().noConversationsDescription}
                   </p>
                 </div>
               </div>
             }
           >
-            <nav aria-label="Conversations" class="relative min-h-0 flex-1 overflow-y-auto p-2">
+            <nav aria-label={t().conversations} class="relative min-h-0 flex-1 overflow-y-auto p-2">
               <ul class="flex w-full flex-col gap-1.5">
                 <For each={sessionIds()}>
                   {(id, index) => {
@@ -623,7 +632,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                     );
                     const metaId = (): string => `${idPrefix}-meta-${index()}`;
                     const updated = (): ReturnType<typeof resolveSessionDate> =>
-                      resolveSessionDate(session(), props.formatDate);
+                      resolveSessionDate(session(), props.formatDate, ui.formatLocale());
                     const isActive = (): boolean => id === props.activeId;
                     const isSelected = (): boolean => selectedIds().has(id);
                     const isMenuOpen = (): boolean => openMenuId() === id;
@@ -870,7 +879,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                   <input
                                     type="text"
                                     data-slot="session-rename-input"
-                                    aria-label={`Rename ${session().title}`}
+                                    aria-label={t().renameSession(session().title)}
                                     aria-describedby={metaId()}
                                     aria-invalid={renameFailed() ? "true" : undefined}
                                     autocomplete="off"
@@ -889,7 +898,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                     type="submit"
                                     variant="ghost"
                                     size="xs"
-                                    label="Save title"
+                                    label={t().saveTitle}
                                     disabled={!canSave()}
                                   >
                                     <IconCheck size={13} />
@@ -898,7 +907,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                     type="button"
                                     variant="ghost"
                                     size="xs"
-                                    label="Cancel rename"
+                                    label={t().cancelRename}
                                     onClick={cancelRename}
                                   >
                                     <IconX size={13} />
@@ -919,7 +928,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                     role="alert"
                                     class="w-full truncate text-xs text-destructive"
                                   >
-                                    Could not rename. Try again.
+                                    {t().renameFailed}
                                   </span>
                                 </Show>
                               </form>
@@ -931,7 +940,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                             role="checkbox"
                             data-slot="session-select"
                             aria-checked={isSelected()}
-                            aria-label={`Select ${session().title}`}
+                            aria-label={t().selectSession(session().title)}
                             aria-describedby={metaId()}
                             onClick={() => toggleSelected(session().id)}
                             class="flex w-full min-w-0 items-center gap-2.5 px-3 py-2.5 text-left focus-visible:outline-none"
@@ -983,7 +992,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                             >
                               <DropdownMenuTrigger
                                 data-slot="session-menu"
-                                aria-label={`Actions for ${session().title}`}
+                                aria-label={t().sessionActions(session().title)}
                                 class={cn(
                                   "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors",
                                   "hover:bg-foreground/10 hover:text-foreground",
@@ -1002,7 +1011,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                       afterMenuClose = { id, run: beginRename };
                                     }}
                                   >
-                                    Rename
+                                    {t().rename}
                                   </DropdownMenuItem>
                                 </Show>
                                 <Index each={actions()}>
@@ -1027,7 +1036,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                     icon={<IconTrash size={14} />}
                                     onSelect={requestDelete}
                                   >
-                                    Delete
+                                    {t().delete}
                                   </DropdownMenuItem>
                                 </Show>
                               </DropdownMenuContent>
@@ -1043,12 +1052,12 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                             />
                             <span class="relative flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-destructive">
                               <IconTrash size={13} class="shrink-0" />
-                              <span class="truncate">Delete chat?</span>
+                              <span class="truncate">{t().deleteChatConfirm}</span>
                             </span>
                             <div class="relative flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
-                                aria-label={`Confirm delete ${session().title}`}
+                                aria-label={t().confirmDeleteSession(session().title)}
                                 onClick={() => {
                                   setPendingDeleteId(null);
                                   props.onDelete?.(session().id);
@@ -1056,13 +1065,13 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                 class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-destructive px-2 text-xs font-medium text-destructive-foreground transition-colors hover:bg-destructive/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
                                 <IconCheck size={12} />
-                                Delete
+                                {t().delete}
                               </button>
                               <IconButton
                                 variant="ghost"
                                 size="xs"
                                 data-slot="session-delete-cancel"
-                                label={`Cancel delete ${session().title}`}
+                                label={t().cancelDeleteSession(session().title)}
                                 onClick={cancelConfirm}
                               >
                                 <IconX size={12} />
@@ -1095,33 +1104,33 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                     >
                       <IconTrash size={13} />
                       {selectedCount() > 0
-                        ? `Delete selected (${selectedCount()})`
-                        : "Select chats to delete"}
+                        ? t().deleteSelected(selectedCount())
+                        : t().selectChatsToDelete}
                     </Button>
                   }
                 >
                   <div class="flex items-center justify-between gap-2">
                     <span class="truncate text-xs font-medium text-destructive">
-                      Delete {selectedCount()} {selectedCount() === 1 ? "chat" : "chats"}?
+                      {t().deleteChatsConfirm(selectedCount())}
                     </span>
                     <div class="flex shrink-0 items-center gap-1">
                       <Button
                         variant="destructive"
                         size="sm"
-                        aria-label={`Confirm delete ${selectedCount()} selected ${selectedCount() === 1 ? "chat" : "chats"}`}
+                        aria-label={t().confirmBulkDelete(selectedCount())}
                         onClick={executeBulkDelete}
                       >
                         <IconCheck size={12} />
-                        Delete
+                        {t().delete}
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
                         data-slot="bulk-delete-cancel"
-                        aria-label="Cancel bulk delete"
+                        aria-label={t().cancelBulkDelete}
                         onClick={cancelBulkConfirm}
                       >
-                        Cancel
+                        {t().cancel}
                       </Button>
                     </div>
                   </div>

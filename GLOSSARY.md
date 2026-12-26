@@ -995,6 +995,12 @@ The SolidJS context supplied by `<PelenApiProvider apiBase>` (read with `usePele
 
 _Considered_: API provider, client context, endpoint context.
 
+### Pelen UI Context
+
+The reactive SolidJS context supplied by `<PelenUiProvider locale messages>` (read with `usePelenUi`) that provides localized UI copy (`PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE`, or typed partial overrides via `getPelenUiMessages`) and locale-aware formatting across `@pelen/kit/ui` components.
+
+_Considered_: UI locale provider, i18n context, UI dictionary context.
+
 ### Origin Guard
 
 The built-in CSRF and allowed-host protection of a Pelen Server. When `csrf.allowedHosts` is configured, it validates the request URL authority and `Host` header (ignoring `X-Forwarded-Host`) on every HTTP method including `GET`, `HEAD`, and `OPTIONS`. After that check passes (or when `allowedHosts` is omitted), safe methods pass and unsafe methods first allow exact `csrf.allowedOrigins` matches, then decide by `Sec-Fetch-Site` when present, otherwise allowing requests without `Origin` and checking any supplied `Origin` against the request URL host and `Host` header when present. Rejections return 403; `csrf: false` disables both checks.

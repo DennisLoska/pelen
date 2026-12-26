@@ -1,6 +1,7 @@
 import { Progress as KobalteProgress } from "@kobalte/core/progress";
 import { createMemo, For, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 
 /** Semantic fill tone for {@link ProgressBar} and {@link ProgressSegment}. */
 export type ProgressTone = "primary" | "success" | "destructive" | "warning" | "info" | "muted";
@@ -92,6 +93,7 @@ function formatPercentWidth(percent: number): string {
  * ```
  */
 export function ProgressBar(props: ProgressBarProps): JSX.Element {
+  const ui = usePelenUi();
   const isSegmented = createMemo(() => Boolean(props.segments && props.segments.length > 0));
   const trackSizeClass = createMemo(() => (props.size === "sm" ? "h-1.5" : "h-2.5"));
 
@@ -133,7 +135,7 @@ export function ProgressBar(props: ProgressBarProps): JSX.Element {
           minValue={singleBounds().min}
           maxValue={singleBounds().max}
           indeterminate={props.indeterminate}
-          aria-label={!props.label ? (props.ariaLabel ?? "Progress") : undefined}
+          aria-label={!props.label ? (props.ariaLabel ?? ui.messages().primitives.progress) : undefined}
           getValueLabel={({ value, min, max }) => {
             if (props.formatValue) {
               return props.formatValue(value, max);
@@ -174,7 +176,7 @@ export function ProgressBar(props: ProgressBarProps): JSX.Element {
     >
       <div
         role="group"
-        aria-label={props.label ?? props.ariaLabel ?? "Progress breakdown"}
+        aria-label={props.label ?? props.ariaLabel ?? ui.messages().primitives.progressBreakdown}
         class={cn("flex w-full flex-col gap-2", props.class)}
       >
         <Show when={props.label || props.showValue}>

@@ -8,6 +8,7 @@ import type {
 import { usePelenApi } from "../api/pelen-api.js";
 import { cn } from "../cn.js";
 import { MetricCard } from "../data/metric-card.js";
+import { usePelenUi, type PelenUiUsageMessages } from "../i18n/index.js";
 import { IconAlert, IconRefresh } from "../icons.js";
 import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
@@ -52,13 +53,6 @@ export interface UsageCostPanelProps extends CreateUsageCostOptions {
   class?: string;
 }
 
-const RANGE_OPTIONS: SelectOption[] = [
-  { value: "24h", label: "Last 24 hours" },
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-  { value: "all", label: "All time" },
-];
-
 type BreakdownTabId = "providers" | "models" | "scopes";
 
 interface BreakdownTab {
@@ -68,8 +62,26 @@ interface BreakdownTab {
   rows: readonly UsageSnapshotRow[];
 }
 
-function rangeLabel(range: UsageCostRange): string {
-  return RANGE_OPTIONS.find((opt) => opt.value === range)?.label ?? range;
+function buildRangeOptions(messages: PelenUiUsageMessages): SelectOption[] {
+  return [
+    { value: "24h", label: messages.range24h },
+    { value: "7d", label: messages.range7d },
+    { value: "30d", label: messages.range30d },
+    { value: "all", label: messages.rangeAll },
+  ];
+}
+
+function rangeLabel(range: UsageCostRange, messages: PelenUiUsageMessages): string {
+  switch (range) {
+    case "24h":
+      return messages.range24h;
+    case "7d":
+      return messages.range7d;
+    case "30d":
+      return messages.range30d;
+    case "all":
+      return messages.rangeAll;
+  }
 }
 
 function formatUpdatedIso(epochMs: number): string | undefined {
@@ -77,15 +89,22 @@ function formatUpdatedIso(epochMs: number): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-function formatUpdatedTime(epochMs: number): string {
+function formatUpdatedTime(epochMs: number, locale?: string): string {
   const date = new Date(epochMs);
   if (Number.isNaN(date.getTime())) {
     return "\u2014";
   }
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  }
 }
 
 function sortBreakdownRows(rows: readonly UsageSnapshotRow[]): UsageSnapshotRow[] {
@@ -112,7 +131,10 @@ function sortBreakdownRows(rows: readonly UsageSnapshotRow[]): UsageSnapshotRow[
   });
 }
 
-function computeCapMetrics(cap: UsageSnapshotCap): {
+function computeCapMetrics(
+  cap: UsageSnapshotCap,
+  locale?: string,
+): {
   clampedPercent: number;
   percentLabel: string;
   tone: ProgressTone;
@@ -135,9 +157,24 @@ function computeCapMetrics(cap: UsageSnapshotCap): {
   const actualPercent = Number.isFinite(rawRatio) ? Math.max(0, rawRatio * 100) : 0;
   const clampedPercent = Math.min(100, Math.round(actualPercent));
   const roundedOneDecimal = Math.round(actualPercent * 10) / 10;
-  const percentLabel = Number.isInteger(roundedOneDecimal)
-    ? `${roundedOneDecimal}%`
-    : `${roundedOneDecimal.toFixed(1)}%`;
+  let formattedNumber: string;
+  if (!locale) {
+    formattedNumber = Number.isInteger(roundedOneDecimal)
+      ? String(roundedOneDecimal)
+      : roundedOneDecimal.toFixed(1);
+  } else {
+    try {
+      formattedNumber = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: Number.isInteger(roundedOneDecimal) ? 0 : 1,
+        maximumFractionDigits: 1,
+      }).format(roundedOneDecimal);
+    } catch {
+      formattedNumber = Number.isInteger(roundedOneDecimal)
+        ? String(roundedOneDecimal)
+        : roundedOneDecimal.toFixed(1);
+    }
+  }
+  const percentLabel = `${formattedNumber}%`;
   const tone: ProgressTone =
     cap.blocked || cap.exceeded ? "destructive" : actualPercent >= 80 ? "warning" : "primary";
   return { clampedPercent, percentLabel, tone };
@@ -148,26 +185,29 @@ function hasBudgetCaps(budget: UsageSnapshotBudget | undefined): budget is Usage
 }
 
 function BudgetCapRow(props: { label: string; cap: UsageSnapshotCap }): JSX.Element {
-  const metrics = createMemo(() => computeCapMetrics(props.cap));
+  const ui = usePelenUi();
+  const t = () => ui.messages().usage;
+  const locale = () => ui.formatLocale();
+  const metrics = createMemo(() => computeCapMetrics(props.cap, locale()));
   return (
     <div class="flex flex-col gap-1.5">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex min-w-0 items-center gap-2">
           <span class="truncate font-medium text-foreground">{props.label}</span>
           <Show when={props.cap.blocked}>
-            <Badge variant="destructive">Blocked</Badge>
+            <Badge variant="destructive">{t().budgetBlocked}</Badge>
           </Show>
           <Show when={props.cap.exceeded && !props.cap.blocked}>
-            <Badge variant="destructive">Exceeded</Badge>
+            <Badge variant="destructive">{t().budgetExceeded}</Badge>
           </Show>
         </div>
         <span class="shrink-0 font-mono text-muted-foreground tabular-nums">
-          {formatCostUsd(props.cap.spentUsd)} / {formatCostUsd(props.cap.capUsd)} (
-          {metrics().percentLabel})
+          {formatCostUsd(props.cap.spentUsd, { locale: locale() })} /{" "}
+          {formatCostUsd(props.cap.capUsd, { locale: locale() })} ({metrics().percentLabel})
         </span>
       </div>
       <ProgressBar
-        ariaLabel={`${props.label} budget utilization`}
+        ariaLabel={t().budgetUtilizationAria(props.label)}
         value={metrics().clampedPercent}
         max={100}
         tone={metrics().tone}
@@ -211,7 +251,11 @@ function BudgetCapRow(props: { label: string; cap: UsageSnapshotCap }): JSX.Elem
  */
 export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
   const api = usePelenApi();
+  const ui = usePelenUi();
+  const t = () => ui.messages().usage;
+  const formatLocale = () => ui.formatLocale();
   const [selectedTab, setSelectedTab] = createSignal<BreakdownTabId>("providers");
+  const rangeOptions = createMemo(() => buildRangeOptions(t()));
 
   const internalController = createMemo<UsageCostController | undefined>(() => {
     if (props.controller !== undefined) {
@@ -255,28 +299,29 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
     if (!snap) {
       return [];
     }
+    const messages = t();
     const tabs: BreakdownTab[] = [];
     if (snap.byProvider !== undefined) {
       tabs.push({
         id: "providers",
-        label: "Providers",
-        keyHeader: "Provider",
+        label: messages.tabProviders,
+        keyHeader: messages.colProvider,
         rows: snap.byProvider,
       });
     }
     if (snap.byModel !== undefined) {
       tabs.push({
         id: "models",
-        label: "Models",
-        keyHeader: "Model",
+        label: messages.tabModels,
+        keyHeader: messages.colModel,
         rows: snap.byModel,
       });
     }
     if (snap.byScope !== undefined) {
       tabs.push({
         id: "scopes",
-        label: "Scopes",
-        keyHeader: "Scope",
+        label: messages.tabScopes,
+        keyHeader: messages.colScope,
         rows: snap.byScope,
       });
     }
@@ -294,21 +339,23 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
 
   const statusAnnouncement = createMemo<string>(() => {
     const ctrl = controller();
+    const messages = t();
+    const currentRange = rangeLabel(ctrl.range(), messages);
     if (ctrl.loading()) {
-      return `Loading usage for ${rangeLabel(ctrl.range())}.`;
+      return messages.statusLoading(currentRange);
     }
     if (ctrl.refreshing()) {
-      return `Refreshing usage for ${rangeLabel(ctrl.range())}.`;
+      return messages.statusRefreshing(currentRange);
     }
     const err = ctrl.error();
     if (err) {
-      return `Failed to load usage: ${err.message}`;
+      return messages.statusError(err.message);
     }
     const snap = ctrl.snapshot();
     if (snap) {
-      return `Showing usage for ${rangeLabel(ctrl.range())}, updated ${formatUpdatedTime(snap.generatedAt)}.`;
+      return messages.statusShowing(currentRange, formatUpdatedTime(snap.generatedAt, formatLocale()));
     }
-    return `Usage ready for ${rangeLabel(ctrl.range())}.`;
+    return messages.statusReady(currentRange);
   });
 
   return (
@@ -319,18 +366,16 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
 
       <div class="flex flex-wrap items-end justify-between gap-3">
         <div class="flex min-w-0 flex-col gap-0.5">
-          <h2 class="text-lg font-semibold tracking-tight text-foreground">Usage &amp; cost</h2>
-          <p class="text-xs text-muted-foreground">
-            Estimated spend, token consumption and budget utilization.
-          </p>
+          <h2 class="text-lg font-semibold tracking-tight text-foreground">{t().title}</h2>
+          <p class="text-xs text-muted-foreground">{t().description}</p>
         </div>
 
         <div class="flex flex-wrap items-end gap-2">
           <Select
-            label="Time range"
+            label={t().timeRangeLabel}
             labelClass="sr-only"
             class="w-44"
-            options={RANGE_OPTIONS}
+            options={rangeOptions()}
             value={controller().range()}
             onChange={(value) => controller().setRange(value as UsageCostRange)}
           />
@@ -342,9 +387,9 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
             onClick={() => void controller().refresh()}
           >
             <Show when={isBusy()} fallback={<IconRefresh size={14} />}>
-              <Spinner size={14} label="Refreshing" />
+              <Spinner size={14} label={t().refreshing} />
             </Show>
-            Refresh
+            {t().refresh}
           </Button>
         </div>
       </div>
@@ -353,7 +398,7 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
         {(err) => (
           <Alert variant="destructive">
             <IconAlert size={16} />
-            <AlertTitle>Could not load usage</AlertTitle>
+            <AlertTitle>{t().loadErrorTitle}</AlertTitle>
             <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
               <span>{err().message}</span>
               <Button
@@ -362,7 +407,7 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                 disabled={isBusy()}
                 onClick={() => void controller().refresh()}
               >
-                Retry
+                {t().retry}
               </Button>
             </AlertDescription>
           </Alert>
@@ -381,38 +426,52 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                 <Show
                   when={snap().totals.requests > 0}
                   fallback={
-                    <EmptyState
-                      title="No usage recorded"
-                      description="No AI requests were recorded in the selected time range."
-                    />
+                    <EmptyState title={t().emptyTitle} description={t().emptyDescription} />
                   }
                 >
                   <div class="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
                     <MetricCard
-                      label="Estimated spend"
-                      value={formatCostUsd(snap().totals.estimatedCostUsd)}
+                      label={t().estimatedSpend}
+                      value={formatCostUsd(snap().totals.estimatedCostUsd, {
+                        locale: formatLocale(),
+                      })}
                       subtitle={
-                        unpriced() > 0 ? "Partial estimate (unpriced requests)" : "Configured rates"
+                        unpriced() > 0 ? t().partialEstimateSubtitle : t().configuredRatesSubtitle
                       }
                     />
                     <MetricCard
-                      label="Requests"
-                      value={formatTokenCount(snap().totals.requests, { compact: false })}
-                      subtitle={rangeLabel(controller().range())}
+                      label={t().requests}
+                      value={formatTokenCount(snap().totals.requests, {
+                        compact: false,
+                        locale: formatLocale(),
+                      })}
+                      subtitle={rangeLabel(controller().range(), t())}
                     />
                     <MetricCard
-                      label="Total tokens"
-                      value={formatTokenCount(snap().totals.totalTokens)}
-                      subtitle={`${formatTokenCount(snap().totals.inputTokens)} in \u00b7 ${formatTokenCount(snap().totals.outputTokens)} out tokens`}
-                      title={`${formatTokenCount(snap().totals.totalTokens, { compact: false })} total tokens`}
+                      label={t().totalTokens}
+                      value={formatTokenCount(snap().totals.totalTokens, {
+                        locale: formatLocale(),
+                      })}
+                      subtitle={t().tokensInOut(
+                        formatTokenCount(snap().totals.inputTokens, { locale: formatLocale() }),
+                        formatTokenCount(snap().totals.outputTokens, { locale: formatLocale() }),
+                      )}
+                      title={t().totalTokensTitle(
+                        formatTokenCount(snap().totals.totalTokens, {
+                          compact: false,
+                          locale: formatLocale(),
+                        }),
+                      )}
                     />
                     <MetricCard
-                      label="Cached input"
-                      value={formatTokenCount(snap().totals.cachedInputTokens)}
+                      label={t().cachedInput}
+                      value={formatTokenCount(snap().totals.cachedInputTokens, {
+                        locale: formatLocale(),
+                      })}
                       subtitle={
                         snap().totals.cachedInputTokens === undefined
-                          ? "Unavailable"
-                          : "Prompt cache hits"
+                          ? t().unavailable
+                          : t().promptCacheHits
                       }
                     />
                   </div>
@@ -424,19 +483,23 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                       <CardHeader class="pb-3">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                           <div class="flex flex-col gap-1">
-                            <CardTitle class="text-base">Budget</CardTitle>
-                            <CardDescription>Across retained usage</CardDescription>
+                            <CardTitle class="text-base">{t().budgetTitle}</CardTitle>
+                            <CardDescription>{t().budgetDescription}</CardDescription>
                           </div>
                           <Badge
                             variant={activeBudget().mode === "warn" ? "warning" : "secondary"}
                           >
-                            {activeBudget().mode === "warn" ? "Warn only" : "Enforcing"}
+                            {activeBudget().mode === "warn"
+                              ? t().budgetWarnOnly
+                              : t().budgetEnforcing}
                           </Badge>
                         </div>
                       </CardHeader>
                       <CardContent class="flex flex-col gap-4">
                         <Show when={activeBudget().total}>
-                          {(totalCap) => <BudgetCapRow label="Total spend" cap={totalCap()} />}
+                          {(totalCap) => (
+                            <BudgetCapRow label={t().budgetTotalSpend} cap={totalCap()} />
+                          )}
                         </Show>
                         <For each={activeBudget().providers}>
                           {(providerCap) => (
@@ -451,17 +514,15 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                 <Show when={snap().totals.requests > 0}>
                   <Card>
                     <CardHeader class="pb-3">
-                      <CardTitle class="text-base">Breakdown</CardTitle>
-                      <CardDescription>
-                        Spend and token totals grouped by supported dimensions.
-                      </CardDescription>
+                      <CardTitle class="text-base">{t().breakdownTitle}</CardTitle>
+                      <CardDescription>{t().breakdownDescription}</CardDescription>
                     </CardHeader>
                     <CardContent>
                       <Show
                         when={availableTabs().length > 0 && activeTabId()}
                         fallback={
                           <p class="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">
-                            Breakdowns are unavailable for this aggregate-only usage ledger.
+                            {t().breakdownUnavailable}
                           </p>
                         }
                       >
@@ -484,7 +545,7 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                                       when={sorted().length > 0}
                                       fallback={
                                         <p class="py-4 text-sm text-muted-foreground">
-                                          No entries recorded for this breakdown.
+                                          {t().breakdownEmpty}
                                         </p>
                                       }
                                     >
@@ -492,9 +553,15 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                                         <TableHeader>
                                           <TableRow>
                                             <TableHead>{tab.keyHeader}</TableHead>
-                                            <TableHead class="text-right">Requests</TableHead>
-                                            <TableHead class="text-right">Tokens</TableHead>
-                                            <TableHead class="text-right">Est. spend</TableHead>
+                                            <TableHead class="text-right">
+                                              {t().colRequests}
+                                            </TableHead>
+                                            <TableHead class="text-right">
+                                              {t().colTokens}
+                                            </TableHead>
+                                            <TableHead class="text-right">
+                                              {t().colEstSpend}
+                                            </TableHead>
                                           </TableRow>
                                         </TableHeader>
                                         <TableBody>
@@ -511,23 +578,41 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                                                         "italic text-muted-foreground",
                                                     )}
                                                   >
-                                                    {row.key === null ? "Unscoped" : row.key}
+                                                    {row.key === null ? t().unscoped : row.key}
                                                   </TableCell>
                                                   <TableCell class="text-right font-mono text-xs tabular-nums">
                                                     {formatTokenCount(row.requests, {
                                                       compact: false,
+                                                      locale: formatLocale(),
                                                     })}
                                                   </TableCell>
                                                   <TableCell
                                                     class="text-right font-mono text-xs tabular-nums"
-                                                    title={`${formatTokenCount(row.totalTokens, { compact: false })} tokens (${formatTokenCount(row.inputTokens, { compact: false })} in, ${formatTokenCount(row.outputTokens, { compact: false })} out)`}
+                                                    title={t().rowTokensTitle(
+                                                      formatTokenCount(row.totalTokens, {
+                                                        compact: false,
+                                                        locale: formatLocale(),
+                                                      }),
+                                                      formatTokenCount(row.inputTokens, {
+                                                        compact: false,
+                                                        locale: formatLocale(),
+                                                      }),
+                                                      formatTokenCount(row.outputTokens, {
+                                                        compact: false,
+                                                        locale: formatLocale(),
+                                                      }),
+                                                    )}
                                                   >
-                                                    {formatTokenCount(row.totalTokens)}
+                                                    {formatTokenCount(row.totalTokens, {
+                                                      locale: formatLocale(),
+                                                    })}
                                                   </TableCell>
                                                   <TableCell class="text-right font-mono text-xs tabular-nums">
                                                     {rowUnpriced()
-                                                      ? `~${formatCostUsd(row.estimatedCostUsd)}`
-                                                      : formatCostUsd(row.estimatedCostUsd)}
+                                                      ? `~${formatCostUsd(row.estimatedCostUsd, { locale: formatLocale() })}`
+                                                      : formatCostUsd(row.estimatedCostUsd, {
+                                                          locale: formatLocale(),
+                                                        })}
                                                   </TableCell>
                                                 </TableRow>
                                               );
@@ -549,11 +634,11 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
 
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>Estimated using configured rates</span>
+                    <span>{t().footerConfiguredRates}</span>
                     <span>
-                      Updated{" "}
+                      {`${t().updated} `}
                       <time datetime={formatUpdatedIso(snap().generatedAt)}>
-                        {formatUpdatedTime(snap().generatedAt)}
+                        {formatUpdatedTime(snap().generatedAt, formatLocale())}
                       </time>
                     </span>
                   </div>
@@ -561,18 +646,26 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                     <div class="flex flex-wrap items-center gap-1.5">
                       <Show when={unpriced() > 0}>
                         <Badge variant="warning">
-                          Incomplete pricing: {formatTokenCount(unpriced(), { compact: false })}{" "}
-                          unpriced
+                          {t().incompletePricingBadge(
+                            formatTokenCount(unpriced(), {
+                              compact: false,
+                              locale: formatLocale(),
+                            }),
+                          )}
                         </Badge>
                       </Show>
                       <Show when={unreported() > 0}>
                         <Badge variant="secondary">
-                          {formatTokenCount(unreported(), { compact: false })} unreported token
-                          counts
+                          {t().unreportedTokensBadge(
+                            formatTokenCount(unreported(), {
+                              compact: false,
+                              locale: formatLocale(),
+                            }),
+                          )}
                         </Badge>
                       </Show>
                       <Show when={snap().truncated}>
-                        <Badge variant="warning">History truncated</Badge>
+                        <Badge variant="warning">{t().historyTruncatedBadge}</Badge>
                       </Show>
                     </div>
                   </Show>

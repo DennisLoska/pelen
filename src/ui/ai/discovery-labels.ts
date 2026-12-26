@@ -1,4 +1,5 @@
 import type { AiProviderModelDiscoveryIssue, AiProviderModelSource } from "../../chat/index.js";
+import type { PelenUiAiSettingsMessages } from "../i18n/index.js";
 
 /** Badge label for each model discovery source. */
 export const sourceLabels: Record<AiProviderModelSource, string> = {
@@ -17,3 +18,41 @@ export const issueMessages: Record<AiProviderModelDiscoveryIssue, string> = {
   timeout: "Model discovery timed out.",
   unavailable: "Model discovery is temporarily unavailable.",
 };
+
+/** Returns the localized badge label for a model discovery source. */
+export function discoverySourceLabel(
+  source: AiProviderModelSource,
+  messages: PelenUiAiSettingsMessages,
+): string {
+  switch (source) {
+    case "live":
+      return messages.sourceLive;
+    case "stale":
+      return messages.sourceStale;
+    case "catalog":
+      return messages.sourceCatalog;
+    case "saved":
+      return messages.sourceSaved;
+  }
+}
+
+/** Returns the localized user-facing message for a model discovery issue. */
+export function discoveryIssueMessage(
+  issue: AiProviderModelDiscoveryIssue,
+  messages: PelenUiAiSettingsMessages,
+): string {
+  switch (issue) {
+    case "unconfigured":
+      return messages.issueUnconfigured;
+    case "unsupported":
+      return messages.issueUnsupported;
+    case "unauthorized":
+      return messages.issueUnauthorized;
+    case "rate_limited":
+      return messages.issueRateLimited;
+    case "timeout":
+      return messages.issueTimeout;
+    case "unavailable":
+      return messages.issueUnavailable;
+  }
+}

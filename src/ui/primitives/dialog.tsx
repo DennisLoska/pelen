@@ -9,6 +9,7 @@ import {
   type ValidComponent,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconX } from "../icons.js";
 import { createDialogContentBehavior, DialogCloseButtonBase } from "./dialog-behavior.js";
 import { IconButton } from "./icon-button.js";
@@ -166,6 +167,7 @@ export interface DialogContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
  * ```
  */
 export function DialogContent(props: DialogContentProps): JSX.Element {
+  const ui = usePelenUi();
   const isModal = useContext(DialogModalContext);
   const [local, rest] = splitProps(props, [
     "as",
@@ -200,7 +202,7 @@ export function DialogContent(props: DialogContentProps): JSX.Element {
           <KobalteDialog.CloseButton
             as={IconButton}
             variant="ghost"
-            label="Close"
+            label={ui.messages().primitives.close}
             class="absolute right-3 top-3 max-md:right-2 max-md:top-2"
           >
             <IconX size={16} />
