@@ -218,6 +218,8 @@ export function buildLlmsTxt({ baseUrl, docs, components, skills, apiReference }
       : []),
     "## Skills",
     "",
+    'For most existing projects, add one line to `AGENTS.md` instead of copying all 7 skills: "For `@pelen/kit` APIs and conventions, check `node_modules/@pelen/kit/skills/*/SKILL.md`." (zero version drift, ~15 tokens, read on demand). Install skills per-project (not globally) only for greenfield apps or first-time setups that want proactive skill discovery.',
+    "",
     ...skills.map(
       (skill) => `- [${skill.name}](${joinUrl(baseUrl, `skills/${skill.name}.md`)}): ${oneLine(skill.description)}`,
     ),

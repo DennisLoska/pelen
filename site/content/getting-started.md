@@ -149,3 +149,4 @@ For Python, Go, or plain HTML backends, download `pelen-themes.css` from the Git
 - [AI router](ai.md): provider fallback ladders, quota cooldowns, and structured output.
 - [Chat](chat.md): SSE protocol, sessions, attachments, and low-level handlers.
 - [Components](components.md): browse 80+ UI components with live previews.
+- [Agent skills](skills.md): add a single-line `AGENTS.md` pointer to `node_modules/@pelen/kit/skills/*/SKILL.md`, or install skills per-project for greenfield apps.

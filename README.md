@@ -375,7 +375,17 @@ Every GitHub Release also publishes standalone `pelen-themes.css` and versioned 
 
 ## Agent Skills
 
-`@pelen/kit/skills` ships seven structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`, `pelen-testing`) under `skills/`:
+`@pelen/kit/skills` ships seven structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`, `pelen-testing`) under `node_modules/@pelen/kit/skills/`.
+
+**Existing projects (recommended default):** You do **not** need to install or copy all 7 skills into `.agents/skills/` or `.claude/skills/`. Add this single line to your project's `AGENTS.md` instead:
+
+```markdown
+For `@pelen/kit` APIs and conventions, check `node_modules/@pelen/kit/skills/*/SKILL.md`.
+```
+
+This always matches the installed `@pelen/kit` version (zero version drift across upgrades), adds minimal context (~15 tokens instead of 7 always-listed skill entries), and lets agents read the relevant `SKILL.md` on demand when touching Pelen code.
+
+**When to install the skills (per-project, not global):** Copying skills into a repository makes sense for **greenfield projects** (nudging agents toward `@pelen/kit` primitives, idioms, and testing helpers from turn 1 instead of reinventing components) or **new / external teams and first-time setups** that benefit from proactive skill discovery alongside [`llms.txt`](https://pelen.dev/llms.txt). Install per-project rather than globally so Pelen skills do not bloat prompts in unrelated repositories:
 
 ```bash
 mkdir -p .agents/skills && cp -r node_modules/@pelen/kit/skills/* .agents/skills/

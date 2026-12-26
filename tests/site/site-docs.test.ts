@@ -1214,4 +1214,44 @@ describe("site docs", () => {
     expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-code\s*\{[^}]*max-width:\s*100%/);
     expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-table\s*\{[^}]*max-width:\s*100%/);
   });
+
+  it("documents the single-line AGENTS.md pointer as default and per-project skill install use cases across docs, README, and llms.txt", () => {
+    const pointerLine =
+      "For `@pelen/kit` APIs and conventions, check `node_modules/@pelen/kit/skills/*/SKILL.md`.";
+    const skillsDoc = readFileSync(resolve(repoRoot, "site/content/skills.md"), "utf8");
+    const gettingStartedDoc = readFileSync(resolve(repoRoot, "site/content/getting-started.md"), "utf8");
+    const readme = readFileSync(resolve(repoRoot, "README.md"), "utf8");
+    const llmsTxt = buildLlmsTxt({
+      baseUrl: "https://pelen.dev/",
+      docs: [{ slug: "skills", title: "Skills", summary: "Agent skills", markdown: skillsDoc }],
+      components: [components[0]! as never],
+      skills: [{ name: "pelen-ui", description: "Build with pelen UI", content: "# UI skill" }],
+    });
+
+    for (const [label, text] of [
+      ["site/content/skills.md", skillsDoc],
+      ["README.md", readme],
+      ["llms.txt", llmsTxt],
+    ] as const) {
+      expect(text, `${label} must include the single-line AGENTS.md pointer`).toContain(pointerLine);
+      expect(text, `${label} must mention AGENTS.md`).toContain("AGENTS.md");
+      expect(text, `${label} must mention per-project installation`).toMatch(/per-project/i);
+      expect(text, `${label} must mention greenfield use case`).toMatch(/greenfield/i);
+    }
+
+    for (const [label, text] of [
+      ["site/content/skills.md", skillsDoc],
+      ["README.md", readme],
+    ] as const) {
+      expect(text, `${label} must mention zero version drift`).toMatch(/version drift/i);
+      expect(text, `${label} must mention ~15 tokens`).toContain("~15 tokens");
+      expect(text, `${label} must mention on-demand reading`).toMatch(/on demand|on-demand/i);
+      expect(text, `${label} must warn against global install`).toMatch(/rather than global|not global/i);
+      expect(text, `${label} must mention external teams or first-time setups`).toMatch(/first-time setups/i);
+      expect(text, `${label} must not contain emdash`).not.toContain("\u2014");
+    }
+
+    expect(gettingStartedDoc).toContain("[Agent skills](skills.md)");
+    expect(gettingStartedDoc).not.toContain("\u2014");
+  });
 });
