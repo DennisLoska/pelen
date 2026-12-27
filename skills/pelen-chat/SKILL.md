@@ -5,13 +5,13 @@ description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPa
 
 # @pelen/kit/chat & @pelen/kit/chat/server
 
-`@pelen/kit/chat`: isomorphic Chat Protocol (11 events incl. `media`/`custom`, reducer, `tokenizeCode`, `safeMediaUrl`, clients, transports). `@pelen/kit/chat/server`: engine, HTTP/Hono handlers, AI settings/usage. `@pelen/kit/chat/fs`: `fileAttachmentStore`. `@pelen/kit/rpc*`: optional tRPC v11 + Zod v4.
+`@pelen/kit/chat`: isomorphic Chat Protocol (11 events incl. `media`/`custom`, reducer, `tokenizeCode`, `safeMediaUrl`, clients, transports). `@pelen/kit/chat/server`: engine, HTTP/Hono handlers, settings/usage. `@pelen/kit/chat/fs`: `fileAttachmentStore`. `@pelen/kit/rpc*`: tRPC v11 + Zod v4.
 
 ## When to use
 
-Use for `/api/chat`, `/api/chat/attachments`, `/api/chat/sessions`, `/api/ai/settings`, `/api/ai/usage`, `/api/trpc`, `ChatSessionStore`/`ChatAttachmentStore`, `MediaPart`/`CustomPart`, or `scriptedTransport`.
+For `/api/chat`, `/chat/transcribe`, `/chat/attachments`, `/chat/sessions`, `/ai/settings` (`/voice`), `/ai/usage`, `/trpc`, `ChatSessionStore`/`ChatAttachmentStore`, `MediaPart`/`CustomPart`, or `scriptedTransport`.
 
-API reference: `https://pelen.dev/docs/api/chat.md`, `https://pelen.dev/docs/api/chat-server.md`, `https://pelen.dev/docs/api/chat-fs.md`.
+API: `https://pelen.dev/docs/api/chat.md`, `https://pelen.dev/docs/api/chat-server.md`, `https://pelen.dev/docs/api/chat-fs.md`.
 
 ## Install
 
@@ -20,7 +20,7 @@ npm install @pelen/kit
 # optional RPC: npm install zod @trpc/client @trpc/server
 ```
 
-`@pelen/kit/chat` is isomorphic; `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, edge). On Bun use `Bun.serve({ idleTimeout: 30, fetch })` (10 s default < 15 s heartbeat); use Node.js on Vercel (https://pelen.dev/runtimes).
+`@pelen/kit/chat` is isomorphic; `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, edge). On Bun set `idleTimeout: 30` on `Bun.serve` (10s default < 15s heartbeat); use Node.js on Vercel (https://pelen.dev/runtimes).
 
 ## Core API
 
@@ -40,7 +40,7 @@ Header: `x-pelen-chat: 1` (`CHAT_PROTOCOL_HEADER`, `CHAT_PROTOCOL_VERSION`). All
 10. `aborted`: `{ type: "aborted" }`
 11. `error`: `{ type: "error", code, message, retryable }`
 
-`CustomPart` (`{ type: "custom", id, kind, data }`): `id` 1–200 ASCII, `kind` ≤ 128 dot-separated (`demo.job`), ≤ 64 KiB JSON, ≤ 16 depth, ≤ 4,096 values, no cycles/non-finite/`__proto__`. Max 64 IDs/message; same-ID+kind updates in place.
+`CustomPart` (`{ type: "custom", id, kind, data }`): `id` 1-200 ASCII, `kind` <= 128 dot-separated (`demo.job`), <= 64 KiB JSON, <= 16 depth, <= 4,096 values, no cycles/non-finite/`__proto__`. Max 64/msg; same ID+kind updates in place.
 
 ```ts
 import {
@@ -90,20 +90,21 @@ export const server = createPelenServer<Principal>({
 });
 ```
 
-Mount `server.fetch` at `/api` (Base Path decodes segments, rejects encoded separators). `chatFeature` shares one engine for sessions (unless `sessions: false`) and attachments, honoring overrides unless `route`/`resolveRouting`/`agent.route` is set. Omitting `authorize` runs open; `null`/`undefined` returns 401; `public: true` Custom Routes skip `authorize`.
+Mount `server.fetch` at `/api` (Base Path decodes segments, rejects encoded separators). `chatFeature` shares one engine for sessions (unless `sessions: false`), attachments, and voice, honoring overrides unless `route`/`resolveRouting`/`agent.route` is set. Omitting `authorize` runs open; `null`/`undefined` -> 401; `public: true` Custom Routes skip `authorize`.
 
-**Origin Guard:** `csrf.allowedHosts` checks `req.url` + `Host` (ignores `X-Forwarded-Host`) on all methods (`[]` rejects all, invalid throws `TypeError`). Unsafe methods check `csrf.allowedOrigins`, `Sec-Fetch-Site`, or `Origin` (403); `csrf: false` disables both.
+**Origin Guard:** `csrf.allowedHosts` checks `req.url` + `Host` (ignores `X-Forwarded-Host`) on all methods (`[]` rejects all). Unsafe methods check `csrf.allowedOrigins`, `Sec-Fetch-Site`, or `Origin` (403); `csrf: false` disables both.
 
 ### Attachments, Live Models & Usage
 
-- **Stores:** `ChatAttachmentStore` (`put`/`stat`/`read`/`delete`) keeps bytes out of sessions/SSE/tRPC: `memoryAttachmentStore` (64 MiB/256, `ChatAttachmentCapacityError`) & `fileAttachmentStore({ directory })` (`@pelen/kit/chat/fs`, `PELENAT1`).
-- **Security & Hydration:** Origin Guard (`POST`/`DELETE`), `authorize`, principal scoping (404), `ALLOWED_ATTACHMENT_MIME_TYPES`, `X-Pelen-Filename`, magic bytes (no SVG/HTML). Downloads: `attachment`, `nosniff`, `private, no-store`, `CSP: default-src 'none'; sandbox`, `CORP: same-origin`, `Range` (`206`/`416`). Hydrates `att_<32 hex>` within `ChatAttachmentLimits` (10 MiB/file, 4/msg, 20 MiB/msg, 32 MiB/16) into `ContentPart`s (OpenAI: images+`audio/wav`/`mpeg`; Anthropic: images+PDF; Gemini: images/audio/video/files; unsupported -> `bad_request`). Helpers: `uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`, `DEFAULT_ATTACHMENT_ACCEPT`, `chatEndpoints(apiBase?).attachments`.
-- **Ladders & Live models:** Route Ladders allow repeated providers with unique `(provider, model)` pairs (64-step write cap, or unique provider count if larger). `snapshot.ladder` holds unique providers; `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) holds per-step status. `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) serves `GET ?provider`, `POST { provider }`, `PUT { provider, model, enabled }`; pass `AiDisabledModelStore` (`memoryDisabledModelStore()`) for `snapshot.modelSettings` (selection gate only; keep `allow`).
-- **Usage:** `createChatEngine`/`runToolLoop` attach `UsageAttribution` (`scope: "chat"`, `sessionId`). `createUsageService({ router, resolveQuery?, includeBudget? })` serves `UsageSnapshot` (`UsageServiceError`; `includeBudget` defaults `false` with `resolveQuery`) via `usageFeature()` (`GET {basePath}/ai/usage`, `no-store`, `405` + `Allow: GET`) or `createUsageHandler`. Client: `usageEndpoints`, `createUsageClient`, `isUsageSnapshot`.
+- **Stores:** `ChatAttachmentStore` (`put`/`stat`/`read`/`delete`) keeps bytes out of sessions/SSE/tRPC: `memoryAttachmentStore` (64 MiB/256, `ChatAttachmentCapacityError`), `fileAttachmentStore({ directory })` (`@pelen/kit/chat/fs`, `PELENAT1`).
+- **Security & Hydration:** Origin Guard (`POST`/`DELETE`), `authorize`, principal scoping (404), `ALLOWED_ATTACHMENT_MIME_TYPES`, `X-Pelen-Filename`, magic bytes (no SVG/HTML). Downloads: `attachment`, `nosniff`, `private, no-store`, `sandbox` CSP, `same-origin` CORP, `Range` (`206`/`416`). Hydrates `att_<32 hex>` within `ChatAttachmentLimits` (10 MiB/file, 4/msg, 20 MiB/msg, 32 MiB/16) into `ContentPart`s (OpenAI: images+`audio/wav`/`mpeg`; Anthropic: images+PDF; Gemini: media/files; unsupported -> `bad_request`). Helpers: `uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`, `DEFAULT_ATTACHMENT_ACCEPT`, `chatEndpoints(apiBase?).attachments`.
+- **Ladders & Live models:** Route Ladders allow repeated providers with unique `(provider, model)` pairs (64-step cap). `snapshot.ladder` lists unique providers; `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) holds step status. `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) serves `GET`/`POST`/`PUT`; pass `AiDisabledModelStore` (`memoryDisabledModelStore()`) for `snapshot.modelSettings` (UI gate; keep `allow`).
+- **Voice STT:** Mount `chatFeature({ voice: true })` (`POST /chat/transcribe`) and `aiSettingsFeature({ voice: true })` (`PUT`/`DELETE /ai/settings/voice`), or `createChatTranscribeHandler` / `createAiSettingsVoiceHandler`. Client: `transcribeChatAudio`, `createVoiceSettingsClient`, `chatTranscribeEndpoint`, `aiSettingsVoiceEndpoint`, `ChatTranscribeError`.
+- **Usage:** `createChatEngine`/`runToolLoop` attach `UsageAttribution` (`scope: "chat"`, `sessionId`). `createUsageService({ router, resolveQuery?, includeBudget? })` serves `UsageSnapshot` (`UsageServiceError`; `includeBudget` defaults `false` with `resolveQuery`) via `usageFeature()` (`GET /ai/usage`, `no-store`) or `createUsageHandler`. Client: `usageEndpoints`, `createUsageClient`, `isUsageSnapshot`.
 
 ### Direct Handlers & Custom Parts
 
-Enforce CSRF on direct handlers (`createChatAttachmentsHandler` includes Origin Guard). No `authorize` runs open; `null`/`undefined` -> 401; AI Settings -> 499 (`no-store`) on disconnect. Share one `ChatEngine` across Fetch/tRPC. Return `toolCustomResult` or call `emitCustomPart` in tools/`onTurnStart`; persist `StoredChatMessage.displayParts`.
+Enforce CSRF on direct handlers (`createChatAttachmentsHandler` includes Origin Guard). No `authorize` runs open; `null`/`undefined` -> 401; AI Settings -> 499 (`no-store`) on disconnect. Share one `ChatEngine` across Fetch/tRPC; return `toolCustomResult` or call `emitCustomPart`; persist `StoredChatMessage.displayParts`.
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";
@@ -146,12 +147,12 @@ export const handleUsage = createUsageHandler({ service: usage, authorize: auth 
 ## Composition rules
 
 - Verify identity in `authorize` (signed cookie/token); never trust `x-user-id`.
-- Scope `ChatSessionStore<Ctx>`, `ChatAttachmentStore`, `AiLadderStore<Ctx>`, and `AiDisabledModelStore<Ctx>` per principal; share `createChatEngine` across Fetch/tRPC (uploads stay on Fetch). Optional `ChatSessionStore.rename` backs `PATCH /chat/sessions/:id` (`{ title }`, 1-200 chars, else 501) and tRPC `renameSession`.
+- Scope stores (`ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `AiDisabledModelStore`) per principal; share `createChatEngine` across Fetch/tRPC (uploads stay on Fetch). `ChatSessionStore.rename` backs `PATCH /chat/sessions/:id` (1-200 chars, else 501) and tRPC `renameSession`.
 - Use `agent`/`tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, `toolCustomResult`; bound `maxToolSteps`.
 - Log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettings.ladder.resolveRouting`.
 - On Cloudflare Workers, build the router per `env` with durable stores; keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, `@pelen/kit/chat/fs`) out of edge bundles.
 
 ## Anti-patterns
 
-- Trusting `x-user-id` or importing server/fs Entry Points in browser or edge bundles.
-- Sharing `memorySessionStore()` without `principal`; leaking errors in `mapError`/`summarize`; skipping `safeMediaUrl` or `AbortSignal`.
+- Trusting `x-user-id` or importing server/fs Entry Points in browser/edge bundles.
+- Sharing `memorySessionStore()` without `principal`; leaking errors; skipping `safeMediaUrl` or `AbortSignal`.

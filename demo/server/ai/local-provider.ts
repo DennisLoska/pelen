@@ -281,6 +281,15 @@ export function createLocalDemoProvider() {
     async complete(req) {
       return respond(req);
     },
+    async transcribe(req) {
+      req.signal.throwIfAborted();
+      return {
+        route: req.route,
+        text: "Show my overdue tasks",
+        language: req.language ?? "en",
+        durationSec: 1.4,
+      };
+    },
     async *stream(req): AsyncIterable<StreamEvent> {
       yield { type: "start", route: req.route };
       const answer = respond(req);

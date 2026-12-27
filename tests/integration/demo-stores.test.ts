@@ -9,7 +9,7 @@ import { buildRouter } from "../../demo/server/ai/router.ts";
 import { openDatabase } from "../../demo/server/db/database.ts";
 import {
   createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteDisabledModelStore, createSqliteEvalStore,
-  createSqliteLadderStore, createSqliteOverrideStore, createSqliteUsageLedger,
+  createSqliteLadderStore, createSqliteOverrideStore, createSqliteUsageLedger, createSqliteVoiceOverrideStore,
 } from "../../demo/server/db/pelen-stores.ts";
 import { createTodoRepo } from "../../demo/server/db/todo-repo.ts";
 import { createRedactor } from "../../demo/server/security/redact.ts";
@@ -145,6 +145,42 @@ describe("kit store seams", () => {
       expect(await store.list(undefined)).toEqual([override]);
       expect(createSqliteOverrideStore<undefined>(db).getOverride(undefined)).toEqual(override);
       expect(createTodoRepo(db).listTodos()).toHaveLength(12);
+    });
+  });
+
+  it("keeps Voice Overrides per principal across a reopen and adds the table on upgrade", async () => {
+    const voiceRoute = { provider: "pelenloth-local", model: "pelenloth-stt-accurate" };
+    const storeOf = (db: Awaited<ReturnType<typeof openDatabase>>) =>
+      createSqliteVoiceOverrideStore<{ user: string }>(db, { principal: (ctx) => ctx.user });
+    await session((db) => {
+      storeOf(db).setOverride({ user: "alice" }, voiceRoute);
+    });
+    await session((db) => {
+      expect(storeOf(db).getOverride({ user: "alice" })).toEqual(voiceRoute);
+      expect(storeOf(db).getOverride({ user: "bob" })).toBeNull();
+      storeOf(db).setOverride({ user: "alice" }, null);
+    });
+    expect(await session((db) => storeOf(db).getOverride({ user: "alice" }))).toBeNull();
+
+    // Simulate an older DB created before ai_voice_overrides existed
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE ai_voice_overrides");
+    raw.close();
+    await session(async (db) => {
+      const { router } = buildRouter(db, {});
+      const voiceStore = createSqliteVoiceOverrideStore<undefined>(db);
+      const service = createAiSettingsService<undefined>({
+        router,
+        getVoiceOverride: voiceStore.getOverride,
+        setVoiceOverride: voiceStore.setOverride,
+      });
+      expect((await service.get(undefined)).voiceSettings?.source).toBe("defaults");
+      const saved = await service.voice!.setOverride(undefined, voiceRoute);
+      expect(saved.voiceSettings?.source).toBe("override");
+      expect(saved.voiceSettings?.override).toEqual(voiceRoute);
+    });
+    await session((db) => {
+      expect(createSqliteVoiceOverrideStore<undefined>(db).getOverride(undefined)).toEqual(voiceRoute);
     });
   });
 

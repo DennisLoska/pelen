@@ -100,6 +100,23 @@ export function buildRouter(
       "pelenloth-fast-v1": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6, cachedInputPerMillionUsd: 0.03 },
     })
     .budget({ totalCapUsd: 25, providerCapsUsd: { openai: 10, anthropic: 10, gemini: 10, "pelenloth-local": 5 }, mode: "warn" })
+    .transcription({
+      models: [
+        {
+          provider: local.id,
+          id: "pelenloth-stt-fast",
+          label: "Pelenloth Local STT Fast",
+          description: "Fast deterministic offline demo speech-to-text.",
+          default: true,
+        },
+        {
+          provider: local.id,
+          id: "pelenloth-stt-accurate",
+          label: "Pelenloth Local STT Accurate",
+          description: "High-accuracy deterministic offline demo speech-to-text.",
+        },
+      ],
+    })
     .build();
 
   const defaultJudgeRoute = { provider: local.id, model: local.defaultModel };

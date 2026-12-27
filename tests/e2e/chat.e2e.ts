@@ -80,14 +80,23 @@ test("sends an attachment and keeps it", async ({ page, open, restart }) => {
   await assertImageLoaded();
 });
 
-test("records a voice message", async ({ page, open }) => {
+test("records a voice message with the floating audio-waves card and transcribes offline", async ({ page, open }) => {
   await open("chat");
+  const textbox = page.getByRole("textbox", { name: "Message", exact: true });
   await page.getByRole("button", { name: "Start voice input" }).click();
-  await expect(page.getByLabel("Voice recording")).toContainText("0:01");
+
+  const card = page.getByRole("group", { name: "Voice recording" });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("0:01");
+  await expect(card.locator("[data-voice-bar]").first()).toBeVisible();
+  // Text input stays visible and usable while the floating card is active.
+  await expect(textbox).toBeVisible();
+
   await page.getByRole("button", { name: "Stop recording" }).click();
-  await expect(page.getByRole("button", { name: /^Remove voice-/ })).toBeVisible();
-  const thread = await sendChat(page, question);
-  await expect(thread.getByRole("button", { name: "Play audio" })).toBeVisible();
+  await expect(textbox).toHaveValue(question);
+
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByRole("log").getByRole("heading", { name: "Overdue tasks · 1" })).toBeVisible();
 });
 
 test("hides prompt starters and deletes a conversation with inline confirmation", async ({ page, open }) => {

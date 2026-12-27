@@ -2,6 +2,7 @@ import { createEffect, createSignal, getOwner, onCleanup, type Accessor } from "
 import {
   aiSettingsLadderEndpoints,
   aiSettingsModelsEndpoint,
+  aiSettingsVoiceEndpoint,
   chatEndpoints,
   type AiLadderClient,
   type AiModelOverride,
@@ -10,6 +11,8 @@ import {
   type AiSettingsClient,
   type AiSettingsLadderEndpoints,
   type AiSettingsSnapshot,
+  type AiVoiceOverride,
+  type AiVoiceSettingsClient,
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
 import { createModelsController, type AiModelsController } from "./create-models-controller.js";
@@ -27,9 +30,16 @@ export type CreateAiSettingsOptions =
       ladderEndpoints?: AiSettingsLadderEndpoints;
       /**
        * Endpoint override for model discovery and Disabled Model changes.
-       * @default undefined — derives the URL from the AI Settings endpoint.
+       * @default undefined
+       * Derives the URL from the AI Settings endpoint.
        */
       modelsEndpoint?: string;
+      /**
+       * Endpoint override for server-side voice transcription override writes (`PUT`/`DELETE`).
+       * @default undefined
+       * Derives the URL from the AI Settings endpoint.
+       */
+      voiceEndpoint?: string;
       /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
       fetch?: typeof fetch;
       /**
@@ -54,6 +64,8 @@ export type CreateAiSettingsOptions =
       ladderEndpoints?: undefined;
       /** Not used when requests go through the client. */
       modelsEndpoint?: undefined;
+      /** Not used when requests go through the client. */
+      voiceEndpoint?: undefined;
       /** Not used in client mode (`client` wins). */
       apiBase?: undefined;
     }
@@ -70,9 +82,16 @@ export type CreateAiSettingsOptions =
       ladderEndpoints?: AiSettingsLadderEndpoints;
       /**
        * Endpoint override for model discovery and Disabled Model changes.
-       * @default undefined — derives the URL from the AI Settings endpoint.
+       * @default undefined
+       * Derives the URL from the AI Settings endpoint.
        */
       modelsEndpoint?: string;
+      /**
+       * Endpoint override for server-side voice transcription override writes (`PUT`/`DELETE`).
+       * @default undefined
+       * Derives the URL from the AI Settings endpoint.
+       */
+      voiceEndpoint?: string;
       /** Custom `fetch` implementation. @default globalThis.fetch */
       fetch?: typeof fetch;
       /** Not used in API Base mode. */
@@ -109,6 +128,11 @@ export interface AiSettingsController {
    * Use it only when the snapshot contains `modelSettings`.
    */
   readonly models?: AiModelsController;
+  /**
+   * Server-side voice transcription override writes (`PUT`/`DELETE .../voice`) when supported by
+   * the transport.
+   */
+  readonly voice?: AiVoiceSettingsClient;
   /** Applies a valid AI Settings Snapshot and supersedes older pending refreshes. */
   applySnapshot(snapshot: AiSettingsSnapshot): void;
 }
@@ -222,10 +246,12 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         client,
         ladder: client.ladder,
         models: client.models,
+        voice: client.voice,
         endpoint: undefined,
         ladderUrl: undefined,
         modelsUrl: undefined,
         providerModelsUrl: undefined,
+        voiceUrl: undefined,
       };
     }
     const endpoints = opts?.ladderEndpoints;
@@ -233,10 +259,12 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       client,
       ladder: undefined,
       models: undefined,
+      voice: undefined,
       endpoint: currentEndpoint(),
       ladderUrl: endpoints?.ladder,
       modelsUrl: endpoints?.models,
       providerModelsUrl: opts?.modelsEndpoint,
+      voiceUrl: opts?.voiceEndpoint,
     };
   };
   let activeTarget = readTarget();
@@ -279,10 +307,12 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       next.client !== activeTarget.client ||
       next.ladder !== activeTarget.ladder ||
       next.models !== activeTarget.models ||
+      next.voice !== activeTarget.voice ||
       next.endpoint !== activeTarget.endpoint ||
       next.ladderUrl !== activeTarget.ladderUrl ||
       next.modelsUrl !== activeTarget.modelsUrl ||
-      next.providerModelsUrl !== activeTarget.providerModelsUrl
+      next.providerModelsUrl !== activeTarget.providerModelsUrl ||
+      next.voiceUrl !== activeTarget.voiceUrl
     ) {
       activeTarget = next;
       abortRequests();
@@ -431,7 +461,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
   const readLadderJson = async (
     url: string,
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     errorMessage: string,
     signal: AbortSignal | undefined,
     body?: unknown,
@@ -700,6 +730,55 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     refreshModels: (provider, signal) => providerModels(provider, true, signal),
   };
 
+  const runVoiceMutation = (
+    method: "PUT" | "DELETE",
+    override: AiVoiceOverride | undefined,
+    callerSignal?: AbortSignal,
+  ): Promise<AiSettingsSnapshot> =>
+    withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
+      const myWriteSeq = ++writeSeq;
+      let data: unknown;
+      if (target.client) {
+        if (!target.voice) {
+          throw new Error("Voice settings editing is unavailable.");
+        }
+        data =
+          method === "PUT"
+            ? await target.voice.save(override!, signal)
+            : await target.voice.reset(signal);
+      } else {
+        if (target.endpoint === undefined) {
+          throw new Error("Voice settings editing is unavailable.");
+        }
+        const endpoint = target.voiceUrl ?? aiSettingsVoiceEndpoint(target.endpoint);
+        data = await readLadderJson(
+          endpoint,
+          method,
+          "Could not update voice settings.",
+          signal,
+          method === "PUT" ? override : undefined,
+        );
+      }
+
+      syncTarget();
+      signal.throwIfAborted();
+      if (!isAiSettingsSnapshot(data)) {
+        throw new Error("Invalid AI settings response.");
+      }
+      if (myWriteSeq > committedWriteSeq) {
+        detach();
+        commitWrite(data, myWriteSeq);
+      } else {
+        detach();
+      }
+      return data;
+    }, callerSignal);
+
+  const voice: AiVoiceSettingsClient = {
+    save: (override, signal) => runVoiceMutation("PUT", override, signal),
+    reset: (signal) => runVoiceMutation("DELETE", undefined, signal),
+  };
+
   const runRefresh = async (): Promise<boolean> => {
     if (disposed) {
       return false;
@@ -917,6 +996,10 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     get models() {
       const client = currentClient();
       return client === undefined || client.models !== undefined ? models : undefined;
+    },
+    get voice() {
+      const client = currentClient();
+      return client === undefined || client.voice !== undefined ? voice : undefined;
     },
     applySnapshot,
   };

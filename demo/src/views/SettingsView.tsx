@@ -1,5 +1,5 @@
 import { createResource, createSignal, For, Show } from "solid-js";
-import { AiSettingsPanel, Badge, CodeBlock, LanguagePicker, Tabs, TabsContent, TabsList, TabsTrigger, UsageCostPanel } from "@pelen/kit/ui";
+import { AiSettingsPanel, Badge, CodeBlock, LanguagePicker, Tabs, TabsContent, TabsList, TabsTrigger, UsageCostPanel, type VoiceController } from "@pelen/kit/ui";
 import { attempt, trpc, type Workspace } from "../lib/trpc.ts";
 
 // The chat agent's guardrails live on the host. Keep this browser-only reference in sync with them.
@@ -38,7 +38,7 @@ function Skills(props: { store: Workspace }) {
   );
 }
 
-export function SettingsView(props: { store: Workspace }) {
+export function SettingsView(props: { store: Workspace; voice?: VoiceController }) {
   return (
     <div class="workspace">
       <header class="page-heading">
@@ -52,7 +52,7 @@ export function SettingsView(props: { store: Workspace }) {
           <TabsTrigger value="prompts">Prompts & Guardrails</TabsTrigger>
           <TabsTrigger value="skills">Pelen Skills</TabsTrigger>
         </TabsList>
-        <TabsContent value="providers"><AiSettingsPanel /></TabsContent>
+        <TabsContent value="providers"><AiSettingsPanel voiceController={props.voice} /></TabsContent>
         <TabsContent value="usage"><UsageCostPanel /></TabsContent>
         <TabsContent value="prompts">
           <section class="grid gap-4">

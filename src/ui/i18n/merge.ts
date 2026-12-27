@@ -48,6 +48,7 @@ export function mergePelenUiMessages(
     shell: mergeSection(base.shell, overrides.shell),
     chat: mergeSection(base.chat, overrides.chat),
     aiSettings: mergeSection(base.aiSettings, overrides.aiSettings),
+    voice: mergeSection(base.voice, overrides.voice),
     usage: mergeSection(base.usage, overrides.usage),
     code: mergeSection(base.code, overrides.code),
     data: mergeSection(base.data, overrides.data),

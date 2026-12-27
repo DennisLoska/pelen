@@ -16,6 +16,7 @@ import type {
   AiModelsClient,
   AiSettingsClient,
   AiSettingsSnapshot,
+  AiVoiceSettingsClient,
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
 import { cn } from "../cn.js";
@@ -49,6 +50,11 @@ import { keepOrder, routeKey, selectableModels, type SelectableModel } from "./m
 import { ModelManager } from "./model-manager.js";
 import { ModelPicker } from "./model-picker.js";
 import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
+import {
+  VoiceSettingsCard,
+  type VoiceSettingsCardProps,
+} from "../voice/voice-settings-card.js";
+import type { VoiceController } from "../voice/create-voice-controller.js";
 
 function ladderSummary(snapshot: AiSettingsSnapshot): string {
   const routes = snapshot.ladderRoutes;
@@ -74,6 +80,8 @@ export interface AiSettingsPanelSections {
   modelManager?: boolean;
   /** Shows the "Providers" status list card. @default true */
   providers?: boolean;
+  /** Shows {@link VoiceSettingsCard} when voice settings or voice props are present. @default true */
+  voice?: boolean;
 }
 
 /** Props for {@link AiSettingsPanel}. */
@@ -90,6 +98,17 @@ export interface AiSettingsPanelProps {
   modelsClient?: AiModelsClient;
   /** Called with the updated controlled snapshot after a model is enabled or disabled. */
   onModelsSaved?: (snapshot: AiSettingsSnapshot) => void;
+  /** Server-side voice override transport used with a controlled snapshot. */
+  voiceClient?: AiVoiceSettingsClient;
+  /** Called with the updated controlled snapshot after saving or resetting a server voice override. */
+  onVoiceSettingsSaved?: (snapshot: AiSettingsSnapshot) => void;
+  /** Shared {@link VoiceController} forwarded to the embedded {@link VoiceSettingsCard}. */
+  voiceController?: VoiceController;
+  /** Optional extra props forwarded to the embedded {@link VoiceSettingsCard}. */
+  voiceCardProps?: Omit<
+    VoiceSettingsCardProps,
+    "voiceSettings" | "allProviders" | "voiceClient" | "onVoiceSettingsSaved" | "controller"
+  >;
   /** AI Settings endpoint URL used when `snapshot` and `client` are omitted. */
   endpoint?: string;
   /**
@@ -156,6 +175,12 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const showFallbackLadder = () => props.sections?.fallbackLadder !== false;
   const showModelManager = () => props.sections?.modelManager !== false;
   const showProviders = () => props.sections?.providers !== false;
+  const showVoice = (snap: AiSettingsSnapshot) =>
+    props.sections?.voice !== false &&
+    (snap.voiceSettings !== undefined ||
+      props.voiceController !== undefined ||
+      props.voiceClient !== undefined ||
+      props.voiceCardProps !== undefined);
   const [controlledSaving, setControlledSaving] = createSignal(false);
   const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
   const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
@@ -536,6 +561,24 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                       />
                     </CardContent>
                   </Card>
+                </Show>
+
+                <Show when={showVoice(snap())}>
+                  <VoiceSettingsCard
+                    {...(props.voiceCardProps ?? {})}
+                    {...(props.voiceController ? { controller: props.voiceController } : {})}
+                    {...(snap().voiceSettings ? { voiceSettings: snap().voiceSettings } : {})}
+                    allProviders={snap().providers}
+                    {...(controller()?.voice ?? props.voiceClient
+                      ? { voiceClient: controller()?.voice ?? props.voiceClient }
+                      : {})}
+                    {...(controller()?.applySnapshot ?? props.onVoiceSettingsSaved
+                      ? {
+                          onVoiceSettingsSaved:
+                            controller()?.applySnapshot ?? props.onVoiceSettingsSaved,
+                        }
+                      : {})}
+                  />
                 </Show>
               </>
             );

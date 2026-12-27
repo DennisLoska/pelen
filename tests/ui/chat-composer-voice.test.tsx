@@ -109,34 +109,71 @@ describe("ChatComposer live voice recording waveform", () => {
     expect(screen.getByText("0:02")).toBeInTheDocument();
   });
 
-  it("re-expands a multiline draft textarea immediately when voice recording returns to idle", () => {
-    const [voiceState, setVoiceState] = createSignal<"idle" | "recording">("idle");
+  it("keeps the textarea visible, usable, and properly sized during and after floating audio-waves recording", async () => {
+    const [voiceState, setVoiceState] = createSignal<"idle" | "recording" | "transcribing">("idle");
+    const onSend = vi.fn();
+    const onCancel = vi.fn();
     const scrollHeightSpy = vi
       .spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
       .mockReturnValue(120);
 
-    render(() => (
-      <ChatComposer
-        value={"Line 1\nLine 2\nLine 3"}
-        onSend={() => {}}
-        voice={{
-          state: voiceState(),
-          elapsedMs: 1_000,
-          onToggle: () => {},
-        }}
-      />
+    const { container } = render(() => (
+      <main>
+        <ChatComposer
+          value={"Line 1\nLine 2\nLine 3"}
+          onSend={onSend}
+          voice={{
+            state: voiceState(),
+            elapsedMs: 4_000,
+            levels: [0.3, 0.7, 0.5, 0.8],
+            modeLabel: "Browser",
+            interimTranscript: "draft spoken words",
+            onToggle: () => {},
+            onCancel,
+          }}
+        />
+      </main>
     ));
 
     const before = screen.getByRole("textbox");
     expect(before.style.height).toBe("120px");
+    expect(container.querySelector("[data-voice-recording-card]")).toBeNull();
 
     setVoiceState("recording");
-    expect(screen.queryByRole("textbox")).toBeNull();
+    const recordingCard = container.querySelector<HTMLElement>("[data-voice-recording-card]");
+    expect(recordingCard).not.toBeNull();
+    expect(recordingCard).toHaveAttribute("role", "group");
+    expect(screen.getByText("Browser")).toBeInTheDocument();
+    expect(screen.getByText("draft spoken words")).toBeInTheDocument();
+
+    // Textarea remains mounted, visible, and usable below the floating card
+    const during = screen.getByRole("textbox");
+    expect(during).toBe(before);
+    expect(during.style.height).toBe("120px");
+    expect(
+      recordingCard!.compareDocumentPosition(during) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Motion classes respect prefers-reduced-motion
+    const bars = [...container.querySelectorAll<HTMLElement>("[data-voice-bar]")];
+    expect(bars.length).toBe(4);
+    expect(bars[0]!.className).toContain("motion-reduce:transition-none");
+
+    // Transcribing state shows accessible status pill with cancel while keeping textarea visible
+    setVoiceState("transcribing");
+    expect(container.querySelector("[data-voice-recording-card]")).toBeNull();
+    const statusPill = container.querySelector<HTMLElement>("[data-voice-transcribing-card]");
+    expect(statusPill).not.toBeNull();
+    expect(statusPill).toHaveAttribute("role", "status");
+    await fireEvent.click(screen.getByRole("button", { name: /cancel transcription/i }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox")).toBe(before);
 
     setVoiceState("idle");
     const after = screen.getByRole("textbox");
-    expect(after).not.toBe(before);
+    expect(after).toBe(before);
     expect(after.style.height).toBe("120px");
+    expect(await axe(container)).toHaveNoViolations();
     scrollHeightSpy.mockRestore();
   });
 });

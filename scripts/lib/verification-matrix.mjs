@@ -196,6 +196,7 @@ const UI_AREAS = [
   "src/ui/ai/",
   "src/ui/eval/",
   "src/ui/system/",
+  "src/ui/voice/",
 ];
 // The app hides this pair on /chat; the Eval Lab mounts its own.
 const SIDEBAR = ["src/ui/chat/chat-launcher.tsx", "src/ui/chat/chat-sidebar.tsx"];
@@ -237,6 +238,7 @@ const SHARED_UI_ELSEWHERE = {
   settings: [
     "src/ui/primitives/label.tsx",
     "src/ui/primitives/language-picker.tsx",
+    "src/ui/primitives/switch.tsx",
     "src/ui/primitives/tooltip.tsx",
   ],
 };
@@ -319,14 +321,26 @@ export const PATH_RULES = Object.freeze([
   }),
   rule("assistant sidebar", SIDEBAR, UI, ["tasks", "eval"], ["tasks", "eval"]),
   rule("chat page", CHAT_PAGE, UI, ["chat"], ["chat"]),
-  // Home of `formatBytes`, which the system view uses for the database size.
+  // Home of `formatBytes`, used by the system view (database size) and VoiceSettingsCard (model sizes).
   rule(
     "file sizes",
     ["src/ui/chat/attachment-strip.tsx"],
     UI,
-    ["system"],
-    ["system"],
+    ["settings", "system"],
+    ["settings", "system"],
   ),
+  // Used by createVoiceController across chat, tasks sidebar, and settings.
+  rule(
+    "voice recorder",
+    ["src/ui/chat/create-voice-recorder.ts"],
+    UI,
+    ["settings"],
+    ["settings"],
+  ),
+  rule("src/ui/voice/", ["src/ui/voice/"], UI, ["tasks", "chat", "settings"], ["chat", "settings"], {
+    except: ["src/ui/voice/voice-settings-card.tsx"],
+  }),
+  rule("voice settings card", ["src/ui/voice/voice-settings-card.tsx"], UI, ["settings"], ["settings"]),
   rule("src/ui/ai/", ["src/ui/ai/"], UI, ["settings"], ["settings"], {
     except: ["src/ui/ai/cost-badge.tsx"],
   }),
@@ -387,7 +401,6 @@ export const PATH_RULES = Object.freeze([
       "src/ui/primitives/scroll-area.tsx",
       "src/ui/primitives/slider.tsx",
       "src/ui/shell/page-header.tsx",
-      "src/ui/voice/",
     ],
     ["V1", "V6"],
     [],

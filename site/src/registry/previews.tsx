@@ -133,8 +133,10 @@ import {
   UsageCostPanel,
   VStack,
   VideoPlayer,
+  VoiceSettingsCard,
   buttonVariants,
   cn,
+  createMemoryModelStore,
   pelenEndpoints,
   toast,
   usePelenApi,
@@ -159,6 +161,7 @@ import type {
   AiModelSettings,
   AiProviderModels,
   AiProviderStatus,
+  AiVoiceSettingsSnapshot,
 } from "@pelen/kit/chat";
 import {
   For,
@@ -905,7 +908,13 @@ function Composer() {
     <ChatComposer class="w-full" onSend={(text) => showToast({ title: "Message sent", description: text })}
       attachments={files()} onRemoveAttachment={(id) => setFiles(all => all.filter(file => file.id !== id))}
       onAttach={(attached) => setFiles(all => [...all, ...Array.from(attached, file => ({ id: crypto.randomUUID(), name: file.name, size: file.size, mimeType: file.type, status: "ready" as const }))])}
-      voice={{ state: recording() ? "recording" : "idle", elapsedMs: 0, onToggle: () => setRecording(r => !r) }} />
+      voice={{
+        state: recording() ? "recording" : "idle",
+        elapsedMs: recording() ? 4_000 : 0,
+        modeLabel: "Browser",
+        onToggle: () => setRecording(r => !r),
+        onCancel: () => setRecording(false),
+      }} />
   );
 }
 
@@ -1906,6 +1915,108 @@ function UsageCostPanelPreview() {
   return <UsageCostPanel client={client} class="w-full" />;
 }
 
+const DEMO_VOICE_SETTINGS: AiVoiceSettingsSnapshot = {
+  source: "defaults",
+  editable: true,
+  effective: { provider: "openai", model: "gpt-4o-mini-transcribe" },
+  effectiveStatus: { state: "ready" },
+  override: null,
+  providers: [
+    {
+      id: "openai",
+      kind: "openai",
+      configured: true,
+      state: "ready",
+      defaultModel: "gpt-4o-mini-transcribe",
+    },
+    {
+      id: "gemini",
+      kind: "gemini",
+      configured: false,
+      state: "unconfigured",
+      defaultModel: "gemini-4-hydrogen",
+    },
+  ],
+  catalog: [
+    {
+      provider: "openai",
+      model: "gpt-4o-mini-transcribe",
+      label: "GPT-4o mini Transcribe",
+      description: "Fast, low-cost speech-to-text.",
+      default: true,
+    },
+    {
+      provider: "openai",
+      model: "gpt-4o-transcribe",
+      label: "GPT-4o Transcribe",
+      description: "High-accuracy speech-to-text.",
+    },
+    {
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      label: "Gemini 4 Hydrogen",
+      description: "Fast multimodal audio transcription.",
+      default: true,
+    },
+  ],
+  routes: [
+    { provider: "openai", model: "gpt-4o-mini-transcribe" },
+    { provider: "gemini", model: "gemini-4-hydrogen" },
+  ],
+};
+
+function VoiceSettingsCardPreview() {
+  const [voiceSettings, setVoiceSettings] = createSignal<AiVoiceSettingsSnapshot>(DEMO_VOICE_SETTINGS);
+  const store = createMemoryModelStore();
+  return (
+    <VoiceSettingsCard
+      class="w-full"
+      defaultMode="provider"
+      persistMode={false}
+      voiceSettings={voiceSettings()}
+      allProviders={demoSnapshot.providers}
+      onSaveVoiceOverride={(override) => {
+        setVoiceSettings((prev) => ({
+          ...prev,
+          source: "override",
+          override,
+          effective: override,
+        }));
+      }}
+      onResetVoiceOverride={() => {
+        setVoiceSettings(DEMO_VOICE_SETTINGS);
+      }}
+      modelStore={store}
+      detectLocalRuntime={async () => ({
+        webgpuSupported: true,
+        webgpuAdapterAvailable: true,
+        wasmSupported: true,
+        executionProvider: "webgpu",
+        statusMessage: "WebGPU acceleration available.",
+      })}
+      downloadModel={async (model, opts) => {
+        opts?.onProgress?.({
+          modelId: model.id,
+          fileRole: "encoder",
+          fileUrl: model.files[0]?.url ?? "",
+          fileIndex: 0,
+          fileCount: model.files.length,
+          fileLoadedBytes: model.totalBytes,
+          fileTotalBytes: model.totalBytes,
+          loadedBytes: model.totalBytes,
+          totalBytes: model.totalBytes,
+          percent: 100,
+          fromCache: false,
+        });
+        for (const file of model.files) {
+          await store.put(file.url, new Uint8Array([1, 2, 3]), file.contentType);
+        }
+        return {};
+      }}
+    />
+  );
+}
+
 export const previews: Record<string, Component> = {
   "button": Actions,
   "badge": Statuses,
@@ -1966,6 +2077,7 @@ export const previews: Record<string, Component> = {
   "chat-launcher": () => <SidebarExample launcher />,
   "chat-sidebar": () => <SidebarExample />,
   "ai-settings-panel": DemoAiSettings,
+  "voice-settings-card": VoiceSettingsCardPreview,
   "cost-badge": CostBadgePreview,
   "fallback-ladder-editor": LadderEditorPreview,
   "model-picker": Picker,

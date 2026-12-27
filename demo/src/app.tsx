@@ -1,13 +1,14 @@
 import { createEffect, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch } from "solid-js";
+import type { ChatAttachmentRef } from "@pelen/kit/chat";
 import {
   AppShell, Badge, Button, ChatLauncher, ChatPanel, ChatSidebar, createPelenChat, createSystemTelemetry,
-  createVoiceRecorder, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
+  createVoiceController, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
   IconSparkles, PelenApiProvider, SystemStatusStrip, ThemeSwitcher, toast, Toaster,
-  type ChatRenderAction, type ComposerVoice, type NavSection, type ShellLink,
+  type ChatRenderAction, type NavSection, type ShellLink,
 } from "@pelen/kit/ui";
 import type { AiTriageChange, Todo } from "../shared/types.ts";
 import { createPelenlothRenderers } from "./components/ChatRenderers.tsx";
-import { createWorkspaceStore, errorMessage } from "./lib/trpc.ts";
+import { createWorkspaceStore } from "./lib/trpc.ts";
 import { TasksView } from "./views/TasksView.tsx";
 import { ChatView } from "./views/ChatView.tsx";
 
@@ -41,28 +42,24 @@ function Workspace() {
   const store = createWorkspaceStore();
   const chat = createPelenChat({ uploads: true });
   const telemetry = createSystemTelemetry();
-  const recorder = createVoiceRecorder({
+  const [draft, setDraft] = createSignal("");
+  const voice = createVoiceController({
+    defaultMode: "provider",
     mimeType: "audio/webm",
-    onAudio(blob) {
-      const type = blob.type.split(";")[0];
-      const extension = type.split("/")[1] || "webm";
-      chat.uploads?.add([new File([blob], "voice-" + Date.now() + "." + extension, { type })]);
+    onTranscript: (text) => {
+      setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()} ${text}` : text));
     },
-    onError: error => toast({ title: "Recording failed", description: errorMessage(error), variant: "destructive" }),
+    onError: (message) => toast({ title: "Voice input failed", description: message, variant: "destructive" }),
   });
-  const voice: ComposerVoice = {
-    get state() { return recorder.state(); },
-    get elapsedMs() { return recorder.elapsedMs(); },
-    get levels() { return recorder.levels(); },
-    onToggle() {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== "function") {
-        toast({ title: "Voice recording is unavailable in this browser", variant: "warning" });
-        return;
-      }
-      void recorder.toggle();
-    },
-    onCancel: recorder.cancel,
-  };
+
+  async function sendChat(text: string, attachments?: ChatAttachmentRef[]) {
+    setDraft("");
+    if (attachments !== undefined) {
+      await chat.send(text, attachments);
+    } else {
+      await chat.send(text);
+    }
+  }
   const [path, setPath] = createSignal(location.pathname);
   const [chatOpen, setChatOpen] = createSignal(false);
   const hideChat = () => path() === "/chat" || path() === "/eval";
@@ -73,7 +70,7 @@ function Workspace() {
     id => applied().has(id));
 
   function closeChat() {
-    recorder.cancel();
+    voice.cancel();
     setChatOpen(false);
   }
 
@@ -177,18 +174,29 @@ function Workspace() {
       }</Show>
       <Suspense fallback={<p role="status" class="p-6 text-muted-foreground">Loading workspace…</p>}>
         <Switch fallback={<TasksView store={store} inspect={inspect} selected={selected()} close={() => setSelected(undefined)} ask={ask} />}>
-          <Match when={path() === "/chat"}><ChatView chat={chat} renderers={renderers} onAction={onChatAction} voice={voice} /></Match>
+          <Match when={path() === "/chat"}>
+            <ChatView
+              chat={chat}
+              renderers={renderers}
+              onAction={onChatAction}
+              voice={voice.composerVoice()}
+              draft={draft()}
+              onDraftChange={setDraft}
+              onSend={sendChat}
+            />
+          </Match>
           <Match when={path() === "/insights"}><InsightsView store={store} inspect={inspect} /></Match>
           <Match when={path() === "/eval"}><EvalView /></Match>
-          <Match when={path() === "/settings"}><SettingsView store={store} /></Match>
+          <Match when={path() === "/settings"}><SettingsView store={store} voice={voice} /></Match>
           <Match when={path() === "/system"}><SystemView store={store} telemetry={telemetry} /></Match>
         </Switch>
       </Suspense>
       <ChatLauncher hidden={hideChat()} open={chatOpen()} onOpen={() => setChatOpen(true)} />
       <ChatSidebar open={chatOpen() && !hideChat()} mode="push" onClose={closeChat} title="Pelenloth AI"
-        expandHref="/chat" link={Link} onNewChat={() => { recorder.cancel(); chat.reset(); }}>
+        expandHref="/chat" link={Link} onNewChat={() => { voice.cancel(); setDraft(""); chat.reset(); }}>
         <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}
-          composer={{ voice, placeholder: "Ask about your tasks…" }} />
+          onSend={sendChat}
+          composer={{ value: draft(), onInput: setDraft, voice: voice.composerVoice(), placeholder: "Ask about your tasks…" }} />
       </ChatSidebar>
     </AppShell>
   );

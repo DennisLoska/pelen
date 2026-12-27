@@ -24,6 +24,7 @@ import {
   createSqliteDisabledModelStore,
   createSqliteLadderStore,
   createSqliteOverrideStore,
+  createSqliteVoiceOverrideStore,
 } from "./db/pelen-stores.ts";
 import { createTodoRepo } from "./db/todo-repo.ts";
 import { createPelenlothEval } from "./eval/setup.ts";
@@ -76,6 +77,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
     const ladderStore = createSqliteLadderStore<undefined>(db);
     const overrideStore = createSqliteOverrideStore<undefined>(db);
+    const voiceOverrideStore = createSqliteVoiceOverrideStore<undefined>(db);
     const disabledModelStore = createSqliteDisabledModelStore<undefined>(db);
     const attachmentStore = fileAttachmentStore({
       directory: env.PELENLOTH_ATTACHMENTS_DIR?.trim() || DEFAULT_ATTACHMENTS_DIR,
@@ -86,6 +88,8 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       router,
       getOverride: overrideStore.getOverride,
       setOverride: overrideStore.setOverride,
+      getVoiceOverride: voiceOverrideStore.getOverride,
+      setVoiceOverride: voiceOverrideStore.setOverride,
       ladderStore,
       disabledModelStore,
     });
@@ -151,10 +155,14 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
         ...(originGuard.allowedHosts !== undefined ? { allowedHosts: originGuard.allowedHosts } : {}),
       },
       onError: (err, info) => redactor.logError(`pelen:${info.feature}`, err),
-      chat: chatFeature({ engine: chatEngine }),
+      chat: chatFeature({ engine: chatEngine, voice: true }),
       settings: aiSettingsFeature({
         ladder: { store: ladderStore },
         models: { store: disabledModelStore },
+        voice: {
+          getOverride: voiceOverrideStore.getOverride,
+          setOverride: voiceOverrideStore.setOverride,
+        },
         getOverride: overrideStore.getOverride,
         setOverride: overrideStore.setOverride,
       }),
