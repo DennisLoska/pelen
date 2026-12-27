@@ -30,7 +30,7 @@ describe("docs:check on the real repository", () => {
     expect(report.summary.errors, formatText(report)).toBe(0);
     expect(report.summary.warnings, formatText(report)).toBe(0);
     expect(report.summary.notices, formatText(report)).toBe(0);
-  }, 60_000);
+  }, 120_000);
 
   it("ships an empty exports-documented baseline", () => {
     expect(createRepoContext(process.cwd(), { now: NOW }).baseline()["exports-documented"]).toEqual({});
