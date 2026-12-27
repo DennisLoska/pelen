@@ -1158,7 +1158,9 @@ export function HeroCelestialCore() {
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
-    mediaQuery?.addEventListener("change", onMotionPref);
+    if (typeof mediaQuery?.addEventListener === "function") {
+      mediaQuery.addEventListener("change", onMotionPref);
+    }
 
     if (reduced) drawStatic();
     else startLoop();
@@ -1168,7 +1170,9 @@ export function HeroCelestialCore() {
       io?.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", onVisibility);
-      mediaQuery?.removeEventListener("change", onMotionPref);
+      if (typeof mediaQuery?.removeEventListener === "function") {
+        mediaQuery.removeEventListener("change", onMotionPref);
+      }
     });
   });
 

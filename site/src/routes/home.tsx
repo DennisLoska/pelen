@@ -180,7 +180,7 @@ function LandingScrollSpine(props: { activeSection: string }) {
     const reduced =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      (window.matchMedia("(prefers-reduced-motion: reduce)")?.matches ?? false);
     target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   }
 
@@ -244,7 +244,7 @@ function LandingHero() {
     const reduced =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      (window.matchMedia("(prefers-reduced-motion: reduce)")?.matches ?? false);
     target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   }
 

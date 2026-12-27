@@ -25,7 +25,7 @@ export interface LandingMotionState {
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return window.matchMedia("(prefers-reduced-motion: reduce)")?.matches ?? false;
 }
 
 /**
@@ -222,7 +222,9 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       }
     };
 
-    mediaQuery?.addEventListener("change", onMotionPrefChange);
+    if (typeof mediaQuery?.addEventListener === "function") {
+      mediaQuery.addEventListener("change", onMotionPrefChange);
+    }
     window.addEventListener("scroll", scheduleFrame, { passive: true });
     window.addEventListener("resize", scheduleMeasure, { passive: true });
     measureLayout();
@@ -233,7 +235,9 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       if (measureRafId !== 0) window.cancelAnimationFrame(measureRafId);
       window.removeEventListener("scroll", scheduleFrame);
       window.removeEventListener("resize", scheduleMeasure);
-      mediaQuery?.removeEventListener("change", onMotionPrefChange);
+      if (typeof mediaQuery?.removeEventListener === "function") {
+        mediaQuery.removeEventListener("change", onMotionPrefChange);
+      }
       heroObserver?.disconnect();
       revealObserver?.disconnect();
       resizeObserver?.disconnect();
