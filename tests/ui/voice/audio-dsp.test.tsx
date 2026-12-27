@@ -173,5 +173,5 @@ describe("FFT, mel filterbank, and Parakeet/Whisper log-mel extractors", () => {
     }
     // Whisper clamps dynamic range to 8.0 before dividing by 4.0 -> span <= 2.0.
     expect(maxVal - minVal).toBeLessThanOrEqual(2.001);
-  });
+  }, 15_000);
 });

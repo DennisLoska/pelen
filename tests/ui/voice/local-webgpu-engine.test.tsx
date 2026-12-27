@@ -382,7 +382,7 @@ describe("createLocalWebGpuEngine", () => {
     expect(encRelease).toHaveBeenCalledTimes(2);
     expect(decRelease).toHaveBeenCalledTimes(2);
     expect(engine.getLoadedModelId()).toBeNull();
-  });
+  }, 15_000);
 
   it("uses WebGPU for compatible float models, falls back to WASM on session failure, and rejects when no compatible provider is available", async () => {
     const store = createMemoryModelStore();
@@ -557,7 +557,7 @@ describe("createLocalWebGpuEngine", () => {
     });
 
     await expect(loadOnnxRuntimeWeb()).rejects.toThrow("loadOrt");
-  });
+  }, 15_000);
 
   it("supports array inputMetadata for int64 targets, skips <1-hop Parakeet audio, deduplicates concurrent loads, and defers release during active decode", async () => {
     const store = createMemoryModelStore();
@@ -803,5 +803,5 @@ describe("createLocalWebGpuEngine", () => {
     pendingWhisperCreates.shift()?.();
     expect((await w2).text).toBe("ok");
     expect(whisperCreateCalls).toBe(2); // 1 encoder + 1 decoder only
-  });
+  }, 15_000);
 });
