@@ -117,7 +117,7 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
   "rpc/server": (name) =>
     name === "zod" || name.startsWith("zod/") || name === "@trpc/server" || name.startsWith("@trpc/server/"),
   ui: (name) =>
-    ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some(
+    ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority", "onnxruntime-web"].some(
       (allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`)),
     ),
   skills: NONE,

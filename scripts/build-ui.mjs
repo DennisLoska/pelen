@@ -32,6 +32,7 @@ const EXTERNAL = [
   "clsx",
   "tailwind-merge",
   "class-variance-authority",
+  "onnxruntime-web",
   "@pelen/kit/themes",
   "@pelen/kit/chat",
   "@pelen/kit/system",

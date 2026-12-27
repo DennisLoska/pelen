@@ -387,6 +387,7 @@ export const PATH_RULES = Object.freeze([
       "src/ui/primitives/scroll-area.tsx",
       "src/ui/primitives/slider.tsx",
       "src/ui/shell/page-header.tsx",
+      "src/ui/voice/",
     ],
     ["V1", "V6"],
     [],

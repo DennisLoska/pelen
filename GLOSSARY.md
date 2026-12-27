@@ -586,6 +586,24 @@ The reactive browser microphone controller (`VoiceRecorder`, created by `createV
 
 _Considered_: Audio recorder, mic controller, dictation hook.
 
+### Voice Controller
+
+The unified SolidJS reactive voice controller (`VoiceController`, created by `createVoiceController`) coordinating Browser Web Speech API, injectable Provider API transcription, and Local WebGPU Engine modes with per-device `localStorage` persistence and graceful fallback reporting for `<ChatComposer>`.
+
+_Considered_: Dictation manager, STT controller.
+
+### Browser Speech Recognizer
+
+The reactive Web Speech API wrapper (`BrowserSpeechRecognizer`, created by `createBrowserSpeechRecognizer`) providing Chrome/Safari/Firefox-safe capability detection, microphone permission checks, Chrome on-device SODA support (`processLocally`), and live waveform level metering.
+
+_Considered_: Native dictation, Web Speech hook.
+
+### Local WebGPU Engine
+
+The optional `onnxruntime-web`-backed in-browser speech-to-text engine (`LocalWebGpuEngine`, created by `createLocalWebGpuEngine`) with curated model metadata (`LOCAL_VOICE_MODELS`: NVIDIA Parakeet TDT 0.6B v2 INT8 recommended plus Whisper INT8 fallbacks), streaming model downloads cached in CacheStorage or IndexedDB, WebGPU-to-WASM fallback, and pure TypeScript DSP and greedy decoders.
+
+_Considered_: Browser ONNX runner, offline STT engine.
+
 ### Agent Skill
 
 A structured Markdown skill document shipped under `skills/` and exported via `@pelen/kit/skills` that teaches AI coding agents how to install and compose `@pelen/kit`.
