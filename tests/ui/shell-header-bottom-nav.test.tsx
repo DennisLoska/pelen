@@ -9,6 +9,7 @@ import {
   Badge,
   Button,
   ChatLauncher,
+  ChatSidebar,
   IconCheck,
   IconCpu,
   IconMessage,
@@ -69,6 +70,8 @@ function mockDesktopMediaQuery(initialMatches: boolean) {
 afterEach(() => {
   document.documentElement.style.removeProperty("--pelen-bottom-nav-inset");
   document.documentElement.style.removeProperty("--pelen-launcher-inset");
+  document.documentElement.style.removeProperty("--pelen-chat-inset");
+  delete document.documentElement.dataset.pelenChatResizing;
   vi.restoreAllMocks();
 });
 
@@ -710,5 +713,82 @@ describe("Coordinated bottom insets, PageHeader, and MobileTopbar consistency", 
 
     const flushHeader = screen.getByRole("heading", { name: "Flush" }).closest("div.border-b");
     expect(flushHeader).toHaveClass("w-full", "shrink-0", "bg-card/40", "px-4", "py-4", "md:px-6");
+  });
+
+  it("coordinates --pelen-chat-inset across AppShell (sidebar and header layouts), Toaster, and ChatLauncher", async () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const [open, setOpen] = createSignal(false);
+      const sidebarShell = render(() => (
+        <>
+          <AppShell
+            layout="sidebar"
+            brand="Acme"
+            currentPath="/"
+            nav={[{ href: "/", label: "Home" }]}
+          >
+            <div>Sidebar Content</div>
+          </AppShell>
+          <ChatLauncher open={open()} onOpen={() => setOpen(true)} />
+          <ChatSidebar open={open()} mode="push" onClose={() => setOpen(false)}>
+            Assistant
+          </ChatSidebar>
+          <Toaster placement="bottom-right" />
+        </>
+      ));
+
+      expect(sidebarShell.container.firstElementChild).toHaveClass(
+        "md:pr-[var(--pelen-chat-inset,0px)]",
+        "md:transition-[padding-right]",
+        "md:duration-[var(--pelen-chat-transition-duration,200ms)]",
+        "md:ease-[var(--ease-out-expo)]",
+      );
+      expect(screen.getByRole("button", { name: "Open assistant" })).toHaveClass(
+        "right-4",
+        "md:right-[calc(1rem+var(--pelen-chat-inset,0px))]",
+      );
+
+      const toastRegion = await screen.findByRole("region");
+      expect(toastRegion).toHaveClass(
+        "right-4",
+        "md:right-[calc(1rem+var(--pelen-chat-inset,0px))]",
+      );
+
+      setOpen(true);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("420px");
+      expect(screen.queryByRole("button", { name: "Open assistant" })).toBeNull();
+      sidebarShell.unmount();
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+
+      const headerShell = render(() => (
+        <>
+          <AppShell
+            layout="header"
+            brand="Acme"
+            currentPath="/"
+            nav={[{ href: "/", label: "Home" }]}
+          >
+            <div>Header Content</div>
+          </AppShell>
+          <Toaster placement="top-right" />
+        </>
+      ));
+
+      expect(headerShell.container.firstElementChild).toHaveClass(
+        "md:pr-[var(--pelen-chat-inset,0px)]",
+        "md:transition-[padding-right]",
+        "md:duration-[var(--pelen-chat-transition-duration,200ms)]",
+        "md:ease-[var(--ease-out-expo)]",
+      );
+      const topRightRegion = await screen.findByRole("region");
+      expect(topRightRegion).toHaveClass(
+        "top-4",
+        "right-4",
+        "md:right-[calc(1rem+var(--pelen-chat-inset,0px))]",
+      );
+      headerShell.unmount();
+    } finally {
+      media.restore();
+    }
   });
 });

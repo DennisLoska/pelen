@@ -8,6 +8,7 @@ import type {
   ChatRendererProps,
   ChatSessionAction,
   ChatSessionListProps,
+  ChatSidebarMode,
   ChatSidebarProps,
   ChatThreadProps,
   DropdownMenuContentProps,
@@ -53,6 +54,9 @@ describe("UI public API", () => {
     expectTypeOf<ChatThreadProps>().toExtend<ChatRendererProps>();
     expectTypeOf<ChatPanelProps>().toExtend<ChatRendererProps>();
     expectTypeOf<ChatSidebarProps>().toExtend<ChatRendererProps>();
+    expectTypeOf<ChatSidebarProps["mode"]>().toEqualTypeOf<ChatSidebarMode | undefined>();
+    expectTypeOf<ChatSidebarProps["onWidthChange"]>().toEqualTypeOf<((width: number) => void) | undefined>();
+    expectTypeOf<ChatSidebarProps["publishInset"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<NonNullable<ChatRendererProps["renderers"]>[string]>()
       .toEqualTypeOf<ChatPartRenderer<CustomPart> | undefined>();
     expectTypeOf<ChatRenderContext["sessionId"]>().toEqualTypeOf<string | undefined>();

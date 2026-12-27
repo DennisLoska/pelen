@@ -61,8 +61,9 @@ function syncLauncherInset(): void {
  *
  * @remarks
  * Composes `--pelen-bottom-nav-inset` (published by {@link MobileBottomNav}) and optional
- * `bottomOffset` so it clears sticky mobile footers automatically. While visible it sets
- * `--pelen-launcher-inset` on the document root so {@link Toaster} and page content stay clear.
+ * `bottomOffset` so it clears sticky mobile footers automatically. On desktop (`>= 48rem`),
+ * also clears `--pelen-chat-inset` published by a push-mode {@link ChatSidebar}. While visible
+ * it sets `--pelen-launcher-inset` on the document root so {@link Toaster} and page content stay clear.
  * @example
  * ```tsx
  * import { ChatLauncher } from "@pelen/kit/ui";
@@ -114,8 +115,8 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       onClick={() => props.onOpen()}
       style={buttonStyle()}
       class={cn(
-        "fixed right-4 bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-offset,0px))] z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full shadow-lg",
-        "bg-primary text-primary-foreground transition-transform hover:scale-105 hover:bg-primary/90 active:scale-95",
+        "fixed right-4 md:right-[calc(1rem+var(--pelen-chat-inset,0px))] bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-offset,0px))] z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full shadow-lg",
+        "bg-primary text-primary-foreground transition-[transform,right] duration-[var(--pelen-chat-transition-duration,200ms)] ease-[var(--ease-out-expo)] hover:scale-105 hover:bg-primary/90 active:scale-95",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         props.class,
       )}

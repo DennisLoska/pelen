@@ -1,5 +1,14 @@
 @source "./";
 
+:root {
+  --pelen-chat-inset: 0px;
+  --pelen-chat-transition-duration: 200ms;
+}
+
+:root[data-pelen-chat-resizing="true"] {
+  --pelen-chat-transition-duration: 0ms;
+}
+
 /* Kobalte sets an inline max-content width on popper positioners. Keep them inside the viewport. */
 [data-popper-positioner] {
   max-width: calc(100vw - 1rem);

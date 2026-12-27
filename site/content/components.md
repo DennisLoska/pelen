@@ -79,6 +79,43 @@ export function WorkspaceApp() {
 - **Coordinated bottom insets:** while visible below `md`, `<MobileBottomNav>` publishes `--pelen-bottom-nav-inset` on `document.documentElement`; `<ChatLauncher>` (plus optional `bottomOffset`) and `<Toaster>` bottom placements automatically clear the footer bar.
 - **Full-viewport views:** pass `fillViewport` on `<AppShell>` (for example on `/chat`) so full-page `<ChatPanel variant="page" />` fills the exact remaining height between top header and bottom navigation without `calc(100dvh - ...)` hacks. Use `<PageHeader variant="flush" />` for full-width edge-to-edge header bands.
 
+## Chat Sidebar Push Layout
+
+`<ChatSidebar>` supports two desktop (`>= 48rem`, Tailwind `md`) modes via `mode`:
+
+- **`mode="overlay"` (default):** fixed right drawer floating above content with `shadow-xl`.
+- **`mode="push"`:** docks alongside page content with a crisp left border (no desktop shadow) and publishes `--pelen-chat-inset` on `document.documentElement` equal to the active clamped width while open on `md+` (`0px` when closed or below `md`, where it falls back to a full-width overlay drawer). While pointer-dragging the resize handle, `data-pelen-chat-resizing="true"` sets `--pelen-chat-transition-duration` to `0ms` so the layout tracks the cursor without lag.
+- **Automatic `<AppShell>` and `<Toaster>` coordination:** `<AppShell>` (in both `"sidebar"` and `"header"` desktop layouts, including sticky `<AppHeader>`, status strips, and `<main>`) and right-anchored `<Toaster>` placements automatically clear `--pelen-chat-inset`.
+- **Standalone full-screen views:** views outside `<AppShell>` (such as a full-screen reader with its own fixed or sticky header) can consume `--pelen-chat-inset` directly, and read live pixel widths via `onWidthChange` (or opt out of document-root updates with `publishInset={false}` in embedded previews):
+
+```tsx
+import { createSignal } from "solid-js";
+import { sseTransport } from "@pelen/kit/chat";
+import { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from "@pelen/kit/ui";
+
+export function ReaderView() {
+  const [open, setOpen] = createSignal(false);
+  const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
+
+  return (
+    <div class="min-h-dvh md:pr-[var(--pelen-chat-inset,0px)] md:transition-[padding-right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]">
+      <header class="fixed top-0 left-0 right-0 z-30 h-14 border-b border-border bg-background/85 px-4 backdrop-blur md:right-[var(--pelen-chat-inset,0px)] md:transition-[right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]">
+        <div class="flex h-full items-center justify-between">
+          <span class="font-semibold">Reader</span>
+        </div>
+      </header>
+      <main class="mx-auto max-w-2xl px-6 pt-20 pb-16">
+        <p>Centered reading column stays centered in the remaining viewport width.</p>
+      </main>
+      <ChatLauncher open={open()} onOpen={() => setOpen(true)} />
+      <ChatSidebar open={open()} mode="push" onClose={() => setOpen(false)}>
+        <ChatPanel chat={chat} variant="drawer" />
+      </ChatSidebar>
+    </div>
+  );
+}
+```
+
 ## Managed Chat Uploads & Media Fallbacks
 
 Pass `uploads: true` (or a `ChatUploadOptions` object) to `createPelenChat(...)` for built-in attachment queuing and cleanup:

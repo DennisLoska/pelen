@@ -150,6 +150,8 @@ function ShellFooter(props: {
  * Below `48rem`, `mobileNav="drawer"` moves navigation into a {@link Sheet} drawer that closes when
  * `currentPath` changes or the viewport grows to desktop width; `mobileNav="bottom-bar"` renders
  * {@link MobileBottomNav} and publishes `--pelen-bottom-nav-inset` automatically.
+ * On desktop (`>= 48rem`), the shell automatically reserves `--pelen-chat-inset` on its right edge
+ * (in both `"sidebar"` and `"header"` layouts) when a {@link ChatSidebar} opens with `mode="push"`.
  * @example
  * ```tsx
  * import { createSignal } from "solid-js";
@@ -314,7 +316,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
       fallback={
         <div
           class={cn(
-            "flex bg-background text-foreground",
+            "flex bg-background text-foreground md:pr-[var(--pelen-chat-inset,0px)] md:transition-[padding-right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]",
             fillViewport() ? "h-dvh overflow-hidden" : "min-h-dvh",
             local.class,
           )}
@@ -381,7 +383,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
     >
       <div
         class={cn(
-          "flex flex-col bg-background text-foreground",
+          "flex flex-col bg-background text-foreground md:pr-[var(--pelen-chat-inset,0px)] md:transition-[padding-right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]",
           fillViewport() ? "h-dvh overflow-hidden" : "min-h-dvh",
           local.class,
         )}

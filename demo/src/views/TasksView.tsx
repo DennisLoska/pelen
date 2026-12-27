@@ -25,7 +25,7 @@ function Metrics(props: { store: Workspace }) {
   return (
     <Show when={props.store.analytics()}>{stats =>
       <section class="grid gap-3" aria-label="Workspace metrics">
-        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div class="grid grid-cols-2 gap-3 @[48rem]:grid-cols-4">
           <MetricCard label="Open Tasks" value={stats().active} subtitle={stats().overdueCount + " overdue"} />
           <MetricCard label="Completion Rate" value={Math.round(stats().completionRate * 100) + "%"}
             subtitle={stats().completed + " done"} trend={stats().dailyVelocity.map(day => day.completed)} />

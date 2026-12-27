@@ -345,7 +345,12 @@ export {
 } from "./chat/chat-session-list.js";
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";
 export { ChatLauncher, type ChatLauncherProps } from "./chat/chat-launcher.js";
-export { ChatSidebar, clampChatWidth, type ChatSidebarProps } from "./chat/chat-sidebar.js";
+export {
+  ChatSidebar,
+  clampChatWidth,
+  type ChatSidebarMode,
+  type ChatSidebarProps,
+} from "./chat/chat-sidebar.js";
 export {
   createAiSettings,
   type AiSettingsController,

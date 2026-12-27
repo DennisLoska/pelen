@@ -170,7 +170,7 @@ function Workspace() {
         </Switch>
       </Suspense>
       <ChatLauncher hidden={hideChat()} open={chatOpen()} onOpen={() => setChatOpen(true)} />
-      <ChatSidebar open={chatOpen() && !hideChat()} onClose={closeChat} title="Pelenloth AI"
+      <ChatSidebar open={chatOpen() && !hideChat()} mode="push" onClose={closeChat} title="Pelenloth AI"
         expandHref="/chat" link={Link} onNewChat={() => { recorder.cancel(); chat.reset(); }}>
         <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}
           composer={{ voice, placeholder: "Ask about your tasks…" }} />

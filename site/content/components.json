@@ -373,7 +373,7 @@
     "name": "AppShell",
     "export": "AppShell",
     "category": "layout",
-    "description": "Router-agnostic application layout supporting desktop sidebar or full-width top-header navigation (layout='sidebar' | 'header'), mobile drawer or sticky bottom bar (mobileNav='drawer' | 'bottom-bar'), and fillViewport for full-height views.",
+    "description": "Router-agnostic application layout supporting desktop sidebar or full-width top-header navigation (layout='sidebar' | 'header'), mobile drawer or sticky bottom bar (mobileNav='drawer' | 'bottom-bar'), fillViewport for full-height views, and automatic --pelen-chat-inset push coordination with ChatSidebar.",
     "usage": "import { A, useLocation } from \"@solidjs/router\";\nimport type { JSX } from \"solid-js\";\nimport { AppShell, type ShellLink } from \"@pelen/kit/ui\";\n\nconst Link: ShellLink = (props) => <A {...props} />;\n\nexport function Layout(props: { children?: JSX.Element }) {\n  const location = useLocation();\n  return (\n    <AppShell\n      brand={<span>Acme AI</span>}\n      currentPath={location.pathname}\n      link={Link}\n      nav={[{ title: \"App\", items: [{ href: \"/\", label: \"Dashboard\", match: \"exact\" }, { href: \"/chat\", label: \"Assistant\" }] }]}\n    >\n      {props.children}\n    </AppShell>\n  );\n}",
     "propsInterface": "AppShellProps"
   },
@@ -517,8 +517,8 @@
     "name": "ChatSidebar",
     "export": "ChatSidebar",
     "category": "chat",
-    "description": "Right-docked, non-modal assistant sidebar with a keyboard- and pointer-resizable left edge, persisted width, and Escape to close.",
-    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from \"@pelen/kit/ui\";\nimport { sseTransport } from \"@pelen/kit/chat\";\n\nexport function Assistant() {\n  const [open, setOpen] = createSignal(false);\n  const chat = createPelenChat({ transport: sseTransport({ url: \"/api/chat\" }) });\n  return (\n    <>\n      <ChatLauncher open={open()} onOpen={() => setOpen(true)} />\n      <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()} defaultWidth={420}>\n        <ChatPanel chat={chat} variant=\"drawer\" />\n      </ChatSidebar>\n    </>\n  );\n}",
+    "description": "Right-docked, non-modal assistant sidebar supporting overlay (default) and desktop push modes (via --pelen-chat-inset), a keyboard- and pointer-resizable left edge, persisted width, onWidthChange callback, and Escape to close.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from \"@pelen/kit/ui\";\nimport { sseTransport } from \"@pelen/kit/chat\";\n\nexport function Assistant() {\n  const [open, setOpen] = createSignal(false);\n  const chat = createPelenChat({ transport: sseTransport({ url: \"/api/chat\" }) });\n  return (\n    <>\n      <ChatLauncher open={open()} onOpen={() => setOpen(true)} />\n      <ChatSidebar open={open()} mode=\"push\" onClose={() => setOpen(false)} onNewChat={() => chat.reset()} defaultWidth={420}>\n        <ChatPanel chat={chat} variant=\"drawer\" />\n      </ChatSidebar>\n    </>\n  );\n}",
     "propsInterface": "ChatSidebarProps"
   },
   {

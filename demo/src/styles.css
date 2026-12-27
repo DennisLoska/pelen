@@ -21,6 +21,7 @@
 
 @layer components {
   .workspace {
+    container-type: inline-size;
     @apply mx-auto flex w-full max-w-[108rem] flex-col gap-5 px-4 pt-5 pb-24 md:px-6 lg:gap-6 lg:px-8 lg:pt-8;
   }
   .page-heading {
@@ -52,7 +53,7 @@
     grid-template-columns: repeat(5, minmax(13rem, 1fr));
     @apply snap-x gap-3 overflow-x-auto pb-5;
   }
-  @media (min-width: 80rem) {
+  @container (min-width: 56rem) {
     .board {
       grid-template-columns: repeat(5, minmax(0, 1fr));
       @apply gap-2.5;

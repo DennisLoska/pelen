@@ -143,6 +143,7 @@ import {
   type AiModelsController,
   type AiProviderDiscoveryState,
   type ChatPanelProps,
+  type ChatSidebarMode,
   type ComposerAttachment,
   type DataTableColumn,
   type NavSection,
@@ -161,6 +162,7 @@ import type {
 } from "@pelen/kit/chat";
 import {
   For,
+  Show,
   createSignal,
   createUniqueId,
   onCleanup,
@@ -972,6 +974,8 @@ export function DemoChatPanel(props: Omit<ChatPanelProps, "chat"> & { initialMes
 function SidebarExample(props: { launcher?: boolean }) {
   const theme = usePreviewTheme();
   const [open, setOpen] = createSignal(false);
+  const [mode, setMode] = createSignal<ChatSidebarMode>(props.launcher ? "overlay" : "push");
+  const [width, setWidth] = createSignal(260);
   const chat = createDemoChat();
   const storageKey = "pelen-docs-width-" + createUniqueId();
   return <div
@@ -979,11 +983,43 @@ function SidebarExample(props: { launcher?: boolean }) {
     class={cn("relative h-80 w-full overflow-hidden rounded-lg border border-border", theme && PALETTES[theme].scheme === "dark" && "dark")}
     style={theme ? { "color-scheme": PALETTES[theme].scheme } : undefined}
   >
-    <div class="p-4 text-sm text-muted-foreground">Your application</div>
-    {props.launcher ? <ChatLauncher open={open()} onOpen={() => setOpen(true)} class="absolute" /> :
-      <Button class="m-4" onClick={() => setOpen(true)}>Open sidebar</Button>}
-    <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()}
-      class="absolute h-full max-w-full" minWidth={180} maxWidth={420} defaultWidth={300} storageKey={storageKey}>
+    <div
+      class="flex h-full flex-col md:pr-[var(--preview-chat-inset,0px)] md:transition-[padding-right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]"
+      style={{ "--preview-chat-inset": open() && mode() === "push" ? `${width()}px` : "0px" }}
+    >
+      <div class="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-muted-foreground">
+        <span>Your application</span>
+        <Show when={!props.launcher}>
+          <div class="flex gap-1">
+            <Button size="sm" variant={mode() === "overlay" ? "default" : "ghost"} onClick={() => setMode("overlay")}>Overlay</Button>
+            <Button size="sm" variant={mode() === "push" ? "default" : "ghost"} onClick={() => setMode("push")}>Push</Button>
+          </div>
+        </Show>
+      </div>
+      <div class="p-4 text-sm text-muted-foreground">
+        {props.launcher ? (
+          <span>Click the launcher to open the assistant.</span>
+        ) : (
+          <Button onClick={() => setOpen(true)}>Open sidebar</Button>
+        )}
+      </div>
+    </div>
+    <Show when={props.launcher}>
+      <ChatLauncher open={open()} onOpen={() => setOpen(true)} class="absolute" />
+    </Show>
+    <ChatSidebar
+      open={open()}
+      mode={mode()}
+      publishInset={false}
+      onWidthChange={setWidth}
+      onClose={() => setOpen(false)}
+      onNewChat={() => chat.reset()}
+      class="absolute h-full max-w-full"
+      minWidth={180}
+      maxWidth={360}
+      defaultWidth={260}
+      storageKey={storageKey}
+    >
       <ChatPanel chat={chat} variant="drawer" suggestions={["Say hello"]} />
     </ChatSidebar>
   </div>;

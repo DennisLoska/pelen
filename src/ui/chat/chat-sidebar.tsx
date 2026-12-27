@@ -3,8 +3,12 @@ import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconGrip, IconMaximize, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
+import { useIsDesktop } from "../shell/nav-utils.js";
 import type { ShellLink } from "../shell/sidebar-nav.js";
 import { ChatRendererScope, type ChatRendererProps } from "./chat-renderers.js";
+
+/** Desktop presentation mode for {@link ChatSidebar} (`>= 48rem`, Tailwind `md`). */
+export type ChatSidebarMode = "overlay" | "push";
 
 /** Props for {@link ChatSidebar}. */
 export interface ChatSidebarProps extends ChatRendererProps {
@@ -12,6 +16,23 @@ export interface ChatSidebarProps extends ChatRendererProps {
   open: boolean;
   /** Called by the close button and an unhandled Escape key. */
   onClose: () => void;
+  /**
+   * Desktop presentation mode (`>= 48rem`):
+   * - `"overlay"` (default): fixed right drawer floating above page content with a drop shadow.
+   * - `"push"`: docks alongside page content with a crisp left border and publishes `--pelen-chat-inset`
+   *   on `document.documentElement` so {@link AppShell}, {@link Toaster}, and custom full-screen views
+   *   shift left in sync. Falls back to a full-width overlay drawer below `48rem`.
+   * @default "overlay"
+   */
+  mode?: ChatSidebarMode;
+  /**
+   * Publishes `--pelen-chat-inset` on `document.documentElement` while open on desktop in `"push"` mode.
+   * Set to `false` for embedded previews that manage layout locally via `onWidthChange`.
+   * @default true
+   */
+  publishInset?: boolean;
+  /** Called with the active clamped width in pixels on mount and whenever the width changes. */
+  onWidthChange?: (width: number) => void;
   /** Header text and accessible name of the landmark. @default "Assistant" */
   title?: string;
   /** Shows an "Open full page" link to this href in the header. */
@@ -41,6 +62,36 @@ const DEFAULT_STORAGE_KEY = "pelen-chat-width";
 const DEFAULT_VIEWPORT_WIDTH = 1280;
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
+const CHAT_INSET_PROP = "--pelen-chat-inset";
+
+const activeChatInsets = new Map<symbol, string>();
+const activeResizingSidebars = new Set<symbol>();
+
+function syncChatInset(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  let latest: string | undefined;
+  for (const value of activeChatInsets.values()) {
+    latest = value;
+  }
+  if (latest !== undefined) {
+    document.documentElement.style.setProperty(CHAT_INSET_PROP, latest);
+  } else {
+    document.documentElement.style.removeProperty(CHAT_INSET_PROP);
+  }
+}
+
+function syncChatResizing(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  if (activeResizingSidebars.size > 0) {
+    document.documentElement.dataset.pelenChatResizing = "true";
+  } else {
+    delete document.documentElement.dataset.pelenChatResizing;
+  }
+}
 
 /** Normalizes `min`, `max`, and `viewportWidth` to the effective `[min, max]` width bounds. */
 function resolveChatBounds(
@@ -127,6 +178,12 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
 /**
  * Renders the Chat Sidebar as a right-docked, horizontally resizable `<aside>`.
  *
+ * Supports two desktop modes: `"overlay"` (default) floats above the page with a shadow,
+ * while `"push"` docks alongside page content with a crisp left border and publishes
+ * `--pelen-chat-inset` on `document.documentElement` so {@link AppShell}, {@link Toaster},
+ * and custom full-screen views shift left in sync on `>= 48rem` viewports (falling back
+ * to a full-width overlay below `48rem`).
+ *
  * Descendant chat surfaces inherit its {@link ChatRendererProps}, including the
  * action handler and opt-in `showUsage` (default `false`), without duplicating the
  * compact session usage summary rendered by a nested {@link ChatPanel}. The left-edge
@@ -134,8 +191,9 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  * for the bounds, double-click to reset) and the sidebar saves the chosen width when
  * `localStorage` is writable.
  *
- * @remarks Browser-oriented: reads `window.innerWidth` and `localStorage` when available and
- * falls back to a 1280px viewport and an unpersisted width when they are missing or blocked.
+ * @remarks Browser-oriented: reads `window.innerWidth`, `window.matchMedia`, and `localStorage`
+ * when available and falls back to a 1280px desktop viewport and an unpersisted width when they
+ * are missing or blocked.
  * @example
  * ```tsx
  * import { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from "@pelen/kit/ui";
@@ -150,7 +208,7 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  *   return (
  *     <>
  *       <ChatLauncher open={open()} onOpen={() => setOpen(true)} />
- *       <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()}
+ *       <ChatSidebar open={open()} mode="push" onClose={() => setOpen(false)} onNewChat={() => chat.reset()}
  *         renderers={{ "app.status": part => <span>{String(part.data)}</span> }}>
  *         <ChatPanel chat={chat} variant="drawer" />
  *       </ChatSidebar>
@@ -162,6 +220,8 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
 export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().chat;
+  const isDesktop = useIsDesktop();
+  const mode = (): ChatSidebarMode => props.mode ?? "overlay";
   const rawMinWidth = (): number => props.minWidth ?? DEFAULT_MIN_WIDTH;
   const rawMaxWidth = (): number => props.maxWidth ?? DEFAULT_MAX_WIDTH;
   const defaultWidth = (): number => props.defaultWidth ?? DEFAULT_WIDTH;
@@ -176,6 +236,8 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   const clampedWidth = createMemo(() =>
     clampChatWidth(width(), rawMinWidth(), rawMaxWidth(), viewportWidth()),
   );
+  const isPushInsetActive = (): boolean =>
+    mode() === "push" && props.open && props.publishInset !== false && isDesktop();
 
   const clamp = (value: number): number =>
     clampChatWidth(value, rawMinWidth(), rawMaxWidth(), viewportWidth());
@@ -189,6 +251,41 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   let disposed = false;
   let asideEl: HTMLElement | undefined;
   let stopDrag: (() => void) | undefined;
+  let resizeSettleTimer: ReturnType<typeof setTimeout> | undefined;
+  const insetToken = Symbol("pelen-chat-sidebar");
+  const resizeToken = Symbol("pelen-chat-resize");
+  const windowResizeToken = Symbol("pelen-chat-window-resize");
+
+  const clearWindowResize = (): void => {
+    if (resizeSettleTimer !== undefined) {
+      clearTimeout(resizeSettleTimer);
+      resizeSettleTimer = undefined;
+    }
+    if (activeResizingSidebars.delete(windowResizeToken)) {
+      syncChatResizing();
+    }
+  };
+
+  createEffect(
+    on(clampedWidth, (next) => {
+      props.onWidthChange?.(next);
+    }),
+  );
+
+  createEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    if (isPushInsetActive()) {
+      const next = `${clampedWidth()}px`;
+      if (activeChatInsets.get(insetToken) !== next) {
+        activeChatInsets.set(insetToken, next);
+        syncChatInset();
+      }
+    } else if (activeChatInsets.delete(insetToken)) {
+      syncChatInset();
+    }
+  });
 
   createEffect(
     on(
@@ -203,20 +300,42 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
 
   if (typeof window !== "undefined") {
     const onResize = (): void => {
+      const prevWidth = clampedWidth();
       setViewportWidth(window.innerWidth);
+      if (props.open && clampedWidth() !== prevWidth) {
+        activeResizingSidebars.add(windowResizeToken);
+        syncChatResizing();
+        if (resizeSettleTimer !== undefined) {
+          clearTimeout(resizeSettleTimer);
+        }
+        resizeSettleTimer = setTimeout(() => {
+          resizeSettleTimer = undefined;
+          if (activeResizingSidebars.delete(windowResizeToken)) {
+            syncChatResizing();
+          }
+        }, 150);
+      }
     };
     window.addEventListener("resize", onResize);
-    onCleanup(() => window.removeEventListener("resize", onResize));
+    onCleanup(() => {
+      window.removeEventListener("resize", onResize);
+      clearWindowResize();
+    });
   }
 
   onCleanup(() => {
     disposed = true;
     stopDrag?.();
+    clearWindowResize();
+    if (activeChatInsets.delete(insetToken)) {
+      syncChatInset();
+    }
   });
 
   createEffect(() => {
     if (!props.open) {
       stopDrag?.();
+      clearWindowResize();
       return;
     }
     queueMicrotask(() => {
@@ -245,6 +364,8 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
     const activePointerId = e.pointerId;
     const startX = e.clientX;
     const startWidth = clampedWidth();
+    activeResizingSidebars.add(resizeToken);
+    syncChatResizing();
     try {
       handle.setPointerCapture?.(activePointerId);
     } catch {
@@ -264,6 +385,9 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       handle.removeEventListener("lostpointercapture", onLostCapture);
+      if (activeResizingSidebars.delete(resizeToken)) {
+        syncChatResizing();
+      }
       try {
         if (handle.hasPointerCapture?.(activePointerId)) {
           handle.releasePointerCapture(activePointerId);
@@ -346,9 +470,11 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
         ref={(el) => (asideEl = el)}
         role="complementary"
         aria-label={title()}
+        data-mode={mode()}
         tabindex={-1}
         class={cn(
-          "fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-border bg-background shadow-xl outline-none animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)] md:w-[var(--pelen-chat-width)]",
+          "fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-border bg-background outline-none animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)] md:w-[var(--pelen-chat-width)] md:transition-[width] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]",
+          mode() === "push" ? "shadow-xl md:shadow-none" : "shadow-xl",
           props.class,
         )}
         style={{ "--pelen-chat-width": `${clampedWidth()}px` }}
@@ -364,7 +490,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
           onPointerDown={onPointerDown}
           onKeyDown={onSeparatorKeyDown}
           onDblClick={() => commit(defaultWidth())}
-          class="group absolute inset-y-0 left-0 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none md:flex"
+          class="group absolute inset-y-0 left-0 z-10 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none md:flex"
         >
           <IconGrip
             size={14}

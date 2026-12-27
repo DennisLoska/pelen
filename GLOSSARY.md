@@ -558,7 +558,7 @@ _Considered_: Hit area, tap target, mobile size.
 
 ### App Shell
 
-The responsive application layout primitive (`<AppShell>`) providing a desktop sidebar or full-width top header (`<AppHeader>` + `<TopNav>`), a mobile slide-over drawer or sticky bottom bar (`<MobileBottomNav>` publishing `--pelen-bottom-nav-inset`), optional `fillViewport` height locking for full-page views, and theme switcher slots.
+The responsive application layout primitive (`<AppShell>`) providing a desktop sidebar or full-width top header (`<AppHeader>` + `<TopNav>`), a mobile slide-over drawer or sticky bottom bar (`<MobileBottomNav>` publishing `--pelen-bottom-nav-inset`), optional `fillViewport` height locking for full-page views, automatic desktop push inset coordination (`--pelen-chat-inset`) with `<ChatSidebar mode="push">`, and theme switcher slots.
 
 _Considered_: Page frame, layout shell.
 
@@ -570,7 +570,7 @@ _Considered_: Router adapter, link renderer, nav link component.
 
 ### Chat Sidebar
 
-A non-modal, horizontally resizable right-hand chat drawer (`<ChatSidebar>`) paired with a floating `<ChatLauncher>` trigger button.
+A non-modal, horizontally resizable right-hand chat drawer (`<ChatSidebar>`) paired with a floating `<ChatLauncher>` trigger button. Supports `mode="overlay"` (default) and desktop `mode="push"` (publishing `--pelen-chat-inset` on `>= 48rem` viewports and falling back to an overlay drawer on mobile).
 
 _Considered_: Chat drawer, assistant pane.
 
