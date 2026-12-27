@@ -137,7 +137,8 @@ describe("FFT, mel filterbank, and Parakeet/Whisper log-mel extractors", () => {
     expect(extractParakeetLogMelFeatures(new Float32Array(0)).numFrames).toBe(0);
 
     // Non-multiple-of-160 length matches NeMo nemo128 framing and zeros the extra trailing frame.
-    const uneven = sineWave(500, 16_000, 0.2).subarray(0, 3279);
+    const uneven = sineWave(500, 16_000, 0.25).subarray(0, 3279);
+    expect(uneven.length).toBe(3279);
     const unevenFeat = extractParakeetLogMelFeatures(uneven);
     expect(unevenFeat.numFrames).toBe(Math.floor(3279 / 160) + 1);
     expect(unevenFeat.validFrames).toBe(Math.floor(3279 / 160));
