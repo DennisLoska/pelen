@@ -13,6 +13,9 @@ import type {
   AiProviderUsage,
   AiQuickPick,
   AiSettingsSnapshot,
+  AiVoiceCatalogModel,
+  AiVoiceProviderStatus,
+  AiVoiceSettingsSnapshot,
 } from "../../chat/index.js";
 import { routeKey } from "./merge-models.js";
 
@@ -258,6 +261,47 @@ export function isAiProviderModels(value: unknown, expectedProvider?: string): v
   );
 }
 
+function isVoiceProviderStatus(value: unknown): value is AiVoiceProviderStatus {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isNonEmptyString(value.kind) &&
+    typeof value.configured === "boolean" &&
+    typeof value.state === "string" &&
+    AI_PROVIDER_STATES.has(value.state) &&
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
+    isNonEmptyString(value.defaultModel)
+  );
+}
+
+function isVoiceCatalogModel(value: unknown): value is AiVoiceCatalogModel {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.provider) &&
+    isNonEmptyString(value.model) &&
+    isNonEmptyString(value.label) &&
+    isOptionalString(value.description) &&
+    (value.default === undefined || typeof value.default === "boolean")
+  );
+}
+
+function isVoiceSettingsSnapshot(value: unknown): value is AiVoiceSettingsSnapshot {
+  return (
+    isRecord(value) &&
+    (value.source === "override" || value.source === "defaults") &&
+    typeof value.editable === "boolean" &&
+    (value.effective === null || isModelOverride(value.effective)) &&
+    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
+    (value.override === null || isModelOverride(value.override)) &&
+    Array.isArray(value.providers) &&
+    value.providers.every(isVoiceProviderStatus) &&
+    Array.isArray(value.catalog) &&
+    value.catalog.every(isVoiceCatalogModel) &&
+    Array.isArray(value.routes) &&
+    value.routes.every(isModelOverride)
+  );
+}
+
 /** Validates an untrusted payload against the {@link AiSettingsSnapshot} contract. */
 export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
   if (!isRecord(value)) {
@@ -280,6 +324,7 @@ export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapsho
     value.quickPicks.every(isQuickPick) &&
     (value.ladderSettings === undefined || isLadderState(value.ladderSettings)) &&
     (value.modelSettings === undefined || isModelSettings(value.modelSettings)) &&
+    (value.voiceSettings === undefined || isVoiceSettingsSnapshot(value.voiceSettings)) &&
     isIsoTimestamp(value.updatedAt)
   );
 }

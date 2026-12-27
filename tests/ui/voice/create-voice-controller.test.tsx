@@ -410,4 +410,58 @@ describe("createVoiceController", () => {
       restoreMedia();
     }
   });
+
+  it("auto-wires Provider API transcription via apiBase/transcribeUrl and tracks processLocally and localModelId", async () => {
+    const restoreMedia = installFakeMediaRecorder();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        createRoot((dispose) => {
+          void (async () => {
+            try {
+              const fetchMock = vi.fn().mockResolvedValue(
+                Response.json({
+                  text: "from pelen server",
+                  route: { provider: "openai", model: "gpt-4o-mini-transcribe" },
+                  language: "en",
+                }),
+              );
+              const localEngine = makeFakeLocalEngine();
+              const controller = createVoiceController({
+                defaultMode: "provider",
+                apiBase: "/api",
+                fetch: fetchMock,
+                createBrowserSpeech: () => makeFakeBrowserSpeech(true),
+                localEngine,
+              });
+
+              expect(controller.modeSupport().provider.supported).toBe(true);
+              expect(controller.composerVoice().modeLabel).toBe("Provider");
+
+              await controller.start();
+              expect(await controller.stop()).toBe("from pelen server");
+              expect(fetchMock).toHaveBeenCalledWith(
+                "/api/chat/transcribe",
+                expect.objectContaining({ method: "POST" }),
+              );
+
+              controller.setProcessLocally(true);
+              expect(controller.processLocally()).toBe(true);
+
+              controller.setLocalModelId("whisper-base-int8");
+              expect(localEngine.setModel).toHaveBeenCalledWith("whisper-base-int8");
+              expect(controller.localModelId()).toBe("whisper-base-int8");
+
+              dispose();
+              resolve();
+            } catch (err) {
+              dispose();
+              reject(err);
+            }
+          })();
+        });
+      });
+    } finally {
+      restoreMedia();
+    }
+  });
 });

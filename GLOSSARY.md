@@ -600,7 +600,7 @@ _Considered_: Chat drawer, assistant pane.
 
 ### Chat Composer
 
-The single-row message input (`<ChatComposer>`) combining attachment upload, auto-growing text, microphone input and send/stop controls.
+The single-row message input (`<ChatComposer>`) combining attachment upload, auto-growing text, a floating audio-waves recording card above the input box for uniform voice and text input, and send/stop controls.
 
 _Considered_: Input bar, prompt box.
 
@@ -612,9 +612,15 @@ _Considered_: Audio recorder, mic controller, dictation hook.
 
 ### Voice Controller
 
-The unified SolidJS reactive voice controller (`VoiceController`, created by `createVoiceController`) coordinating Browser Web Speech API, injectable Provider API transcription, and Local WebGPU Engine modes with per-device `localStorage` persistence and graceful fallback reporting for `<ChatComposer>`.
+The unified SolidJS reactive voice controller (`VoiceController`, created by `createVoiceController`) coordinating Browser Web Speech API, injectable or `PelenApiProvider`-wired Provider API transcription (`transcribeChatAudio`), and Local WebGPU Engine modes with per-device `localStorage` persistence and graceful fallback reporting for `<ChatComposer>` and `<VoiceSettingsCard>`.
 
 _Considered_: Dictation manager, STT controller.
+
+### Voice Settings Card
+
+The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<AiSettingsPanel>` via `sections.voice`) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (Server STT providers and Voice Overrides), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management).
+
+_Considered_: Speech settings panel, STT configuration card.
 
 ### Browser Speech Recognizer
 

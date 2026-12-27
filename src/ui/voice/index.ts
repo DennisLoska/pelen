@@ -82,6 +82,12 @@ export {
   type VoiceControllerOptions,
   type VoiceTranscribeAudioContext,
 } from "./create-voice-controller.js";
+export {
+  DEFAULT_VOICE_LANGUAGES,
+  VoiceSettingsCard,
+  type VoiceLanguageOption,
+  type VoiceSettingsCardProps,
+} from "./voice-settings-card.js";
 export type {
   BrowserSpeechSupport,
   LocalModelDownloadProgress,

@@ -32,6 +32,7 @@ export {
   type PelenUiSystemMessages,
   type PelenUiThemeMessages,
   type PelenUiUsageMessages,
+  type PelenUiVoiceMessages,
 } from "./i18n/index.js";
 export {
   PelenApiProvider,
@@ -333,8 +334,10 @@ export {
 export {
   DEFAULT_LOCAL_MODEL_CACHE_NAME,
   DEFAULT_LOCAL_MODEL_DB_NAME,
+  DEFAULT_VOICE_LANGUAGES,
   DEFAULT_VOICE_MODE_STORAGE_KEY,
   LOCAL_VOICE_MODELS,
+  VoiceSettingsCard,
   checkMicrophonePermission,
   checkOnDeviceSpeechAvailability,
   clearLocalModelCache,
@@ -415,9 +418,11 @@ export {
   type VoiceBrowserFamily,
   type VoiceController,
   type VoiceControllerOptions,
+  type VoiceLanguageOption,
   type VoiceLevelState,
   type VoiceMode,
   type VoiceModeSupport,
+  type VoiceSettingsCardProps,
   type VoiceTranscribeAudioContext,
   type VoiceTranscriptionResult,
   type WhisperDecodeParams,

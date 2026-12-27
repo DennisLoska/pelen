@@ -184,3 +184,42 @@ test("aligns the Providers refresh button with the card header and refreshes", a
   await expect(refresh).toBeEnabled();
   await checkA11y("settings");
 });
+
+test("configures voice settings across all 3 modes and persists the server voice override across a restart", async ({ page, open, restart, checkA11y }) => {
+  await open("settings");
+
+  await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toBeVisible();
+
+  // Option 2: Provider API (Server) is default in demo; save an override and prove SQLite persistence
+  const providerTab = page.getByRole("tab", { name: "Provider API (Server)" });
+  await expect(providerTab).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("radio", { name: /Pelenloth Local STT Accurate/ }).click();
+  await page.getByRole("button", { name: "Save Voice Override" }).click();
+  await expect(page.getByText("Voice Override", { exact: true })).toBeVisible();
+  await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
+
+  await restart("settings");
+  await expect(page.getByText("Voice Override", { exact: true })).toBeVisible();
+  await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
+  await checkA11y("settings");
+
+  // Reset server voice override back to defaults
+  await page.getByRole("button", { name: "Reset Voice Override" }).click();
+  await expect(page.getByText("Voice Override", { exact: true })).toHaveCount(0);
+
+  // Option 1: Browser (Web Speech API)
+  await page.getByRole("tab", { name: "Browser (Web Speech API)" }).click();
+  await expect(page.getByText("Browser compatibility")).toBeVisible();
+  await expect(page.getByText("Microphone permission")).toBeVisible();
+  await checkA11y("settings");
+
+  // Option 3: Local in Browser (WebGPU)
+  await page.getByRole("tab", { name: "Local in Browser (WebGPU)" }).click();
+  await expect(page.getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")).toBeVisible();
+  await expect(page.getByText("Recommended", { exact: true })).toBeVisible();
+  await expect(page.getByText("CC-BY-4.0", { exact: true })).toBeVisible();
+  await checkA11y("settings");
+
+  // Restore demo default provider mode so subsequent tests start cleanly
+  await providerTab.click();
+});

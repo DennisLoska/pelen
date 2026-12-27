@@ -143,6 +143,40 @@ describe("detectBrowserSpeechSupport", () => {
     expect(insecure.reason).toBe("insecure_context");
   });
 
+  it("disables on-device SODA detection and IPC calls in HeadlessChrome", async () => {
+    const available = vi.fn(async () => "available");
+    const install = vi.fn(async () => true);
+    const { ctor } = makeFakeSpeechRecognitionClass({
+      available,
+      install,
+      withProcessLocallyProto: true,
+    });
+    const env: BrowserSpeechEnv = {
+      globalScope: { SpeechRecognition: ctor, isSecureContext: true },
+      navigator: {
+        userAgent:
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
+        language: "en-US",
+      },
+    };
+
+    const support = detectBrowserSpeechSupport(env);
+    expect(support.supported).toBe(true);
+    expect(support.onDevice).toEqual({
+      supported: false,
+      canInstall: false,
+      processLocallySupported: false,
+    });
+
+    expect(await checkOnDeviceSpeechAvailability({ language: "en-US", env })).toBe("unavailable");
+    expect(await installOnDeviceSpeechPack({ language: "en-US", env })).toMatchObject({
+      ok: false,
+      status: "unavailable",
+    });
+    expect(available).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it("defaults language to navigator.language or en-US", () => {
     expect(defaultSpeechLanguage({ navigator: { language: "de-DE" } })).toBe("de-DE");
     expect(defaultSpeechLanguage({ navigator: { language: "   " } })).toBe("en-US");

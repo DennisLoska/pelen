@@ -8,7 +8,7 @@ import type {
   UsageSummary,
   UsageTotals,
 } from "@pelen/kit/ai";
-import type { AiModelOverride, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
+import type { AiModelOverride, AiVoiceOverride, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
 import {
   ChatSessionNotFoundError,
   type AiDisabledModelStore,
@@ -365,6 +365,32 @@ export function createSqliteOverrideStore<Ctx = unknown>(
       }
     },
   } satisfies AiSettingsFeatureOptions<Ctx>;
+}
+
+export function createSqliteVoiceOverrideStore<Ctx = unknown>(
+  db: SqliteDatabase,
+  opts: PrincipalOptions<Ctx> = {},
+) {
+  const principal = principalOf(opts);
+  return {
+    getOverride(ctx: Ctx): AiVoiceOverride | null {
+      const row = db
+        .prepare<{ voiceOverride: string }>("SELECT voiceOverride FROM ai_voice_overrides WHERE principal=?")
+        .get(principal(ctx));
+      return row ? (JSON.parse(row.voiceOverride) as AiVoiceOverride) : null;
+    },
+    setOverride(ctx: Ctx, override: AiVoiceOverride | null) {
+      if (override === null) {
+        db.prepare("DELETE FROM ai_voice_overrides WHERE principal=?").run(principal(ctx));
+      } else {
+        db.prepare(`INSERT INTO ai_voice_overrides (principal,voiceOverride) VALUES (?,?)
+          ON CONFLICT(principal) DO UPDATE SET voiceOverride=excluded.voiceOverride`).run(
+          principal(ctx),
+          JSON.stringify(override),
+        );
+      }
+    },
+  };
 }
 
 export function createSqliteDisabledModelStore<Ctx = unknown>(

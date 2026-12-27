@@ -135,6 +135,8 @@ export interface PelenUiChatMessages {
   readonly cancelRecording: string;
   /** Accessible label for stopping and submitting an active recording in {@link ChatComposer}. */
   readonly stopRecording: string;
+  /** Accessible label for canceling an in-flight voice transcription in {@link ChatComposer}. */
+  readonly cancelTranscription: string;
   /** Screen-reader text shown while waiting for the first streamed assistant part. */
   readonly assistantThinking: string;
   /** Default live label in {@link ChatActivityIndicator} while streaming. */
@@ -850,6 +852,150 @@ export interface PelenUiEvalMessages {
   readonly resetParameterToDefault: (label: string) => string;
 }
 
+/** Localized copy for {@link VoiceSettingsCard}. */
+export interface PelenUiVoiceMessages {
+  /** Card title for {@link VoiceSettingsCard}. */
+  readonly title: string;
+  /** Card description for {@link VoiceSettingsCard}. */
+  readonly description: string;
+  /** Accessible label for the 3-mode voice selector. */
+  readonly modeSelectorLabel: string;
+  /** Mode label for Browser Web Speech API. */
+  readonly modeBrowserLabel: string;
+  /** Compact mode badge label for Browser Web Speech API. */
+  readonly modeBrowserShort: string;
+  /** Short helper description for Browser Web Speech API mode. */
+  readonly modeBrowserDescription: string;
+  /** Mode label for Provider API (Server) transcription. */
+  readonly modeProviderLabel: string;
+  /** Compact mode badge label for Provider API (Server) transcription. */
+  readonly modeProviderShort: string;
+  /** Short helper description for Provider API (Server) mode. */
+  readonly modeProviderDescription: string;
+  /** Mode label for Local in Browser (WebGPU / ONNX) transcription. */
+  readonly modeLocalLabel: string;
+  /** Compact mode badge label for Local in Browser (WebGPU / ONNX) transcription. */
+  readonly modeLocalShort: string;
+  /** Short helper description for Local in Browser (WebGPU) mode. */
+  readonly modeLocalDescription: string;
+  /** Alert title shown when automatic voice mode fallback is active. */
+  readonly fallbackActiveTitle: string;
+  /** Label for browser compatibility status in Option 1. */
+  readonly browserSupportLabel: string;
+  /** Status badge text when Web Speech API is supported. */
+  readonly supported: string;
+  /** Status badge text when Web Speech API is unsupported. */
+  readonly unsupported: string;
+  /** Select label for speech recognition language in Option 1. */
+  readonly languageLabel: string;
+  /** Label for microphone permission row in Option 1. */
+  readonly microphonePermissionLabel: string;
+  /** Microphone permission badge for `"granted"`. */
+  readonly permissionGranted: string;
+  /** Microphone permission badge for `"denied"`. */
+  readonly permissionDenied: string;
+  /** Microphone permission badge for `"prompt"`. */
+  readonly permissionPrompt: string;
+  /** Microphone permission badge for `"unknown"`. */
+  readonly permissionUnknown: string;
+  /** Button label to request microphone access. */
+  readonly checkAllowMicrophone: string;
+  /** Button label to re-check microphone permission when already granted. */
+  readonly recheckMicrophone: string;
+  /** Loading button label while checking microphone permission. */
+  readonly checkingMicrophone: string;
+  /** Section heading for Chrome on-device SODA controls. */
+  readonly onDeviceSectionTitle: string;
+  /** Switch label for Chrome on-device SODA (`processLocally`). */
+  readonly onDeviceOnlyLabel: string;
+  /** Badge text when Chrome SODA language pack is installed. */
+  readonly onDeviceAvailable: string;
+  /** Badge text when Chrome SODA language pack can be downloaded. */
+  readonly onDeviceDownloadable: string;
+  /** Badge text while Chrome SODA language pack is downloading. */
+  readonly onDeviceDownloading: string;
+  /** Badge text when Chrome SODA language pack is unavailable. */
+  readonly onDeviceUnavailable: string;
+  /** Button label to trigger Chrome SODA language pack installation. */
+  readonly installLanguagePack: string;
+  /** Loading button label while installing Chrome SODA language pack. */
+  readonly installingLanguagePack: string;
+  /** Helper note shown when the browser lacks Chrome on-device SODA APIs. */
+  readonly onDeviceUnsupportedNote: string;
+  /** Empty-state heading when server-side voice settings are absent. */
+  readonly providerNotConfiguredTitle: string;
+  /** Empty-state description when server-side voice settings are absent. */
+  readonly providerNotConfiguredDescription: string;
+  /** Heading for active server-side transcription route in Option 2. */
+  readonly activeVoiceRouteLabel: string;
+  /** Fallback text when no server-side transcription route is ready. */
+  readonly noReadyVoiceRoute: string;
+  /** Badge label when a persisted server-side Voice Override is active. */
+  readonly voiceSourceOverride: string;
+  /** Badge label when server-side transcription follows Deployment Defaults. */
+  readonly voiceSourceDefaults: string;
+  /** Section heading for STT-capable providers list in Option 2. */
+  readonly sttProvidersLabel: string;
+  /** Status badge when a server STT provider has credentials configured. */
+  readonly configuredBadge: string;
+  /** Status badge when a server STT provider lacks credentials. */
+  readonly notConfiguredBadge: string;
+  /** Helper note explaining why non-STT providers such as Anthropic are excluded. */
+  readonly unsupportedProvidersNote: string;
+  /** Badge shown on chat providers without a speech-to-text API. */
+  readonly unsupportedSttBadge: string;
+  /** Section heading for the server STT model selector in Option 2. */
+  readonly sttModelsLabel: string;
+  /** Badge marking a provider's default STT model. */
+  readonly defaultModelBadge: string;
+  /** Empty-state text when no server STT models exist in the catalog. */
+  readonly noSttModels: string;
+  /** Save button label for server-side Voice Override in Option 2. */
+  readonly saveVoiceOverride: string;
+  /** Reset button label for server-side Voice Override in Option 2. */
+  readonly resetVoiceOverride: string;
+  /** Helper note when `voiceSettings.editable` is `false`. */
+  readonly readOnlyVoiceNotice: string;
+  /** Error alert title when saving or resetting server voice settings fails. */
+  readonly voiceUpdateErrorTitle: string;
+  /** Error alert description when saving or resetting server voice settings fails. */
+  readonly voiceUpdateErrorDescription: string;
+  /** Section heading for WebGPU/WASM runtime readiness in Option 3. */
+  readonly runtimeStatusLabel: string;
+  /** Status text while probing browser WebGPU support. */
+  readonly runtimeChecking: string;
+  /** Badge label when a WebGPU adapter is available. */
+  readonly runtimeWebGpuReady: string;
+  /** Badge label when local inference falls back to WASM CPU execution. */
+  readonly runtimeWasmFallback: string;
+  /** Badge label when neither WebGPU nor WASM is available. */
+  readonly runtimeUnsupported: string;
+  /** Section heading for downloadable local models in Option 3. */
+  readonly localModelsLabel: string;
+  /** Badge highlighting the recommended local model (NVIDIA Parakeet TDT 0.6B v2 INT8). */
+  readonly recommendedBadge: string;
+  /** Badge indicating the currently selected local model. */
+  readonly activeModelBadge: string;
+  /** Badge indicating a model's files are fully cached in browser storage. */
+  readonly installedBadge: string;
+  /** Button label to download a local model. */
+  readonly downloadModel: string;
+  /** Button label to abort an active local model download. */
+  readonly cancelDownload: string;
+  /** Button label to select a downloaded local model as active. */
+  readonly useModel: string;
+  /** Button label to remove cached files for a local model. */
+  readonly deleteCache: string;
+  /** Formats the progress bar label while downloading a local model. */
+  readonly downloadingProgress: (label: string) => string;
+  /** Language badge for multilingual local models. */
+  readonly multilingualBadge: string;
+  /** Language badge for English-only local models. */
+  readonly englishBadge: string;
+  /** Error alert title when a local model download or cache operation fails. */
+  readonly localActionErrorTitle: string;
+}
+
 /** Complete `@pelen/kit/ui` localization message catalog grouped by UI domain. */
 export interface PelenUiMessages {
   /** Copy for UI Primitives. */
@@ -862,6 +1008,8 @@ export interface PelenUiMessages {
   readonly chat: PelenUiChatMessages;
   /** Copy for AI Settings components. */
   readonly aiSettings: PelenUiAiSettingsMessages;
+  /** Copy for {@link VoiceSettingsCard}. */
+  readonly voice: PelenUiVoiceMessages;
   /** Copy for usage and cost components. */
   readonly usage: PelenUiUsageMessages;
   /** Copy for {@link CodeBlock}. */

@@ -23,7 +23,10 @@ describe("planFor path map", () => {
     ["src/ui/chat/chat-panel.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval", "chat"],
     ["src/ui/chat/chat-session-list.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
     ["src/ui/chat/chat-media.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
-    ["src/ui/chat/attachment-strip.tsx", "V0 V1 V2 V3 V9", "chat,system", "chat,system"],
+    ["src/ui/chat/attachment-strip.tsx", "V0 V1 V2 V3 V9", "chat,settings,system", "chat,settings,system"],
+    ["src/ui/chat/create-voice-recorder.ts", "V0 V1 V2 V3 V9", "tasks,chat,eval,settings", "chat,settings"],
+    ["src/ui/voice/browser-speech.ts", "V0 V1 V2 V3 V9", "tasks,chat,settings", "chat,settings"],
+    ["src/ui/voice/voice-settings-card.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
     ["src/ui/chat/chat-launcher.tsx", "V0 V1 V2 V3 V9", "tasks,eval", "tasks,eval"],
     ["src/ui/chat/chat-sidebar.tsx", "V0 V1 V2 V3 V9", "tasks,eval", "tasks,eval"],
     ["src/ui/ai/model-picker.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
@@ -50,7 +53,7 @@ describe("planFor path map", () => {
     ["src/ui/primitives/field.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
     ["src/ui/primitives/label.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],
     ["src/ui/primitives/language-picker.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
-    ["src/ui/primitives/switch.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
+    ["src/ui/primitives/switch.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],
     ["src/ui/code/code-block.tsx", "V0 V1 V2 V3 V6 V9", "eval,settings", "eval,settings"],
     ["src/themes/palettes.ts", "V0 V1 V2 V3 V9", "tasks", ALL],
     ["src/ui/index.ts", "V0 V1 V2 V3 V8 V9", "tasks,eval", ALL],
@@ -205,7 +208,6 @@ describe("planFor path map", () => {
     "src/ui/primitives/slider.tsx",
     "src/ui/shell/page-header.tsx",
     "src/ui/chat/tool-call-pill.tsx",
-    "src/ui/voice/browser-speech.ts",
   ])("sends %s to its site preview, because no Demo Surface shows it", (path) => {
     const plan = planFor({ changes: [modified(path)] });
     expect(rowsOf(plan)).toBe("V0 V1 V6");

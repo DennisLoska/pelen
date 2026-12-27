@@ -302,6 +302,34 @@ export const models = createAiSettingsModelsHandler({ service });
 
 New models start enabled. Active overrides and ladder steps cannot be disabled (`409`), and disabled models cannot be selected (`400`). Because Disabled Models only hide choices in the UI, keep provider `allow` lists as the security boundary and implement a principal-scoped `AiDisabledModelStore` for multi-user apps (`memoryDisabledModelStore()` is shared).
 
+### Voice transcription & voice overrides
+
+Mount `chatFeature({ voice: true })` and `aiSettingsFeature({ voice: true })` (or standalone `createChatTranscribeHandler` and `createAiSettingsVoiceHandler`) to serve `POST {basePath}/chat/transcribe` and `PUT`/`DELETE {basePath}/ai/settings/voice`:
+
+- **Client helpers (`@pelen/kit/chat`):** `transcribeChatAudio(audio, options)` uploads audio (`multipart/form-data` or raw bytes), `createVoiceSettingsClient(options)` saves/resets server voice overrides, and `chatTranscribeEndpoint` / `aiSettingsVoiceEndpoint` derive endpoint URLs from `apiBase` or `settingsEndpoint`.
+- **UI integration (`@pelen/kit/ui`):** `createVoiceController()` automatically reads `<PelenApiProvider>` to wire Provider API mode to `transcribeChatAudio`, drives the floating audio-waves recording card above `<ChatComposer>`, and pairs with `<VoiceSettingsCard>` (embedded automatically inside `<AiSettingsPanel>` when `voiceSettings` is present).
+
+```ts
+import {
+  aiSettingsVoiceEndpoint,
+  chatTranscribeEndpoint,
+  createVoiceSettingsClient,
+  transcribeChatAudio,
+} from "@pelen/kit/chat";
+
+declare const recording: Blob;
+
+export const transcribeUrl = chatTranscribeEndpoint("/api"); // "/api/chat/transcribe"
+export const voiceSettingsUrl = aiSettingsVoiceEndpoint("/api/ai/settings"); // "/api/ai/settings/voice"
+
+export async function runVoiceDemo(): Promise<string> {
+  const voiceSettings = createVoiceSettingsClient({ apiBase: "/api" });
+  await voiceSettings.save({ provider: "openai", model: "gpt-4o-mini-transcribe" });
+  const transcript = await transcribeChatAudio(recording, { apiBase: "/api", language: "en" });
+  return transcript.text;
+}
+```
+
 ## Usage reporting & turn cost accounting
 
 Stream per-turn token and cost totals to the UI, attribute multi-step tool loops to sessions, and expose a read-only usage endpoint for dashboards:

@@ -1,4 +1,7 @@
 import { createMemo, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
+import { transcribeChatAudio } from "../../chat/index.js";
+import { usePelenApi } from "../api/pelen-api.js";
+import { usePelenUi } from "../i18n/index.js";
 import type { ComposerVoice } from "../chat/chat-composer.js";
 import { createVoiceRecorder, type VoiceRecorderState } from "../chat/create-voice-recorder.js";
 import {
@@ -12,6 +15,7 @@ import {
   type LocalWebGpuEngine,
 } from "./local-webgpu-engine.js";
 import type {
+  LocalVoiceModel,
   LocalVoiceRuntimeInfo,
   VoiceLevelState,
   VoiceMode,
@@ -123,12 +127,30 @@ export interface VoiceControllerOptions {
   meterMicrophone?: boolean;
   /**
    * Injectable Provider API transcription callback for Option 2 (`"provider"` mode).
-   * Keeps this controller decoupled from any specific server endpoint or transport.
+   * Takes precedence over `transcribeUrl`, `apiBase`, and {@link PelenApiProvider}.
    */
   transcribeAudio?: (
     blob: Blob,
     context: VoiceTranscribeAudioContext,
   ) => Promise<VoiceTranscriptionResult>;
+  /**
+   * Explicit server transcription endpoint URL (for example `"/api/chat/transcribe"`) used by
+   * Option 2 when `transcribeAudio` is omitted.
+   * @default undefined
+   */
+  transcribeUrl?: string;
+  /**
+   * API Base whose transcription endpoint (`POST {apiBase}/chat/transcribe`) is used by Option 2
+   * when both `transcribeAudio` and `transcribeUrl` are omitted.
+   * @default undefined
+   * Uses the nearest {@link PelenApiProvider} when present; outside a provider, Option 2 stays unconfigured.
+   */
+  apiBase?: string;
+  /**
+   * Custom `fetch` implementation forwarded to {@link transcribeChatAudio} in Option 2.
+   * @default undefined
+   */
+  fetch?: typeof fetch;
   /** Injectable local WebGPU/ONNX engine for Option 3 (`"local"` mode). @default undefined */
   localEngine?: LocalWebGpuEngine;
   /** Injectable browser environment forwarded to Browser Web Speech detection. @default undefined */
@@ -171,6 +193,14 @@ export interface VoiceController extends VoiceLevelState {
   language: Accessor<string>;
   /** Updates the BCP-47 language tag for subsequent recordings. */
   setLanguage(language: string): void;
+  /** Whether Chrome on-device SODA (`processLocally`) is requested in `"browser"` mode. */
+  processLocally: Accessor<boolean>;
+  /** Enables or disables Chrome on-device SODA (`processLocally`) in `"browser"` mode. */
+  setProcessLocally(enabled: boolean): void;
+  /** Currently selected local model ID for `"local"` (WebGPU/ONNX) mode. */
+  localModelId: Accessor<string>;
+  /** Selects a local ONNX catalog model ID or custom {@link LocalVoiceModel} for `"local"` mode. */
+  setLocalModelId(model: string | LocalVoiceModel): void;
   /** Cached result from the latest local WebGPU/WASM runtime probe, or `null`. */
   localRuntime: Accessor<LocalVoiceRuntimeInfo | null>;
   /** Re-runs WebGPU/WASM runtime detection for Option 3 and updates `modeSupport()`. */
@@ -216,11 +246,36 @@ export interface VoiceController extends VoiceLevelState {
 export function createVoiceController(
   options: VoiceControllerOptions = {},
 ): VoiceController {
+  const api = usePelenApi();
+  const ui = usePelenUi();
   const storageKey = options.storageKey ?? DEFAULT_VOICE_MODE_STORAGE_KEY;
   const persistMode = options.persistMode ?? true;
   const fallbackOrder = options.fallbackOrder ?? ALL_MODES;
   const barCount = Math.max(1, Math.trunc(options.barCount ?? 16));
   const defaultMode: VoiceMode = options.defaultMode ?? "browser";
+
+  const effectiveApiBase = options.apiBase ?? api?.apiBase;
+  const resolvedTranscribeAudio:
+    | ((blob: Blob, context: VoiceTranscribeAudioContext) => Promise<VoiceTranscriptionResult>)
+    | undefined =
+    typeof options.transcribeAudio === "function"
+      ? options.transcribeAudio
+      : options.transcribeUrl !== undefined || effectiveApiBase !== undefined
+        ? async (blob, context) => {
+            const result = await transcribeChatAudio(blob, {
+              ...(options.transcribeUrl !== undefined
+                ? { url: options.transcribeUrl }
+                : { apiBase: effectiveApiBase }),
+              language: context.language,
+              signal: context.signal,
+              ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+            });
+            return {
+              text: result.text,
+              ...(result.language !== undefined ? { language: result.language } : {}),
+            };
+          }
+        : undefined;
 
   const persisted = persistMode ? readStoredMode(storageKey) : null;
   const [requestedMode, setRequestedMode] = createSignal<VoiceMode>(persisted ?? defaultMode);
@@ -241,6 +296,9 @@ export function createVoiceController(
   let pendingStop: Promise<string | null> | null = null;
 
   const localEngine = options.localEngine ?? createLocalWebGpuEngine();
+  const [localModelId, setLocalModelIdSignal] = createSignal<string>(
+    localEngine.getModel?.()?.id ?? "parakeet-tdt-0.6b-v2-int8",
+  );
 
   const browserSpeech = (options.createBrowserSpeech ?? createBrowserSpeechRecognizer)({
     language: language(),
@@ -279,7 +337,7 @@ export function createVoiceController(
         ? { supported: true }
         : { supported: false, reason: browserSpeech.support.message },
       provider:
-        typeof options.transcribeAudio === "function"
+        typeof resolvedTranscribeAudio === "function"
           ? { supported: true }
           : { supported: false, reason: "Provider API transcription is not configured." },
       local: localSupported
@@ -331,10 +389,10 @@ export function createVoiceController(
       try {
         let result: VoiceTranscriptionResult;
         if (targetMode === "provider") {
-          if (!options.transcribeAudio) {
+          if (!resolvedTranscribeAudio) {
             throw new Error("Provider API transcription is not configured.");
           }
-          result = await options.transcribeAudio(blob, {
+          result = await resolvedTranscribeAudio(blob, {
             language: language(),
             signal: controller.signal,
           });
@@ -455,6 +513,19 @@ export function createVoiceController(
     browserSpeech.setLanguage(trimmed);
   };
 
+  const processLocally: Accessor<boolean> = () => browserSpeech.processLocally();
+
+  const setProcessLocally = (enabled: boolean): void => {
+    browserSpeech.setProcessLocally(enabled);
+  };
+
+  const setLocalModelId = (model: string | LocalVoiceModel): void => {
+    localEngine.setModel(model);
+    setLocalModelIdSignal(
+      localEngine.getModel?.()?.id ?? (typeof model === "string" ? model : model.id),
+    );
+  };
+
   const start = async (): Promise<void> => {
     if (disposed || starting || state() !== "idle") {
       return;
@@ -568,15 +639,32 @@ export function createVoiceController(
     }
   };
 
-  const composerVoice: Accessor<ComposerVoice> = () => ({
-    state: state(),
-    elapsedMs: elapsedMs(),
-    levels: levels(),
-    onToggle: () => {
-      void toggle();
-    },
-    onCancel: cancel,
-  });
+  const modeShortLabel = (target: VoiceMode): string => {
+    const messages = ui.messages().voice;
+    switch (target) {
+      case "browser":
+        return messages.modeBrowserShort;
+      case "provider":
+        return messages.modeProviderShort;
+      case "local":
+        return messages.modeLocalShort;
+    }
+  };
+
+  const composerVoice: Accessor<ComposerVoice> = () => {
+    const active = activeSessionMode ?? mode();
+    return {
+      state: state(),
+      elapsedMs: elapsedMs(),
+      levels: levels(),
+      interimTranscript: interimTranscript(),
+      modeLabel: modeShortLabel(active),
+      onToggle: () => {
+        void toggle();
+      },
+      onCancel: cancel,
+    };
+  };
 
   if (getOwner()) {
     onCleanup(() => {
@@ -599,6 +687,10 @@ export function createVoiceController(
     error,
     language,
     setLanguage,
+    processLocally,
+    setProcessLocally,
+    localModelId,
+    setLocalModelId,
     localRuntime,
     refreshLocalRuntime,
     browserSpeech,

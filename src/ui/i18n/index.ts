@@ -20,4 +20,5 @@ export type {
   PelenUiSystemMessages,
   PelenUiThemeMessages,
   PelenUiUsageMessages,
+  PelenUiVoiceMessages,
 } from "./types.js";

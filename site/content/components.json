@@ -463,7 +463,7 @@
     "name": "ChatComposer",
     "export": "ChatComposer",
     "category": "chat",
-    "description": "Single-row chat input with an auto-growing textarea, file attachments with retry support, a pluggable microphone control, and a send/stop button.",
+    "description": "Single-row chat input with an auto-growing textarea, file attachments with retry support, a floating audio-waves recording card above the input box, and a send/stop button.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { ChatComposer } from \"@pelen/kit/ui\";\n\nexport function Composer() {\n  const [recording, setRecording] = createSignal(false);\n  return (\n    <ChatComposer\n      onSend={(text) => console.log(\"send\", text)}\n      allowAttachments\n      onAttach={(files) => console.log(\"attach\", files)}\n      voice={{ state: recording() ? \"recording\" : \"idle\", elapsedMs: 0, onToggle: () => setRecording((r) => !r) }}\n    />\n  );\n}",
     "propsInterface": "ChatComposerProps"
   },
@@ -526,9 +526,18 @@
     "name": "AiSettingsPanel",
     "export": "AiSettingsPanel",
     "category": "ai",
-    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; controlled via a snapshot or self-managed via an endpoint or client.",
+    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, a ModelManager when model settings are present, and a VoiceSettingsCard when voice settings or voice props are present; controlled via a snapshot or self-managed via an endpoint or client.",
     "usage": "import { AiSettingsPanel } from \"@pelen/kit/ui\";\n\n// Talks to createAiSettingsHandler() from \"@pelen/kit/chat/server\" (GET / PUT / DELETE).\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
     "propsInterface": "AiSettingsPanelProps"
+  },
+  {
+    "slug": "voice-settings-card",
+    "name": "VoiceSettingsCard",
+    "export": "VoiceSettingsCard",
+    "category": "ai",
+    "description": "Unified 3-mode Voice & Speech-to-Text settings card with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (Server STT overrides), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended).",
+    "usage": "import { VoiceSettingsCard, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <VoiceSettingsCard controller={voice} />;\n}",
+    "propsInterface": "VoiceSettingsCardProps"
   },
   {
     "slug": "fallback-ladder-editor",

@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, on, onCleanup } from "solid-js";
-import type { ChatSessionSummary, UiMessage } from "@pelen/kit/chat";
+import type { ChatAttachmentRef, ChatSessionSummary, UiMessage } from "@pelen/kit/chat";
 import {
   Button, ChatPanel, ChatSessionList, IconDownload, IconPlus, IconSparkles, toast,
   type ChatRendererProps, type ChatSessionAction, type ComposerVoice, type PelenChat,
@@ -15,7 +15,13 @@ const toUiMessages = (messages: LoadedChat["messages"]): UiMessage[] => messages
   parts: message.parts.map(part => part.type === "tool" ? { ...part, args: part.args } : part),
 }));
 
-export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: ComposerVoice }) {
+export function ChatView(props: ChatRendererProps & {
+  chat: PelenChat;
+  voice: ComposerVoice;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onSend: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
+}) {
   const chat = props.chat;
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [selecting, setSelecting] = createSignal(false);
@@ -115,12 +121,19 @@ export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: Co
       <div class="min-h-0 min-w-0 flex-1 flex-col xl:flex" classList={{ hidden: historyOpen(), flex: !historyOpen() }}>
         <ChatPanel chat={chat} variant="page" showUsage title={<h1>Pelenloth AI</h1>}
           renderers={props.renderers} onAction={props.onAction}
+          onSend={props.onSend}
           emptyState={<div class="grid justify-items-center gap-3">
             <IconSparkles size={32} class="text-primary" />
             <p class="text-xl font-semibold">What would you like to work on?</p>
             <p class="text-sm text-muted-foreground">Ask a question or describe a task below.</p>
           </div>}
-          composer={{ voice: props.voice, disabled: selecting(), placeholder: "Ask Pelenloth AI to create, triage, break down, or analyze tasks..." }} />
+          composer={{
+            value: props.draft,
+            onInput: props.onDraftChange,
+            voice: props.voice,
+            disabled: selecting(),
+            placeholder: "Ask Pelenloth AI to create, triage, break down, or analyze tasks...",
+          }} />
       </div>
     </div>
   );

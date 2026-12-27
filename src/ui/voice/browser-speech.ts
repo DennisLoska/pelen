@@ -236,6 +236,12 @@ function resolveEnv(env?: BrowserSpeechEnv): {
   return { globalScope, nav };
 }
 
+function isHeadlessChromium(userAgent: string): boolean {
+  // chrome-headless-shell exposes Blink's SpeechRecognition.available/install WebIDL
+  // without binding media.mojom.OnDeviceSpeechRecognition, causing renderer IPC termination.
+  return /headlesschrome/i.test(userAgent);
+}
+
 function detectBrowserFamily(userAgent: string): VoiceBrowserFamily {
   const ua = userAgent.toLowerCase();
   if (!ua) {
@@ -356,9 +362,11 @@ export function detectBrowserSpeechSupport(env?: BrowserSpeechEnv): BrowserSpeec
     };
   }
 
-  const hasAvailable = typeof ctor.available === "function";
-  const hasInstall = typeof ctor.install === "function";
+  const headless = isHeadlessChromium(nav?.userAgent ?? "");
+  const hasAvailable = !headless && typeof ctor.available === "function";
+  const hasInstall = !headless && typeof ctor.install === "function";
   const protoHasProcessLocally =
+    !headless &&
     ctor.prototype !== undefined &&
     typeof ctor.prototype === "object" &&
     ctor.prototype !== null &&
@@ -415,6 +423,9 @@ export async function checkOnDeviceSpeechAvailability(
   options: OnDeviceSpeechOptions = {},
 ): Promise<OnDeviceSpeechAvailability> {
   const { globalScope, nav } = resolveEnv(options.env);
+  if (isHeadlessChromium(nav?.userAgent ?? "")) {
+    return "unavailable";
+  }
   const { ctor } = resolveConstructor(globalScope);
   if (!ctor || typeof ctor.available !== "function") {
     return "unavailable";
@@ -449,6 +460,13 @@ export async function installOnDeviceSpeechPack(
   options: OnDeviceSpeechOptions = {},
 ): Promise<OnDeviceSpeechInstallResult> {
   const { globalScope, nav } = resolveEnv(options.env);
+  if (isHeadlessChromium(nav?.userAgent ?? "")) {
+    return {
+      ok: false,
+      status: "unavailable",
+      message: "On-device speech pack installation is not supported in this browser.",
+    };
+  }
   const { ctor } = resolveConstructor(globalScope);
   if (!ctor || typeof ctor.install !== "function") {
     return {
