@@ -6,6 +6,9 @@ import OpenAI, {
 } from "openai";
 import type { ClientOptions } from "openai";
 import type {
+  TranscriptionCreateParamsNonStreaming,
+} from "openai/resources/audio/transcriptions";
+import type {
   ChatCompletion,
   ChatCompletionAssistantMessageParam,
   ChatCompletionChunk,
@@ -32,6 +35,7 @@ import {
 import { withProcessEnvMasked } from "../env.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
 import { createReasoningFilter } from "../streams/reasoning.js";
+import { OPENCODE_GO_STT_UNSUPPORTED_HINT, toIso639Language } from "../transcription.js";
 import type {
   Completion,
   CompletionRequest,
@@ -45,6 +49,8 @@ import type {
   ToolCall,
   ToolChoice,
   ToolDefinition,
+  TranscriptionResult,
+  TranscriptionTransportRequest,
   Transport,
   TransportRequest,
   Usage,
@@ -637,6 +643,24 @@ function createIsolatedOpenAIClient(options: ClientOptions, apiKey: string): Ope
   return withProcessEnvMasked("OPENAI_CUSTOM_HEADERS", () => new IsolatedOpenAI(options, apiKey));
 }
 
+/**
+ * Exposes `Response` on the fetch function passed to the OpenAI SDK so its multipart
+ * FormData capability check inspects `globalThis.Response` directly instead of issuing
+ * a synthetic `fetch("data:,")` probe against caller-provided or mocked `fetch` functions.
+ */
+function withOpenAIFormDataFetch(
+  customFetch: typeof globalThis.fetch | undefined,
+): typeof globalThis.fetch {
+  const fetchFn: typeof globalThis.fetch = (input, init) =>
+    customFetch !== undefined ? customFetch(input, init) : globalThis.fetch(input, init);
+  Object.defineProperty(fetchFn, "Response", {
+    get: () => globalThis.Response,
+    enumerable: false,
+    configurable: true,
+  });
+  return fetchFn;
+}
+
 export class OpenAIChatTransport implements Transport {
   private readonly client: OpenAI;
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
@@ -655,11 +679,10 @@ export class OpenAIChatTransport implements Transport {
       {
         apiKey: options.apiKey,
         baseURL: options.baseURL,
-        ...(options.providerKind === "opencode-go"
-          ? { fetch: withOpenCodeGoEnvelopeInspection(options.fetch) }
-          : options.fetch !== undefined
-            ? { fetch: options.fetch }
-            : {}),
+        fetch:
+          options.providerKind === "opencode-go"
+            ? withOpenCodeGoEnvelopeInspection(options.fetch)
+            : withOpenAIFormDataFetch(options.fetch),
         maxRetries: 0,
         dangerouslyAllowBrowser: false,
         organization: null,
@@ -1004,6 +1027,90 @@ export class OpenAIChatTransport implements Transport {
       if (!completed && !sdkStream.controller.signal.aborted) {
         sdkStream.controller.abort();
       }
+    }
+  }
+
+  async transcribe(transportRequest: TranscriptionTransportRequest): Promise<TranscriptionResult> {
+    const { route, signal } = transportRequest;
+    if (this.providerKind === "opencode-go") {
+      throw new PelenError("unsupported_capability", {
+        route,
+        hint: OPENCODE_GO_STT_UNSUPPORTED_HINT,
+      });
+    }
+    if (signal.aborted) {
+      throw new PelenError("aborted", { route });
+    }
+
+    const sanitized = sanitizeHeaders(transportRequest.headers, REQUEST_BLOCKED_HEADERS);
+    const options = {
+      signal,
+      ...(Object.keys(sanitized).length > 0 ? { headers: sanitized } : {}),
+    };
+    const file = new File(
+      [transportRequest.audio.slice()],
+      transportRequest.filename,
+      { type: transportRequest.mimeType },
+    );
+    const isoLanguage = toIso639Language(transportRequest.language);
+    const params: TranscriptionCreateParamsNonStreaming<"json"> = {
+      file,
+      model: route.model,
+      response_format: "json",
+      ...(isoLanguage !== undefined ? { language: isoLanguage } : {}),
+      ...(transportRequest.prompt !== undefined ? { prompt: transportRequest.prompt } : {}),
+    };
+
+    try {
+      const { data, response: httpResponse } = await this.client.audio.transcriptions
+        .create(params, options)
+        .withResponse();
+      this.reportRateLimits(httpResponse.headers);
+
+      if (typeof data !== "object" || data === null || typeof data.text !== "string") {
+        throw new PelenError("invalid_output", { route });
+      }
+
+      const record = data as unknown as Record<string, unknown>;
+      const directLanguage = nonEmptyString(record.language);
+      const detectedLanguage =
+        Array.isArray(data.languages) && data.languages.length > 0
+          ? nonEmptyString(data.languages[0]?.code)
+          : undefined;
+      const language = directLanguage ?? detectedLanguage;
+
+      const directDuration = finiteNumber(record.duration);
+      const usageDuration =
+        data.usage !== undefined && data.usage.type === "duration"
+          ? finiteNumber(data.usage.seconds)
+          : undefined;
+      const durationSec = directDuration ?? usageDuration;
+
+      let usage: Usage | undefined;
+      if (data.usage !== undefined && data.usage.type === "tokens") {
+        const inputTokens = finiteNumber(data.usage.input_tokens);
+        const outputTokens = finiteNumber(data.usage.output_tokens);
+        const totalTokens = finiteNumber(data.usage.total_tokens);
+        const normalized: Usage = {
+          ...(inputTokens !== undefined ? { inputTokens } : {}),
+          ...(outputTokens !== undefined ? { outputTokens } : {}),
+          ...(totalTokens !== undefined ? { totalTokens } : {}),
+        };
+        if (Object.keys(normalized).length > 0) {
+          usage = normalized;
+        }
+      }
+
+      return {
+        text: data.text,
+        route: { provider: route.provider, model: route.model },
+        ...(language !== undefined ? { language } : {}),
+        ...(durationSec !== undefined ? { durationSec } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+      };
+    } catch (error) {
+      this.reportErrorRateLimits(error);
+      throw mapTransportError(error, route, signal, this.providerKind);
     }
   }
 

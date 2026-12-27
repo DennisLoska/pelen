@@ -14,6 +14,7 @@ import type {
   StreamEvent,
   StructuredRequest,
   ToolCall,
+  TranscriptionRequest,
   Usage,
 } from "../ai/types.js";
 import type { RouterUsage, UsageQuery } from "../ai/usage/types.js";
@@ -49,7 +50,7 @@ export type AttemptRecord =
     };
 
 /** Router method a trace belongs to. */
-export type TracedMethod = "complete" | "stream" | "completeObject";
+export type TracedMethod = "complete" | "stream" | "completeObject" | "transcribe";
 
 /** The Attempt Trace of one Router call. Every array getter returns a frozen copy. */
 export interface CallTrace {
@@ -696,12 +697,18 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
         registerTrace(value.completion, trace);
       });
     },
+    transcribe(request: TranscriptionRequest) {
+      return run("transcribe", () => router.transcribe(request), registerTrace);
+    },
     listModels(catalogOptions?: CatalogOptions) {
       return router.listModels(catalogOptions);
     },
     ...(usage !== undefined ? { usage } : {}),
     ...(router.ladderSettings !== undefined ? { ladderSettings: router.ladderSettings } : {}),
     ...(router.modelSettings !== undefined ? { modelSettings: router.modelSettings } : {}),
+    ...(router.transcriptionSettings !== undefined
+      ? { transcriptionSettings: router.transcriptionSettings }
+      : {}),
     status(statusOptions?: StatusOptions) {
       return router.status(statusOptions);
     },

@@ -50,6 +50,7 @@ export {
   type AiModelsService,
   type AiSettingsErrorCode,
   type AiSettingsService,
+  type AiVoiceService,
   type BuildAiSettingsSnapshotOptions,
   type CreateAiSettingsServiceOptions,
 } from "./ai-settings-service.js";
@@ -57,6 +58,7 @@ export {
   createAiSettingsHandler,
   createAiSettingsLadderHandlers,
   createAiSettingsModelsHandler,
+  createAiSettingsVoiceHandler,
   type AiSettingsHandler,
   type AiSettingsLadderHandlers,
   type CreateAiSettingsHandlerOptions,
@@ -104,3 +106,8 @@ export {
   type ChatAttachmentsHandler,
   type CreateChatAttachmentsHandlerOptions,
 } from "./attachments-handler.js";
+export {
+  createChatTranscribeHandler,
+  type ChatTranscribeHandler,
+  type CreateChatTranscribeHandlerOptions,
+} from "./transcribe-handler.js";

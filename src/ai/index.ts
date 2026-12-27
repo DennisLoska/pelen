@@ -207,3 +207,9 @@ export type {
   OpenAIKnownModels,
   OpenCodeGoKnownModels,
 } from "./models.js";
+export { KNOWN_TRANSCRIPTION_MODELS } from "./transcription-models.js";
+export type {
+  KnownTranscriptionModelsTable,
+  KnownTranscriptionProvider,
+  TranscriptionModelDefinition,
+} from "./transcription-models.js";

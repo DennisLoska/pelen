@@ -6,22 +6,44 @@ import type {
   Route,
   SharedProviderConfig,
   StreamEvent,
+  TranscriptionTransportRequest,
   Transport,
-  TransportRequest,
 } from "../ai/types.js";
 import { PelenAssertionError, PelenScriptError } from "./errors.js";
-import { isScriptOutcome, renderComplete, renderStream, type ScriptOutcome } from "./outcomes.js";
+import {
+  isScriptOutcome,
+  renderComplete,
+  renderStream,
+  renderTranscribe,
+  type ScriptOutcome,
+} from "./outcomes.js";
+
+/** Snapshot of transcription payload metadata recorded on a {@link ScriptedCallInfo}. */
+export interface ScriptedTranscriptionSnapshot {
+  /** Byte length of the submitted audio payload. */
+  readonly byteLength: number;
+  /** Normalized lowercase audio MIME type. */
+  readonly mimeType: string;
+  /** Filename hint sent to the Transport. */
+  readonly filename: string;
+  /** Optional language hint sent to the Transport. */
+  readonly language?: string;
+  /** Optional prompt hint sent to the Transport. */
+  readonly prompt?: string;
+}
 
 /** Facts about one scripted call, passed to script functions. */
 export interface ScriptedCallInfo {
   /** Zero-based position of the call on this provider. */
   readonly index: number;
   /** Router method that reached the Transport. */
-  readonly method: "complete" | "stream";
+  readonly method: "complete" | "stream" | "transcribe";
   /** Route the Router attempted. */
   readonly route: Route;
-  /** Deep-frozen `structuredClone` of the request, without `signal`. */
+  /** Deep-frozen `structuredClone` of the completion request, without `signal` (empty messages for transcription calls). */
   readonly request: Readonly<CompletionRequest>;
+  /** Frozen transcription metadata snapshot when `method` is `"transcribe"`. */
+  readonly transcription?: ScriptedTranscriptionSnapshot;
   /** Merged headers the Router sent to the Transport. */
   readonly headers: Readonly<Record<string, string>>;
 }
@@ -60,6 +82,19 @@ export interface ScriptedProviderOptions extends Omit<SharedProviderConfig, "id"
   readonly defaultModel?: string;
   /** Per-model queues; they also populate `models` and `listModels()`. A model without a queue uses the provider queue. @default [] */
   readonly models?: readonly ScriptedModel[];
+  /**
+   * Optional dedicated Script Outcome queue (or function) for `router.transcribe()` calls,
+   * independent of the completion/stream queue.
+   * @default undefined
+   * Shares the provider or per-model queue.
+   */
+  readonly transcription?: Script;
+  /**
+   * Whether the Scripted Provider exposes `Transport.transcribe`. Set `false` to simulate a
+   * provider without speech-to-text capability.
+   * @default true
+   */
+  readonly supportsTranscription?: boolean;
   /** When a queue runs dry: record a `PelenScriptError` and fail the call, or repeat the last outcome. @default "throw" */
   readonly whenExhausted?: "throw" | "repeat-last";
 }
@@ -225,7 +260,17 @@ export function scriptedModel(model: string, script: Script, definition: Partial
 export function scriptedProvider(id: ProviderId, script: Script = [], options: ScriptedProviderOptions = {}): ScriptedProvider {
   if (typeof id !== "string" || id.trim().length === 0) throw new TypeError("scriptedProvider: id must be a non-empty string");
   validateScript(script, `scriptedProvider("${id}")`);
-  const { defaultModel: defaultModelOption, models = [], whenExhausted = "throw", ...shared } = options;
+  const {
+    defaultModel: defaultModelOption,
+    models = [],
+    transcription: transcriptionOption,
+    supportsTranscription = true,
+    whenExhausted = "throw",
+    ...shared
+  } = options;
+  if (transcriptionOption !== undefined) {
+    validateScript(transcriptionOption, `scriptedProvider("${id}").transcription`);
+  }
   if (whenExhausted !== "throw" && whenExhausted !== "repeat-last") {
     throw new TypeError(`scriptedProvider("${id}"): whenExhausted must be "throw" or "repeat-last"`);
   }
@@ -238,23 +283,50 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
   }
   const defaultModel = defaultModelOption ?? models[0]?.model ?? DEFAULT_MODEL;
   const providerQueue = new OutcomeQueue(script);
+  const transcriptionQueue = transcriptionOption !== undefined ? new OutcomeQueue(transcriptionOption) : undefined;
   const modelQueues = new Map(models.map((entry) => [entry.model, new OutcomeQueue(entry.script)] as const));
   const definitions: ModelDefinition[] = models.map((entry) => ({ ...entry.definition }));
   const calls: ScriptedCall[] = [];
   const violations: PelenScriptError[] = [];
 
-  const begin = (method: "complete" | "stream", request: TransportRequest): Started => {
+  const EMPTY_COMPLETION_REQUEST: Readonly<CompletionRequest> = Object.freeze({ messages: Object.freeze([]) });
+
+  const begin = (
+    method: "complete" | "stream" | "transcribe",
+    routeInput: Route,
+    headersInput: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+    requestInput?: Readonly<CompletionRequest>,
+    transcriptionInput?: TranscriptionTransportRequest,
+  ): Started => {
     const index = calls.length;
-    const snapshot = snapshotRequest(request.request);
-    const route: Route = Object.freeze({ provider: request.route.provider, model: request.route.model });
+    const snapshot =
+      requestInput !== undefined
+        ? snapshotRequest(requestInput)
+        : { value: EMPTY_COMPLETION_REQUEST, cloned: true };
+    const transcriptionSnapshot: ScriptedTranscriptionSnapshot | undefined =
+      transcriptionInput !== undefined
+        ? Object.freeze({
+            byteLength: transcriptionInput.audio.byteLength,
+            mimeType: transcriptionInput.mimeType,
+            filename: transcriptionInput.filename,
+            ...(transcriptionInput.language !== undefined ? { language: transcriptionInput.language } : {}),
+            ...(transcriptionInput.prompt !== undefined ? { prompt: transcriptionInput.prompt } : {}),
+          })
+        : undefined;
+    const route: Route = Object.freeze({ provider: routeInput.provider, model: routeInput.model });
     const info: ScriptedCallInfo = Object.freeze({
       index,
       method,
       route,
       request: snapshot.value,
-      headers: Object.freeze({ ...request.headers }),
+      ...(transcriptionSnapshot !== undefined ? { transcription: transcriptionSnapshot } : {}),
+      headers: Object.freeze({ ...headersInput }),
     });
-    const queue = modelQueues.get(route.model) ?? providerQueue;
+    const queue =
+      method === "transcribe"
+        ? (transcriptionQueue ?? modelQueues.get(route.model) ?? providerQueue)
+        : (modelQueues.get(route.model) ?? providerQueue);
     let chosen: ScriptOutcome | undefined;
     let violation: PelenScriptError | undefined;
     try {
@@ -277,7 +349,7 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
     const settle = (): void => {
       if (settled) return;
       settled = true;
-      aborted = request.signal.aborted;
+      aborted = signal.aborted;
     };
     calls.push(
       Object.freeze({
@@ -302,7 +374,7 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
 
   const transport: Transport = {
     async complete(request) {
-      const started = begin("complete", request);
+      const started = begin("complete", request.route, request.headers, request.signal, request.request);
       try {
         if ("violation" in started) throw started.violation;
         return await renderComplete(started.outcome, request);
@@ -311,7 +383,7 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
       }
     },
     stream(request) {
-      const started = begin("stream", request);
+      const started = begin("stream", request.route, request.headers, request.signal, request.request);
       const { signal } = request;
       // An async generator runs nothing (not even its `finally`) until the first next(), and return()
       // on an unstarted generator skips the body entirely. The Router never pulls when the attempt
@@ -352,12 +424,29 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
       };
       return iterator;
     },
+    ...(supportsTranscription
+      ? {
+          async transcribe(request: TranscriptionTransportRequest) {
+            const started = begin("transcribe", request.route, request.headers, request.signal, undefined, request);
+            try {
+              if ("violation" in started) throw started.violation;
+              return await renderTranscribe(started.outcome, request);
+            } finally {
+              started.settle();
+            }
+          },
+        }
+      : {}),
     async listModels() {
       return definitions.length > 0 ? definitions.map((entry) => ({ ...entry })) : [{ id: defaultModel }];
     },
   };
 
-  const remainingKinds = (): string[] => [providerQueue, ...modelQueues.values()].flatMap((queue) => queue.kinds());
+  const remainingKinds = (): string[] => [
+    providerQueue,
+    ...(transcriptionQueue !== undefined ? [transcriptionQueue] : []),
+    ...modelQueues.values(),
+  ].flatMap((queue) => queue.kinds());
 
   const provider: ScriptedProvider = {
     ...shared,

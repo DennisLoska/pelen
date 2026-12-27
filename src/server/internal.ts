@@ -8,7 +8,7 @@
  * @module
  */
 import type { Router } from "../ai/types.js";
-import type { AiModelOverride } from "../chat/protocol.js";
+import type { AiModelOverride, AiVoiceOverride } from "../chat/protocol.js";
 import type { AiChatRouting } from "../chat/server/ai-settings-service.js";
 import type { PelenErrorInfo, PelenFeatureName, PelenHttpMethod, PelenRouteContext } from "./types.js";
 
@@ -76,6 +76,7 @@ export interface MountEnv {
     router: Router;
     getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null>;
     resolveRouting?: (ctx: unknown) => Promise<AiChatRouting>;
+    getVoiceOverride?: (ctx: unknown) => Promise<AiVoiceOverride | null>;
   };
 }
 

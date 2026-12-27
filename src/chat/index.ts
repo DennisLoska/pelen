@@ -21,6 +21,18 @@ export {
   type DeleteChatAttachmentOptions,
   type UploadChatAttachmentOptions,
 } from "./attachments.js";
+export {
+  ALLOWED_TRANSCRIPTION_MIME_TYPES,
+  DEFAULT_MAX_TRANSCRIBE_BYTES,
+} from "./transcribe-policy.js";
+export {
+  ChatTranscribeError,
+  createVoiceSettingsClient,
+  transcribeChatAudio,
+  type ChatAudioInput,
+  type CreateVoiceSettingsClientOptions,
+  type TranscribeChatAudioOptions,
+} from "./transcribe.js";
 export type { StoredChatMessage, StoredToolCall } from "./stored-types.js";
 export { MAX_CHAT_SESSION_TITLE_CHARS, normalizeChatSessionTitle } from "./session-title.js";
 export * from "./media-url.js";

@@ -121,3 +121,42 @@ export function aiSettingsLadderEndpoints(settingsEndpoint: string): AiSettingsL
 export function aiSettingsModelsEndpoint(settingsEndpoint: string): string {
   return `${settingsBase(settingsEndpoint)}/models`;
 }
+
+/**
+ * Derives the speech-to-text transcription endpoint from an API Base (the client-side mount point
+ * of a Pelen Server).
+ *
+ * @param apiBase - API Base path or absolute URL; trailing slashes are ignored and `""`/`"/"` mean
+ *   the origin root. Defaults to `"/api"` when omitted.
+ * @returns The `POST` transcription endpoint URL, e.g. `"/api/chat/transcribe"`.
+ * @remarks Throws a `TypeError` when `apiBase` contains `?` or `#`.
+ * @example
+ * ```ts
+ * import { chatTranscribeEndpoint } from "@pelen/kit/chat";
+ *
+ * const url = chatTranscribeEndpoint("/api"); // "/api/chat/transcribe"
+ * ```
+ */
+export function chatTranscribeEndpoint(apiBase?: string): string {
+  return joinApiBase(apiBase, "/chat/transcribe");
+}
+
+/**
+ * Derives the voice transcription override endpoint from an AI Settings endpoint URL or path.
+ *
+ * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
+ *   are ignored.
+ * @returns The voice override endpoint URL, e.g. `"/api/ai/settings/voice"`.
+ * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
+ *   or `#`.
+ * @example
+ * ```ts
+ * import { aiSettingsVoiceEndpoint, chatEndpoints } from "@pelen/kit/chat";
+ *
+ * const voice = aiSettingsVoiceEndpoint(chatEndpoints("/api").aiSettings);
+ * // "/api/ai/settings/voice"
+ * ```
+ */
+export function aiSettingsVoiceEndpoint(settingsEndpoint: string): string {
+  return `${settingsBase(settingsEndpoint)}/voice`;
+}

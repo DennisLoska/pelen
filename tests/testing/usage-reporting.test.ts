@@ -300,6 +300,9 @@ describe("createTestRouter usage forwarding", () => {
       completeObject: async () => {
         throw new Error("unused");
       },
+      transcribe: async () => {
+        throw new Error("unused");
+      },
       listModels: async () => ({ models: [] }),
       status: async () => ({ providers: [], cooldowns: [] }),
     };

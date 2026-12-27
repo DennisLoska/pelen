@@ -3,7 +3,8 @@
  *
  * @module
  */
-import type { Router } from "../../ai/types.js";
+import type { Router, SpeechTranscriber, TranscriptionRoute } from "../../ai/types.js";
+import { acceptedTranscribeContentTypes } from "../../chat/transcribe-policy.js";
 import {
   normalizeAttachmentBasePath,
   type ResolvedChatAttachmentService,
@@ -17,16 +18,58 @@ import {
 } from "../../chat/server/chat-engine.js";
 import { createChatHandler } from "../../chat/server/handler.js";
 import { createChatSessionsHandler } from "../../chat/server/sessions-handler.js";
+import {
+  handleAuthorizedTranscribeRequest,
+  MULTIPART_TRANSCRIBE_OVERHEAD_BYTES,
+  validateTranscribeLimits,
+} from "../../chat/server/transcribe-handler.js";
 import { JSON_ONLY, MOUNT, type InternalFeature, type InternalRoute, type MountEnv } from "../internal.js";
 import type { PelenFeature, PelenFeatureName } from "../types.js";
+
+type MaybePromise<T> = T | Promise<T>;
 
 const DEFAULT_CHAT_MAX_BODY_BYTES = 1_000_000;
 const SESSIONS_MAX_BODY_BYTES = 1_048_576;
 /** `chatFeature` option keys that are not Chat Engine options. */
-const FEATURE_ONLY_KEYS = ["sessions", "maxBodyBytes", "engine"] as const;
+const FEATURE_ONLY_KEYS = ["sessions", "maxBodyBytes", "engine", "voice"] as const;
+
+/**
+ * Voice speech-to-text transcription options for {@link chatFeature} (`POST {basePath}/chat/transcribe`).
+ *
+ * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
+ */
+export interface ChatVoiceFeatureOptions<Ctx = undefined> {
+  /**
+   * Custom {@link SpeechTranscriber} used for transcription requests.
+   * @default undefined
+   * Uses the chat feature's or Pelen Server's Router.
+   */
+  transcriber?: SpeechTranscriber;
+  /**
+   * Maximum accepted audio payload size in bytes (a positive safe integer).
+   * @default 10_485_760
+   */
+  maxBytes?: number;
+  /**
+   * Replacement allowlist of accepted audio MIME types.
+   * @default ALLOWED_TRANSCRIPTION_MIME_TYPES
+   */
+  allowedMimeTypes?: readonly string[];
+  /**
+   * Resolves an explicit transcription route per principal. When omitted and `aiSettingsFeature`
+   * is mounted on the same Router with `voice` enabled, follows the principal's persisted voice override.
+   * @default undefined
+   */
+  route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
+  /**
+   * Default Deadline in milliseconds forwarded to `transcriber.transcribe()`.
+   * @default undefined
+   */
+  timeoutMs?: number;
+}
 
 /** Options shared by both {@link ChatFeatureOptions} modes. */
-interface ChatFeatureCommonOptions {
+interface ChatFeatureCommonOptions<Ctx = undefined> {
   /**
    * Mount `GET {basePath}/chat/sessions` and `GET`/`PATCH`/`DELETE {basePath}/chat/sessions/:id`, backed by
    * the same Chat Engine as `POST {basePath}/chat`.
@@ -39,13 +82,20 @@ interface ChatFeatureCommonOptions {
    * @default 1_000_000
    */
   maxBodyBytes?: number;
+  /**
+   * Mount `POST {basePath}/chat/transcribe` for speech-to-text audio transcription. Pass `true`
+   * for defaults (10 MiB cap, audio MIME allowlist, shared Router) or a
+   * {@link ChatVoiceFeatureOptions} object.
+   * @default false
+   */
+  voice?: boolean | ChatVoiceFeatureOptions<Ctx>;
 }
 
 /**
  * Engine mode: reuse a Chat Engine you built with `createChatEngine` (for example one shared with a
  * tRPC router). Its own `onError` stays in charge of engine-internal errors.
  */
-interface ChatFeatureEngineOptions<Ctx> extends ChatFeatureCommonOptions {
+interface ChatFeatureEngineOptions<Ctx> extends ChatFeatureCommonOptions<Ctx> {
   /** The Chat Engine (from `createChatEngine`) serving chat turns and sessions. */
   engine: ChatEngine<Ctx>;
   /**
@@ -59,7 +109,7 @@ interface ChatFeatureEngineOptions<Ctx> extends ChatFeatureCommonOptions {
  * Router mode: the feature builds its own Chat Engine from these options (everything
  * `createChatEngine` accepts except `router` and `onError`, which come from the feature/server).
  */
-type ChatFeatureRouterOptions<Ctx> = ChatFeatureCommonOptions & {
+type ChatFeatureRouterOptions<Ctx> = ChatFeatureCommonOptions<Ctx> & {
   /**
    * Not used in router mode.
    * @default undefined
@@ -144,6 +194,35 @@ export function chatFeature<Ctx = undefined>(
   positiveInteger(opts.maxBodyBytes, "maxBodyBytes");
   if (opts.engine !== undefined && chatEngineControls(opts.engine) === undefined) {
     throw new TypeError("chatFeature({ engine }) requires an engine created by createChatEngine().");
+  }
+  let voiceConfig:
+    | {
+        readonly transcriber?: SpeechTranscriber;
+        readonly maxBytes: number;
+        readonly allowedMimeTypes?: readonly string[];
+        readonly route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
+        readonly timeoutMs?: number;
+      }
+    | undefined;
+  if (opts.voice !== undefined && opts.voice !== false) {
+    if (opts.voice === true) {
+      voiceConfig = validateTranscribeLimits({});
+    } else if (typeof opts.voice === "object" && opts.voice !== null && !Array.isArray(opts.voice)) {
+      if (opts.voice.transcriber !== undefined && typeof opts.voice.transcriber.transcribe !== "function") {
+        throw new TypeError("chatFeature: voice.transcriber must implement transcribe().");
+      }
+      if (opts.voice.route !== undefined && typeof opts.voice.route !== "function") {
+        throw new TypeError("chatFeature: voice.route must be a function.");
+      }
+      const limits = validateTranscribeLimits(opts.voice);
+      voiceConfig = {
+        ...limits,
+        ...(opts.voice.transcriber !== undefined ? { transcriber: opts.voice.transcriber } : {}),
+        ...(opts.voice.route !== undefined ? { route: opts.voice.route } : {}),
+      };
+    } else {
+      throw new TypeError("chatFeature: voice must be a boolean or an options object.");
+    }
   }
   const sessions = opts.sessions ?? true;
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_CHAT_MAX_BODY_BYTES;
@@ -280,6 +359,44 @@ export function chatFeature<Ctx = undefined>(
             },
           },
         );
+      }
+      if (voiceConfig !== undefined) {
+        const ownRouter = opts.engine === undefined ? opts.router : undefined;
+        const transcriber = voiceConfig.transcriber ?? ownRouter ?? env.router;
+        if (transcriber === undefined || typeof transcriber.transcribe !== "function") {
+          throw new TypeError(
+            "chatFeature({ voice }) needs a router or voice.transcriber: pass createPelenServer({ router }), chatFeature({ router }), or chatFeature({ voice: { transcriber } }).",
+          );
+        }
+        const settings = env.settings;
+        const voiceRoute =
+          voiceConfig.route ??
+          (settings?.getVoiceOverride !== undefined && settings.router === transcriber
+            ? (ctx: Ctx) => settings.getVoiceOverride!(ctx)
+            : undefined);
+        const transcribeContentTypes = acceptedTranscribeContentTypes(voiceConfig.allowedMimeTypes);
+        const reportTranscribeError = (err: unknown, ctx: Ctx | undefined): void =>
+          env.report(err, { feature: "chat", ctx });
+        routes.push({
+          feature: "chat",
+          methods: ["POST"],
+          pattern: "/chat/transcribe",
+          contentTypes: () => transcribeContentTypes,
+          maxBodyBytes: voiceConfig.maxBytes + MULTIPART_TRANSCRIBE_OVERHEAD_BYTES,
+          handler: (req) =>
+            handleAuthorizedTranscribeRequest({
+              transcriber,
+              ctx: ctxOf(req),
+              request: req,
+              maxBytes: voiceConfig.maxBytes,
+              ...(voiceConfig.allowedMimeTypes !== undefined
+                ? { allowedMimeTypes: voiceConfig.allowedMimeTypes }
+                : {}),
+              ...(voiceRoute !== undefined ? { route: voiceRoute } : {}),
+              ...(voiceConfig.timeoutMs !== undefined ? { timeoutMs: voiceConfig.timeoutMs } : {}),
+              onError: reportTranscribeError,
+            }),
+        });
       }
       const features: PelenFeatureName[] = ["chat"];
       if (sessions) {

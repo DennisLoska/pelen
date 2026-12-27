@@ -6,12 +6,17 @@
  * @module
  */
 import type { Router } from "../../ai/types.js";
-import { aiSettingsLadderEndpoints, aiSettingsModelsEndpoint } from "../../chat/endpoints.js";
-import type { AiModelOverride, AiQuickPick } from "../../chat/protocol.js";
+import {
+  aiSettingsLadderEndpoints,
+  aiSettingsModelsEndpoint,
+  aiSettingsVoiceEndpoint,
+} from "../../chat/endpoints.js";
+import type { AiModelOverride, AiQuickPick, AiVoiceOverride } from "../../chat/protocol.js";
 import {
   createAiSettingsHandler,
   createAiSettingsLadderHandlers,
   createAiSettingsModelsHandler,
+  createAiSettingsVoiceHandler,
 } from "../../chat/server/ai-settings.js";
 import { createAiSettingsService } from "../../chat/server/ai-settings-service.js";
 import {
@@ -77,6 +82,21 @@ interface AiSettingsFeatureCommonOptions<Ctx = unknown> {
     | {
         /** Persistence store for the principal's Disabled Models. */
         store: AiDisabledModelStore<Ctx>;
+      };
+  /**
+   * Enables persisted voice transcription override routes (`PUT`/`DELETE {basePath}/ai/settings/voice`)
+   * and marks `voiceSettings.editable` as `true`. Pass `true` for a single-tenant in-memory
+   * override, or `{ getOverride, setOverride }` keyed by the authenticated principal.
+   * @default undefined
+   * Voice override write routes are omitted and `voiceSettings.editable` is `false`.
+   */
+  voice?:
+    | true
+    | {
+        /** Reads the voice transcription override for the request principal (`null` = none). */
+        getOverride: (ctx: Ctx) => MaybePromise<AiVoiceOverride | null>;
+        /** Stores the voice transcription override for the request principal (`null` clears it). */
+        setOverride: (ctx: Ctx, override: AiVoiceOverride | null) => MaybePromise<void>;
       };
 }
 
@@ -210,7 +230,18 @@ export function aiSettingsFeature<Ctx = undefined>(
       throw new TypeError("aiSettingsFeature: models must be true or { store }.");
     }
   }
+  if (opts.voice !== undefined && opts.voice !== true) {
+    if (
+      typeof opts.voice !== "object" ||
+      opts.voice === null ||
+      typeof opts.voice.getOverride !== "function" ||
+      typeof opts.voice.setOverride !== "function"
+    ) {
+      throw new TypeError("aiSettingsFeature: voice must be true or { getOverride, setOverride }.");
+    }
+  }
   let memory: AiModelOverride | null = null;
+  let voiceMemory: AiVoiceOverride | null = null;
   const getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null> =
     opts.getOverride !== undefined ? (ctx) => opts.getOverride!(ctx) : () => memory;
   const setOverride: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void> =
@@ -219,6 +250,25 @@ export function aiSettingsFeature<Ctx = undefined>(
       : (_ctx, override) => {
           memory = override;
         };
+  const voiceEnabled = opts.voice !== undefined;
+  const getVoiceOverride: ((ctx: Ctx) => MaybePromise<AiVoiceOverride | null>) | undefined =
+    opts.voice === true
+      ? () => voiceMemory
+      : opts.voice !== undefined
+        ? (ctx) => (opts.voice as { getOverride: (c: Ctx) => MaybePromise<AiVoiceOverride | null> }).getOverride(ctx)
+        : undefined;
+  const setVoiceOverride: ((ctx: Ctx, override: AiVoiceOverride | null) => MaybePromise<void>) | undefined =
+    opts.voice === true
+      ? (_ctx, override) => {
+          voiceMemory = override;
+        }
+      : opts.voice !== undefined
+        ? (ctx, override) =>
+            (opts.voice as { setOverride: (c: Ctx, o: AiVoiceOverride | null) => MaybePromise<void> }).setOverride(
+              ctx,
+              override,
+            )
+        : undefined;
 
   const feature: InternalFeature = {
     name: "settings",
@@ -241,10 +291,17 @@ export function aiSettingsFeature<Ctx = undefined>(
           : opts.models === true || (!hasGet && !hasSet && router.modelSettings !== undefined)
             ? memoryDisabledModelStore<Ctx>()
             : undefined;
+      if (voiceEnabled && router.transcriptionSettings === undefined) {
+        throw new TypeError(
+          "aiSettingsFeature({ voice }) requires a Router with transcription settings.",
+        );
+      }
       const service = createAiSettingsService<Ctx>({
         router,
         getOverride,
         setOverride,
+        ...(getVoiceOverride !== undefined ? { getVoiceOverride } : {}),
+        ...(setVoiceOverride !== undefined ? { setVoiceOverride } : {}),
         ...(ladderStore !== undefined ? { ladderStore } : {}),
         ...(disabledModelStore !== undefined ? { disabledModelStore } : {}),
         ...(opts.quickPicks !== undefined ? { quickPicks: opts.quickPicks } : {}),
@@ -312,7 +369,24 @@ export function aiSettingsFeature<Ctx = undefined>(
           },
         );
       }
+      if (voiceEnabled && service.voice !== undefined) {
+        const voiceHandler = createAiSettingsVoiceHandler<Ctx>({
+          service,
+          ...(env.hasAuthorization ? { authorize } : {}),
+          onError,
+          maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
+        });
+        routes.push({
+          feature: "settings",
+          methods: ["PUT", "DELETE"],
+          pattern: aiSettingsVoiceEndpoint(SETTINGS_PATH),
+          contentTypes: (method) => (method === "PUT" ? JSON_ONLY : undefined),
+          maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
+          handler: (req) => voiceHandler(req),
+        });
+      }
       const ladderService = service.ladder;
+      const voiceService = service.voice;
       return {
         routes,
         features: ["settings"],
@@ -323,6 +397,9 @@ export function aiSettingsFeature<Ctx = undefined>(
           getOverride: async (ctx) => (await getOverride(ctx as Ctx)) ?? null,
           ...(ladderService !== undefined
             ? { resolveRouting: (ctx: unknown) => ladderService.resolveRouting(ctx as Ctx) }
+            : {}),
+          ...(voiceEnabled && voiceService !== undefined
+            ? { getVoiceOverride: (ctx: unknown) => voiceService.resolveOverride(ctx as Ctx) }
             : {}),
         },
       };

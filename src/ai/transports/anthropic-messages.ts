@@ -5,6 +5,7 @@ import {
 } from "../errors.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
 import { createReasoningFilter } from "../streams/reasoning.js";
+import { ANTHROPIC_STT_UNSUPPORTED_HINT, OPENCODE_GO_STT_UNSUPPORTED_HINT } from "../transcription.js";
 import type {
   Completion,
   CompletionRequest,
@@ -17,6 +18,8 @@ import type {
   ToolCall,
   ToolChoice,
   ToolDefinition,
+  TranscriptionResult,
+  TranscriptionTransportRequest,
   Transport,
   TransportRequest,
   Usage,
@@ -1287,6 +1290,16 @@ export class AnthropicMessagesTransport implements Transport {
     }
 
     return models;
+  }
+
+  async transcribe(transportRequest: TranscriptionTransportRequest): Promise<TranscriptionResult> {
+    throw new PelenError("unsupported_capability", {
+      route: transportRequest.route,
+      hint:
+        this.providerKind === "opencode-go"
+          ? OPENCODE_GO_STT_UNSUPPORTED_HINT
+          : ANTHROPIC_STT_UNSUPPORTED_HINT,
+    });
   }
 
   async probe(options: { signal: AbortSignal }): Promise<"ready" | "unreachable" | "unknown"> {

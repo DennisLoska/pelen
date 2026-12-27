@@ -257,6 +257,9 @@ describe("createAiSettingsService ladder configuration", () => {
       completeObject: async () => {
         throw new Error("unused");
       },
+      transcribe: async () => {
+        throw new Error("unused");
+      },
     };
 
     expect(() =>

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   aiSettingsLadderEndpoints,
   aiSettingsModelsEndpoint,
+  aiSettingsVoiceEndpoint,
   chatEndpoints,
+  chatTranscribeEndpoint,
 } from "../../src/chat/endpoints.js";
 import { evalEndpoints } from "../../src/eval/endpoints.js";
 import {
@@ -23,8 +25,8 @@ describe("server manifest vs client Endpoint Helpers", () => {
       const pelen = createPelenServer({
         basePath,
         router: offlineRouter(),
-        chat: chatFeature({ attachments: { principal: () => "user-1" } }),
-        settings: aiSettingsFeature({ ladder: true }),
+        chat: chatFeature({ attachments: { principal: () => "user-1" }, voice: true }),
+        settings: aiSettingsFeature({ ladder: true, voice: true }),
         system: systemFeature({ sampler: fakeSampler() }),
         eval: evalFeature({ engine: fakeEvalEngine().engine }),
       });
@@ -47,11 +49,15 @@ describe("server manifest vs client Endpoint Helpers", () => {
           ["chat", c.attachments],
           ["chat", `${c.attachments}/:id`],
         ],
+        // Voice transcription route is optional in the server; mount it with `chatFeature({ voice })`.
+        "chat.transcribe": [["chat", chatTranscribeEndpoint(basePath)]],
         // Ladder routes are optional in the server; mount them with `aiSettingsFeature({ ladder })`.
         "chat.aiSettingsLadder": [
           ["settings", l.ladder],
           ["settings", l.models],
         ],
+        // Voice settings override route is optional in the server; mount it with `aiSettingsFeature({ voice })`.
+        "chat.aiSettingsVoice": [["settings", aiSettingsVoiceEndpoint(c.aiSettings)]],
         "system.snapshot": [["system", s.snapshot]],
         "system.stream": [["system", s.stream]],
         "eval.base": [["eval", `${e.base}/*`]],
@@ -63,8 +69,10 @@ describe("server manifest vs client Endpoint Helpers", () => {
       expect(Object.keys(fromHelpers).sort()).toEqual(
         [
           ...Object.keys(c).map((k) => `chat.${k}`),
+          "chat.transcribe",
           "chat.aiSettingsModels",
           "chat.aiSettingsLadder",
+          "chat.aiSettingsVoice",
           ...Object.keys(s).map((k) => `system.${k}`),
           ...Object.keys(e).map((k) => `eval.${k}`),
         ].sort(),

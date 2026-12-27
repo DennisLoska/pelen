@@ -42,13 +42,27 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
   ],
   baselinePath: "scripts/lib/docs-sync/baseline.json",
   modelIds: {
-    exclude: ["src/ai/models.ts", "src/ai/usage/pricing.ts", "docs/adr/**", "tests/**"],
+    exclude: ["src/ai/models.ts", "src/ai/transcription-models.ts", "src/ai/usage/pricing.ts", "docs/adr/**", "tests/**"],
     tablePath: "src/ai/models.ts",
     async registry(ctx) {
       const ai = /** @type {any} */ (await ctx.importDist("ai"));
+      /** @type {Record<string, readonly { provider: string; id: string }[]>} */
+      const sttTable = ai.KNOWN_TRANSCRIPTION_MODELS ?? {};
+      /** @type {Map<string, { provider: string; id: string; lifecycle: "current" }[]>} */
+      const sttById = new Map();
+      for (const [provider, entries] of Object.entries(sttTable)) {
+        for (const entry of entries) {
+          const list = sttById.get(entry.id) ?? [];
+          list.push({ provider, id: entry.id, lifecycle: "current" });
+          sttById.set(entry.id, list);
+        }
+      }
       return {
         patterns: Object.values(/** @type {Record<string, RegExp[]>} */ (ai.KNOWN_MODEL_PATTERNS)).flat(),
-        find: ai.findKnownModels,
+        find: (id) => {
+          const known = ai.findKnownModels(id);
+          return known.length > 0 ? known : (sttById.get(id) ?? []);
+        },
         list: () => ai.listKnownModels(),
       };
     },

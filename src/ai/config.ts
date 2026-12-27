@@ -1,6 +1,11 @@
 import type { EnvSource } from "./env.js";
 import { PelenError } from "./errors.js";
 import { resolveOpenCodeProtocol } from "./providers/opencode-go.js";
+import {
+  normalizeTranscriptionConfig,
+  snapshotTranscriptionConfig,
+  type NormalizedTranscriptionConfig,
+} from "./transcription.js";
 import type {
   Clock,
   CooldownStore,
@@ -69,6 +74,7 @@ export interface NormalizedRouterConfig {
   readonly hooks?: RouterHooks;
   readonly clock: Clock;
   readonly env?: EnvSource;
+  readonly transcription: NormalizedTranscriptionConfig;
 }
 
 function wildcardToRegExp(pattern: string): RegExp {
@@ -338,6 +344,9 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
     // Kept by reference so rotated bindings (Workers `env`) are seen.
     snapshot.env = config.env;
   }
+  if (config.transcription !== undefined) {
+    snapshot.transcription = snapshotTranscriptionConfig(config.transcription);
+  }
 
   return snapshot;
 }
@@ -560,6 +569,8 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     throw new PelenError("configuration");
   }
 
+  const transcription = normalizeTranscriptionConfig(snapshot.transcription, normalizedProviders);
+
   const normalized: NormalizedRouterConfig = {
     providers: normalizedProviders,
     routes,
@@ -568,6 +579,7 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     timeoutMs,
     headers: mergeHeaders(snapshot.headers),
     clock,
+    transcription,
     ...(snapshot.cooldowns !== undefined ? { cooldowns: snapshot.cooldowns } : {}),
     ...(snapshot.usage !== undefined ? { usage: snapshot.usage } : {}),
     ...(snapshot.pricing !== undefined ? { pricing: snapshot.pricing } : {}),
