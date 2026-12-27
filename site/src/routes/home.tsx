@@ -18,7 +18,6 @@ import {
   IconShield,
   IconSliders,
   IconSun,
-  IconTerminal,
   IconWrench,
   IconX,
   Tabs,
@@ -41,7 +40,12 @@ import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/
 import { SiteBrand } from "../lib/site-brand";
 import chatExample from "../examples/assistant.tsx?raw";
 import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
-import { HeroStarfield, LandingHeroGeometry, SectionSigilDivider } from "./landing-geometry";
+import {
+  HeroPortalBackdrop,
+  HeroZenithPolyhedron,
+  SACRED_SOLIDS,
+  SectionSigilDivider,
+} from "./landing-geometry";
 import { githubMark, runtimeMarks } from "./landing-marks";
 import { createLandingMotion, LANDING_SECTIONS } from "./landing-motion";
 import "./landing.css";
@@ -68,12 +72,6 @@ const featuredThemes = FEATURED_THEME_IDS.flatMap((id) => {
   const found = THEMES.find((theme) => theme.id === id);
   return found ? [found] : [];
 });
-
-const heroMetrics = [
-  { value: "1 dep", label: "Only openai at runtime" },
-  { value: "19", label: "Modular Entry Points" },
-  { value: "20", label: "Built-in themes" },
-] as const;
 
 const pillars = [
   {
@@ -223,10 +221,14 @@ function LandingHero() {
   const copiedMessage = "Install command copied.";
   const scaffoldCopiedMessage = "Scaffold command copied.";
   const [feedback, setFeedback] = createSignal("");
+  const [solidIdx, setSolidIdx] = createSignal(0);
   const { copy } = createCopyFeedback(2500, (isCopied) => {
     if (!isCopied) setFeedback((message) => (message === copiedMessage || message === scaffoldCopiedMessage ? "" : message));
   });
   let copying = false;
+
+  const activeSolid = () => SACRED_SOLIDS[solidIdx() % SACRED_SOLIDS.length]!;
+  const cycleSolid = () => setSolidIdx((prev) => (prev + 1) % SACRED_SOLIDS.length);
 
   async function copyCommand(value: string, successText: string) {
     if (copying) return;
@@ -241,77 +243,98 @@ function LandingHero() {
     }
   }
 
+  function scrollToWorkbench() {
+    const target = document.getElementById("workbench");
+    if (!target) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  }
+
   return (
     <section id="hero" class="landing-hero" aria-labelledby="landing-title">
-      <div class="landing-hero-atmosphere" aria-hidden="true">
-        <div class="landing-hero-orb landing-hero-orb--primary" />
-        <div class="landing-hero-orb landing-hero-orb--secondary" />
-        <div class="landing-hero-grid" />
-        <HeroStarfield />
-      </div>
+      <HeroPortalBackdrop />
 
-      <div class="landing-inner landing-hero-inner">
-        <div class="landing-hero-copy">
-          <h1 id="landing-title">
-            <span class="landing-h1-line">The open-source</span>{" "}
-            <span class="landing-h1-line">TypeScript kit</span>{" "}
-            <span class="landing-h1-line landing-h1-accent">for AI apps.</span>
-          </h1>
+      <div class="landing-inner landing-hero-sanctuary">
+        <HeroZenithPolyhedron solidIdx={solidIdx()} onCycle={cycleSolid} />
 
-          <p class="landing-hero-description">
-            Quota-aware LLM routing with automatic failover, streaming SSE chat, 20 built-in themes, and accessible SolidJS UI in one modular TypeScript package.
-          </p>
+        <h1 id="landing-title">
+          <span class="landing-h1-line">The open-source</span>{" "}
+          <span class="landing-h1-line">
+            TypeScript kit <span class="landing-h1-accent">for AI apps.</span>
+          </span>
+        </h1>
 
-          <div class="landing-actions">
-            <A href="/getting-started" class="landing-primary">
-              <span>Get started</span>
-              <IconArrowRight size={18} />
-            </A>
-            <button
-              type="button"
-              class="landing-command"
-              aria-label={`Copy ${command}`}
-              onClick={() => void copyCommand(command, copiedMessage)}
-            >
-              <span class="landing-prompt" aria-hidden="true">$</span>
-              <code>{command}</code>
-              <Show when={feedback() === copiedMessage} fallback={<IconCopy size={16} />}>
-                <IconCheck size={16} />
+        <p class="landing-hero-description">
+          Quota-aware LLM routing with automatic failover, streaming SSE chat, 20 built-in themes, and accessible SolidJS UI in one modular package.
+        </p>
+
+        {/* Single unified monolith command dock replacing generic paired buttons */}
+        <div class="landing-dock">
+          <button
+            type="button"
+            class="landing-command"
+            aria-label={`Copy ${command}`}
+            onClick={() => void copyCommand(command, copiedMessage)}
+          >
+            <span class="landing-prompt" aria-hidden="true">$</span>
+            <code>{command}</code>
+            <span class="landing-command-icon" aria-hidden="true">
+              <Show when={feedback() === copiedMessage} fallback={<IconCopy size={15} />}>
+                <IconCheck size={15} />
               </Show>
-            </button>
-          </div>
-
-          <div class="landing-scaffold-hint">
-            <span>Or scaffold a full app:</span>
-            <button
-              type="button"
-              class="landing-scaffold-copy"
-              aria-label={`Copy ${scaffoldCommand}`}
-              onClick={() => void copyCommand(scaffoldCommand, scaffoldCopiedMessage)}
-            >
-              <IconTerminal size={13} />
-              <code>{scaffoldCommand}</code>
-              <Show when={feedback() === scaffoldCopiedMessage} fallback={<IconCopy size={13} />}>
-                <IconCheck size={13} />
-              </Show>
-            </button>
-          </div>
-
-          <p class="landing-copy-status" role="status">{feedback()}</p>
-
-          <dl class="landing-hero-metrics" aria-label="Package highlights">
-            <For each={heroMetrics}>
-              {(item) => (
-                <div class="landing-hero-metric">
-                  <dt>{item.label}</dt>
-                  <dd>{item.value}</dd>
-                </div>
-              )}
-            </For>
-          </dl>
+            </span>
+          </button>
+          <span class="landing-dock-divider" aria-hidden="true" />
+          <A href="/getting-started" class="landing-primary">
+            <span>Get started</span>
+            <IconArrowRight size={17} />
+          </A>
         </div>
 
-        <LandingHeroGeometry />
+        <div class="landing-scaffold-whisper">
+          <span>or scaffold a starter:</span>
+          <button
+            type="button"
+            class="landing-scaffold-copy"
+            aria-label={`Copy ${scaffoldCommand}`}
+            onClick={() => void copyCommand(scaffoldCommand, scaffoldCopiedMessage)}
+          >
+            <code>{scaffoldCommand}</code>
+            <Show when={feedback() === scaffoldCopiedMessage} fallback={<IconCopy size={12} />}>
+              <IconCheck size={12} />
+            </Show>
+          </button>
+        </div>
+
+        <p class="landing-copy-status" role="status">{feedback()}</p>
+
+        <div class="landing-hero-footer">
+          <span class="landing-hero-coord">19 ENTRY POINTS · 1 RUNTIME DEP · 20 THEMES</span>
+
+          <button
+            type="button"
+            class="landing-descent"
+            onClick={scrollToWorkbench}
+            aria-label="Scroll to live workbench"
+          >
+            <span class="landing-descent-thread" aria-hidden="true" />
+            <span class="landing-descent-star" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            class="landing-solid-stamp"
+            onClick={cycleSolid}
+            aria-label={`Current polyhedron: ${activeSolid().label}. Click to cycle.`}
+          >
+            <span>{activeSolid().numeral}</span>
+            <span aria-hidden="true">/</span>
+            <span>{activeSolid().label}</span>
+          </button>
+        </div>
       </div>
     </section>
   );

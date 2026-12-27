@@ -1,10 +1,11 @@
-import { createSignal, For, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount } from "solid-js";
 
 type V3 = readonly [number, number, number];
 type Edge = readonly [number, number];
 
-interface SolidDefinition {
+export interface SolidMeta {
   readonly id: string;
+  readonly numeral: string;
   readonly label: string;
   readonly vertices: readonly V3[];
   readonly edges: readonly Edge[];
@@ -13,7 +14,16 @@ interface SolidDefinition {
 
 const PHI = (1 + Math.sqrt(5)) / 2;
 const TAU = Math.PI * 2;
-const CENTER = 260;
+
+// Full-stage portal coordinate space
+const PORTAL_W = 1440;
+const PORTAL_H = 900;
+const PORTAL_CX = 720;
+const PORTAL_CY = 410;
+
+// Zenith 3D polyhedron coordinate space
+const ZENITH_SIZE = 320;
+const ZENITH_C = 160;
 
 function normalizeVerts(verts: readonly V3[]): readonly V3[] {
   let maxR = 1e-6;
@@ -46,26 +56,7 @@ function edgesByMinDistance(verts: readonly V3[], tol = 0.02): readonly Edge[] {
   return edges;
 }
 
-function buildIcosahedron(): SolidDefinition {
-  const raw: V3[] = [];
-  for (const s1 of [-1, 1]) {
-    for (const s2 of [-1, 1]) {
-      raw.push([0, s1, s2 * PHI]);
-      raw.push([s1, s2 * PHI, 0]);
-      raw.push([s2 * PHI, 0, s1]);
-    }
-  }
-  const vertices = normalizeVerts(raw);
-  return {
-    id: "icosahedron",
-    label: "Icosahedron",
-    vertices,
-    edges: edgesByMinDistance(vertices),
-    scale: 112,
-  };
-}
-
-function buildMerkaba(): SolidDefinition {
+function buildMerkaba(): SolidMeta {
   const tetraA: V3[] = [
     [1, 1, 1],
     [-1, -1, 1],
@@ -82,14 +73,35 @@ function buildMerkaba(): SolidDefinition {
   }
   return {
     id: "merkaba",
-    label: "Merkaba",
+    numeral: "I",
+    label: "MERKABA",
     vertices,
     edges,
-    scale: 118,
+    scale: 88,
   };
 }
 
-function buildDodecahedron(): SolidDefinition {
+function buildIcosahedron(): SolidMeta {
+  const raw: V3[] = [];
+  for (const s1 of [-1, 1]) {
+    for (const s2 of [-1, 1]) {
+      raw.push([0, s1, s2 * PHI]);
+      raw.push([s1, s2 * PHI, 0]);
+      raw.push([s2 * PHI, 0, s1]);
+    }
+  }
+  const vertices = normalizeVerts(raw);
+  return {
+    id: "icosahedron",
+    numeral: "II",
+    label: "ICOSAHEDRON",
+    vertices,
+    edges: edgesByMinDistance(vertices),
+    scale: 84,
+  };
+}
+
+function buildDodecahedron(): SolidMeta {
   const raw: V3[] = [];
   for (const x of [-1, 1]) {
     for (const y of [-1, 1]) {
@@ -108,14 +120,15 @@ function buildDodecahedron(): SolidDefinition {
   const vertices = normalizeVerts(raw);
   return {
     id: "dodecahedron",
-    label: "Dodecahedron",
+    numeral: "III",
+    label: "DODECAHEDRON",
     vertices,
     edges: edgesByMinDistance(vertices),
-    scale: 114,
+    scale: 86,
   };
 }
 
-const SOLIDS: readonly SolidDefinition[] = [
+export const SACRED_SOLIDS: readonly SolidMeta[] = [
   buildMerkaba(),
   buildIcosahedron(),
   buildDodecahedron(),
@@ -138,7 +151,7 @@ interface ProjectedVertex {
 }
 
 function projectSolid(
-  solid: SolidDefinition,
+  solid: SolidMeta,
   rx: number,
   ry: number,
   rz: number,
@@ -149,7 +162,7 @@ function projectSolid(
   const sy = Math.sin(ry);
   const cz = Math.cos(rz);
   const sz = Math.sin(rz);
-  const focal = 4.2;
+  const focal = 4.1;
 
   const projected = solid.vertices.map(([x0, y0, z0]) => {
     const x1 = x0 * cz - y0 * sz;
@@ -165,9 +178,8 @@ function projectSolid(
     const k = focal / (focal + z3);
     const depth = Math.max(0.24, Math.min(1, (k - 0.72) / 0.56));
     return {
-      x: CENTER + x3 * k * solid.scale,
-      y: CENTER + y2 * k * solid.scale,
-      k,
+      x: ZENITH_C + x3 * k * solid.scale,
+      y: ZENITH_C + y2 * k * solid.scale,
       depth,
     };
   });
@@ -181,102 +193,19 @@ function projectSolid(
       y1: pa.y,
       x2: pb.x,
       y2: pb.y,
-      opacity: 0.25 + depth * 0.72,
-      strokeWidth: 0.95 + depth * 1.05,
+      opacity: 0.28 + depth * 0.7,
+      strokeWidth: 0.9 + depth * 1.0,
     };
   });
 
   const vertices: ProjectedVertex[] = projected.map((p) => ({
     x: p.x,
     y: p.y,
-    r: 1.7 + p.depth * 2.1,
-    opacity: 0.35 + p.depth * 0.65,
+    r: 1.55 + p.depth * 1.9,
+    opacity: 0.36 + p.depth * 0.64,
   }));
 
   return { edges, vertices };
-}
-
-/** Generate 4 logarithmic golden-ratio spiral arms curving gracefully into the center void. */
-function buildVortexSpirals(): readonly string[] {
-  const arms = 4;
-  const steps = 44;
-  const paths: string[] = [];
-  for (let arm = 0; arm < arms; arm++) {
-    const baseAngle = (arm / arms) * TAU;
-    const segments: string[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const r = 212 * Math.pow(0.11, t);
-      const theta = baseAngle + t * Math.PI * 2.15;
-      const x = CENTER + Math.cos(theta) * r;
-      const y = CENTER + Math.sin(theta) * r;
-      segments.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
-    }
-    paths.push(segments.join(" "));
-  }
-  return paths;
-}
-
-/** Generate nested recursive golden-ratio rotated squares forming a fractal vortex frame. */
-function buildFractalSquares(): readonly { readonly points: string; readonly opacity: number }[] {
-  const layers = 7;
-  const result: { readonly points: string; readonly opacity: number }[] = [];
-  let r = 186;
-  let angle = Math.PI / 4;
-  for (let i = 0; i < layers; i++) {
-    const pts: string[] = [];
-    for (let corner = 0; corner < 4; corner++) {
-      const a = angle + (corner * Math.PI) / 2;
-      pts.push(`${(CENTER + Math.cos(a) * r).toFixed(1)},${(CENTER + Math.sin(a) * r).toFixed(1)}`);
-    }
-    result.push({ points: pts.join(" "), opacity: 0.12 + (i / layers) * 0.24 });
-    r *= 0.815;
-    angle += Math.PI / 12;
-  }
-  return result;
-}
-
-/** Generate an {8/3} sacred star polygon (octagram). */
-function buildStarPolygon(n: number, step: number, radius: number): string {
-  const pts: string[] = [];
-  for (let i = 0; i <= n; i++) {
-    const a = ((i * step) / n) * TAU - Math.PI / 2;
-    pts.push(`${(CENTER + Math.cos(a) * radius).toFixed(1)},${(CENTER + Math.sin(a) * radius).toFixed(1)}`);
-  }
-  return pts.join(" ");
-}
-
-/** Generate 6 Flower-of-Life petal circles around the core. */
-function buildSeedOfLife(radius: number): readonly { readonly cx: number; readonly cy: number }[] {
-  return Array.from({ length: 6 }, (_, i) => {
-    const a = (i / 6) * TAU - Math.PI / 2;
-    return {
-      cx: Number((CENTER + Math.cos(a) * radius).toFixed(1)),
-      cy: Number((CENTER + Math.sin(a) * radius).toFixed(1)),
-    };
-  });
-}
-
-/** Generate 72 engraved astrolabe ticks around the outer celestial ring. */
-function buildAstrolabeTicks(innerR: number): readonly {
-  readonly x1: number;
-  readonly y1: number;
-  readonly x2: number;
-  readonly y2: number;
-  readonly major: boolean;
-}[] {
-  return Array.from({ length: 72 }, (_, i) => {
-    const a = (i / 72) * TAU - Math.PI / 2;
-    const major = i % 6 === 0;
-    const outerR = innerR + (major ? 14 : 6);
-    return {
-      x1: Number((CENTER + Math.cos(a) * innerR).toFixed(1)),
-      y1: Number((CENTER + Math.sin(a) * innerR).toFixed(1)),
-      x2: Number((CENTER + Math.cos(a) * outerR).toFixed(1)),
-      y2: Number((CENTER + Math.sin(a) * outerR).toFixed(1)),
-      major,
-    };
-  });
 }
 
 /** Four-point celestial star path centered at (cx, cy). */
@@ -293,84 +222,354 @@ function starPath(cx: number, cy: number, outer: number, inner: number): string 
   ].join(" ");
 }
 
-const VORTEX_SPIRALS = buildVortexSpirals();
-const FRACTAL_SQUARES = buildFractalSquares();
-const OCTAGRAM_POINTS = buildStarPolygon(8, 3, 152);
-const SEED_PETALS = buildSeedOfLife(68);
-const ASTROLABE_TICKS = buildAstrolabeTicks(218);
+/** Generate sweeping full-stage logarithmic Vortex spiral arms across the entire hero viewport. */
+function buildPortalSpirals(): readonly string[] {
+  const arms = 6;
+  const steps = 54;
+  const paths: string[] = [];
+  for (let arm = 0; arm < arms; arm++) {
+    const baseAngle = (arm / arms) * TAU;
+    const segments: string[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const r = 680 * Math.pow(0.085, t);
+      const theta = baseAngle + t * Math.PI * 2.25;
+      const x = PORTAL_CX + Math.cos(theta) * r;
+      const y = PORTAL_CY + Math.sin(theta) * r;
+      segments.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    paths.push(segments.join(" "));
+  }
+  return paths;
+}
 
-const ORBITAL_STARS = [
-  { x: 64, y: 74, size: 11, delay: "0s", accent: true },
-  { x: 454, y: 88, size: 8, delay: "1.1s", accent: false },
-  { x: 472, y: 392, size: 12, delay: "2.3s", accent: true },
-  { x: 76, y: 446, size: 7.5, delay: "0.7s", accent: false },
-  { x: 260, y: 20, size: 9, delay: "1.6s", accent: true },
-  { x: 260, y: 500, size: 7, delay: "2.9s", accent: false },
-  { x: 24, y: 260, size: 6.5, delay: "1.9s", accent: false },
-  { x: 496, y: 260, size: 8.5, delay: "0.4s", accent: true },
+/** Generate concentric recursive golden-ratio rotated squares forming a deep fractal vortex tunnel. */
+function buildPortalFractalTunnel(): readonly { readonly points: string; readonly opacity: number }[] {
+  const layers = 9;
+  const result: { readonly points: string; readonly opacity: number }[] = [];
+  let r = 620;
+  let angle = Math.PI / 4;
+  for (let i = 0; i < layers; i++) {
+    const pts: string[] = [];
+    for (let corner = 0; corner < 4; corner++) {
+      const a = angle + (corner * Math.PI) / 2;
+      pts.push(`${(PORTAL_CX + Math.cos(a) * r).toFixed(1)},${(PORTAL_CY + Math.sin(a) * r).toFixed(1)}`);
+    }
+    result.push({ points: pts.join(" "), opacity: 0.065 + (i / layers) * 0.14 });
+    r *= 0.805;
+    angle += Math.PI / 15;
+  }
+  return result;
+}
+
+/** Generate 96 engraved outer astrolabe ticks spanning the wide celestial ring. */
+function buildOuterAstrolabeTicks(innerR: number): readonly {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly major: boolean;
+}[] {
+  return Array.from({ length: 96 }, (_, i) => {
+    const a = (i / 96) * TAU - Math.PI / 2;
+    const major = i % 8 === 0;
+    const outerR = innerR + (major ? 18 : 7);
+    return {
+      x1: Number((PORTAL_CX + Math.cos(a) * innerR).toFixed(1)),
+      y1: Number((PORTAL_CY + Math.sin(a) * innerR).toFixed(1)),
+      x2: Number((PORTAL_CX + Math.cos(a) * outerR).toFixed(1)),
+      y2: Number((PORTAL_CY + Math.sin(a) * outerR).toFixed(1)),
+      major,
+    };
+  });
+}
+
+/** Generate Flower-of-Life petal circles around the Zenith polyhedron core. */
+function buildSeedPetals(cx: number, cy: number, radius: number): readonly { readonly cx: number; readonly cy: number }[] {
+  return Array.from({ length: 6 }, (_, i) => {
+    const a = (i / 6) * TAU - Math.PI / 2;
+    return {
+      cx: Number((cx + Math.cos(a) * radius).toFixed(1)),
+      cy: Number((cy + Math.sin(a) * radius).toFixed(1)),
+    };
+  });
+}
+
+/** Generate an {8/3} sacred octagram around (cx, cy). */
+function buildOctagram(cx: number, cy: number, radius: number): string {
+  const n = 8;
+  const step = 3;
+  const pts: string[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = ((i * step) / n) * TAU - Math.PI / 2;
+    pts.push(`${(cx + Math.cos(a) * radius).toFixed(1)},${(cy + Math.sin(a) * radius).toFixed(1)}`);
+  }
+  return pts.join(" ");
+}
+
+/** Generate 36 engraved ticks for the zenith polyhedron ring. */
+function buildZenithTicks(innerR: number): readonly {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly major: boolean;
+}[] {
+  return Array.from({ length: 36 }, (_, i) => {
+    const a = (i / 36) * TAU - Math.PI / 2;
+    const major = i % 3 === 0;
+    const outerR = innerR + (major ? 10 : 4.5);
+    return {
+      x1: Number((ZENITH_C + Math.cos(a) * innerR).toFixed(1)),
+      y1: Number((ZENITH_C + Math.sin(a) * innerR).toFixed(1)),
+      x2: Number((ZENITH_C + Math.cos(a) * outerR).toFixed(1)),
+      y2: Number((ZENITH_C + Math.sin(a) * outerR).toFixed(1)),
+      major,
+    };
+  });
+}
+
+const PORTAL_SPIRALS = buildPortalSpirals();
+const PORTAL_FRACTALS = buildPortalFractalTunnel();
+const OUTER_TICKS = buildOuterAstrolabeTicks(472);
+const ZENITH_PETALS = buildSeedPetals(ZENITH_C, ZENITH_C, 54);
+const ZENITH_OCTAGRAM = buildOctagram(ZENITH_C, ZENITH_C, 122);
+const ZENITH_TICKS = buildZenithTicks(136);
+
+// Outer-margin celestial star beacons strictly framing the hero outside the central reading column
+const PORTAL_STARS = [
+  { x: 148, y: 152, size: 13, delay: "0.2s", accent: true },
+  { x: 242, y: 292, size: 7.5, delay: "1.6s", accent: false },
+  { x: 112, y: 520, size: 9.5, delay: "2.4s", accent: false },
+  { x: 214, y: 718, size: 12, delay: "0.9s", accent: true },
+  { x: 1292, y: 158, size: 13, delay: "0.5s", accent: true },
+  { x: 1196, y: 312, size: 8, delay: "2.1s", accent: false },
+  { x: 1326, y: 536, size: 10, delay: "1.3s", accent: false },
+  { x: 1222, y: 726, size: 12, delay: "2.8s", accent: true },
+  { x: 382, y: 112, size: 6.5, delay: "1.1s", accent: false },
+  { x: 1058, y: 112, size: 6.5, delay: "1.9s", accent: false },
 ] as const;
 
-const AMBIENT_FIELD_STARS = [
-  { x: 4, y: 12, size: 10, kind: "star", delay: "0.2s", parallax: -14, zone: "outer" },
-  { x: 52, y: 12, size: 7, kind: "cross", delay: "1.7s", parallax: -12, zone: "stage" },
-  { x: 87, y: 14, size: 11, kind: "star", delay: "0.5s", parallax: -16, zone: "stage" },
-  { x: 89, y: 84, size: 8.5, kind: "diamond", delay: "2.3s", parallax: 14, zone: "stage" },
-  { x: 53, y: 88, size: 7.5, kind: "star", delay: "1.1s", parallax: 12, zone: "stage" },
-  { x: 48, y: 46, size: 6.5, kind: "diamond", delay: "0.8s", parallax: 10, zone: "stage" },
+const PORTAL_DIAMONDS = [
+  { x: 176, y: 386, r: 12, delay: "0.6s" },
+  { x: 1264, y: 392, r: 12, delay: "1.8s" },
+  { x: 294, y: 618, r: 9, delay: "2.5s" },
+  { x: 1146, y: 618, r: 9, delay: "1.2s" },
 ] as const;
 
 /**
- * Full-bleed celestial starfield and subtle floating Void-Vision geometric motes
- * framing the hero canvas without obscuring text legibility.
+ * Monumental full-viewport Sacred-Geometry Vortex Portal spanning the entire single-column hero.
+ * Expands and counter-rotates smoothly as the user scrolls down through the portal.
  */
-export function HeroStarfield() {
+export function HeroPortalBackdrop() {
   return (
-    <div class="hero-starfield" aria-hidden="true">
-      <For each={AMBIENT_FIELD_STARS}>
-        {(item) => (
-          <span
-            class={`hero-mote hero-mote--${item.kind} hero-mote--zone-${item.zone}`}
-            data-parallax={String(item.parallax)}
-            style={{
-              left: `${item.x}%`,
-              top: `${item.y}%`,
-              width: `${item.size * 2}px`,
-              height: `${item.size * 2}px`,
-              "animation-delay": item.delay,
-            }}
-          >
-            <svg viewBox="0 0 24 24" width={item.size * 2} height={item.size * 2}>
-              {item.kind === "star" && <path d={starPath(12, 12, 10, 2.2)} fill="currentColor" />}
-              {item.kind === "diamond" && (
+    <div class="hero-portal-backdrop" aria-hidden="true">
+      <div class="hero-portal-glow hero-portal-glow--core" />
+      <div class="hero-portal-glow hero-portal-glow--outer" />
+
+      <svg
+        class="hero-portal-svg"
+        viewBox={`0 0 ${PORTAL_W} ${PORTAL_H}`}
+        preserveAspectRatio="xMidYMid slice"
+      >
+        <defs>
+          <radialGradient id="pelen-portal-veil" cx="50%" cy="46%" r="50%">
+            <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.16" />
+            <stop offset="48%" stop-color="var(--chart-3, var(--info))" stop-opacity="0.07" />
+            <stop offset="100%" stop-color="var(--background)" stop-opacity="0" />
+          </radialGradient>
+
+          <linearGradient id="pelen-portal-spiral" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.82" />
+            <stop offset="55%" stop-color="var(--info, var(--primary))" stop-opacity="0.45" />
+            <stop offset="100%" stop-color="var(--chart-3, var(--primary))" stop-opacity="0.06" />
+          </linearGradient>
+        </defs>
+
+        <circle cx={PORTAL_CX} cy={PORTAL_CY} r="640" fill="url(#pelen-portal-veil)" />
+
+        {/* Architectural cardinal meridian & horizon hairlines */}
+        <g stroke="var(--border)" stroke-width="0.9" opacity="0.48">
+          <line x1={PORTAL_CX} y1="0" x2={PORTAL_CX} y2={PORTAL_H} stroke-dasharray="3 9" />
+          <line x1="0" y1={PORTAL_CY} x2={PORTAL_W} y2={PORTAL_CY} stroke-dasharray="3 9" />
+        </g>
+
+        {/* Scroll-coupled expanding portal assembly */}
+        <g class="portal-scroll-zoom">
+          {/* Outer celestial astrolabe ring & 96 engraved ticks */}
+          <g class="portal-spin-cw">
+            <circle
+              cx={PORTAL_CX}
+              cy={PORTAL_CY}
+              r="538"
+              fill="none"
+              stroke="var(--border)"
+              stroke-width="1"
+              stroke-dasharray="2 10"
+              opacity="0.65"
+            />
+            <circle
+              cx={PORTAL_CX}
+              cy={PORTAL_CY}
+              r="472"
+              fill="none"
+              stroke="var(--primary)"
+              stroke-width="1"
+              opacity="0.32"
+            />
+            <circle
+              cx={PORTAL_CX}
+              cy={PORTAL_CY}
+              r="360"
+              fill="none"
+              stroke="var(--info, var(--primary))"
+              stroke-width="0.9"
+              stroke-dasharray="6 10"
+              opacity="0.28"
+            />
+            <For each={OUTER_TICKS}>
+              {(tick) => (
+                <line
+                  x1={tick.x1}
+                  y1={tick.y1}
+                  x2={tick.x2}
+                  y2={tick.y2}
+                  stroke={tick.major ? "var(--primary)" : "var(--muted-foreground)"}
+                  stroke-width={tick.major ? "1.45" : "0.85"}
+                  opacity={tick.major ? "0.6" : "0.26"}
+                />
+              )}
+            </For>
+          </g>
+
+          {/* Tilted astronomical orbital ellipses sweeping across the full canvas */}
+          <g opacity="0.34">
+            <ellipse
+              cx={PORTAL_CX}
+              cy={PORTAL_CY}
+              rx="615"
+              ry="205"
+              transform={`rotate(-18 ${PORTAL_CX} ${PORTAL_CY})`}
+              fill="none"
+              stroke="var(--primary)"
+              stroke-width="1"
+              stroke-dasharray="5 9"
+            />
+            <ellipse
+              cx={PORTAL_CX}
+              cy={PORTAL_CY}
+              rx="615"
+              ry="205"
+              transform={`rotate(18 ${PORTAL_CX} ${PORTAL_CY})`}
+              fill="none"
+              stroke="var(--info, var(--primary))"
+              stroke-width="0.95"
+              stroke-dasharray="2 10"
+              opacity="0.78"
+            />
+          </g>
+
+          {/* 6 sweeping logarithmic Vortex spiral arms with animated starlight pulses */}
+          <g class="portal-spin-ccw">
+            <For each={PORTAL_SPIRALS}>
+              {(d, i) => (
                 <>
-                  <polygon points="12,2 21,12 12,22 3,12" fill="none" stroke="currentColor" stroke-width="1.35" />
-                  <polygon points="12,6.5 16.5,12 12,17.5 7.5,12" fill="none" stroke="currentColor" stroke-width="0.9" opacity="0.6" />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="url(#pelen-portal-spiral)"
+                    stroke-width="1.25"
+                    stroke-linecap="round"
+                    opacity="0.38"
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="var(--primary)"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-dasharray="18 76"
+                    class="geo-spiral-pulse"
+                    style={{ "animation-delay": `${-i() * 0.9}s` }}
+                    opacity="0.68"
+                  />
                 </>
               )}
-              {item.kind === "cross" && (
-                <g stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
-                  <line x1="12" y1="3" x2="12" y2="21" />
-                  <line x1="3" y1="12" x2="21" y2="12" />
-                  <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
-                </g>
+            </For>
+          </g>
+
+          {/* Recursive golden-ratio fractal tunnel converging into the core */}
+          <g class="portal-fractal-spin">
+            <For each={PORTAL_FRACTALS}>
+              {(sq) => (
+                <polygon
+                  points={sq.points}
+                  fill="none"
+                  stroke="var(--primary)"
+                  stroke-width="0.95"
+                  opacity={sq.opacity}
+                />
               )}
-            </svg>
-          </span>
-        )}
-      </For>
+            </For>
+          </g>
+        </g>
+
+        {/* Outer constellation 4-point star beacons & nested hollow prism diamonds */}
+        <g>
+          <For each={PORTAL_STARS}>
+            {(star) => (
+              <path
+                d={starPath(star.x, star.y, star.size, star.size * 0.22)}
+                fill={star.accent ? "var(--primary)" : "var(--foreground)"}
+                class="geo-twinkle-star"
+                style={{ "animation-delay": star.delay }}
+              />
+            )}
+          </For>
+          <For each={PORTAL_DIAMONDS}>
+            {(dia) => (
+              <g class="geo-twinkle-star" style={{ "animation-delay": dia.delay }}>
+                <polygon
+                  points={`${dia.x},${dia.y - dia.r} ${dia.x + dia.r * 0.78},${dia.y} ${dia.x},${dia.y + dia.r} ${dia.x - dia.r * 0.78},${dia.y}`}
+                  fill="none"
+                  stroke="var(--info, var(--primary))"
+                  stroke-width="1.1"
+                  opacity="0.6"
+                />
+                <polygon
+                  points={`${dia.x},${dia.y - dia.r * 0.52} ${dia.x + dia.r * 0.4},${dia.y} ${dia.x},${dia.y + dia.r * 0.52} ${dia.x - dia.r * 0.4},${dia.y}`}
+                  fill="none"
+                  stroke="var(--primary)"
+                  stroke-width="0.9"
+                  opacity="0.55"
+                />
+              </g>
+            )}
+          </For>
+        </g>
+      </svg>
+
+      {/* Soft radial sanctuary scrim right behind the central typography so legibility stays crisp */}
+      <div class="hero-sanctuary-scrim" />
     </div>
   );
 }
 
 /**
- * Centerpiece interactive SVG Sacred-Geometry Vortex + Live 3D Rotating Wireframe Polyhedron.
- * Combines Void-Vision celestial astrolabe geometry, Vortex logarithmic spiral arms, recursive
- * fractal framing, and a true 3D perspective-projected Merkaba / Icosahedron / Dodecahedron core.
+ * Centered Zenith Sculpture crowning the single-column hero: live 3D perspective-projected
+ * wireframe Merkaba / Icosahedron / Dodecahedron inside Flower-of-Life & octagram filigree.
  */
-export function LandingHeroGeometry() {
-  const [solidIdx, setSolidIdx] = createSignal(0);
-  const [frame, setFrame] = createSignal(projectSolid(SOLIDS[0]!, 0.42, 0.58, 0.18));
+export function HeroZenithPolyhedron(props: {
+  solidIdx: number;
+  onCycle: () => void;
+}) {
+  const currentSolid = () => SACRED_SOLIDS[props.solidIdx % SACRED_SOLIDS.length]!;
+  const [frame, setFrame] = createSignal(projectSolid(currentSolid(), 0.44, 0.62, 0.16));
   let hostEl: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    setFrame(projectSolid(currentSolid(), 0.44, 0.62, 0.16));
+  });
 
   onMount(() => {
     if (typeof window === "undefined") return;
@@ -381,9 +580,9 @@ export function LandingHeroGeometry() {
         : null;
 
     let reduced = mediaQuery?.matches ?? false;
-    let rx = 0.42;
-    let ry = 0.58;
-    let rz = 0.18;
+    let rx = 0.44;
+    let ry = 0.62;
+    let rz = 0.16;
     let targetTiltX = 0;
     let targetTiltY = 0;
     let tiltX = 0;
@@ -393,8 +592,7 @@ export function LandingHeroGeometry() {
     let lastTs = performance.now();
 
     const drawStatic = () => {
-      const solid = SOLIDS[solidIdx()]!;
-      setFrame(projectSolid(solid, 0.44, 0.62, 0.16));
+      setFrame(projectSolid(currentSolid(), 0.44, 0.62, 0.16));
     };
 
     const tick = (now: number) => {
@@ -404,16 +602,22 @@ export function LandingHeroGeometry() {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
-      const scrollFactor = (window.scrollY || 0) * 0.0022;
-      rx += dt * 0.24;
-      ry += dt * 0.36;
-      rz += dt * 0.09;
+      const scrollFactor = (window.scrollY || 0) * 0.0026;
+      rx += dt * 0.26;
+      ry += dt * 0.4;
+      rz += dt * 0.1;
 
       tiltX += (targetTiltX - tiltX) * Math.min(1, dt * 4.5);
       tiltY += (targetTiltY - tiltY) * Math.min(1, dt * 4.5);
 
-      const solid = SOLIDS[solidIdx()]!;
-      setFrame(projectSolid(solid, rx + tiltY * 0.45 + scrollFactor * 0.6, ry + tiltX * 0.55 + scrollFactor, rz));
+      setFrame(
+        projectSolid(
+          currentSolid(),
+          rx + tiltY * 0.48 + scrollFactor * 0.65,
+          ry + tiltX * 0.58 + scrollFactor,
+          rz,
+        ),
+      );
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -482,49 +686,30 @@ export function LandingHeroGeometry() {
     });
   });
 
-  function cycleSolid() {
-    const next = (solidIdx() + 1) % SOLIDS.length;
-    setSolidIdx(next);
-    setFrame(projectSolid(SOLIDS[next]!, 0.44, 0.62, 0.16));
-  }
-
   return (
-    <div ref={(el) => { hostEl = el; }} class="hero-geometry-stage" data-parallax="12">
+    <div ref={(el) => { hostEl = el; }} class="hero-zenith">
       <button
         type="button"
-        class="hero-geometry-trigger"
-        onClick={cycleSolid}
-        aria-label={`Cycle sacred geometry polyhedron (current: ${SOLIDS[solidIdx()]!.label})`}
-        title={`Click to morph polyhedron (${SOLIDS[solidIdx()]!.label})`}
+        class="hero-zenith-trigger"
+        onClick={() => props.onCycle()}
+        aria-label={`Morph sacred geometry solid (current: ${currentSolid().label})`}
+        title={`Click to morph solid (${currentSolid().numeral} · ${currentSolid().label})`}
       >
         <svg
-          class="hero-geometry-svg"
-          viewBox="0 0 520 520"
+          class="hero-zenith-svg"
+          viewBox={`0 0 ${ZENITH_SIZE} ${ZENITH_SIZE}`}
           role="img"
           aria-hidden="true"
         >
           <defs>
-            <radialGradient id="pelen-void-glow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.28" />
-              <stop offset="38%" stop-color="var(--chart-3, var(--info))" stop-opacity="0.12" />
-              <stop offset="72%" stop-color="var(--primary)" stop-opacity="0.03" />
-              <stop offset="100%" stop-color="var(--background)" stop-opacity="0" />
-            </radialGradient>
-
-            <radialGradient id="pelen-core-halo" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="var(--foreground)" stop-opacity="0.22" />
-              <stop offset="55%" stop-color="var(--primary)" stop-opacity="0.08" />
+            <radialGradient id="pelen-zenith-halo" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.32" />
+              <stop offset="46%" stop-color="var(--chart-3, var(--info))" stop-opacity="0.11" />
               <stop offset="100%" stop-color="var(--primary)" stop-opacity="0" />
             </radialGradient>
 
-            <linearGradient id="pelen-vortex-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.88" />
-              <stop offset="52%" stop-color="var(--info, var(--primary))" stop-opacity="0.52" />
-              <stop offset="100%" stop-color="var(--chart-3, var(--primary))" stop-opacity="0.14" />
-            </linearGradient>
-
-            <filter id="pelen-wire-glow" x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation="3.2" result="blur" />
+            <filter id="pelen-zenith-glow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="3" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -532,59 +717,20 @@ export function LandingHeroGeometry() {
             </filter>
           </defs>
 
-          {/* Soft atmospheric halo */}
-          <circle cx={CENTER} cy={CENTER} r="245" fill="url(#pelen-void-glow)" />
-          <circle cx={CENTER} cy={CENTER} r="108" fill="url(#pelen-core-halo)" />
+          <circle cx={ZENITH_C} cy={ZENITH_C} r="146" fill="url(#pelen-zenith-halo)" />
 
-          {/* Tilted celestial orbital ellipses */}
-          <g class="geo-ellipses" opacity="0.34">
-            <ellipse
-              cx={CENTER}
-              cy={CENTER}
-              rx="244"
-              ry="96"
-              transform={`rotate(-26 ${CENTER} ${CENTER})`}
-              fill="none"
-              stroke="var(--primary)"
-              stroke-width="0.9"
-              stroke-dasharray="4 7"
-            />
-            <ellipse
-              cx={CENTER}
-              cy={CENTER}
-              rx="244"
-              ry="96"
-              transform={`rotate(26 ${CENTER} ${CENTER})`}
-              fill="none"
-              stroke="var(--info, var(--primary))"
-              stroke-width="0.85"
-              stroke-dasharray="2 9"
-              opacity="0.72"
-            />
-          </g>
-
-          {/* Outer engraved celestial astrolabe ring (slow clockwise orbit + scroll rotation) */}
-          <g class="geo-orbit-cw">
+          {/* Counter-rotating engraved zenith dial */}
+          <g class="zenith-ring-cw">
             <circle
-              cx={CENTER}
-              cy={CENTER}
-              r="236"
-              fill="none"
-              stroke="var(--border)"
-              stroke-width="1"
-              stroke-dasharray="2 8"
-              opacity="0.7"
-            />
-            <circle
-              cx={CENTER}
-              cy={CENTER}
-              r="218"
+              cx={ZENITH_C}
+              cy={ZENITH_C}
+              r="136"
               fill="none"
               stroke="var(--primary)"
               stroke-width="1"
-              opacity="0.34"
+              opacity="0.45"
             />
-            <For each={ASTROLABE_TICKS}>
+            <For each={ZENITH_TICKS}>
               {(tick) => (
                 <line
                   x1={tick.x1}
@@ -593,93 +739,39 @@ export function LandingHeroGeometry() {
                   y2={tick.y2}
                   stroke={tick.major ? "var(--primary)" : "var(--muted-foreground)"}
                   stroke-width={tick.major ? "1.35" : "0.85"}
-                  opacity={tick.major ? "0.68" : "0.34"}
+                  opacity={tick.major ? "0.75" : "0.35"}
                 />
               )}
             </For>
           </g>
 
-          {/* Logarithmic Vortex spiral arms sweeping inward */}
-          <g class="geo-orbit-ccw">
-            <For each={VORTEX_SPIRALS}>
-              {(d, i) => (
-                <>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="url(#pelen-vortex-stroke)"
-                    stroke-width="1.35"
-                    stroke-linecap="round"
-                    opacity="0.42"
-                  />
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="var(--primary)"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-dasharray="14 48"
-                    class="geo-spiral-pulse"
-                    style={{ "animation-delay": `${-i() * 1.1}s` }}
-                    opacity="0.78"
-                  />
-                </>
-              )}
-            </For>
-          </g>
-
-          {/* Recursive golden-ratio fractal square vortex */}
-          <g class="geo-fractal-spin">
-            <For each={FRACTAL_SQUARES}>
-              {(sq) => (
-                <polygon
-                  points={sq.points}
-                  fill="none"
-                  stroke="var(--primary)"
-                  stroke-width="0.95"
-                  opacity={sq.opacity}
-                />
-              )}
-            </For>
-          </g>
-
-          {/* Sacred geometry octagram {8/3} & Seed-of-Life petal halo */}
-          <g class="geo-sigil-breathe">
-            <circle
-              cx={CENTER}
-              cy={CENTER}
-              r="152"
-              fill="none"
-              stroke="var(--info, var(--primary))"
-              stroke-width="1"
-              stroke-dasharray="5 7"
-              opacity="0.38"
-            />
+          {/* Sacred geometry octagram {8/3} & Seed-of-Life petals */}
+          <g class="zenith-sigil-ccw">
             <polygon
-              points={OCTAGRAM_POINTS}
+              points={ZENITH_OCTAGRAM}
               fill="none"
               stroke="var(--foreground)"
-              stroke-width="1"
-              opacity="0.22"
+              stroke-width="0.95"
+              opacity="0.24"
             />
-            <For each={SEED_PETALS}>
+            <For each={ZENITH_PETALS}>
               {(petal) => (
                 <circle
                   cx={petal.cx}
                   cy={petal.cy}
-                  r="68"
+                  r="54"
                   fill="none"
                   stroke="var(--primary)"
                   stroke-width="0.85"
-                  opacity="0.24"
+                  opacity="0.26"
                 />
               )}
             </For>
           </g>
 
-          {/* True 3D perspective-projected wireframe polyhedron (glow pass + crisp line pass + nodes) */}
+          {/* Live 3D perspective-projected wireframe polyhedron */}
           <g class="geo-polyhedron">
-            <g filter="url(#pelen-wire-glow)" opacity="0.58">
+            <g filter="url(#pelen-zenith-glow)" opacity="0.62">
               <For each={frame().edges}>
                 {(edge) => (
                   <line
@@ -690,7 +782,7 @@ export function LandingHeroGeometry() {
                     stroke="var(--primary)"
                     stroke-width={(edge.strokeWidth * 2.2).toFixed(2)}
                     stroke-linecap="round"
-                    opacity={(edge.opacity * 0.45).toFixed(2)}
+                    opacity={(edge.opacity * 0.48).toFixed(2)}
                   />
                 )}
               </For>
@@ -720,35 +812,25 @@ export function LandingHeroGeometry() {
                     r={v.r.toFixed(2)}
                     fill="var(--primary)"
                     stroke="var(--foreground)"
-                    stroke-width="0.85"
+                    stroke-width="0.8"
                     opacity={v.opacity.toFixed(2)}
                   />
                 )}
               </For>
             </g>
-            {/* Central luminous four-point star core */}
             <path
-              d={starPath(CENTER, CENTER, 13, 3.1)}
+              d={starPath(ZENITH_C, ZENITH_C, 11, 2.6)}
               fill="var(--primary)"
-              opacity="0.92"
               class="geo-core-star"
             />
-            <circle cx={CENTER} cy={CENTER} r="2.8" fill="var(--background)" />
+            <circle cx={ZENITH_C} cy={ZENITH_C} r="2.3" fill="var(--background)" />
           </g>
 
-          {/* Twinkling celestial 4-point star beacons */}
-          <g>
-            <For each={ORBITAL_STARS}>
-              {(star) => (
-                <path
-                  d={starPath(star.x, star.y, star.size, star.size * 0.22)}
-                  fill={star.accent ? "var(--primary)" : "var(--foreground)"}
-                  class="geo-twinkle-star"
-                  style={{ "animation-delay": star.delay }}
-                />
-              )}
-            </For>
-          </g>
+          {/* Cardinal star points on zenith ring */}
+          <path d={starPath(ZENITH_C, 16, 7.5, 1.7)} fill="var(--primary)" class="geo-twinkle-star" />
+          <path d={starPath(ZENITH_C, 304, 6.5, 1.5)} fill="var(--foreground)" class="geo-twinkle-star" style={{ "animation-delay": "1.3s" }} />
+          <path d={starPath(16, ZENITH_C, 6.5, 1.5)} fill="var(--foreground)" class="geo-twinkle-star" style={{ "animation-delay": "0.7s" }} />
+          <path d={starPath(304, ZENITH_C, 7.5, 1.7)} fill="var(--primary)" class="geo-twinkle-star" style={{ "animation-delay": "2.1s" }} />
         </svg>
       </button>
     </div>

@@ -29,9 +29,9 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Coordinates scroll-linked vertical progress, subtle bidirectional parallax offsets,
- * scroll-coupled sacred-geometry rotation, active section tracking, and IntersectionObserver
- * reveals for the standalone landing page. All motion cleanly disables under reduced motion.
+ * Coordinates scroll-linked vertical progress, hero portal depth expansion,
+ * bidirectional parallax offsets, active section tracking, and IntersectionObserver
+ * reveals for the standalone landing page. Disables cleanly under reduced motion.
  */
 export function createLandingMotion(rootRef: () => HTMLElement | undefined): LandingMotionState {
   const [scrollProgress, setScrollProgress] = createSignal(0);
@@ -65,6 +65,7 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
 
     const resetParallax = () => {
       root.style.setProperty("--hero-parallax", "0px");
+      root.style.setProperty("--hero-progress", "0");
       root.style.setProperty("--scroll-deg", "0deg");
       for (const node of parallaxNodes) {
         node.style.setProperty("--p-y", "0px");
@@ -101,9 +102,11 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
         return;
       }
 
-      // Gentle atmospheric shift and scroll-linked angular twist for geometric layers.
-      const heroShift = Math.min(96, y * 0.14);
-      const scrollDeg = Math.min(72, y * 0.045);
+      // Hero portal depth expansion (0 at top -> 1 after scrolling one viewport height).
+      const heroProgress = Math.min(1, Math.max(0, y / Math.max(vh * 0.95, 480)));
+      const heroShift = Math.min(110, y * 0.16);
+      const scrollDeg = Math.min(54, y * 0.048);
+      root.style.setProperty("--hero-progress", heroProgress.toFixed(4));
       root.style.setProperty("--hero-parallax", `${heroShift.toFixed(1)}px`);
       root.style.setProperty("--scroll-deg", `${scrollDeg.toFixed(2)}deg`);
 
