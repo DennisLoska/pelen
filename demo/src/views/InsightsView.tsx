@@ -20,6 +20,7 @@ import {
   IconSparkles,
   ImageViewer,
   MediaCard,
+  ProgressBar,
   SequenceCard,
   VStack,
   VideoPlayer,
@@ -301,21 +302,47 @@ export function InsightsView(props: Props) {
       <Show when={props.store.analytics()}>{stats =>
         <div class="grid gap-4 xl:grid-cols-2">
           <section class="panel">
-            <BarChart title="Tasks by status" data={Object.entries(stats().byStatus).map(([id, value], i) => ({
+            <BarChart title="Tasks by status" barWidth={20} data={Object.entries(stats().byStatus).map(([id, value], i) => ({
               id, label: statusLabels[id as TodoStatus], value, color: "var(--chart-" + i + ")",
             }))} />
           </section>
           <section class="panel">
-            <BarChart title="Tasks by priority" data={Object.entries(stats().byPriority).map(([id, value], i) => ({
+            <BarChart title="Tasks by priority" orientation="vertical" barWidth={34} data={Object.entries(stats().byPriority).map(([id, value], i) => ({
               id, label: id.toUpperCase(), value, color: "var(--chart-" + (i + 2) + ")",
             }))} />
           </section>
-          <section class="panel grid content-start gap-6">
+          <section class="panel grid content-start gap-5">
             <h2 class="panel-heading">Workload balance</h2>
             <CompareBar formatDelta={countDelta} label={stats().completed + " completed vs " + stats().active + " open"}
               delta={stats().completed - stats().active} maxAbsDelta={Math.max(1, stats().completed + stats().active)} />
             <CompareBar formatDelta={countDelta} label={energy("high") + " high vs " + energy("low") + " low energy tasks"}
               delta={energy("high") - energy("low")} maxAbsDelta={Math.max(1, energy("high") + energy("low"))} invertTone />
+            <div class="grid gap-3 border-t border-border pt-4">
+              <ProgressBar
+                label="Completion progress"
+                value={Math.round(stats().completionRate * 100)}
+                max={100}
+                valuePosition="center"
+                tone="primary"
+              />
+              <ProgressBar
+                label="Tasks completed"
+                value={stats().completed}
+                max={Math.max(1, stats().completed + stats().active)}
+                valueFormat="fraction"
+                valuePosition="center"
+                tone="success"
+              />
+              <ProgressBar
+                ariaLabel="Active workload share"
+                value={stats().active}
+                max={Math.max(1, stats().completed + stats().active)}
+                valueFormat="fraction"
+                valuePosition="center"
+                size="sm"
+                tone="info"
+              />
+            </div>
           </section>
           <Velocity />
         </div>

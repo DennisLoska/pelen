@@ -724,8 +724,8 @@
     "name": "ProgressBar",
     "export": "ProgressBar",
     "category": "primitives",
-    "description": "Accessible progress indicator supporting single-value progress via @kobalte/core/progress and stacked multi-segment breakdown bars.",
-    "usage": "import { ProgressBar } from \"@pelen/kit/ui\";\n\nexport function RunProgress() {\n  return (\n    <div class=\"grid gap-4\">\n      <ProgressBar label=\"Evaluation run\" value={38} max={42} showValue tone=\"primary\" />\n      <ProgressBar\n        label=\"Case outcomes\"\n        showValue\n        segments={[\n          { label: \"Passed\", value: 36, tone: \"success\" },\n          { label: \"Failed\", value: 4, tone: \"destructive\" },\n          { label: \"Skipped\", value: 2, tone: \"muted\" },\n        ]}\n      />\n    </div>\n  );\n}",
+    "description": "Accessible progress indicator supporting single-value progress via @kobalte/core/progress (header or centered percentage/fraction values) and stacked multi-segment breakdown bars.",
+    "usage": "import { ProgressBar } from \"@pelen/kit/ui\";\n\nexport function RunProgress() {\n  return (\n    <div class=\"grid gap-4\">\n      <ProgressBar label=\"Evaluation run\" value={38} max={42} valueFormat=\"fraction\" valuePosition=\"center\" tone=\"primary\" />\n      <ProgressBar ariaLabel=\"Upload\" value={64} max={100} valuePosition=\"center\" tone=\"success\" />\n      <ProgressBar\n        label=\"Case outcomes\"\n        showValue\n        segments={[\n          { label: \"Passed\", value: 36, tone: \"success\" },\n          { label: \"Failed\", value: 4, tone: \"destructive\" },\n          { label: \"Skipped\", value: 2, tone: \"muted\" },\n        ]}\n      />\n    </div>\n  );\n}",
     "propsInterface": "ProgressBarProps"
   },
   {
@@ -733,8 +733,8 @@
     "name": "BarChart",
     "export": "BarChart",
     "category": "primitives",
-    "description": "Responsive, accessible SVG bar chart supporting horizontal and vertical layouts, grouped multi-series comparisons, dashed threshold lines, and keyboard-selectable bars.",
-    "usage": "import { BarChart } from \"@pelen/kit/ui\";\n\nexport function ScorerBreakdown() {\n  return (\n    <BarChart\n      title=\"Scorer Pass Rates\"\n      maxValue={100}\n      formatValue={(v) => `${v}%`}\n      thresholdLine={{ value: 85, label: \"Target 85%\" }}\n      data={[\n        { id: \"schema\", label: \"JSON Schema\", value: 98 },\n        { id: \"latency\", label: \"Latency Budget\", value: 91 },\n        { id: \"judge\", label: \"Rubric Judge\", value: 86 },\n      ]}\n    />\n  );\n}",
+    "description": "Responsive, accessible SVG bar chart supporting horizontal and vertical layouts, customizable barWidth, grouped multi-series comparisons, dashed threshold lines, and keyboard-selectable bars.",
+    "usage": "import { BarChart } from \"@pelen/kit/ui\";\n\nexport function ScorerBreakdown() {\n  return (\n    <BarChart\n      title=\"Scorer Pass Rates\"\n      barWidth={20}\n      maxValue={100}\n      formatValue={(v) => `${v}%`}\n      thresholdLine={{ value: 85, label: \"Target 85%\" }}\n      data={[\n        { id: \"schema\", label: \"JSON Schema\", value: 98 },\n        { id: \"latency\", label: \"Latency Budget\", value: 91 },\n        { id: \"judge\", label: \"Rubric Judge\", value: 86 },\n      ]}\n    />\n  );\n}",
     "propsInterface": "BarChartProps"
   },
   {

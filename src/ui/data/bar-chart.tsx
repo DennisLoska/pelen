@@ -61,8 +61,22 @@ export interface BarChartProps {
   onBarSelect?: (item: BarChartItem, seriesKey?: string) => void;
   /** Preferred SVG viewBox height in vertical mode. @default 220 */
   height?: number;
+  /**
+   * Custom bar thickness in SVG viewBox units (clamped to `4`..`80`).
+   * Controls bar width in `"vertical"` orientation and bar height in `"horizontal"` orientation.
+   * Non-positive or non-finite values fall back to the automatic layout default.
+   */
+  barWidth?: number;
   /** Additional classes merged onto the root container. */
   class?: string;
+}
+
+const MIN_BAR_WIDTH = 4;
+const MAX_BAR_WIDTH = 80;
+
+function resolveCustomBarWidth(value: number | undefined): number | null {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return null;
+  return Math.min(MAX_BAR_WIDTH, Math.max(MIN_BAR_WIDTH, value));
 }
 
 function chartTokenColor(index: number, custom?: string): string {
@@ -183,10 +197,12 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const topPad = props.thresholdLine ? 24 : 8;
     const bottomPad = 10;
     const seriesCount = seriesList ? seriesList.length : 1;
+    const customBarWidth = resolveCustomBarWidth(props.barWidth);
     const labelLineHeight = 15;
     const labelBarGap = 5;
-    const barHeight = seriesCount > 1 ? 12 : 18;
-    const barGap = 4;
+    const barHeight = customBarWidth ?? (seriesCount > 1 ? 12 : 18);
+    const barRadius = Math.min(4, barHeight / 2);
+    const barGap = seriesCount > 1 ? Math.max(4, 14 - barHeight) : 4;
     const rowGap = 14;
     const barsHeight = seriesCount * barHeight + Math.max(0, seriesCount - 1) * barGap;
     const rowHeight = labelLineHeight + labelBarGap + barsHeight;
@@ -274,6 +290,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
       topPad,
       bottomPad,
       barHeight,
+      barRadius,
       rows,
       threshold,
     };
@@ -284,7 +301,29 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const seriesList = activeSeries();
     const seriesCount = seriesList ? seriesList.length : 1;
     const count = Math.max(1, props.data.length);
-    const groupMinWidth = Math.max(84, seriesCount * 28 + 28);
+    const customBarWidth = resolveCustomBarWidth(props.barWidth);
+    let maxValueChars = 3;
+    if (customBarWidth !== null && seriesCount > 1 && seriesList) {
+      for (const item of props.data) {
+        for (const s of seriesList) {
+          const len = Array.from(formatVal(finiteNonNegative(item.values?.[s.key]))).length;
+          if (len > maxValueChars) maxValueChars = len;
+        }
+      }
+    }
+    const minGroupedPitch = Math.max(24, Math.ceil(maxValueChars * 6.5) + 6);
+    const barGap =
+      customBarWidth !== null && seriesCount > 1
+        ? Math.max(4, minGroupedPitch - customBarWidth)
+        : 4;
+    const customClusterWidth =
+      customBarWidth !== null
+        ? seriesCount * customBarWidth + Math.max(0, seriesCount - 1) * barGap
+        : null;
+    const groupMinWidth =
+      customClusterWidth !== null
+        ? Math.max(84, Math.ceil(customClusterWidth + 28))
+        : Math.max(84, seriesCount * 28 + 28);
     const leftPad = 20;
     const rightPad = 20;
     const topPad = 24;
@@ -298,12 +337,14 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const plotHeight = viewHeight - topPad - bottomPad;
     const baselineY = topPad + plotHeight;
     const groupWidth = plotWidth / count;
-    const barGap = 4;
     const usableGroup = groupWidth * 0.72;
-    const barWidth = Math.max(
-      8,
-      Math.min(36, (usableGroup - Math.max(0, seriesCount - 1) * barGap) / seriesCount),
-    );
+    const barWidth =
+      customBarWidth ??
+      Math.max(
+        8,
+        Math.min(36, (usableGroup - Math.max(0, seriesCount - 1) * barGap) / seriesCount),
+      );
+    const barRadius = Math.min(4, barWidth / 2);
     const clusterWidth = seriesCount * barWidth + Math.max(0, seriesCount - 1) * barGap;
     const max = computedMax();
 
@@ -370,6 +411,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
       rightPad,
       baselineY,
       barWidth,
+      barRadius,
       groups,
       threshold,
     };
@@ -446,7 +488,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
                                 y={bar.y}
                                 width={layout().barWidth}
                                 height={bar.height}
-                                rx="4"
+                                rx={layout().barRadius}
                                 fill={bar.color}
                                 role={isInteractive() ? "button" : undefined}
                                 tabIndex={isInteractive() ? 0 : undefined}
@@ -541,7 +583,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
                             y={bar.y}
                             width={layout().plotWidth}
                             height={layout().barHeight}
-                            rx="4"
+                            rx={layout().barRadius}
                             fill="var(--muted)"
                             fill-opacity="0.45"
                           />
@@ -550,7 +592,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
                             y={bar.y}
                             width={Math.max(0, bar.width)}
                             height={layout().barHeight}
-                            rx="4"
+                            rx={layout().barRadius}
                             fill={bar.color}
                           />
                           <rect
@@ -558,7 +600,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
                             y={bar.y}
                             width={layout().plotWidth}
                             height={layout().barHeight}
-                            rx="4"
+                            rx={layout().barRadius}
                             fill="transparent"
                             role={isInteractive() ? "button" : undefined}
                             tabIndex={isInteractive() ? 0 : undefined}

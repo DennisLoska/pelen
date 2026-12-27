@@ -1492,25 +1492,49 @@ function MetricCardPreview() {
 }
 
 function ProgressBarPreview() {
-  const [completed, setCompleted] = createSignal(36);
+  const [completed, setCompleted] = createSignal(21);
   return (
     <div class="grid w-full max-w-md gap-4">
       <ProgressBar label="Evaluation run" value={completed()} max={42} showValue tone="primary" />
+      <ProgressBar
+        label="Centered percentage"
+        value={completed()}
+        max={42}
+        valuePosition="center"
+        tone="primary"
+      />
+      <ProgressBar
+        label="Centered fraction"
+        value={completed()}
+        max={42}
+        valueFormat="fraction"
+        valuePosition="center"
+        tone="success"
+      />
+      <ProgressBar
+        ariaLabel="Compact batch progress"
+        value={completed()}
+        max={42}
+        valueFormat="fraction"
+        valuePosition="center"
+        size="sm"
+        tone="info"
+      />
       <ProgressBar
         label="Outcome breakdown"
         showValue
         segments={[
           { label: "Passed", value: completed(), tone: "success" },
           { label: "Failed", value: Math.max(0, 40 - completed()), tone: "destructive" },
-          { label: "Skipped", value: 2, tone: "muted" },
+          { label: "Skipped", value: Math.min(2, Math.max(0, 42 - completed())), tone: "muted" },
         ]}
       />
       <div class="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => setCompleted((v) => Math.max(20, v - 4))}>
-          -4 passed
+        <Button size="sm" variant="outline" onClick={() => setCompleted((v) => Math.max(0, v - 6))}>
+          -6 passed
         </Button>
-        <Button size="sm" variant="outline" onClick={() => setCompleted((v) => Math.min(40, v + 4))}>
-          +4 passed
+        <Button size="sm" variant="outline" onClick={() => setCompleted((v) => Math.min(42, v + 6))}>
+          +6 passed
         </Button>
       </div>
     </div>
@@ -1520,19 +1544,30 @@ function ProgressBarPreview() {
 function BarChartPreview() {
   const showToast = usePreviewToast();
   const [orientation, setOrientation] = createSignal<"horizontal" | "vertical">("horizontal");
+  const [barWidth, setBarWidth] = createSignal<number | undefined>(undefined);
   return (
     <div class="grid w-full max-w-xl gap-3">
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <Button size="sm" variant={orientation() === "horizontal" ? "default" : "outline"} onClick={() => setOrientation("horizontal")}>
           Horizontal
         </Button>
         <Button size="sm" variant={orientation() === "vertical" ? "default" : "outline"} onClick={() => setOrientation("vertical")}>
           Vertical
         </Button>
+        <Button size="sm" variant={barWidth() === undefined ? "secondary" : "outline"} onClick={() => setBarWidth(undefined)}>
+          Auto width
+        </Button>
+        <Button size="sm" variant={barWidth() === 12 ? "secondary" : "outline"} onClick={() => setBarWidth(12)}>
+          Narrow (12)
+        </Button>
+        <Button size="sm" variant={barWidth() === 32 ? "secondary" : "outline"} onClick={() => setBarWidth(32)}>
+          Wide (32)
+        </Button>
       </div>
       <BarChart
         title="Scorer Pass Rates"
         orientation={orientation()}
+        barWidth={barWidth()}
         maxValue={100}
         formatValue={(v) => `${v}%`}
         thresholdLine={{ value: 85, label: "Target 85%" }}
