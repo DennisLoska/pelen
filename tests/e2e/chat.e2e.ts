@@ -80,7 +80,7 @@ test("sends an attachment and keeps it", async ({ page, open, restart }) => {
   await assertImageLoaded();
 });
 
-test("records a voice message with the floating audio-waves card and transcribes offline", async ({ page, open }) => {
+test("records a voice message with the compact flowing waveform pill and inline mic/stop/spinner controls", async ({ page, open }) => {
   await open("chat");
   const textbox = page.getByRole("textbox", { name: "Message", exact: true });
   await page.getByRole("button", { name: "Start voice input" }).click();
@@ -88,12 +88,48 @@ test("records a voice message with the floating audio-waves card and transcribes
   const card = page.getByRole("group", { name: "Voice recording" });
   await expect(card).toBeVisible();
   await expect(card).toContainText("0:01");
+  await expect(card.locator("button")).toHaveCount(0);
+  await expect(card).not.toContainText(/local|provider|browser/i);
+
+  const waveform = card.locator("[data-voice-waveform]");
+  await expect(waveform).toBeVisible();
+  const waveformBox = await waveform.boundingBox();
+  expect(waveformBox?.width ?? 0).toBeGreaterThan(0);
+  expect(waveformBox?.width ?? 999).toBeLessThanOrEqual(105);
   await expect(card.locator("[data-voice-bar]").first()).toBeVisible();
+
+  // Stop button lives inline in the composer, not inside the floating recording pill.
+  const stopBtn = page.getByRole("button", { name: "Stop recording" });
+  await expect(stopBtn).toBeVisible();
+  await expect(stopBtn).toHaveAttribute("aria-pressed", "true");
   // Text input stays visible and usable while the floating card is active.
   await expect(textbox).toBeVisible();
 
-  await page.getByRole("button", { name: "Stop recording" }).click();
+  // Briefly delay transcription so the immediate card removal and inline spinner are observable.
+  let releaseTranscribe: (() => void) | undefined;
+  const transcribeBlocked = new Promise<void>((resolve) => {
+    releaseTranscribe = resolve;
+  });
+  let transcribeSeen: (() => void) | undefined;
+  const transcribeStarted = new Promise<void>((resolve) => {
+    transcribeSeen = resolve;
+  });
+  await page.route("**/api/chat/transcribe", async (route) => {
+    transcribeSeen?.();
+    await transcribeBlocked;
+    await route.continue();
+  });
+
+  await stopBtn.click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator("[data-voice-transcribing-card]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Transcribing…" })).toBeVisible();
+  await transcribeStarted;
+  releaseTranscribe?.();
+
   await expect(textbox).toHaveValue(question);
+  await page.unroute("**/api/chat/transcribe");
+  await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
 
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByRole("log").getByRole("heading", { name: "Overdue tasks · 1" })).toBeVisible();

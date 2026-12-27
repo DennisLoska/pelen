@@ -4,6 +4,11 @@ import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
 import { createVoiceRecorder } from "../../src/ui/chat/create-voice-recorder.js";
+import {
+  createWaveformHistory,
+  sampleAnalyserAmplitude,
+  sampleSimulatedLevels,
+} from "../../src/ui/voice/audio-levels.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,7 +16,7 @@ afterEach(() => {
 });
 
 describe("ChatComposer live voice recording waveform", () => {
-  it("renders pulsing red indicator, live [data-voice-bar] waveform, tabular elapsed timer, cancel, and stop", async () => {
+  it("renders a compact button-free floating recording pill and moves the stop button inline to the composer", async () => {
     const onToggle = vi.fn();
     const onCancel = vi.fn();
 
@@ -23,6 +28,7 @@ describe("ChatComposer live voice recording waveform", () => {
             state: "recording",
             elapsedMs: 14_000,
             levels: [0.2, 0.8, 0.5, 0.9],
+            modeLabel: "Local",
             onToggle,
             onCancel,
           }}
@@ -30,29 +36,47 @@ describe("ChatComposer live voice recording waveform", () => {
       </main>
     ));
 
-    // Elapsed tabular timer
+    const recordingCard = container.querySelector<HTMLElement>("[data-voice-recording-card]");
+    expect(recordingCard).not.toBeNull();
+    expect(recordingCard).toHaveClass("w-fit");
+    expect(recordingCard).not.toHaveClass("max-w-md");
+
+    // Compact waveform area (~100px max width) with flowing bars
+    const waveform = recordingCard!.querySelector<HTMLElement>("[data-voice-waveform]");
+    expect(waveform).not.toBeNull();
+    expect(waveform!.className).toContain("max-w-[100px]");
+
+    // Elapsed tabular timer kept inside the floating pill
     const timer = screen.getByText("0:14");
     expect(timer).toBeInTheDocument();
+    expect(recordingCard!.contains(timer)).toBe(true);
     expect(timer.className.includes("tabular-nums") || timer.closest(".tabular-nums") !== null).toBe(
       true,
     );
 
-    // Pulsing red recording dot
-    expect(container.querySelector(".bg-destructive")).not.toBeNull();
+    // Pulsing red recording dot inside the floating pill
+    expect(recordingCard!.querySelector(".bg-destructive")).not.toBeNull();
+
+    // No mode label ("Local" / "Provider" / "Browser"), no cancel button, and no buttons inside the floating pill
+    expect(screen.queryByText("Local")).toBeNull();
+    expect(screen.queryByRole("button", { name: /cancel recording/i })).toBeNull();
+    expect(recordingCard!.querySelectorAll("button")).toHaveLength(0);
 
     // Live bar-graph waveform driven by voice.levels
-    const bars = [...container.querySelectorAll<HTMLElement>("[data-voice-bar]")];
+    const bars = [...recordingCard!.querySelectorAll<HTMLElement>("[data-voice-bar]")];
     expect(bars).toHaveLength(4);
     const parseHeight = (el: HTMLElement): number => Number.parseFloat(el.style.height || "0");
     expect(parseHeight(bars[3]!)).toBeGreaterThan(parseHeight(bars[0]!));
 
-    // Cancel and Stop actions
-    await fireEvent.click(screen.getByRole("button", { name: /cancel recording/i }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(onToggle).not.toHaveBeenCalled();
+    // Inline Stop recording button replaces the mic button inside the composer input row
+    const stopBtn = screen.getByRole("button", { name: /stop recording/i });
+    expect(stopBtn).toHaveAttribute("aria-pressed", "true");
+    expect(recordingCard!.contains(stopBtn)).toBe(false);
+    expect(screen.getByRole("textbox").parentElement!.contains(stopBtn)).toBe(true);
 
-    await fireEvent.click(screen.getByRole("button", { name: /stop recording/i }));
+    await fireEvent.click(stopBtn);
     expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
 
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -109,7 +133,7 @@ describe("ChatComposer live voice recording waveform", () => {
     expect(screen.getByText("0:02")).toBeInTheDocument();
   });
 
-  it("keeps the textarea visible, usable, and properly sized during and after floating audio-waves recording", async () => {
+  it("transitions mic -> inline stop -> inline spinner and removes the floating card immediately on stop", async () => {
     const [voiceState, setVoiceState] = createSignal<"idle" | "recording" | "transcribing">("idle");
     const onSend = vi.fn();
     const onCancel = vi.fn();
@@ -136,15 +160,23 @@ describe("ChatComposer live voice recording waveform", () => {
     ));
 
     const before = screen.getByRole("textbox");
+    const inputRow = before.parentElement!;
     expect(before.style.height).toBe("120px");
     expect(container.querySelector("[data-voice-recording-card]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Start voice input" })).toBeInTheDocument();
 
     setVoiceState("recording");
     const recordingCard = container.querySelector<HTMLElement>("[data-voice-recording-card]");
     expect(recordingCard).not.toBeNull();
     expect(recordingCard).toHaveAttribute("role", "group");
-    expect(screen.getByText("Browser")).toBeInTheDocument();
+    expect(screen.queryByText("Browser")).toBeNull();
     expect(screen.getByText("draft spoken words")).toBeInTheDocument();
+    expect(recordingCard!.querySelectorAll("button")).toHaveLength(0);
+
+    // Inline stop button appears in the composer row; start mic button is replaced
+    const stopBtn = screen.getByRole("button", { name: "Stop recording" });
+    expect(inputRow.contains(stopBtn)).toBe(true);
+    expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
 
     // Textarea remains mounted, visible, and usable below the floating card
     const during = screen.getByRole("textbox");
@@ -159,22 +191,117 @@ describe("ChatComposer live voice recording waveform", () => {
     expect(bars.length).toBe(4);
     expect(bars[0]!.className).toContain("motion-reduce:transition-none");
 
-    // Transcribing state shows accessible status pill with cancel while keeping textarea visible
+    // Transcribing state removes the floating card immediately and shows only the inline spinner button
     setVoiceState("transcribing");
     expect(container.querySelector("[data-voice-recording-card]")).toBeNull();
-    const statusPill = container.querySelector<HTMLElement>("[data-voice-transcribing-card]");
-    expect(statusPill).not.toBeNull();
-    expect(statusPill).toHaveAttribute("role", "status");
-    await fireEvent.click(screen.getByRole("button", { name: /cancel transcription/i }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("[data-voice-transcribing-card]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /cancel transcription/i })).toBeNull();
+    const spinnerBtn = screen.getByRole("button", { name: "Transcribing…" });
+    expect(spinnerBtn).toBeDisabled();
+    expect(inputRow.contains(spinnerBtn)).toBe(true);
+    expect(screen.getByRole("status")).toHaveTextContent("Transcribing…");
     expect(screen.getByRole("textbox")).toBe(before);
 
     setVoiceState("idle");
     const after = screen.getByRole("textbox");
     expect(after).toBe(before);
     expect(after.style.height).toBe("120px");
+    expect(screen.getByRole("button", { name: "Start voice input" })).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
     scrollHeightSpy.mockRestore();
+  });
+});
+
+describe("time-series left-to-right waveform sampling", () => {
+  it("flows simulated levels left-to-right across the full width and freezes under reduced motion", () => {
+    const t0 = sampleSimulatedLevels(16, 10);
+    const t1 = sampleSimulatedLevels(16, 11);
+
+    expect(t0).toHaveLength(16);
+    expect(t1).toHaveLength(16);
+
+    // Strictly flows left-to-right: each bar shifts one index to the right on the next tick
+    for (let i = 0; i < 15; i += 1) {
+      expect(t1[i + 1]).toBe(t0[i]);
+    }
+
+    // Full width is active (both left and right halves carry dynamic non-flat levels)
+    const leftHalf = t0.slice(0, 8);
+    const rightHalf = t0.slice(8);
+    expect(Math.max(...leftHalf)).toBeGreaterThan(0.25);
+    expect(Math.max(...rightHalf)).toBeGreaterThan(0.25);
+
+    // Reduced motion returns a calm static profile independent of tick
+    const reducedA = sampleSimulatedLevels(16, 10, true);
+    const reducedB = sampleSimulatedLevels(16, 25, true);
+    expect(reducedA).toEqual(reducedB);
+  });
+
+  it("extracts live voice amplitude from time-domain RMS and falls back to frequency data", () => {
+    const silentTimeAnalyser = {
+      fftSize: 256,
+      frequencyBinCount: 128,
+      getByteTimeDomainData(arr: Uint8Array) {
+        arr.fill(128);
+      },
+    } as unknown as AnalyserNode;
+    const loudTimeAnalyser = {
+      fftSize: 256,
+      frequencyBinCount: 128,
+      getByteTimeDomainData(arr: Uint8Array) {
+        for (let i = 0; i < arr.length; i += 1) {
+          arr[i] = i % 2 === 0 ? 185 : 71;
+        }
+      },
+    } as unknown as AnalyserNode;
+    const freqOnlyAnalyser = {
+      fftSize: 256,
+      frequencyBinCount: 128,
+      getByteFrequencyData(arr: Uint8Array) {
+        arr.fill(0);
+        // Speech energy concentrated in lower bins
+        for (let i = 0; i < 20; i += 1) {
+          arr[i] = 180;
+        }
+      },
+    } as unknown as AnalyserNode;
+
+    const buf = new Uint8Array(256);
+    const freqBuf = new Uint8Array(128);
+    expect(sampleAnalyserAmplitude(silentTimeAnalyser, buf)).toBe(0);
+    expect(sampleAnalyserAmplitude(loudTimeAnalyser, buf)).toBeGreaterThan(0.7);
+    expect(sampleAnalyserAmplitude(freqOnlyAnalyser, freqBuf)).toBeGreaterThan(0.5);
+  });
+
+  it("scrolls pushed amplitude peaks left-to-right across the full width and respects reduced motion", () => {
+    const history = createWaveformHistory(8);
+
+    // Push a loud pulse at t=0, then silence across subsequent scroll steps
+    const step0 = history.push(0.95, 0);
+    expect(step0).not.toBeNull();
+    expect(step0![0]).toBeGreaterThan(0.8);
+
+    // Intermediate frame inside the step window accumulates peaks without prematurely shifting
+    expect(history.push(0.1, 20)).toBeNull();
+
+    // Advance several steps: the initial pulse travels left-to-right across indices 0 -> 1 -> 2 -> ... -> 7
+    let latest = step0!;
+    for (let step = 1; step <= 6; step += 1) {
+      const next = history.push(0.05, step * 70);
+      expect(next).not.toBeNull();
+      latest = next!;
+    }
+    const peakIndex = latest.indexOf(Math.max(...latest));
+    expect(peakIndex).toBeGreaterThanOrEqual(5);
+
+    // Reduced motion slows updates and avoids horizontal shifting
+    const reducedHistory = createWaveformHistory(8);
+    const r0 = reducedHistory.push(0.9, 0, true);
+    expect(r0).not.toBeNull();
+    expect(reducedHistory.push(0.1, 100, true)).toBeNull();
+    const r1 = reducedHistory.push(0.2, 500, true);
+    expect(r1).not.toBeNull();
+    expect(r1![0]).toBeLessThan(r0![0]!);
   });
 });
 
@@ -366,6 +493,8 @@ describe("createVoiceRecorder", () => {
               expect(recorder.state()).toBe("recording");
 
               const p1 = recorder.stop();
+              // Transitions synchronously to transcribing so the floating recording card disappears immediately
+              expect(recorder.state()).toBe("transcribing");
               const p2 = recorder.stop();
               expect(p2).toBe(p1);
               expect(recorderStop).toHaveBeenCalledTimes(1);
