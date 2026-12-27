@@ -531,7 +531,7 @@ describe("BarChart", () => {
     unmountHCustom();
 
     // Clamping (min 4, max 80) and fallback for non-positive / NaN
-    const { container: clampContainer } = render(() => (
+    const { container: clampContainer, unmount: unmountClamp } = render(() => (
       <div>
         <BarChart orientation="vertical" barWidth={1} data={[{ id: "a", label: "A", value: 10 }]} />
         <BarChart orientation="vertical" barWidth={240} data={[{ id: "a", label: "A", value: 10 }]} />
@@ -542,8 +542,9 @@ describe("BarChart", () => {
     const clampSvgs = Array.from(clampContainer.querySelectorAll('svg[role="img"]'));
     expect(Number(clampSvgs[0]!.querySelector("rect")!.getAttribute("width"))).toBe(4);
     expect(Number(clampSvgs[1]!.querySelector("rect")!.getAttribute("width"))).toBe(80);
-    expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("height"))).toBe(18);
-    expect(Number(clampSvgs[3]!.querySelector("rect")!.getAttribute("height"))).toBe(18);
+    expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    expect(Number(clampSvgs[3]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    unmountClamp();
 
     // Narrow grouped vertical bars with 4-char labels ("100%") keep non-overlapping value label pitch
     const { container: vNarrowGrouped } = render(() => (
@@ -568,6 +569,110 @@ describe("BarChart", () => {
     expect(
       Math.abs(Number(ngLabels[1]!.getAttribute("x")) - Number(ngLabels[0]!.getAttribute("x"))),
     ).toBeGreaterThanOrEqual(28);
+  });
+
+  it("uses refined default bar thickness, radius, and proportional spacing across horizontal and vertical layouts", async () => {
+    const { container } = render(() => (
+      <main>
+        <BarChart
+          title="Default Horizontal Single"
+          orientation="horizontal"
+          maxValue={100}
+          formatValue={(v) => `${v}%`}
+          data={[
+            { id: "schema", label: "JSON Schema", value: 98 },
+            { id: "judge", label: "Judge Panel", value: 86 },
+          ]}
+        />
+        <BarChart
+          title="Default Horizontal Grouped"
+          orientation="horizontal"
+          maxValue={100}
+          formatValue={(v) => `${v}%`}
+          series={[
+            { key: "baseline", label: "Baseline" },
+            { key: "candidate", label: "Candidate" },
+          ]}
+          data={[
+            { id: "schema", label: "JSON Schema", values: { baseline: 82, candidate: 96 } },
+            { id: "judge", label: "Judge Panel", values: { baseline: 75, candidate: 89 } },
+          ]}
+        />
+        <BarChart
+          title="Default Vertical Single"
+          orientation="vertical"
+          maxValue={100}
+          formatValue={(v) => `${v}%`}
+          data={[
+            { id: "a", label: "Alpha", value: 92 },
+            { id: "b", label: "Beta", value: 78 },
+            { id: "c", label: "Gamma", value: 85 },
+            { id: "d", label: "Delta", value: 64 },
+          ]}
+        />
+        <BarChart
+          title="Default Vertical Grouped"
+          orientation="vertical"
+          maxValue={100}
+          formatValue={(v) => `${v}%`}
+          series={[
+            { key: "baseline", label: "Baseline" },
+            { key: "candidate", label: "Candidate" },
+          ]}
+          data={[
+            { id: "a", label: "Alpha", values: { baseline: 80, candidate: 94 } },
+            { id: "b", label: "Beta", values: { baseline: 72, candidate: 88 } },
+          ]}
+        />
+      </main>
+    ));
+
+    const svgs = Array.from(container.querySelectorAll('svg[role="img"]'));
+    expect(svgs).toHaveLength(4);
+
+    // 1. Horizontal single-series default: height=14, rx=3, proportional label/row spacing
+    const hSingleRects = Array.from(svgs[0]!.querySelectorAll("rect"));
+    expect(hSingleRects.length).toBe(6); // 2 rows * (track + fill + hit)
+    expect(hSingleRects.every((r) => Number(r.getAttribute("height")) === 14)).toBe(true);
+    expect(hSingleRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
+    const hSingleRow0Y = Number(hSingleRects[0]!.getAttribute("y"));
+    const hSingleRow1Y = Number(hSingleRects[3]!.getAttribute("y"));
+    expect(hSingleRow1Y - (hSingleRow0Y + 14)).toBeGreaterThanOrEqual(24);
+    const hSingleVal98 = Array.from(svgs[0]!.querySelectorAll("text")).find((t) => t.textContent === "98%")!;
+    expect(Number(hSingleVal98.getAttribute("y"))).toBe(hSingleRow0Y + 14 / 2 + 4);
+
+    // 2. Horizontal grouped default: height=10, rx=3, >= 14px pitch between paired bars/labels
+    const hGroupedRects = Array.from(svgs[1]!.querySelectorAll("rect"));
+    expect(hGroupedRects.length).toBe(12); // 2 rows * 2 series * (track + fill + hit)
+    expect(hGroupedRects.every((r) => Number(r.getAttribute("height")) === 10)).toBe(true);
+    expect(hGroupedRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
+    const hGroupedVals = Array.from(svgs[1]!.querySelectorAll("text")).filter(
+      (t) => t.textContent === "82%" || t.textContent === "96%",
+    );
+    expect(hGroupedVals).toHaveLength(2);
+    expect(
+      Math.abs(Number(hGroupedVals[1]!.getAttribute("y")) - Number(hGroupedVals[0]!.getAttribute("y"))),
+    ).toBeGreaterThanOrEqual(14);
+
+    // 3. Vertical single-series default: max width=28, rx=3
+    const vSingleRects = Array.from(svgs[2]!.querySelectorAll("rect"));
+    expect(vSingleRects).toHaveLength(4);
+    expect(vSingleRects.every((r) => Number(r.getAttribute("width")) === 28)).toBe(true);
+    expect(vSingleRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
+
+    // 4. Vertical grouped default: width <= 28, rx=3, non-overlapping bars
+    const vGroupedRects = Array.from(svgs[3]!.querySelectorAll("rect"));
+    expect(vGroupedRects).toHaveLength(4);
+    for (const rect of vGroupedRects) {
+      expect(Number(rect.getAttribute("width"))).toBe(28);
+      expect(Number(rect.getAttribute("rx"))).toBe(3);
+    }
+    const vGroupedXs = vGroupedRects.map((r) => Number(r.getAttribute("x")));
+    for (let i = 1; i < vGroupedXs.length; i += 1) {
+      expect(vGroupedXs[i]!).toBeGreaterThanOrEqual(vGroupedXs[i - 1]! + 28 + 4);
+    }
+
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
 

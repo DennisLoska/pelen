@@ -73,6 +73,9 @@ export interface BarChartProps {
 
 const MIN_BAR_WIDTH = 4;
 const MAX_BAR_WIDTH = 80;
+const DEFAULT_HORIZONTAL_BAR_HEIGHT = 14;
+const DEFAULT_HORIZONTAL_GROUPED_BAR_HEIGHT = 10;
+const DEFAULT_VERTICAL_MAX_BAR_WIDTH = 28;
 
 function resolveCustomBarWidth(value: number | undefined): number | null {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return null;
@@ -199,11 +202,15 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const seriesCount = seriesList ? seriesList.length : 1;
     const customBarWidth = resolveCustomBarWidth(props.barWidth);
     const labelLineHeight = 15;
-    const labelBarGap = 5;
-    const barHeight = customBarWidth ?? (seriesCount > 1 ? 12 : 18);
-    const barRadius = Math.min(4, barHeight / 2);
+    const labelBarGap = 4;
+    const barHeight =
+      customBarWidth ??
+      (seriesCount > 1
+        ? DEFAULT_HORIZONTAL_GROUPED_BAR_HEIGHT
+        : DEFAULT_HORIZONTAL_BAR_HEIGHT);
+    const barRadius = Math.min(3, barHeight / 2);
     const barGap = seriesCount > 1 ? Math.max(4, 14 - barHeight) : 4;
-    const rowGap = 14;
+    const rowGap = 12;
     const barsHeight = seriesCount * barHeight + Math.max(0, seriesCount - 1) * barGap;
     const rowHeight = labelLineHeight + labelBarGap + barsHeight;
     const count = props.data.length;
@@ -342,9 +349,12 @@ export function BarChart(props: BarChartProps): JSX.Element {
       customBarWidth ??
       Math.max(
         8,
-        Math.min(36, (usableGroup - Math.max(0, seriesCount - 1) * barGap) / seriesCount),
+        Math.min(
+          DEFAULT_VERTICAL_MAX_BAR_WIDTH,
+          (usableGroup - Math.max(0, seriesCount - 1) * barGap) / seriesCount,
+        ),
       );
-    const barRadius = Math.min(4, barWidth / 2);
+    const barRadius = Math.min(3, barWidth / 2);
     const clusterWidth = seriesCount * barWidth + Math.max(0, seriesCount - 1) * barGap;
     const max = computedMax();
 
