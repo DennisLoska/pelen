@@ -342,4 +342,72 @@ describe("createVoiceController", () => {
       });
     });
   });
+
+  it("deduplicates concurrent stop(), protects new sessions from stale stop(), and guards pending getUserMedia on setMode()", async () => {
+    const restoreMedia = installFakeMediaRecorder();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        createRoot((dispose) => {
+          void (async () => {
+            try {
+              let resolveTranscribe: ((v: { text: string }) => void) | undefined;
+              const transcribeAudio = vi.fn(
+                () =>
+                  new Promise<{ text: string }>((res) => {
+                    resolveTranscribe = res;
+                  }),
+              );
+              const controller = createVoiceController({
+                defaultMode: "provider",
+                createBrowserSpeech: () => makeFakeBrowserSpeech(true),
+                transcribeAudio,
+              });
+
+              await controller.start();
+              const stop1 = controller.stop();
+              const stop2 = controller.stop();
+              expect(stop2).toBe(stop1);
+
+              // Cancel first in-flight stop and start a second session before the first promise settles.
+              controller.cancel();
+              await controller.start();
+              expect(controller.state()).toBe("recording");
+              resolveTranscribe?.({ text: "stale" });
+              expect(await stop1).toBeNull();
+              expect(controller.state()).toBe("recording");
+              controller.cancel();
+
+              // Pending getUserMedia during start() is cancelled when setMode() runs.
+              const lateTrackStop = vi.fn();
+              let resolveMic: ((s: MediaStream) => void) | undefined;
+              Object.defineProperty(navigator, "mediaDevices", {
+                configurable: true,
+                value: {
+                  getUserMedia: () =>
+                    new Promise<MediaStream>((res) => {
+                      resolveMic = res;
+                    }),
+                },
+              });
+              const pendingStart = controller.start();
+              controller.setMode("browser");
+              resolveMic?.({ getTracks: () => [{ stop: lateTrackStop }] } as unknown as MediaStream);
+              await pendingStart;
+              expect(lateTrackStop).toHaveBeenCalledTimes(1);
+              expect(controller.state()).toBe("idle");
+              expect(controller.mode()).toBe("browser");
+
+              dispose();
+              resolve();
+            } catch (err) {
+              dispose();
+              reject(err);
+            }
+          })();
+        });
+      });
+    } finally {
+      restoreMedia();
+    }
+  });
 });

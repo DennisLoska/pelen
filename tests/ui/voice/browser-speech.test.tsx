@@ -1,5 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAudioLevelMeter } from "../../../src/ui/voice/audio-levels.js";
 import {
   checkMicrophonePermission,
   checkOnDeviceSpeechAvailability,
@@ -414,5 +415,167 @@ describe("createBrowserSpeechRecognizer", () => {
         })();
       });
     });
+  });
+
+  it("reports ssr when window is undefined even if globalThis.navigator exists", () => {
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    try {
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: undefined,
+      });
+      const support = detectBrowserSpeechSupport();
+      expect(support.supported).toBe(false);
+      expect(support.reason).toBe("ssr");
+    } finally {
+      if (originalWindow) {
+        Object.defineProperty(globalThis, "window", originalWindow);
+      }
+    }
+  });
+
+  it("does not duplicate onTranscript on repeated interim events, clears unfinalized interim text on finish, and handles synchronous onend", async () => {
+    vi.useFakeTimers();
+    const { ctor, instances } = makeFakeSpeechRecognitionClass({
+      onStop: (instance) => {
+        instance.onend?.();
+      },
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const onTranscript = vi.fn();
+            const recognizer = createBrowserSpeechRecognizer({
+              meterMicrophone: false,
+              env: {
+                globalScope: { SpeechRecognition: ctor, isSecureContext: true },
+                navigator: { userAgent: "Chrome/139.0" },
+              },
+              onTranscript,
+            });
+            await recognizer.start();
+            const active = instances[0]!;
+
+            active.onresult?.({
+              resultIndex: 0,
+              results: {
+                length: 2,
+                0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
+                1: { isFinal: false, length: 1, 0: { transcript: "th" } },
+              },
+            });
+            active.onresult?.({
+              resultIndex: 1,
+              results: {
+                length: 2,
+                0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
+                1: { isFinal: false, length: 1, 0: { transcript: "there" } },
+              },
+            });
+            expect(onTranscript).toHaveBeenCalledTimes(1);
+            expect(onTranscript).toHaveBeenCalledWith("Hello");
+
+            const finalText = await recognizer.stop();
+            expect(finalText).toBe("Hello");
+            expect(recognizer.transcript()).toBe("Hello");
+            expect(recognizer.interimTranscript()).toBe("");
+            expect(vi.getTimerCount()).toBe(0);
+
+            dispose();
+            resolve();
+          } catch (err) {
+            dispose();
+            reject(err);
+          }
+        })();
+      });
+    });
+  });
+});
+
+describe("createAudioLevelMeter", () => {
+  it("samples AnalyserNode levels, falls back on denial, and stops tracks if stop() races getUserMedia", async () => {
+    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const originalAudioContext = globalThis.AudioContext;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCaf = globalThis.cancelAnimationFrame;
+
+    const trackStop = vi.fn();
+    const closeCtx = vi.fn().mockResolvedValue(undefined);
+    let resolveMic: ((s: MediaStream) => void) | undefined;
+    const getUserMedia = vi.fn();
+
+    class FakeAudioContext {
+      state: AudioContextState = "running";
+      close = closeCtx;
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 256,
+          frequencyBinCount: 64,
+          getByteFrequencyData(buf: Uint8Array) {
+            buf.fill(255);
+          },
+        };
+      }
+    }
+
+    try {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia },
+      });
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = FakeAudioContext;
+      globalThis.requestAnimationFrame = () => 42;
+      globalThis.cancelAnimationFrame = vi.fn();
+
+      // 1. Live AnalyserNode sampling
+      getUserMedia.mockResolvedValueOnce({ getTracks: () => [{ stop: trackStop }] });
+      const levelsSeen: Array<readonly number[]> = [];
+      const meter = createAudioLevelMeter({
+        barCount: 4,
+        acquireMic: true,
+        onLevels: (lvl) => levelsSeen.push(lvl),
+        onElapsedMs: () => {},
+      });
+      await meter.start();
+      expect(levelsSeen[levelsSeen.length - 1]).toEqual([1, 1, 1, 1]);
+      meter.stop();
+      expect(trackStop).toHaveBeenCalledTimes(1);
+      expect(closeCtx).toHaveBeenCalledTimes(1);
+
+      // 2. Permission denial falls back to simulated waves without throwing
+      getUserMedia.mockRejectedValueOnce(new Error("denied"));
+      await expect(meter.start()).resolves.toBeUndefined();
+      expect(levelsSeen[levelsSeen.length - 1]).toHaveLength(4);
+      meter.stop();
+
+      // 3. stop() before getUserMedia resolves stops the late-arriving track immediately
+      getUserMedia.mockImplementationOnce(
+        () =>
+          new Promise<MediaStream>((resolve) => {
+            resolveMic = resolve;
+          }),
+      );
+      const pendingStart = meter.start();
+      meter.stop();
+      const lateStop = vi.fn();
+      resolveMic?.({ getTracks: () => [{ stop: lateStop }] } as unknown as MediaStream);
+      await pendingStart;
+      expect(lateStop).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalMediaDevices) {
+        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
+      } else {
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      }
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCaf;
+    }
   });
 });

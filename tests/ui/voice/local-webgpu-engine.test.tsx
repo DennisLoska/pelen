@@ -385,6 +385,108 @@ describe("createLocalWebGpuEngine", () => {
       language: "en-US",
     });
 
-    await expect(loadOnnxRuntimeWeb()).rejects.toThrow("onnxruntime-web");
+    await expect(loadOnnxRuntimeWeb()).rejects.toThrow("loadOrt");
+  });
+
+  it("supports array inputMetadata for int64 targets, skips <1-hop Parakeet audio, deduplicates concurrent loads, and defers release during active decode", async () => {
+    const store = createMemoryModelStore();
+    const model = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    for (const file of model.files) {
+      if (file.role === "encoder") await store.put(file.url, new Uint8Array([1]));
+      else if (file.role === "decoder_joint") await store.put(file.url, new Uint8Array([2]));
+      else if (file.role === "vocab") {
+        await store.put(file.url, new TextEncoder().encode("<unk> 0\n▁Hi 1\n<blk> 2\n"));
+      } else {
+        await store.put(file.url, new TextEncoder().encode("{}"));
+      }
+    }
+
+    let createCalls = 0;
+    let encRuns = 0;
+    let releaseCalls = 0;
+    let sawTargetType = "";
+    let releaseEncGate: (() => void) | undefined;
+
+    const fakeOrt: OnnxRuntimeWebLike = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes) {
+          createCalls += 1;
+          await Promise.resolve();
+          if (bytes[0] === 1) {
+            return {
+              release: () => {
+                releaseCalls += 1;
+              },
+              async run() {
+                encRuns += 1;
+                if (encRuns === 1) {
+                  await new Promise<void>((res) => {
+                    releaseEncGate = res;
+                  });
+                }
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 0]), [1, 2, 1]),
+                  encoded_lengths: createTensor("int64", BigInt64Array.from([1n]), [1]),
+                };
+              },
+            };
+          }
+          return {
+            inputMetadata: [{ name: "targets", type: "tensor(int64)" }],
+            release: () => {
+              releaseCalls += 1;
+            },
+            async run(feeds) {
+              sawTargetType = feeds.targets?.type ?? "";
+              const logits = new Float32Array([0, 10, 0, 0, 10, 0, 0, 0]);
+              return {
+                outputs: createTensor("float32", logits, [1, 1, 1, 8]),
+                output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+              };
+            },
+          };
+        },
+      },
+    };
+
+    const engine = createLocalWebGpuEngine({
+      model,
+      store,
+      ort: fakeOrt,
+      detectRuntime: async () => ({
+        webgpuSupported: false,
+        webgpuAdapterAvailable: false,
+        wasmSupported: true,
+        executionProvider: "wasm",
+        statusMessage: "WASM",
+      }),
+    });
+
+    // Sub-hop audio (<160 samples) must return empty without running encoderSession.run().
+    expect(await engine.transcribe(new Float32Array(10))).toEqual({ text: "" });
+    expect(encRuns).toBe(0);
+    // Reset so we test concurrent initial session loads too.
+    await engine.unload();
+    createCalls = 0;
+    releaseCalls = 0;
+
+    // Concurrent transcribe() calls share one session pair allocation.
+    const t1 = engine.transcribe(new Float32Array(1600));
+    const t2 = engine.transcribe(new Float32Array(1600));
+    await vi.waitFor(() => expect(encRuns).toBeGreaterThanOrEqual(1));
+    expect(createCalls).toBe(2); // 1 encoder + 1 decoder only
+
+    // unload() during active transcription defers release() until active runs finish.
+    const unloadPromise = engine.unload();
+    expect(releaseCalls).toBe(0);
+    releaseEncGate?.();
+    const [r1, r2] = await Promise.all([t1, t2]);
+    await unloadPromise;
+    expect(r1.text).toBe("Hi");
+    expect(r2.text).toBe("Hi");
+    expect(sawTargetType).toBe("int64");
+    expect(releaseCalls).toBe(2);
   });
 });

@@ -309,7 +309,7 @@ export function detectBrowserSpeechSupport(env?: BrowserSpeechEnv): BrowserSpeec
     processLocallySupported: false,
   };
 
-  if (!nav && !env?.globalScope && typeof window === "undefined") {
+  if (typeof window === "undefined" && !env?.globalScope && !(env && "navigator" in env)) {
     return {
       supported: false,
       engine: "none",
@@ -665,6 +665,7 @@ export function createBrowserSpeechRecognizer(
     resolvePendingStop = undefined;
     pendingStop = null;
     if (!disposed) {
+      setTranscript(final);
       setInterimTranscript("");
       setState("idle");
       setElapsedMs(0);
@@ -751,11 +752,12 @@ export function createBrowserSpeechRecognizer(
           nextInterim = joinTranscriptParts(nextInterim, piece);
         }
       }
+      const prevCommitted = committedText;
       committedText = nextFinal;
       setInterimTranscript(nextInterim);
       const combined = joinTranscriptParts(committedText, nextInterim);
       setTranscript(combined);
-      if (nextFinal.length > 0) {
+      if (nextFinal.length > 0 && nextFinal !== prevCommitted) {
         options.onTranscript?.(nextFinal);
       }
     };
@@ -806,11 +808,21 @@ export function createBrowserSpeechRecognizer(
     meter.stop();
     const run = new Promise<string>((resolve) => {
       let settled = false;
+      // Guard against engines that omit `onend` after `stop()`; schedule before calling `active.stop()`.
+      const fallbackTimer = setTimeout(() => {
+        if (token === sessionToken) {
+          finishSession(token, null);
+        }
+      }, 2_000);
+      if (typeof fallbackTimer === "object" && fallbackTimer !== null && "unref" in fallbackTimer) {
+        (fallbackTimer as { unref?: () => void }).unref?.();
+      }
       const done = (text: string): void => {
         if (settled) {
           return;
         }
         settled = true;
+        clearTimeout(fallbackTimer);
         resolve(text);
       };
       resolvePendingStop = done;
@@ -823,20 +835,6 @@ export function createBrowserSpeechRecognizer(
         finishSession(token, null);
         done(committedText.trim());
       }
-      // Guard against engines that omit `onend` after `stop()`.
-      const fallbackTimer = setTimeout(() => {
-        if (token === sessionToken) {
-          finishSession(token, null);
-        }
-      }, 2_000);
-      if (typeof fallbackTimer === "object" && fallbackTimer !== null && "unref" in fallbackTimer) {
-        (fallbackTimer as { unref?: () => void }).unref?.();
-      }
-      const wrappedResolve = resolvePendingStop;
-      resolvePendingStop = (text: string) => {
-        clearTimeout(fallbackTimer);
-        wrappedResolve?.(text);
-      };
     });
     if (token === sessionToken) {
       pendingStop = run;

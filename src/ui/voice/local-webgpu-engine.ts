@@ -27,14 +27,21 @@ export type OnnxTensorDtype = "float32" | "int32" | "int64";
 export interface OnnxTensorLike {
   /** Element data type. */
   readonly type?: string;
-  /** Underlying typed array buffer. */
-  readonly data: Float32Array | Int32Array | BigInt64Array | ArrayLike<number | bigint>;
+  /** Underlying typed array or string buffer. */
+  readonly data:
+    | Float32Array
+    | Int32Array
+    | BigInt64Array
+    | readonly string[]
+    | ArrayLike<number | bigint | string>;
   /** Tensor dimension sizes. */
   readonly dims: readonly number[];
 }
 
 /** Minimal structural metadata for a session input. */
 export interface OnnxInputMetadataLike {
+  /** Input tensor name (present in `onnxruntime-web` array metadata). */
+  readonly name?: string;
   /** Optional input element type (for example `"int64"` or `"int32"`). */
   readonly type?: string;
 }
@@ -45,28 +52,39 @@ export interface OnnxInferenceSessionLike {
   readonly inputNames?: readonly string[];
   /** Ordered list of output tensor names produced by the session. */
   readonly outputNames?: readonly string[];
-  /** Optional metadata keyed by input tensor name. */
-  readonly inputMetadata?: Readonly<Record<string, OnnxInputMetadataLike>>;
+  /** Optional metadata as `onnxruntime-web`'s array or a record keyed by input name. */
+  readonly inputMetadata?:
+    | readonly OnnxInputMetadataLike[]
+    | Readonly<Record<string, OnnxInputMetadataLike>>;
   /** Runs inference on the provided input tensors and resolves output tensors. */
   run(feeds: Record<string, OnnxTensorLike>): Promise<Record<string, OnnxTensorLike>>;
   /** Releases underlying WASM/WebGPU allocations when supported. */
   release?: () => Promise<void> | void;
 }
 
+/** Session creation options compatible with `onnxruntime-web`. */
+export interface OnnxSessionCreateOptionsLike {
+  /** Execution providers ordered by preference. */
+  executionProviders?: readonly string[];
+  /** Graph optimization level supported by ONNX Runtime. */
+  graphOptimizationLevel?: "disabled" | "basic" | "extended" | "all";
+}
+
 /** Minimal structural shape matching `onnxruntime-web` module exports. */
 export interface OnnxRuntimeWebLike {
-  /** `Tensor` constructor matching `new ort.Tensor(type, data, dims)`. */
-  readonly Tensor: new (
-    type: OnnxTensorDtype,
-    data: Float32Array | Int32Array | BigInt64Array,
-    dims: readonly number[],
-  ) => OnnxTensorLike;
+  /** `Tensor` constructor matching `new ort.Tensor(type, data, dims)` overloads. */
+  readonly Tensor: {
+    /** Creates a numeric float32/int32 tensor. */
+    new (type: "float32" | "int32", data: Float32Array | Int32Array, dims: readonly number[]): OnnxTensorLike;
+    /** Creates an int64 tensor. */
+    new (type: "int64", data: BigInt64Array, dims: readonly number[]): OnnxTensorLike;
+  };
   /** `InferenceSession.create` factory for loading ONNX model bytes. */
   readonly InferenceSession: {
     /** Creates an inference session from ONNX model bytes and execution provider options. */
     create(
       modelBytes: Uint8Array,
-      options?: { executionProviders?: readonly string[]; graphOptimizationLevel?: string },
+      options?: OnnxSessionCreateOptionsLike,
     ): Promise<OnnxInferenceSessionLike>;
   };
 }
@@ -229,8 +247,9 @@ const ONNX_RUNTIME_SPECIFIER = "onnxruntime-web";
  * Dynamically imports the optional `onnxruntime-web` peer dependency.
  *
  * @returns Resolves to the loaded {@link OnnxRuntimeWebLike} module.
- * @remarks Rejects with an `Error` explaining how to install `onnxruntime-web`
- * or supply an explicit `ort`/`loadOrt` seam when the package is absent.
+ * @remarks Rejects with an `Error` explaining how to supply `ort` or
+ * `loadOrt: () => import("onnxruntime-web")` in bundled browser apps when the
+ * bare specifier cannot be resolved dynamically.
  * @example
  * ```ts
  * import { loadOnnxRuntimeWeb } from "@pelen/kit/ui";
@@ -243,7 +262,13 @@ const ONNX_RUNTIME_SPECIFIER = "onnxruntime-web";
 export async function loadOnnxRuntimeWeb(): Promise<OnnxRuntimeWebLike> {
   try {
     // Variable specifier keeps optional onnxruntime-web out of Vite/Rollup static graphs when absent.
-    const mod = (await import(/* @vite-ignore */ ONNX_RUNTIME_SPECIFIER)) as Partial<OnnxRuntimeWebLike>;
+    const raw = (await import(/* @vite-ignore */ ONNX_RUNTIME_SPECIFIER)) as
+      | (Partial<OnnxRuntimeWebLike> & { default?: Partial<OnnxRuntimeWebLike> })
+      | undefined;
+    const mod =
+      typeof raw?.Tensor === "function" && typeof raw?.InferenceSession?.create === "function"
+        ? raw
+        : raw?.default;
     if (typeof mod?.Tensor !== "function" || typeof mod?.InferenceSession?.create !== "function") {
       throw new Error("Loaded onnxruntime-web module is missing Tensor or InferenceSession.create.");
     }
@@ -251,7 +276,7 @@ export async function loadOnnxRuntimeWeb(): Promise<OnnxRuntimeWebLike> {
   } catch (err) {
     const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
     throw new Error(
-      `Optional dependency "onnxruntime-web" could not be loaded${detail}. Install it with "npm install onnxruntime-web" or pass the "ort"/"loadOrt" option.`,
+      `Optional dependency "onnxruntime-web" could not be loaded${detail}. Install it with "npm install onnxruntime-web"; in Vite/Rollup browser apps pass "ort" or "loadOrt: () => import('onnxruntime-web')".`,
       { cause: err },
     );
   }
@@ -754,7 +779,14 @@ function resolveModel(model: string | LocalVoiceModel | undefined): LocalVoiceMo
 }
 
 function detectTargetDtype(session: OnnxInferenceSessionLike): "int32" | "int64" {
-  const type = session.inputMetadata?.targets?.type;
+  const meta = session.inputMetadata;
+  let type: string | undefined;
+  if (Array.isArray(meta)) {
+    const targetEntry = meta.find((entry) => entry?.name === "targets");
+    type = targetEntry?.type;
+  } else if (meta && typeof meta === "object") {
+    type = (meta as Readonly<Record<string, OnnxInputMetadataLike>>).targets?.type;
+  }
   return type && type.toLowerCase().includes("int64") ? "int64" : "int32";
 }
 
@@ -783,6 +815,7 @@ function resolveWhisperPrompt(
  * @returns A {@link LocalWebGpuEngine} handle.
  * @remarks Dynamically imports `onnxruntime-web` only when transcribing unless
  * `ort` or `loadOrt` is supplied, keeping `openai` as the sole hard runtime dependency.
+ * Whisper transcription currently decodes the first 30-second chunk (`chunkLengthSec`).
  * @example
  * ```ts
  * import { createLocalWebGpuEngine } from "@pelen/kit/ui";
@@ -798,8 +831,12 @@ export function createLocalWebGpuEngine(
   const store = options.store ?? createDefaultModelStore();
   let activeModel = resolveModel(options.model);
   let loaded: LoadedModelBundle | null = null;
+  let loadGeneration = 0;
+  let inFlightLoad: { modelId: string; generation: number; promise: Promise<LoadedModelBundle> } | null = null;
   let ortModule: OnnxRuntimeWebLike | null = options.ort ?? null;
   let disposed = false;
+  const activeBundleCounts = new WeakMap<LoadedModelBundle, number>();
+  const deferredReleases = new Set<LoadedModelBundle>();
 
   const detectRuntime = (): Promise<LocalVoiceRuntimeInfo> =>
     options.detectRuntime ? options.detectRuntime() : detectLocalVoiceRuntime();
@@ -829,10 +866,37 @@ export function createLocalWebGpuEngine(
     }
   };
 
+  const scheduleRelease = async (bundle: LoadedModelBundle | null): Promise<void> => {
+    if (!bundle) {
+      return;
+    }
+    if ((activeBundleCounts.get(bundle) ?? 0) > 0) {
+      deferredReleases.add(bundle);
+      return;
+    }
+    deferredReleases.delete(bundle);
+    await releaseBundle(bundle);
+  };
+
+  const retainBundle = (bundle: LoadedModelBundle): void => {
+    activeBundleCounts.set(bundle, (activeBundleCounts.get(bundle) ?? 0) + 1);
+  };
+
+  const releaseBundleUsage = async (bundle: LoadedModelBundle): Promise<void> => {
+    const remaining = Math.max(0, (activeBundleCounts.get(bundle) ?? 1) - 1);
+    activeBundleCounts.set(bundle, remaining);
+    if (remaining === 0 && deferredReleases.has(bundle)) {
+      deferredReleases.delete(bundle);
+      await releaseBundle(bundle);
+    }
+  };
+
   const unload = async (): Promise<void> => {
+    loadGeneration += 1;
+    inFlightLoad = null;
     const previous = loaded;
     loaded = null;
-    await releaseBundle(previous);
+    await scheduleRelease(previous);
   };
 
   const dispose = async (): Promise<void> => {
@@ -896,7 +960,7 @@ export function createLocalWebGpuEngine(
     decoderBytes: Uint8Array,
     provider: "webgpu" | "wasm",
   ): Promise<{ encoder: OnnxInferenceSessionLike; decoder: OnnxInferenceSessionLike }> => {
-    const sessionOpts = {
+    const sessionOpts: OnnxSessionCreateOptionsLike = {
       executionProviders: provider === "webgpu" ? ["webgpu", "wasm"] : ["wasm"],
       graphOptimizationLevel: "all",
     };
@@ -914,18 +978,11 @@ export function createLocalWebGpuEngine(
     }
   };
 
-  const ensureLoaded = async (
+  const loadBundleInternal = async (
     model: LocalVoiceModel,
+    generation: number,
     signal?: AbortSignal,
   ): Promise<LoadedModelBundle> => {
-    if (disposed) {
-      throw new Error("Local WebGPU speech engine has been disposed.");
-    }
-    if (loaded && loaded.modelId === model.id) {
-      return loaded;
-    }
-    await unload();
-
     const files = await loadModelFiles(model, signal);
     const ort = await ensureOrt();
     const runtime = await detectRuntime();
@@ -996,12 +1053,48 @@ export function createLocalWebGpuEngine(
       };
     }
 
-    if (disposed) {
+    if (disposed || generation !== loadGeneration) {
       await releaseBundle(bundle);
+      throw new Error(
+        disposed
+          ? "Local WebGPU speech engine has been disposed."
+          : "Local WebGPU model load was superseded by unload or model change.",
+      );
+    }
+    const previous = loaded;
+    loaded = bundle;
+    if (previous && previous !== bundle) {
+      await scheduleRelease(previous);
+    }
+    return bundle;
+  };
+
+  const ensureLoaded = async (
+    model: LocalVoiceModel,
+    signal?: AbortSignal,
+  ): Promise<LoadedModelBundle> => {
+    if (disposed) {
       throw new Error("Local WebGPU speech engine has been disposed.");
     }
-    loaded = bundle;
-    return bundle;
+    if (loaded && loaded.modelId === model.id) {
+      return loaded;
+    }
+    if (inFlightLoad && inFlightLoad.modelId === model.id) {
+      return await inFlightLoad.promise;
+    }
+    if (loaded && loaded.modelId !== model.id) {
+      const previous = loaded;
+      loaded = null;
+      await scheduleRelease(previous);
+    }
+    const generation = ++loadGeneration;
+    const promise = loadBundleInternal(model, generation, signal).finally(() => {
+      if (inFlightLoad?.generation === generation) {
+        inFlightLoad = null;
+      }
+    });
+    inFlightLoad = { modelId: model.id, generation, promise };
+    return await promise;
   };
 
   const transcribe = async (
@@ -1011,104 +1104,113 @@ export function createLocalWebGpuEngine(
     const model = resolveModel(txOptions.model ?? activeModel);
     throwIfAborted(txOptions.signal);
     const bundle = await ensureLoaded(model, txOptions.signal);
-    const ort = await ensureOrt();
-    const createTensor = (
-      dtype: OnnxTensorDtype,
-      data: Float32Array | Int32Array | BigInt64Array,
-      dims: readonly number[],
-    ) => new ort.Tensor(dtype, data, dims);
+    retainBundle(bundle);
+    try {
+      throwIfAborted(txOptions.signal);
+      const ort = await ensureOrt();
+      const createTensor = (
+        dtype: OnnxTensorDtype,
+        data: Float32Array | Int32Array | BigInt64Array,
+        dims: readonly number[],
+      ): OnnxTensorLike =>
+        dtype === "int64"
+          ? new ort.Tensor("int64", data as BigInt64Array, dims)
+          : new ort.Tensor(dtype, data as Float32Array | Int32Array, dims);
 
-    const sampleRate = model.config.sampleRate;
-    const decodeAudio = options.decodeAudio ?? decodeAudioBlobToPcm;
-    const pcm = input instanceof Float32Array ? input : await decodeAudio(input, sampleRate);
-    throwIfAborted(txOptions.signal);
+      const sampleRate = model.config.sampleRate;
+      const decodeAudio = options.decodeAudio ?? decodeAudioBlobToPcm;
+      const pcm = input instanceof Float32Array ? input : await decodeAudio(input, sampleRate);
+      throwIfAborted(txOptions.signal);
 
-    if (pcm.length === 0) {
-      return { text: "", ...(txOptions.language ? { language: txOptions.language } : {}) };
-    }
-
-    if (model.architecture === "parakeet-tdt") {
-      const cfg = model.config as ParakeetTdtModelConfig;
-      const features = extractParakeetLogMelFeatures(pcm, {
-        sampleRate: cfg.sampleRate,
-        numMels: cfg.featuresSize,
-      });
-      if (features.numFrames === 0) {
+      if (pcm.length === 0) {
         return { text: "", ...(txOptions.language ? { language: txOptions.language } : {}) };
       }
 
-      const encOut = await bundle.encoderSession.run({
-        audio_signal: createTensor("float32", features.data, [
-          1,
-          features.numMels,
-          features.numFrames,
-        ]),
-        length: createTensor("int64", BigInt64Array.from([BigInt(features.validFrames)]), [1]),
-      });
+      if (model.architecture === "parakeet-tdt") {
+        const cfg = model.config as ParakeetTdtModelConfig;
+        const features = extractParakeetLogMelFeatures(pcm, {
+          sampleRate: cfg.sampleRate,
+          numMels: cfg.featuresSize,
+        });
+        if (features.numFrames === 0 || features.validFrames === 0) {
+          return { text: "", ...(txOptions.language ? { language: txOptions.language } : {}) };
+        }
 
-      const outputsTensor = pickOutput(encOut, ["outputs", "encoder_outputs"], 0);
-      const lengthsTensor = pickOutput(encOut, ["encoded_lengths"], 1);
-      if (!outputsTensor) {
-        throw new Error("Parakeet encoder session returned no outputs tensor.");
+        const encOut = await bundle.encoderSession.run({
+          audio_signal: createTensor("float32", features.data, [
+            1,
+            features.numMels,
+            features.numFrames,
+          ]),
+          length: createTensor("int64", BigInt64Array.from([BigInt(features.validFrames)]), [1]),
+        });
+
+        const outputsTensor = pickOutput(encOut, ["outputs", "encoder_outputs"], 0);
+        const lengthsTensor = pickOutput(encOut, ["encoded_lengths"], 1);
+        if (!outputsTensor) {
+          throw new Error("Parakeet encoder session returned no outputs tensor.");
+        }
+        const encData = toNumberArray(outputsTensor.data);
+        const encHidden = Number(outputsTensor.dims[1] ?? cfg.encoderHiddenSize);
+        const maxFrames = Number(
+          outputsTensor.dims[2] ?? Math.floor(encData.length / Math.max(1, encHidden)),
+        );
+        const rawEncodedLen = lengthsTensor
+          ? Number(lengthsTensor.data[0] ?? maxFrames)
+          : maxFrames;
+
+        const vocab = bundle.parakeetVocab!;
+        const decoded = await runParakeetTdtGreedyDecode({
+          encoderOutputs: encData,
+          encoderHiddenSize: encHidden,
+          encodedLength: rawEncodedLen,
+          maxFrames,
+          decoderSession: bundle.decoderSession,
+          createTensor,
+          vocabSize: vocab.tokens.length,
+          blankTokenId: vocab.blankTokenId,
+          durations: cfg.durations,
+          decoderLayers: cfg.decoderLayers,
+          decoderHiddenSize: cfg.decoderHiddenSize,
+          maxTokensPerStep: cfg.maxTokensPerStep,
+          targetDtype: detectTargetDtype(bundle.decoderSession),
+          ...(txOptions.signal ? { signal: txOptions.signal } : {}),
+        });
+        return {
+          text: decodeParakeetTokens(decoded.tokenIds, vocab),
+          language: "en",
+        };
       }
-      const encData = toNumberArray(outputsTensor.data);
-      const encHidden = Number(outputsTensor.dims[1] ?? cfg.encoderHiddenSize);
-      const maxFrames = Number(
-        outputsTensor.dims[2] ?? Math.floor(encData.length / Math.max(1, encHidden)),
-      );
-      const rawEncodedLen = lengthsTensor
-        ? Number(lengthsTensor.data[0] ?? maxFrames)
-        : maxFrames;
 
-      const vocab = bundle.parakeetVocab!;
-      const decoded = await runParakeetTdtGreedyDecode({
-        encoderOutputs: encData,
-        encoderHiddenSize: encHidden,
-        encodedLength: rawEncodedLen,
-        maxFrames,
+      const cfg = model.config as WhisperModelConfig;
+      const tokenizer = bundle.whisperTokenizer!;
+      const features = extractWhisperLogMelFeatures(pcm, {
+        sampleRate: cfg.sampleRate,
+        numMels: cfg.featuresSize,
+        nFft: cfg.nFft,
+        hopLength: cfg.hopLength,
+        chunkLengthSec: cfg.chunkLengthSec,
+      });
+      const promptTokenIds = resolveWhisperPrompt(cfg, tokenizer, txOptions.language);
+      const tokenIds = await runWhisperGreedyDecode({
+        inputFeatures: features.data,
+        numMels: features.numMels,
+        numFrames: features.numFrames,
+        encoderSession: bundle.encoderSession,
         decoderSession: bundle.decoderSession,
         createTensor,
-        vocabSize: vocab.tokens.length,
-        blankTokenId: vocab.blankTokenId,
-        durations: cfg.durations,
-        decoderLayers: cfg.decoderLayers,
-        decoderHiddenSize: cfg.decoderHiddenSize,
-        maxTokensPerStep: cfg.maxTokensPerStep,
-        targetDtype: detectTargetDtype(bundle.decoderSession),
+        promptTokenIds,
+        eosTokenId: cfg.eosTokenId,
+        maxTokens: cfg.maxTokens,
         ...(txOptions.signal ? { signal: txOptions.signal } : {}),
       });
       return {
-        text: decodeParakeetTokens(decoded.tokenIds, vocab),
-        language: "en",
+        text: decodeWhisperTokens(tokenIds, tokenizer),
+        ...(txOptions.language ? { language: txOptions.language } : {}),
       };
+    } finally {
+      await releaseBundleUsage(bundle);
     }
-
-    const cfg = model.config as WhisperModelConfig;
-    const tokenizer = bundle.whisperTokenizer!;
-    const features = extractWhisperLogMelFeatures(pcm, {
-      sampleRate: cfg.sampleRate,
-      numMels: cfg.featuresSize,
-      nFft: cfg.nFft,
-      hopLength: cfg.hopLength,
-      chunkLengthSec: cfg.chunkLengthSec,
-    });
-    const promptTokenIds = resolveWhisperPrompt(cfg, tokenizer, txOptions.language);
-    const tokenIds = await runWhisperGreedyDecode({
-      inputFeatures: features.data,
-      numMels: features.numMels,
-      numFrames: features.numFrames,
-      encoderSession: bundle.encoderSession,
-      decoderSession: bundle.decoderSession,
-      createTensor,
-      promptTokenIds,
-      eosTokenId: cfg.eosTokenId,
-      maxTokens: cfg.maxTokens,
-      ...(txOptions.signal ? { signal: txOptions.signal } : {}),
-    });
-    return {
-      text: decodeWhisperTokens(tokenIds, tokenizer),
-      ...(txOptions.language ? { language: txOptions.language } : {}),
-    };
   };
 
   if (getOwner()) {

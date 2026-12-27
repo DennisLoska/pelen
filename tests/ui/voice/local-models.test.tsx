@@ -190,10 +190,13 @@ describe("downloadLocalModel and cache stores", () => {
     expect(progressEvents[progressEvents.length - 1]?.percent).toBe(100);
     expect(fetchFn).toHaveBeenCalledTimes(2);
 
+    const getSpy = vi.spyOn(store, "get");
     const status = await getLocalModelStatus(model, { store });
     expect(status.installed).toBe(true);
     expect(status.missingFiles).toEqual([]);
     expect(status.bytesStored).toBe(20);
+    expect(getSpy).not.toHaveBeenCalled();
+    getSpy.mockRestore();
 
     // Second call skips network and serves from cache.
     const cachedProgress: boolean[] = [];
@@ -289,7 +292,8 @@ describe("downloadLocalModel and cache stores", () => {
     expect(await csStore.list()).toEqual([]);
 
     const rows = new Map<string, unknown>();
-    const makeReq = <T,>(compute: () => T): IDBRequest<T> => {
+    let abortNextWrite = false;
+    const makeReq = <T,>(compute: () => T, tx?: { oncomplete: (() => void) | null; onabort: (() => void) | null; error: Error | null }, mode?: IDBTransactionMode): IDBRequest<T> => {
       const req = {
         result: undefined as unknown as T,
         error: null,
@@ -297,8 +301,19 @@ describe("downloadLocalModel and cache stores", () => {
         onerror: null as ((ev: Event) => void) | null,
       };
       queueMicrotask(() => {
+        if (mode === "readwrite" && abortNextWrite) {
+          abortNextWrite = false;
+          if (tx) {
+            tx.error = new Error("QuotaExceededError");
+            tx.onabort?.();
+          }
+          return;
+        }
         req.result = compute();
         req.onsuccess?.(new Event("success"));
+        if (mode === "readwrite") {
+          tx?.oncomplete?.();
+        }
       });
       return req as unknown as IDBRequest<T>;
     };
@@ -307,37 +322,43 @@ describe("downloadLocalModel and cache stores", () => {
         const db = {
           objectStoreNames: { contains: () => true },
           createObjectStore: vi.fn(),
-          transaction() {
-            return {
+          transaction(_storeName: string, mode: IDBTransactionMode) {
+            const tx = {
+              error: null as Error | null,
+              oncomplete: null as (() => void) | null,
+              onabort: null as (() => void) | null,
+              onerror: null as (() => void) | null,
               objectStore() {
                 return {
-                  get: (k: string) => makeReq(() => rows.get(k)),
-                  getKey: (k: string) => makeReq(() => (rows.has(k) ? k : undefined)),
+                  get: (k: string) => makeReq(() => rows.get(k), tx, mode),
+                  getKey: (k: string) => makeReq(() => (rows.has(k) ? k : undefined), tx, mode),
                   put: (v: unknown, k: string) =>
                     makeReq(() => {
                       rows.set(k, v);
                       return k;
-                    }),
+                    }, tx, mode),
                   delete: (k: string) =>
                     makeReq(() => {
                       rows.delete(k);
                       return undefined;
-                    }),
-                  getAllKeys: () => makeReq(() => [...rows.keys()]),
+                    }, tx, mode),
+                  getAllKeys: () => makeReq(() => [...rows.keys()], tx, mode),
                   clear: () =>
                     makeReq(() => {
                       rows.clear();
                       return undefined;
-                    }),
+                    }, tx, mode),
                 };
               },
             };
+            return tx;
           },
         };
         const openReq = {
           result: db,
           error: null,
           onupgradeneeded: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
           onsuccess: null as (() => void) | null,
           onerror: null as (() => void) | null,
         };
@@ -354,10 +375,18 @@ describe("downloadLocalModel and cache stores", () => {
     expect(await idbStore.has("https://example.com/x")).toBe(true);
     expect([...((await idbStore.get("https://example.com/x")) ?? [])]).toEqual([3, 4, 5]);
     expect(await idbStore.list()).toEqual(["https://example.com/x"]);
+    abortNextWrite = true;
+    await expect(
+      idbStore.put("https://example.com/big", new Uint8Array([1, 2, 3])),
+    ).rejects.toThrow("QuotaExceededError");
     await idbStore.delete("https://example.com/x");
     expect(await idbStore.has("https://example.com/x")).toBe(false);
     await idbStore.put("https://example.com/y", new Uint8Array([2]));
     await idbStore.clear();
     expect(await idbStore.list()).toEqual([]);
+
+    expect(await csStore.size?.("https://example.com/missing")).toBeNull();
+    await csStore.put("https://example.com/sized", new Uint8Array([1, 2, 3, 4]), "application/octet-stream");
+    expect(await csStore.size?.("https://example.com/sized")).toBe(4);
   });
 });

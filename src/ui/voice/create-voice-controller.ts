@@ -233,10 +233,12 @@ export function createVoiceController(
   const [localRuntime, setLocalRuntime] = createSignal<LocalVoiceRuntimeInfo | null>(null);
 
   let disposed = false;
+  let starting = false;
   let activeToken = 0;
   let activeAbort: AbortController | undefined;
   let latestStopTranscript: string | null = null;
   let activeSessionMode: VoiceMode | null = null;
+  let pendingStop: Promise<string | null> | null = null;
 
   const localEngine = options.localEngine ?? createLocalWebGpuEngine();
 
@@ -416,6 +418,8 @@ export function createVoiceController(
 
   const cancel = (): void => {
     activeToken += 1;
+    starting = false;
+    pendingStop = null;
     if (activeAbort) {
       activeAbort.abort();
       activeAbort = undefined;
@@ -434,8 +438,10 @@ export function createVoiceController(
     if (!isVoiceMode(nextMode)) {
       return;
     }
-    if (state() !== "idle") {
+    if (starting || state() !== "idle") {
       cancel();
+    } else {
+      activeSessionMode = null;
     }
     setRequestedMode(nextMode);
     if (persistMode) {
@@ -450,7 +456,7 @@ export function createVoiceController(
   };
 
   const start = async (): Promise<void> => {
-    if (disposed || state() !== "idle") {
+    if (disposed || starting || state() !== "idle") {
       return;
     }
     setBlobError(null);
@@ -467,44 +473,91 @@ export function createVoiceController(
       return;
     }
 
-    activeToken += 1;
+    starting = true;
+    const token = ++activeToken;
     activeSessionMode = effective;
 
-    if (effective === "browser") {
-      await browserSpeech.start();
-      if (browserSpeech.state() === "idle") {
+    try {
+      if (effective === "browser") {
+        await browserSpeech.start();
+        if (token === activeToken && browserSpeech.state() === "idle") {
+          activeSessionMode = null;
+        }
+        return;
+      }
+
+      await recorder.start();
+      if (token === activeToken && recorder.state() === "idle") {
         activeSessionMode = null;
       }
-      return;
-    }
-
-    await recorder.start();
-    if (recorder.state() === "idle") {
-      activeSessionMode = null;
+    } finally {
+      if (token === activeToken) {
+        starting = false;
+      }
     }
   };
 
-  const stop = async (): Promise<string | null> => {
+  const stop = (): Promise<string | null> => {
+    if (pendingStop !== null) {
+      return pendingStop;
+    }
+    const token = activeToken;
     const current = activeSessionMode ?? mode();
+
     if (current === "browser") {
-      const text = await browserSpeech.stop();
-      if (activeSessionMode === "browser") {
-        activeSessionMode = null;
+      let run: Promise<string | null> | null = null;
+      let settled = false;
+      run = (async () => {
+        try {
+          const text = await browserSpeech.stop();
+          if (token === activeToken && activeSessionMode === "browser") {
+            activeSessionMode = null;
+          }
+          return token === activeToken ? text : null;
+        } finally {
+          settled = true;
+          if (run !== null && pendingStop === run) {
+            pendingStop = null;
+          }
+        }
+      })();
+      if (!settled) {
+        pendingStop = run;
       }
-      return text;
+      return run;
     }
+
     if (recorder.state() !== "recording") {
-      return latestStopTranscript;
+      return Promise.resolve(latestStopTranscript);
     }
+
     latestStopTranscript = null;
     setBlobState("transcribing");
-    const blob = await recorder.stop();
-    if (blob === null) {
-      activeSessionMode = null;
-      setBlobState("idle");
-      return null;
+    let run: Promise<string | null> | null = null;
+    let settled = false;
+    run = (async () => {
+      try {
+        const blob = await recorder.stop();
+        if (token !== activeToken) {
+          return null;
+        }
+        if (blob === null) {
+          activeSessionMode = null;
+          setBlobState("idle");
+          return null;
+        }
+        return latestStopTranscript;
+      } finally {
+        settled = true;
+        if (run !== null && pendingStop === run) {
+          pendingStop = null;
+        }
+      }
+    })();
+    if (!settled) {
+      pendingStop = run;
     }
-    return latestStopTranscript;
+    return run;
   };
 
   const toggle = async (): Promise<void> => {

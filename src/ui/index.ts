@@ -398,6 +398,7 @@ export {
   type OnnxInferenceSessionLike,
   type OnnxInputMetadataLike,
   type OnnxRuntimeWebLike,
+  type OnnxSessionCreateOptionsLike,
   type OnnxTensorDtype,
   type OnnxTensorLike,
   type ParakeetFeatureOptions,

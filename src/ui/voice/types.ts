@@ -220,6 +220,8 @@ export interface LocalModelStore {
   get(url: string): Promise<Uint8Array | null>;
   /** Checks whether a file URL is present in storage. */
   has(url: string): Promise<boolean>;
+  /** Returns the stored byte length without loading file contents into memory when supported. */
+  size?(url: string): Promise<number | null>;
   /** Persists bytes for a file URL with an optional MIME type. */
   put(url: string, bytes: Uint8Array, contentType?: string): Promise<void>;
   /** Removes a cached file URL if present. */

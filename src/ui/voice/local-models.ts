@@ -340,6 +340,9 @@ export function createMemoryModelStore(): LocalModelStore {
     async has(url) {
       return entries.has(url);
     },
+    async size(url) {
+      return entries.get(url)?.byteLength ?? null;
+    },
     async put(url, bytes) {
       entries.set(url, bytes.slice());
     },
@@ -392,17 +395,31 @@ export function createCacheStorageModelStore(
       const cache = await openCache();
       return (await cache.match(url)) !== undefined;
     },
+    async size(url) {
+      const cache = await openCache();
+      const response = await cache.match(url);
+      if (!response) {
+        return null;
+      }
+      const header = response.headers.get("content-length");
+      const parsed = header ? Number.parseInt(header, 10) : Number.NaN;
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+    },
     async put(url, bytes, contentType = "application/octet-stream") {
       const cache = await openCache();
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
+      const body =
+        bytes.byteOffset === 0 &&
+        bytes.byteLength === bytes.buffer.byteLength &&
+        bytes.buffer instanceof ArrayBuffer
+          ? bytes.buffer
+          : bytes.slice().buffer;
       await cache.put(
         url,
-        new Response(copy.buffer, {
+        new Response(body, {
           status: 200,
           headers: {
             "content-type": contentType,
-            "content-length": String(copy.byteLength),
+            "content-length": String(bytes.byteLength),
           },
         }),
       );
@@ -459,6 +476,10 @@ export function createIndexedDbModelStore(
         }
       };
       request.onsuccess = () => resolve(request.result);
+      request.onblocked = () => {
+        dbPromise = null;
+        reject(new Error("IndexedDB model store upgrade is blocked by another tab."));
+      };
       request.onerror = () => {
         dbPromise = null;
         reject(request.error ?? new Error("Failed to open IndexedDB model store."));
@@ -474,10 +495,39 @@ export function createIndexedDbModelStore(
     const db = await openDb();
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(DEFAULT_LOCAL_MODEL_IDB_STORE, mode);
+      let settled = false;
+      let hasResult = false;
+      let resultValue!: T;
+      const fail = (err: unknown): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(err ?? new Error("IndexedDB model store transaction failed."));
+      };
+      const succeed = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve(resultValue);
+      };
+      tx.oncomplete = () => {
+        if (hasResult || mode === "readwrite") {
+          succeed();
+        }
+      };
+      tx.onabort = () => fail(tx.error ?? new Error("IndexedDB model store transaction aborted."));
+      tx.onerror = () => fail(tx.error ?? new Error("IndexedDB model store transaction failed."));
       const request = fn(tx.objectStore(DEFAULT_LOCAL_MODEL_IDB_STORE));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () =>
-        reject(request.error ?? new Error("IndexedDB model store request failed."));
+      request.onsuccess = () => {
+        resultValue = request.result;
+        hasResult = true;
+        if (mode === "readonly") {
+          succeed();
+        }
+      };
+      request.onerror = () => fail(request.error ?? new Error("IndexedDB model store request failed."));
     });
   };
 
@@ -500,9 +550,13 @@ export function createIndexedDbModelStore(
       return key !== undefined;
     },
     async put(url, bytes) {
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      await runTx("readwrite", (store) => store.put(copy.buffer, url));
+      const payload =
+        bytes.byteOffset === 0 &&
+        bytes.byteLength === bytes.buffer.byteLength &&
+        bytes.buffer instanceof ArrayBuffer
+          ? bytes.buffer
+          : bytes.slice().buffer;
+      await runTx("readwrite", (store) => store.put(payload, url));
     },
     async delete(url) {
       await runTx("readwrite", (store) => store.delete(url));
@@ -530,11 +584,19 @@ export function createIndexedDbModelStore(
  * ```
  */
 export function createDefaultModelStore(): LocalModelStore {
-  if (typeof caches !== "undefined" && typeof caches.open === "function") {
-    return createCacheStorageModelStore();
+  try {
+    if (typeof caches !== "undefined" && typeof caches.open === "function") {
+      return createCacheStorageModelStore();
+    }
+  } catch {
+    // Sandboxed iframes or restricted environments may throw SecurityError on caches access.
   }
-  if (typeof indexedDB !== "undefined" && typeof indexedDB.open === "function") {
-    return createIndexedDbModelStore();
+  try {
+    if (typeof indexedDB !== "undefined" && typeof indexedDB.open === "function") {
+      return createIndexedDbModelStore();
+    }
+  } catch {
+    // Sandboxed iframes or restricted environments may throw SecurityError on indexedDB access.
   }
   return createMemoryModelStore();
 }
@@ -609,8 +671,8 @@ export async function getLocalModelStatus(
     const present = await store.has(file.url);
     if (present) {
       installedFiles.push(file.role);
-      const cached = await store.get(file.url);
-      bytesStored += cached ? cached.byteLength : file.sizeBytes;
+      const knownSize = store.size ? await store.size(file.url) : null;
+      bytesStored += knownSize !== null && knownSize >= 0 ? knownSize : file.sizeBytes;
     } else {
       missingFiles.push(file.role);
     }
