@@ -145,13 +145,96 @@ describe("ProviderStatusList", () => {
   });
 
   it("refreshes and shows a disabled spinner while refreshing", async () => {
-    const user = userEvent.setup(); const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    const firstRefresh = vi.fn();
+    const secondRefresh = vi.fn();
+    const [onRefresh, setOnRefresh] = createSignal<() => void>(firstRefresh);
     const [refreshing, setRefreshing] = createSignal(false);
-    render(() => <ProviderStatusList providers={defaultsSnapshot.providers} ladder={defaultsSnapshot.ladder} onRefresh={onRefresh} refreshing={refreshing()} />);
-    await user.click(screen.getByRole("button", { name: "Refresh" })); expect(onRefresh).toHaveBeenCalledOnce();
+    render(() => (
+      <ProviderStatusList
+        providers={defaultsSnapshot.providers}
+        ladder={defaultsSnapshot.ladder}
+        onRefresh={onRefresh()}
+        refreshing={refreshing()}
+      />
+    ));
+    const refreshButton = screen.getByRole("button", { name: "Refresh" });
+    const list = screen.getByRole("list");
+    expect(refreshButton.parentElement).toHaveClass("flex", "justify-end");
+    expect(list.parentElement).toContainElement(refreshButton);
+    await user.click(refreshButton);
+    expect(firstRefresh).toHaveBeenCalledOnce();
+
+    setOnRefresh(() => secondRefresh);
+    await user.click(refreshButton);
+    expect(secondRefresh).toHaveBeenCalledOnce();
+
     setRefreshing(true);
-    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(refreshButton).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Refreshing");
+  });
+});
+
+describe("AiSettingsPanel Providers header refresh", () => {
+  it("aligns the Refresh button on the same row as the Providers heading instead of inside ProviderStatusList", async () => {
+    const user = userEvent.setup();
+    let resolveRefresh!: () => void;
+    const onRefresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    const { container } = render(() => (
+      <AiSettingsPanel snapshot={defaultsSnapshot} onRefresh={onRefresh} />
+    ));
+
+    const heading = screen.getByRole("heading", { name: "Providers" });
+    const refreshButtons = screen.getAllByRole("button", { name: "Refresh" });
+    expect(refreshButtons).toHaveLength(1);
+    const refreshButton = refreshButtons[0]!;
+
+    const headerRow = heading.parentElement;
+    expect(headerRow).not.toBeNull();
+    expect(headerRow).toContainElement(refreshButton);
+    expect(headerRow).toHaveClass("flex", "flex-wrap", "items-center", "justify-between");
+
+    const cardHeader = headerRow!.parentElement!;
+    const providersCard = cardHeader.parentElement!;
+    expect(
+      within(cardHeader).getByText("Provider availability in fallback ladder order."),
+    ).toBeInTheDocument();
+    const providersList = within(providersCard).getByRole("list");
+    expect(providersList.parentElement).not.toContainElement(refreshButton);
+
+    await user.click(refreshButton);
+    expect(onRefresh).toHaveBeenCalledOnce();
+    expect(refreshButton).toBeDisabled();
+    expect(within(refreshButton).getByRole("status")).toHaveTextContent("Refreshing");
+    expect(await axe(container)).toHaveNoViolations();
+
+    resolveRefresh();
+    await waitFor(() => expect(refreshButton).toBeEnabled());
+    expect(within(refreshButton).queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("omits the Refresh button from the Providers header in controlled mode without onRefresh", () => {
+    render(() => <AiSettingsPanel snapshot={defaultsSnapshot} />);
+    expect(screen.getByRole("heading", { name: "Providers" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+  });
+
+  it("hides the Providers header and Refresh button when sections.providers is false", () => {
+    render(() => (
+      <AiSettingsPanel
+        snapshot={defaultsSnapshot}
+        onRefresh={vi.fn()}
+        sections={{ providers: false }}
+      />
+    ));
+    expect(screen.queryByRole("heading", { name: "Providers" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   });
 });
 

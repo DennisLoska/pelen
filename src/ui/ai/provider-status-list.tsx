@@ -147,6 +147,29 @@ function computeBudgetProgress(usage: AiProviderUsage): {
   };
 }
 
+/** Internal refresh button shared by {@link ProviderStatusList} and the Providers card header. */
+export function ProviderRefreshButton(props: {
+  onRefresh: () => void | Promise<void>;
+  refreshing?: boolean;
+}): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      aria-label={t().refresh}
+      disabled={props.refreshing}
+      onClick={() => void props.onRefresh()}
+    >
+      <Show when={props.refreshing} fallback={<IconRefresh size={14} />}>
+        <Spinner size={14} label={t().refreshing} />
+      </Show>
+      {t().refresh}
+    </Button>
+  );
+}
+
 /**
  * Displays configured AI providers ordered by fallback Ladder with readiness, usage, rate-limit, and Cooldown badges.
  *
@@ -186,18 +209,10 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
       <Show when={props.onRefresh}>
         {(onRefresh) => (
           <div class="flex justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={t().refresh}
-              disabled={props.refreshing}
-              onClick={() => void onRefresh()()}
-            >
-              <Show when={props.refreshing} fallback={<IconRefresh size={14} />}>
-                <Spinner size={14} label={t().refreshing} />
-              </Show>
-              {t().refresh}
-            </Button>
+            <ProviderRefreshButton
+              onRefresh={onRefresh()}
+              refreshing={props.refreshing}
+            />
           </div>
         )}
       </Show>

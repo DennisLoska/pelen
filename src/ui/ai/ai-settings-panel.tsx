@@ -48,7 +48,11 @@ import { FallbackLadderEditor } from "./fallback-ladder-editor.js";
 import { keepOrder, routeKey, selectableModels, type SelectableModel } from "./merge-models.js";
 import { ModelManager } from "./model-manager.js";
 import { ModelPicker } from "./model-picker.js";
-import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
+import {
+  formatCooldownTime,
+  ProviderRefreshButton,
+  ProviderStatusList,
+} from "./provider-status-list.js";
 
 function ladderSummary(snapshot: AiSettingsSnapshot): string {
   const routes = snapshot.ladderRoutes;
@@ -524,15 +528,23 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                 <Show when={showProviders()}>
                   <Card>
                     <CardHeader>
-                      <CardTitle>{t().providersTitle}</CardTitle>
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <CardTitle>{t().providersTitle}</CardTitle>
+                        <Show when={refreshHandler()}>
+                          {(onRefresh) => (
+                            <ProviderRefreshButton
+                              refreshing={isLoading()}
+                              onRefresh={onRefresh()}
+                            />
+                          )}
+                        </Show>
+                      </div>
                       <CardDescription>{t().providersDescription}</CardDescription>
                     </CardHeader>
                     <CardContent>
                       <ProviderStatusList
                         providers={snap().providers}
                         ladder={snap().ladder}
-                        refreshing={isLoading()}
-                        onRefresh={refreshHandler()}
                       />
                     </CardContent>
                   </Card>
