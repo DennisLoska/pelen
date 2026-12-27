@@ -157,3 +157,30 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
   await expect(steps.first()).toContainText(/pelenloth-smart-v1|Pelenloth Local Agent/);
 });
+
+test("aligns the Providers refresh button with the card header and refreshes", async ({ page, open, checkA11y }) => {
+  await open("settings");
+  const heading = page.getByRole("heading", { name: "Providers", exact: true });
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await expect(heading).toBeVisible();
+  await expect(refresh).toBeVisible();
+
+  const headingBox = await heading.boundingBox();
+  const refreshBox = await refresh.boundingBox();
+  expect(headingBox).not.toBeNull();
+  expect(refreshBox).not.toBeNull();
+  expect(refreshBox!.x).toBeGreaterThanOrEqual(headingBox!.x + headingBox!.width);
+  expect(refreshBox!.y).toBeLessThan(headingBox!.y + headingBox!.height);
+  expect(headingBox!.y).toBeLessThan(refreshBox!.y + refreshBox!.height);
+
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.endsWith("/api/ai/settings") &&
+      response.ok(),
+  );
+  await refresh.click();
+  await refreshed;
+  await expect(refresh).toBeEnabled();
+  await checkA11y("settings");
+});
