@@ -2,10 +2,10 @@ import { children, createEffect, createMemo, createSignal, For, on, onCleanup, S
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconAlert, IconAudio, IconChevronDown, IconPlay } from "../icons.js";
+import { IconAlert, IconAudio, IconChevronDown, IconPause, IconPlay } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Checkbox } from "../primitives/checkbox.js";
-import { buildWaveformPeaks, formatMediaTime, normalizeMetaPills } from "./media-utils.js";
+import { buildWaveformPeaks, formatMediaTime, normalizeMetaPills, waveformBarMotion } from "./media-utils.js";
 import { createKeyedRows } from "./keyed-rows.js";
 
 /** Single key/value metadata entry inside a {@link MediaCardSection}. */
@@ -209,8 +209,10 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
       .some((node) => node !== null && node !== undefined && node !== false && node !== ""),
   );
 
+  const itemKind = createMemo(() => props.item.kind);
+
   const safeUrl = createMemo(() =>
-    safeMediaUrl(props.item.url, { allowDataImage: props.item.kind === "image" }),
+    safeMediaUrl(props.item.url, { allowDataImage: itemKind() === "image" }),
   );
 
   const safePoster = createMemo(() =>
@@ -260,11 +262,67 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
     }
   };
 
+  let audioEl: HTMLAudioElement | undefined;
+  let audioPlayRequest = 0;
+  const [audioPlaying, setAudioPlaying] = createSignal(false);
+  const [audioCurrentTime, setAudioCurrentTime] = createSignal(0);
+  const [audioLoadedDuration, setAudioLoadedDuration] = createSignal(0);
+
+  const pauseCardAudio = (): void => {
+    audioPlayRequest += 1;
+    if (audioEl) {
+      try {
+        audioEl.pause();
+      } catch {
+        // Ignore pause errors in non-media environments.
+      }
+    }
+    setAudioPlaying(false);
+  };
+
+  const resetCardAudio = (): void => {
+    pauseCardAudio();
+    setAudioCurrentTime(0);
+    setAudioLoadedDuration(0);
+  };
+
+  const toggleCardAudio = (): void => {
+    if (!audioEl) return;
+    if (audioPlaying()) {
+      pauseCardAudio();
+      return;
+    }
+    audioPlayRequest += 1;
+    const request = audioPlayRequest;
+    setAudioPlaying(true);
+    try {
+      const result = audioEl.play();
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {
+          if (request === audioPlayRequest) {
+            setAudioPlaying(false);
+          }
+        });
+      }
+    } catch {
+      if (request === audioPlayRequest) {
+        setAudioPlaying(false);
+      }
+    }
+  };
+
   createEffect(
     on(
-      () => [props.item.kind, safeUrl()] as const,
-      () => {
+      [itemKind, safeUrl],
+      ([kind, url]) => {
         pauseCardVideo();
+        if (kind !== "video" || !url) {
+          videoEl = undefined;
+        }
+        resetCardAudio();
+        if (kind !== "audio" || !url) {
+          audioEl = undefined;
+        }
       },
       { defer: true },
     ),
@@ -273,6 +331,8 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
   onCleanup(() => {
     pauseCardVideo();
     videoEl = undefined;
+    pauseCardAudio();
+    audioEl = undefined;
   });
 
   const metaPills = createMemo(() => normalizeMetaPills(props.item.meta));
@@ -287,6 +347,82 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
           PREVIEW_WAVEFORM_BARS,
         )
       : [],
+  );
+
+  const audioEffectiveDuration = createMemo(() => {
+    const loaded = audioLoadedDuration();
+    if (Number.isFinite(loaded) && loaded > 0) return loaded;
+    const hint = props.item.durationSec;
+    return hint !== undefined && Number.isFinite(hint) && hint > 0 ? hint : 0;
+  });
+
+  const audioProgressRatio = createMemo(() => {
+    const dur = audioEffectiveDuration();
+    return dur > 0 ? Math.min(1, Math.max(0, audioCurrentTime() / dur)) : 0;
+  });
+
+  const audioDurationLabel = createMemo(() => {
+    const dur = audioEffectiveDuration();
+    if (dur <= 0) return undefined;
+    if (audioPlaying() || audioCurrentTime() > 0) {
+      return `${formatMediaTime(audioCurrentTime())} / ${formatMediaTime(dur)}`;
+    }
+    return formatMediaTime(dur);
+  });
+
+  const renderAudioStage = (showPlayIndicator: boolean): JSX.Element => (
+    <div class="relative flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-muted/70 via-muted/40 to-primary/10 px-5 py-4">
+      <div
+        data-audio-waveform=""
+        data-playing={audioPlaying() ? "true" : "false"}
+        class="flex h-14 w-full items-center gap-[3px]"
+        aria-hidden="true"
+      >
+        <For each={audioPeaks()}>
+          {(amp, idx) => {
+            const motion = waveformBarMotion(idx());
+            const barPos = () => (idx() + 0.5) / PREVIEW_WAVEFORM_BARS;
+            const isPlayed = () => audioProgressRatio() > 0 && barPos() <= audioProgressRatio();
+            return (
+              <span
+                data-waveform-bar=""
+                data-played={isPlayed() ? "true" : "false"}
+                class={cn(
+                  "block min-w-0 flex-1 origin-center rounded-full transition-colors duration-150",
+                  audioPlaying() &&
+                    "animate-[pelen-audio-wave_760ms_ease-in-out_infinite] motion-reduce:animate-none",
+                  isPlayed()
+                    ? "bg-primary"
+                    : audioPlaying()
+                      ? "bg-primary/35"
+                      : "bg-primary/70 group-hover:bg-primary",
+                )}
+                style={{
+                  height: `${Math.round(amp * 100)}%`,
+                  "animation-duration": audioPlaying() ? `${motion.durationMs}ms` : undefined,
+                  "animation-delay": audioPlaying() ? `${motion.delayMs}ms` : undefined,
+                }}
+              />
+            );
+          }}
+        </For>
+      </div>
+      <Show when={showPlayIndicator}>
+        <span
+          aria-hidden="true"
+          class={cn(
+            "inline-flex size-9 items-center justify-center rounded-full shadow-xs transition-all duration-200",
+            audioPlaying()
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "bg-background/90 text-foreground ring-1 ring-border/75 group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground group-hover:ring-primary/50",
+          )}
+        >
+          <Show when={audioPlaying()} fallback={<IconPlay size={15} class="translate-x-0.5 fill-current" />}>
+            <IconPause size={15} class="fill-current" />
+          </Show>
+        </span>
+      </Show>
+    </div>
   );
 
   const renderPreview = (): JSX.Element => (
@@ -390,28 +526,22 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
           </Show>
 
           <Show when={props.item.kind === "audio"}>
-            <div class="relative flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-muted/70 via-muted/40 to-primary/10 px-5 py-4">
-              <div class="flex h-14 w-full items-center gap-[3px]" aria-hidden="true">
-                <For each={audioPeaks()}>
-                  {(amp) => (
-                    <span
-                      class="flex-1 rounded-full bg-primary/70 transition-colors group-hover:bg-primary"
-                      style={{ height: `${Math.round(amp * 100)}%` }}
-                    />
-                  )}
-                </For>
+            <Show
+              when={!props.onOpen}
+              fallback={renderAudioStage(false)}
+            >
+              <div class="relative h-full w-full">
+                <button
+                  type="button"
+                  aria-label={audioPlaying() ? t().pauseItem(props.item.title) : t().playItem(props.item.title)}
+                  aria-pressed={audioPlaying()}
+                  onClick={toggleCardAudio}
+                  class="relative block h-full w-full cursor-pointer p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  {renderAudioStage(true)}
+                </button>
               </div>
-              <div class="flex items-center gap-2 text-xs text-muted-foreground">
-                <span class="inline-flex size-6 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <IconAudio size={13} />
-                </span>
-                <Show when={props.item.durationSec !== undefined}>
-                  <span class="rounded-md bg-background/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground tabular-nums shadow-2xs">
-                    {formatMediaTime(props.item.durationSec ?? 0)}
-                  </span>
-                </Show>
-              </div>
-            </div>
+            </Show>
           </Show>
         </>
       )}
@@ -429,6 +559,33 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
       )}
     >
       <div class="relative aspect-[4/3] w-full overflow-hidden rounded-t-[11px] bg-muted/40">
+        <Show when={props.item.kind === "audio" ? safeUrl() : null}>
+          {(validAudioUrl) => (
+            <audio
+              ref={(el) => {
+                audioEl = el;
+              }}
+              src={validAudioUrl()}
+              preload="metadata"
+              onPlay={() => setAudioPlaying(true)}
+              onPause={() => setAudioPlaying(false)}
+              onEnded={() => setAudioPlaying(false)}
+              onTimeUpdate={(e) => setAudioCurrentTime(e.currentTarget.currentTime)}
+              onLoadedMetadata={(e) => {
+                if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                  setAudioLoadedDuration(e.currentTarget.duration);
+                }
+              }}
+              onDurationChange={(e) => {
+                if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                  setAudioLoadedDuration(e.currentTarget.duration);
+                }
+              }}
+              onError={() => setAudioPlaying(false)}
+            />
+          )}
+        </Show>
+
         <Show
           when={props.onOpen}
           fallback={<div class="h-full w-full">{renderPreview()}</div>}
@@ -443,6 +600,46 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
               {renderPreview()}
             </button>
           )}
+        </Show>
+
+        <Show when={props.item.kind === "audio" && safeUrl()}>
+          <span
+            aria-hidden="true"
+            class="pointer-events-none absolute right-2.5 top-2.5 inline-flex size-7 items-center justify-center rounded-full bg-background/85 text-primary ring-1 ring-border/60 shadow-2xs backdrop-blur-xs"
+          >
+            <IconAudio size={13} />
+          </span>
+          <Show when={props.onOpen}>
+            <button
+              type="button"
+              aria-label={audioPlaying() ? t().pauseItem(props.item.title) : t().playItem(props.item.title)}
+              aria-pressed={audioPlaying()}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleCardAudio();
+              }}
+              class={cn(
+                "absolute bottom-2.5 left-2.5 z-10 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full shadow-xs transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0 md:min-w-0 md:size-9",
+                audioPlaying()
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "bg-background/90 text-foreground ring-1 ring-border/75 hover:scale-105 hover:bg-primary hover:text-primary-foreground hover:ring-primary/50",
+              )}
+            >
+              <Show when={audioPlaying()} fallback={<IconPlay size={14} class="translate-x-0.5 fill-current" />}>
+                <IconPause size={14} class="fill-current" />
+              </Show>
+            </button>
+          </Show>
+          <Show when={audioDurationLabel()}>
+            {(label) => (
+              <span
+                aria-hidden="true"
+                class="pointer-events-none absolute bottom-2.5 right-2.5 rounded-md bg-background/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground tabular-nums shadow-2xs backdrop-blur-xs"
+              >
+                {label()}
+              </span>
+            )}
+          </Show>
         </Show>
 
         <Show when={props.selectable}>

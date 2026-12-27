@@ -178,13 +178,23 @@ function MediaGallery() {
           downloadName="autumn-forest.mp4"
           muted
         />
-        <AudioPlayer
-          src="/media/demo-audio.mp3"
-          title="Anchor of the Soul"
-          subtitle="Paired soundtrack · 112 kbps stereo"
-          durationSec={12}
-          downloadName="anchor-of-the-soul.mp3"
-        />
+        <VStack gap="md">
+          <AudioPlayer
+            src="/media/demo-audio.mp3"
+            title="Anchor of the Soul"
+            subtitle="Paired soundtrack · 112 kbps stereo"
+            durationSec={12}
+            downloadName="anchor-of-the-soul.mp3"
+          />
+          <AudioPlayer
+            src="/media/demo-audio.mp3"
+            layout="minimal"
+            title="Anchor of the Soul (Minimal)"
+            subtitle="Single-row compact player · 112 kbps stereo"
+            durationSec={12}
+            downloadName="anchor-of-the-soul.mp3"
+          />
+        </VStack>
       </Grid>
 
       <Divider decorative />

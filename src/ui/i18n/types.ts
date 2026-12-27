@@ -670,6 +670,10 @@ export interface PelenUiDataMessages {
 export interface PelenUiMediaMessages {
   /** Fallback text when {@link AudioPlayer} receives an unsafe or invalid URL. */
   readonly audioUnavailable: string;
+  /** Fallback accessible group label for {@link AudioPlayer}. */
+  readonly audioPlayer?: string;
+  /** Formats the accessible group label for a titled {@link AudioPlayer}. */
+  readonly audioPlayerFor?: (title: string) => string;
   /** Fallback accessible label for the {@link AudioPlayer} seek slider. */
   readonly audioTimeline: string;
   /** Formats the seek slider `aria-label` for titled audio or video media. */
@@ -754,9 +758,9 @@ export interface PelenUiMediaMessages {
   readonly imageFallbackWord: string;
   /** Fallback text inside {@link MediaCard} when a media URL is unsafe. */
   readonly unavailableMedia: string;
-  /** Formats the play button `aria-label` for a video {@link MediaCard}. */
+  /** Formats the play button `aria-label` for a video or audio {@link MediaCard}. */
   readonly playItem: (title: string) => string;
-  /** Formats the pause button `aria-label` for a video {@link MediaCard}. */
+  /** Formats the pause button `aria-label` for a video or audio {@link MediaCard}. */
   readonly pauseItem: (title: string) => string;
   /** Formats the open button `aria-label` for a {@link MediaCard}. */
   readonly openItem: (title: string) => string;

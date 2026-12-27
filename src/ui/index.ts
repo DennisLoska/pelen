@@ -493,7 +493,11 @@ export {
 } from "./ai/create-usage-cost.js";
 export { UsageCostPanel, type UsageCostPanelProps } from "./ai/usage-cost-panel.js";
 export { CodeBlock, type CodeBlockProps } from "./code/code-block.js";
-export { AudioPlayer, type AudioPlayerProps } from "./media/audio-player.js";
+export {
+  AudioPlayer,
+  type AudioPlayerLayout,
+  type AudioPlayerProps,
+} from "./media/audio-player.js";
 export { VideoPlayer, type VideoPlayerProps } from "./media/video-player.js";
 export {
   ImageViewer,

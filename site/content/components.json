@@ -625,8 +625,8 @@
     "name": "AudioPlayer",
     "export": "AudioPlayer",
     "category": "media",
-    "description": "Accessible waveform audio player with play/pause, scrubbing, playback rate cycling, mute toggle, error callback forwarding, and safeMediaUrl validation.",
-    "usage": "import { AudioPlayer } from \"@pelen/kit/ui\";\n\nexport function VoiceClip() {\n  return (\n    <AudioPlayer\n      src=\"/audio/narration.wav\"\n      title=\"Scene 01 narration\"\n      subtitle=\"48 kHz · stereo\"\n      durationSec={18}\n    />\n  );\n}",
+    "description": "Accessible waveform audio player with play/pause, scrubbing, animated playback waves, playback rate cycling, mute toggle, error callback forwarding, safeMediaUrl validation, and a compact single-row minimal layout.",
+    "usage": "import { AudioPlayer } from \"@pelen/kit/ui\";\n\nexport function VoiceClip() {\n  return (\n    <>\n      <AudioPlayer\n        src=\"/audio/narration.wav\"\n        title=\"Scene 01 narration\"\n        subtitle=\"48 kHz · stereo\"\n        durationSec={18}\n        downloadName=\"narration.wav\"\n      />\n      <AudioPlayer\n        src=\"/audio/narration.wav\"\n        layout=\"minimal\"\n        title=\"Scene 01 narration\"\n        durationSec={18}\n        downloadName=\"narration.wav\"\n      />\n    </>\n  );\n}",
     "propsInterface": "AudioPlayerProps"
   },
   {
@@ -643,7 +643,7 @@
     "name": "MediaCard",
     "export": "MediaCard",
     "category": "media",
-    "description": "4:3 media preview card for image, video, and audio assets with selection checkboxes, structured collapsible metadata sections, dropdown-safe actions/footer slots, and safe URL validation.",
+    "description": "4:3 media preview card for image, video, and audio assets with inline audio/video click-to-play and animated waveforms, selection checkboxes, structured collapsible metadata sections, dropdown-safe actions/footer slots, and safe URL validation.",
     "usage": "import { MediaCard } from \"@pelen/kit/ui\";\n\nexport function RenderTile() {\n  return (\n    <MediaCard\n      item={{\n        id: \"asset-1\",\n        kind: \"image\",\n        url: \"/images/render-01.png\",\n        title: \"Studio still 01\",\n        meta: { ratio: \"4:3\", format: \"PNG\" },\n      }}\n    />\n  );\n}",
     "propsInterface": "MediaCardProps"
   },
@@ -652,7 +652,7 @@
     "name": "AssetGrid",
     "export": "AssetGrid",
     "category": "media",
-    "description": "Responsive gallery grid of MediaCards with multi-select support, structured metadata sections, custom card actions/body/footer slots, empty state, and built-in ImageViewer lightbox.",
+    "description": "Responsive gallery grid of MediaCards with inline audio/video playback and animated waveforms, multi-select support, structured metadata sections, custom card actions/body/footer slots, empty state, and built-in ImageViewer lightbox.",
     "usage": "import { AssetGrid, type MediaCardItem } from \"@pelen/kit/ui\";\n\nconst items: MediaCardItem[] = [\n  { id: \"a1\", kind: \"image\", url: \"/images/frame-01.png\", title: \"Frame 01\" },\n  { id: \"a2\", kind: \"audio\", url: \"/audio/take-01.wav\", title: \"Voice take\", durationSec: 12 },\n];\n\nexport function Gallery() {\n  return <AssetGrid items={items} />;\n}",
     "propsInterface": "AssetGridProps"
   },

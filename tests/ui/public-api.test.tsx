@@ -2,6 +2,8 @@ import * as ui from "../../dist/ui/index.js";
 import type {
   AiSettingsPanelSections,
   AppShellProps,
+  AudioPlayerLayout,
+  AudioPlayerProps,
   BarChartProps,
   ChatLauncherPosition,
   ChatLauncherProps,
@@ -112,5 +114,9 @@ describe("UI public API", () => {
       ((position: ChatLauncherPosition) => void) | undefined
     >();
     expectTypeOf<ChatLauncherProps["storageKey"]>().toEqualTypeOf<string | undefined>();
+  });
+
+  it("publishes AudioPlayer layout prop contract", () => {
+    expectTypeOf<AudioPlayerProps["layout"]>().toEqualTypeOf<AudioPlayerLayout | undefined>();
   });
 });

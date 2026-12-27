@@ -1125,8 +1125,10 @@ describe("Shell, Code, Data, Media, and System localization", () => {
             }}
           />
           <AudioPlayer src="javascript:alert(1)" />
+          <AudioPlayer src="/sample.mp3" layout="minimal" title="Demo" durationSec={12} />
           <VideoPlayer src="javascript:alert(1)" />
           <ImageViewer open={false} onOpenChange={vi.fn()} images={[]} />
+          <AssetGrid items={[{ id: "aud-1", kind: "audio", url: "/track.mp3", title: "Track", durationSec: 10 }]} />
           <AssetGrid items={[]} />
           <SystemStatusStrip onClick={() => {}} />
           <CpuCard
@@ -1205,6 +1207,8 @@ describe("Shell, Code, Data, Media, and System localization", () => {
     expect(screen.getByText("Keine Unterschiede")).toBeInTheDocument();
     expect(screen.getByText("Läuft")).toBeInTheDocument();
     expect(screen.getByText("Audio nicht verfügbar: ungültige oder unsichere Audio-URL.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Audioplayer: Demo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Track abspielen" })).toBeInTheDocument();
     expect(screen.getByText("Video nicht verfügbar: ungültige oder unsichere Video-URL.")).toBeInTheDocument();
     expect(screen.getByText("Keine Medien")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Systemtelemetrie wird geladen" })).toBeInTheDocument();
@@ -1217,6 +1221,8 @@ describe("Shell, Code, Data, Media, and System localization", () => {
     setLocale("en");
     await waitFor(() => {
       expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Audio player: Demo" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Play Track" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
       expect(screen.getByText("No results found.")).toBeInTheDocument();
       expect(screen.getByText("No differences")).toBeInTheDocument();

@@ -422,6 +422,8 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
   },
   media: {
     audioUnavailable: "Audio unavailable: invalid or unsafe audio source URL.",
+    audioPlayer: "Audio player",
+    audioPlayerFor: (title) => `Audio player: ${title}`,
     audioTimeline: "Audio timeline",
     seekMedia: (title) => `Seek ${title}`,
     timeOf: (current, total) => `${current} of ${total}`,

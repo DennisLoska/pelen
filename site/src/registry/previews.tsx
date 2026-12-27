@@ -1259,16 +1259,29 @@ function SequenceCardPreview() {
 }
 
 function AudioPlayerPreview() {
+  const samplePeaks = [0.24, 0.42, 0.68, 0.85, 0.74, 0.52, 0.64, 0.92, 0.79, 0.58, 0.46, 0.71, 0.88, 0.62, 0.49, 0.35];
   return (
-    <AudioPlayer
-      class="w-full max-w-lg"
-      src={assetUrl("media/demo-audio.mp3")}
-      title="Anchor of the Soul"
-      subtitle="Instrumental · 112 kbps stereo"
-      durationSec={12}
-      downloadName="anchor-of-the-soul.mp3"
-      peaks={[0.24, 0.42, 0.68, 0.85, 0.74, 0.52, 0.64, 0.92, 0.79, 0.58, 0.46, 0.71, 0.88, 0.62, 0.49, 0.35]}
-    />
+    <div class="flex w-full max-w-lg flex-col gap-3">
+      <AudioPlayer
+        class="w-full"
+        src={assetUrl("media/demo-audio.mp3")}
+        title="Anchor of the Soul"
+        subtitle="Instrumental · 112 kbps stereo"
+        durationSec={12}
+        downloadName="anchor-of-the-soul.mp3"
+        peaks={samplePeaks}
+      />
+      <AudioPlayer
+        class="w-full"
+        src={assetUrl("media/demo-audio.mp3")}
+        layout="minimal"
+        title="Anchor of the Soul (Minimal)"
+        subtitle="Single-row compact layout"
+        durationSec={12}
+        downloadName="anchor-of-the-soul.mp3"
+        peaks={samplePeaks}
+      />
+    </div>
   );
 }
 
