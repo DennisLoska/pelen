@@ -1,5 +1,6 @@
 import { PelenError } from "../../ai/errors.js";
 import { routeCooldowns } from "../../ai/status.js";
+import { transcriptionRouteCooldowns } from "../../ai/transcription.js";
 import type { ProviderRateLimits } from "../../ai/transports/rate-limits.js";
 import type {
   Catalog,
@@ -623,26 +624,50 @@ function assembleVoiceSettingsSnapshot(
   let effective: AiVoiceOverride | null = null;
   let effectiveStatus: AiVoiceSettingsSnapshot["effectiveStatus"];
 
+  function getVoiceRouteStatus(
+    route: AiVoiceOverride,
+  ): NonNullable<AiVoiceSettingsSnapshot["effectiveStatus"]> {
+    const provider = providers.find((entry) => entry.id === route.provider);
+    if (provider === undefined || !provider.configured) {
+      return { state: "unconfigured" };
+    }
+    const routeHits = transcriptionRouteCooldowns(sttStatus, route.provider, route.model);
+    if (routeHits !== undefined) {
+      const cooldownUntil = latestCooldownUntil(routeHits);
+      if (cooldownUntil !== undefined) {
+        return { state: "cooldown", cooldownUntil };
+      }
+      return { state: "ready" };
+    }
+    return {
+      state: provider.state,
+      ...(provider.cooldownUntil !== undefined ? { cooldownUntil: provider.cooldownUntil } : {}),
+    };
+  }
+
   if (cleanOverride !== null) {
-    const allowed = allowsVoice === undefined || allowsVoice(cleanOverride);
-    const provider = providers.find((entry) => entry.id === cleanOverride.provider);
-    if (!allowed || provider === undefined) {
+    const allowed =
+      allowsVoice !== undefined
+        ? allowsVoice(cleanOverride)
+        : catalog.some(
+            (entry) =>
+              entry.provider === cleanOverride.provider && entry.model === cleanOverride.model,
+          );
+    if (!allowed) {
       effectiveStatus = { state: "unconfigured" };
-    } else if (provider.state === "ready") {
-      effective = cloneOverride(cleanOverride);
-      effectiveStatus = { state: "ready" };
     } else {
-      effectiveStatus = {
-        state: provider.state,
-        ...(provider.cooldownUntil !== undefined ? { cooldownUntil: provider.cooldownUntil } : {}),
-      };
+      const routeStatus = getVoiceRouteStatus(cleanOverride);
+      if (routeStatus.state === "ready") {
+        effective = cloneOverride(cleanOverride);
+      }
+      effectiveStatus = routeStatus;
     }
   } else {
     for (const route of routes) {
-      const provider = providers.find((entry) => entry.id === route.provider);
-      if (provider?.state === "ready") {
+      const routeStatus = getVoiceRouteStatus(route);
+      if (routeStatus.state === "ready") {
         effective = cloneOverride(route);
-        effectiveStatus = { state: "ready" };
+        effectiveStatus = routeStatus;
         break;
       }
     }

@@ -302,4 +302,51 @@ describe("createChatTranscribeHandler", () => {
     });
     t.verify();
   });
+
+  it("returns 499 without calling onError when client aborts an in-flight router.transcribe request", async () => {
+    const onError = vi.fn();
+    const controller = new AbortController();
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai",
+          fetch: (_input, init) =>
+            new Promise<Response>((_resolve, reject) => {
+              const abort = () => reject(new DOMException("Aborted", "AbortError"));
+              if (init?.signal?.aborted) {
+                abort();
+                return;
+              }
+              init?.signal?.addEventListener("abort", abort, { once: true });
+              queueMicrotask(() => controller.abort());
+            }),
+        }),
+      ],
+    });
+    const handler = createChatTranscribeHandler({
+      transcriber: router,
+      authorize: () => ({ userId: "alice" }),
+      onError,
+    });
+
+    const res = await handler(
+      new Request("https://app.example/api/chat/transcribe", {
+        method: "POST",
+        headers: { origin: "https://app.example", "content-type": "audio/wav" },
+        body: SAMPLE_AUDIO,
+        signal: controller.signal,
+      }),
+    );
+
+    expect(res.status).toBe(499);
+    expect(await res.json()).toEqual({
+      error: {
+        code: "bad_request",
+        message: "Request cancelled.",
+        retryable: false,
+      },
+    });
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

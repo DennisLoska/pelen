@@ -7,9 +7,11 @@ import {
   KNOWN_TRANSCRIPTION_MODELS,
   type TranscriptionModelDefinition,
 } from "./transcription-models.js";
+import { normalizeGeminiModelId } from "./transports/google-gemini-content.js";
 import type {
   AudioInput,
   Clock,
+  Cooldown,
   CooldownStore,
   ProviderConfig,
   ProviderId,
@@ -303,6 +305,22 @@ export function snapshotTranscriptionConfig(
   return copy;
 }
 
+function validateProviderTranscriptionModel(
+  provider: NormalizedProviderConfig,
+  model: string,
+): void {
+  if (provider.kind === "gemini") {
+    try {
+      normalizeGeminiModelId(model);
+    } catch {
+      throw new PelenError("configuration", {
+        route: { provider: provider.id, model },
+        hint: `Invalid Gemini transcription model ID "${model}".`,
+      });
+    }
+  }
+}
+
 export function normalizeTranscriptionConfig(
   input: TranscriptionConfig | undefined,
   providers: readonly NormalizedProviderConfig[],
@@ -347,6 +365,7 @@ export function normalizeTranscriptionConfig(
           hint: unsupportedTranscriptionHint(provider),
         });
       }
+      validateProviderTranscriptionModel(provider, entry.id);
       const key = routeKey({ provider: entry.provider, model: entry.id });
       if (seen.has(key)) {
         throw new PelenError("configuration");
@@ -435,6 +454,7 @@ export function normalizeTranscriptionConfig(
             hint: unsupportedTranscriptionHint(provider),
           });
         }
+        validateProviderTranscriptionModel(provider, step.model);
         route = { provider: step.provider, model: step.model };
       }
       const key = routeKey(route);
@@ -622,7 +642,27 @@ export function allowsTranscriptionRoute(
     return false;
   }
   const provider = config.providers.find((entry) => entry.id === route.provider);
-  return provider !== undefined && supportsTranscription(provider);
+  if (provider === undefined || !supportsTranscription(provider)) {
+    return false;
+  }
+  return config.transcription.catalog.some(
+    (entry) => entry.provider === route.provider && entry.id === route.model,
+  );
+}
+
+// Internal per-route cooldown resolver kept off the serializable RouterTranscriptionStatus.
+const transcriptionRouteCooldownResolver = new WeakMap<
+  RouterTranscriptionStatus,
+  (providerId: string, model: string) => readonly Cooldown[]
+>();
+
+export function transcriptionRouteCooldowns(
+  status: RouterTranscriptionStatus,
+  providerId: string,
+  model: string,
+): readonly Cooldown[] | undefined {
+  const resolve = transcriptionRouteCooldownResolver.get(status);
+  return resolve?.(providerId, model);
 }
 
 export async function buildTranscriptionStatus(
@@ -642,26 +682,43 @@ export async function buildTranscriptionStatus(
     const now = clock.now();
 
     const sttRuntimes = runtimes.filter((runtime) => supportsTranscription(runtime.config));
+    const runtimesById = new Map(sttRuntimes.map((runtime) => [runtime.id, runtime]));
+
+    const cooldownsForRoute = (runtime: RuntimeProvider, model: string): readonly Cooldown[] => {
+      const scopeKey = runtime.config.quotaScope?.({ provider: runtime.id, model }) ?? runtime.id;
+      return activeCooldowns.filter((entry) => entry.until > now && entry.key === scopeKey);
+    };
+
     const providers = await Promise.all(
       sttRuntimes.map(async (runtime): Promise<TranscriptionProviderStatus> => {
         const configured = await cancellable(() => runtime.isConfigured(), deadline.signal);
         const defaultModel =
           config.transcription.defaultsByProvider.get(runtime.id) ?? runtime.config.defaultModel;
-        const scopeKey =
-          runtime.config.quotaScope?.({ provider: runtime.id, model: defaultModel }) ?? runtime.id;
+        const routeModels = config.transcription.routes
+          .filter((route) => route.provider === runtime.id)
+          .map((route) => route.model);
+        const modelsForProvider = routeModels.length > 0 ? routeModels : [defaultModel];
 
-        let maxUntil: number | undefined;
-        for (const entry of activeCooldowns) {
-          if (entry.until > now && (entry.provider === runtime.id || entry.key === scopeKey)) {
-            if (maxUntil === undefined || entry.until > maxUntil) {
-              maxUntil = entry.until;
-            }
+        let earliestReadyAt: number | undefined;
+        let hasReadyRoute = false;
+        for (const model of modelsForProvider) {
+          const hits = cooldownsForRoute(runtime, model);
+          if (hits.length === 0) {
+            hasReadyRoute = true;
+            break;
+          }
+          let routeUntil = hits[0]!.until;
+          for (let i = 1; i < hits.length; i += 1) {
+            if (hits[i]!.until > routeUntil) routeUntil = hits[i]!.until;
+          }
+          if (earliestReadyAt === undefined || routeUntil < earliestReadyAt) {
+            earliestReadyAt = routeUntil;
           }
         }
 
         const state: TranscriptionProviderStatus["state"] = !configured
           ? "unconfigured"
-          : maxUntil !== undefined
+          : !hasReadyRoute && earliestReadyAt !== undefined
             ? "cooldown"
             : "ready";
 
@@ -670,8 +727,8 @@ export async function buildTranscriptionStatus(
           kind: runtime.config.kind,
           configured,
           state,
-          ...(state === "cooldown" && maxUntil !== undefined
-            ? { cooldownUntil: new Date(maxUntil).toISOString() }
+          ...(state === "cooldown" && earliestReadyAt !== undefined
+            ? { cooldownUntil: new Date(earliestReadyAt).toISOString() }
             : {}),
           defaultModel,
         };
@@ -679,11 +736,17 @@ export async function buildTranscriptionStatus(
     );
 
     checkDeadline(deadline, options.signal);
-    return {
+    const status: RouterTranscriptionStatus = {
       providers,
       catalog: config.transcription.catalog.map((entry) => ({ ...entry })),
       routes: config.transcription.routes.map((route) => ({ ...route })),
     };
+    transcriptionRouteCooldownResolver.set(status, (providerId, model) => {
+      const runtime = runtimesById.get(providerId);
+      if (runtime === undefined) return [];
+      return cooldownsForRoute(runtime, model);
+    });
+    return status;
   } catch (error) {
     checkDeadline(deadline, options.signal);
     throw error;

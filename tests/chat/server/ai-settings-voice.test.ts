@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropic, gemini, openai, openaiCompatible, pelen } from "../../../src/ai/index.js";
+import { anthropic, gemini, memoryCooldownStore, openai, openaiCompatible, pelen } from "../../../src/ai/index.js";
 import type { AiVoiceOverride } from "../../../src/chat/protocol.js";
 import {
   buildAiSettingsSnapshot,
@@ -148,5 +148,129 @@ describe("AI Settings voiceSettings snapshot & voice override handler", () => {
       }),
     );
     expect(res.status).toBe(404);
+  });
+
+  it("rejects unlisted or malformed models on PUT /ai/settings/voice", async () => {
+    let saved: AiVoiceOverride | null = null;
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai" }),
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key" }),
+      ],
+      env: {},
+    });
+    const service = createAiSettingsService({
+      router,
+      getVoiceOverride: () => saved,
+      setVoiceOverride: (_ctx, next) => {
+        saved = next;
+      },
+    });
+    const handler = createAiSettingsVoiceHandler({ service });
+
+    const unlisted = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "gemini", model: "gemini-2.5-pro" }),
+      }),
+    );
+    expect(unlisted.status).toBe(400);
+    expect(saved).toBeNull();
+
+    const traversal = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "gemini", model: "../../v1/files" }),
+      }),
+    );
+    expect(traversal.status).toBe(400);
+    expect(saved).toBeNull();
+  });
+
+  it("evaluates per-route quotaScope cooldowns for automatic voice routes and pinned voice overrides", async () => {
+    let now = 1_700_000_000_000;
+    const clock = { now: () => now };
+    const cooldowns = memoryCooldownStore({ now: () => now });
+    let saved: AiVoiceOverride | null = null;
+
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai",
+          quotaScope: (route) => `${route.provider}/${route.model}`,
+        }),
+      ],
+      transcription: {
+        routes: [
+          { provider: "openai", model: "gpt-4o-mini-transcribe" },
+          { provider: "openai", model: "gpt-4o-transcribe" },
+        ],
+      },
+      cooldowns,
+      clock,
+      env: {},
+    });
+    const service = createAiSettingsService({
+      router,
+      getVoiceOverride: () => saved,
+      setVoiceOverride: (_ctx, next) => {
+        saved = next;
+      },
+    });
+
+    // Chat model cooldown must not mark STT provider or route as cooled down.
+    await cooldowns.set({
+      key: "openai/gpt-6-luna",
+      provider: "openai",
+      reason: "rate_limited",
+      until: now + 30_000,
+    });
+    const chatCooled = await service.get(undefined);
+    expect(chatCooled.voiceSettings?.providers.find((p) => p.id === "openai")?.state).toBe("ready");
+    expect(chatCooled.voiceSettings?.effective).toEqual({
+      provider: "openai",
+      model: "gpt-4o-mini-transcribe",
+    });
+
+    // Cooling down step 1 promotes ready step 2 automatically.
+    await cooldowns.set({
+      key: "openai/gpt-4o-mini-transcribe",
+      provider: "openai",
+      reason: "rate_limited",
+      until: now + 30_000,
+    });
+    const step1Cooled = await service.get(undefined);
+    expect(step1Cooled.voiceSettings?.effective).toEqual({
+      provider: "openai",
+      model: "gpt-4o-transcribe",
+    });
+    expect(step1Cooled.voiceSettings?.effectiveStatus).toEqual({ state: "ready" });
+
+    // Pinned override on ready step 2 stays ready while step 1 is cooled down.
+    saved = { provider: "openai", model: "gpt-4o-transcribe" };
+    const pinnedReady = await service.get(undefined);
+    expect(pinnedReady.voiceSettings?.effective).toEqual({
+      provider: "openai",
+      model: "gpt-4o-transcribe",
+    });
+    expect(pinnedReady.voiceSettings?.effectiveStatus).toEqual({ state: "ready" });
+
+    // Cooling down the pinned route marks effective as null + cooldown even if another route is ready.
+    now += 31_000;
+    await cooldowns.set({
+      key: "openai/gpt-4o-transcribe",
+      provider: "openai",
+      reason: "rate_limited",
+      until: now + 60_000,
+    });
+    const pinnedCooled = await service.get(undefined);
+    expect(pinnedCooled.voiceSettings?.effective).toBeNull();
+    expect(pinnedCooled.voiceSettings?.effectiveStatus).toEqual({
+      state: "cooldown",
+      cooldownUntil: new Date(now + 60_000).toISOString(),
+    });
   });
 });

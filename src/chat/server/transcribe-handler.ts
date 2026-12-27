@@ -196,7 +196,12 @@ function errorResponse(
 }
 
 function requestCancelled(request: Request, error: unknown): boolean {
-  return request.signal.aborted && (isAbortError(error) || error === request.signal.reason);
+  return (
+    request.signal.aborted &&
+    (isAbortError(error) ||
+      error === request.signal.reason ||
+      (error instanceof PelenError && error.code === "aborted"))
+  );
 }
 
 function isPrintableAscii(value: string): boolean {

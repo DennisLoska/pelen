@@ -492,4 +492,69 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
     ).rejects.toMatchObject({ code: "invalid_request" });
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it("restricts transcriptionSettings.allows to configured STT catalog models and validates Gemini IDs", () => {
+    const router = pelen()
+      .use(openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai" }))
+      .use(gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key" }))
+      .build();
+
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-4o-mini-transcribe" })).toBe(true);
+    expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-2.5-flash" })).toBe(true);
+    expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-2.5-pro" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-luna" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "../../v1/files" })).toBe(false);
+
+    expect(() =>
+      pelen()
+        .use(gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key" }))
+        .transcription({
+          models: [{ provider: "gemini", id: "../../v1/files", label: "Malformed" }],
+        })
+        .build(),
+    ).toThrow(PelenError);
+
+    expect(() =>
+      pelen()
+        .use(gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key" }))
+        .transcription({
+          routes: [{ provider: "gemini", model: "../../v1/files" }],
+        })
+        .build(),
+    ).toThrow(PelenError);
+  });
+
+  it("isolates STT status cooldowns by per-model quotaScope instead of matching any cooldown on the provider", async () => {
+    const now = 1_700_000_000_000;
+    const clock = { now: () => now };
+    const cooldowns = memoryCooldownStore({ now: () => now });
+    await cooldowns.set({
+      key: "openai/gpt-6-luna",
+      provider: "openai",
+      reason: "rate_limited",
+      until: now + 30_000,
+    });
+
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai",
+          quotaScope: (route) => `${route.provider}/${route.model}`,
+          fetch: async () => jsonResponse({ text: "stt unaffected by chat cooldown" }),
+        }),
+      ],
+      cooldowns,
+      clock,
+    });
+
+    const sttStatus = await router.transcriptionSettings!.status();
+    expect(sttStatus.providers.find((p) => p.provider === "openai")).toMatchObject({
+      configured: true,
+      state: "ready",
+    });
+
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result.text).toBe("stt unaffected by chat cooldown");
+  });
 });
