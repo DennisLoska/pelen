@@ -236,7 +236,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             role="group"
             aria-label={t().voiceRecording}
             data-voice-recording-card=""
-            class="mb-2 flex flex-col gap-1.5 rounded-2xl border border-destructive/35 bg-card/95 px-3 py-2 shadow-md backdrop-blur-sm animate-[pelen-slide-in-bottom_180ms_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
+            class="mx-auto mb-2 flex w-full max-w-md flex-col gap-1.5 rounded-2xl border border-destructive/35 bg-card/95 px-3 py-2 shadow-md backdrop-blur-sm animate-[pelen-slide-in-bottom_180ms_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
           >
             <div class="flex min-h-8 items-center gap-2.5">
               <span class="relative flex size-2.5 shrink-0" aria-hidden="true">
@@ -250,12 +250,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   </span>
                 )}
               </Show>
-              <div class="flex h-6 min-w-0 flex-1 items-center gap-0.5" aria-hidden="true">
+              <div
+                class="flex h-6 min-w-0 flex-1 items-center justify-center gap-[3px] overflow-hidden"
+                aria-hidden="true"
+              >
                 <Index each={resolveVoiceLevels(voice().levels, voice().elapsedMs ?? 0)}>
                   {(level) => (
                     <span
                       data-voice-bar=""
-                      class="flex-1 rounded-full bg-destructive/80 transition-[height] duration-75 motion-reduce:transition-none"
+                      class="w-[3px] shrink-0 rounded-full bg-destructive/80 transition-[height] duration-75 motion-reduce:transition-none"
                       style={{ height: `${Math.round(16 + level() * 84)}%` }}
                     />
                   )}
@@ -308,7 +311,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             role="status"
             aria-live="polite"
             data-voice-transcribing-card=""
-            class="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm animate-[pelen-fade-in_140ms_ease-out] motion-reduce:animate-none"
+            class="mx-auto mb-2 flex w-full max-w-md items-center justify-between gap-2 rounded-2xl border border-border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm animate-[pelen-fade-in_140ms_ease-out] motion-reduce:animate-none"
           >
             <span class="inline-flex min-w-0 items-center gap-2">
               <Spinner size={12} label="" aria-hidden="true" />
