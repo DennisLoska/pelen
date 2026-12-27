@@ -135,12 +135,93 @@ export function ArchitectureDiagram(props: DiagramProps): JSX.Element {
   );
 }
 
+export interface FallbackDiagramProps extends DiagramProps {
+  /** Renders a larger, simplified fallback overview suited for compact landing panels. */
+  simplified?: boolean;
+}
+
 /** Animated fallback ladder failover & cooldown skip diagram for AI router docs and landing page. */
-export function FallbackLadderDiagram(props: DiagramProps): JSX.Element {
+export function FallbackLadderDiagram(props: FallbackDiagramProps): JSX.Element {
   const uid = createUniqueId();
   const arrowOk = `${uid}-ok`;
   const arrowWarn = `${uid}-warn`;
   const arrowPrimary = `${uid}-primary`;
+
+  if (props.simplified) {
+    return (
+      <figure class={cn("pelen-diagram", props.class)}>
+        <div class="pelen-diagram-canvas pelen-diagram-canvas--hero">
+          <svg
+            viewBox="0 0 640 276"
+            role="img"
+            aria-label="Fallback ladder flow: router.stream tries OpenAI first; if OpenAI is unavailable or times out, Pelen puts it in cooldown and automatically falls back to Anthropic to stream the reply with zero drop, while subsequent requests skip straight to Anthropic during cooldown."
+          >
+            <defs>
+              <marker id={arrowOk} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--success)" />
+              </marker>
+              <marker id={arrowWarn} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--warning)" />
+              </marker>
+              <marker id={arrowPrimary} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--primary)" />
+              </marker>
+            </defs>
+
+            <g aria-hidden="true">
+              {/* Request node */}
+              <rect x="12" y="96" width="136" height="74" rx="11" class="dg-box-accent" />
+              <text x="26" y="127" class="dg-title" style="font-size:13.5px">router.stream()</text>
+              <text x="26" y="148" class="dg-label" style="font-size:11.5px">Prompt + tools</text>
+
+              {/* Wire to Step 1 */}
+              <path d="M 148 114 C 178 114, 184 64, 214 64" class="dg-wire" />
+              <path d="M 148 114 C 178 114, 184 64, 214 64" class="dg-flow-warn" marker-end={`url(#${arrowWarn})`} />
+              <text x="150" y="62" class="dg-pill-warn" style="font-size:11px">try #1</text>
+
+              {/* Step 1 box */}
+              <rect x="218" y="18" width="218" height="90" rx="11" class="dg-box-warn" />
+              <circle cx="236" cy="44" r="4.5" class="dg-pulse-warn" />
+              <text x="250" y="49" class="dg-title" style="font-size:14px">1. openai</text>
+              <text x="234" y="69" class="dg-mono" style="font-size:11.5px">gpt-6-luna</text>
+              <text x="234" y="90" class="dg-pill-warn" style="font-size:11px">Unavailable or timeout</text>
+
+              {/* Failover arc Step 1 -> Step 2 */}
+              <path d="M 436 64 C 472 64, 472 174, 438 174" class="dg-wire" />
+              <path d="M 436 64 C 472 64, 472 174, 438 174" class="dg-flow-ok" marker-end={`url(#${arrowOk})`} />
+              <text x="480" y="116" class="dg-label" style="font-size:11.5px">auto</text>
+              <text x="480" y="131" class="dg-label" style="font-size:11.5px">fallback</text>
+
+              {/* Direct bypass wire during cooldown */}
+              <path d="M 148 152 C 176 218, 192 204, 214 204" class="dg-wire" />
+              <path d="M 148 152 C 176 218, 192 204, 214 204" class="dg-flow" marker-end={`url(#${arrowPrimary})`} />
+              <text x="218" y="254" class="dg-mono" style="font-size:11.5px">next requests skip #1 during cooldown</text>
+
+              {/* Step 2 box */}
+              <rect x="218" y="140" width="218" height="90" rx="11" class="dg-box-ok" />
+              <circle cx="236" cy="166" r="4.5" class="dg-pulse" />
+              <text x="250" y="171" class="dg-title" style="font-size:14px">2. anthropic</text>
+              <text x="234" y="191" class="dg-mono" style="font-size:11.5px">claude-sonnet-5-5</text>
+              <text x="234" y="212" class="dg-pill-ok" style="font-size:11px">Healthy · streaming</text>
+
+              {/* Wire to client */}
+              <path d="M 436 196 L 526 196" class="dg-wire" />
+              <path d="M 436 196 L 526 196" class="dg-flow-ok" marker-end={`url(#${arrowOk})`} />
+
+              {/* Stream output */}
+              <rect x="530" y="158" width="96" height="72" rx="11" class="dg-box" />
+              <text x="578" y="190" text-anchor="middle" class="dg-title" style="font-size:14px">Reply</text>
+              <text x="578" y="210" text-anchor="middle" class="dg-label" style="font-size:11.5px">Zero drop</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption class="pelen-diagram-caption">
+          {props.caption ??
+            "If a provider is unavailable or times out, Pelen puts it in cooldown and falls back automatically."}
+        </figcaption>
+      </figure>
+    );
+  }
 
   return (
     <figure class={cn("pelen-diagram", props.class)}>

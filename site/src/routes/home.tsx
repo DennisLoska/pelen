@@ -383,10 +383,14 @@ function LandingPreview() {
                 code={routerExample}
               />
               <div class="landing-router-description">
-                <h3>Automatic failover &amp; cooldowns</h3>
-                <p>When a provider returns 429 or times out, the router puts it in cooldown and tries the next provider on your fallback ladder.</p>
-                <FallbackLadderDiagram class="mt-4" caption="Request failover and cooldown skip across a two-step fallback ladder." />
-                <A href="/ai" class="landing-text-link">Read the router guide <IconArrowRight size={16} /></A>
+                <div class="landing-router-head">
+                  <h3>Automatic failover &amp; cooldowns</h3>
+                  <A href="/ai" class="landing-text-link mt-0">Read the router guide <IconArrowRight size={16} /></A>
+                </div>
+                <FallbackLadderDiagram
+                  simplified
+                  caption="If a provider is unavailable or times out, Pelen puts it in cooldown and falls back automatically."
+                />
               </div>
             </div>
           </TabsContent>

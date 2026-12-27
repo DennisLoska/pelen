@@ -17,6 +17,10 @@
   padding: 1.25rem 1.25rem 1rem;
 }
 
+.pelen-diagram-canvas--hero {
+  padding: 0.9rem 0.95rem 0.75rem;
+}
+
 .pelen-diagram svg {
   display: block;
   width: 100%;

@@ -1,6 +1,6 @@
 import type { ChatSessionSummary, UiMessage } from "@pelen/kit/chat";
-import { ChatSessionList, CodeBlock } from "@pelen/kit/ui";
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { ChatSessionList, clampChatWidth, CodeBlock, IconGrip } from "@pelen/kit/ui";
+import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import chatExample from "../examples/assistant.tsx?raw";
 import { assetUrl } from "../lib/site";
 import { DemoChatPanel } from "../registry/previews";
@@ -279,26 +279,97 @@ function createInitialSessions(): SeededSession[] {
   ];
 }
 
-const DEFAULT_CODE_PCT = 35;
-const MIN_CODE_PCT = 16;
-const MAX_CODE_PCT = 58;
+const DEFAULT_CODE_PX = 388;
+const MIN_CODE_PX = 148;
+const MAX_CODE_PX = 640;
 
-function clampCodePct(value: number): number {
-  return Math.min(MAX_CODE_PCT, Math.max(MIN_CODE_PCT, value));
-}
+const DEFAULT_HISTORY_PX = 216;
+const MIN_HISTORY_PX = 152;
+const MAX_HISTORY_PX = 360;
+const COLLAPSED_HISTORY_PX = 48;
+
+const MIN_CHAT_PX = 260;
+const HANDLE_PX = 12;
+const KEY_STEP = 16;
+const KEY_STEP_LARGE = 48;
 
 export function LandingChatWorkbench() {
   const [sessions, setSessions] = createSignal<SeededSession[]>(createInitialSessions());
   const [activeId, setActiveId] = createSignal<string>("s-failover");
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
-  const [codePct, setCodePct] = createSignal(DEFAULT_CODE_PCT);
-  const [dragging, setDragging] = createSignal(false);
+  const [containerWidth, setContainerWidth] = createSignal(1184);
+  const [codeWidth, setCodeWidth] = createSignal(DEFAULT_CODE_PX);
+  const [historyWidth, setHistoryWidth] = createSignal(DEFAULT_HISTORY_PX);
+  const [activeDrag, setActiveDrag] = createSignal<"code" | "history" | null>(null);
   let containerEl: HTMLDivElement | undefined;
+  let stopDrag: (() => void) | undefined;
 
   onMount(() => {
     if (typeof window !== "undefined" && window.innerWidth < 960) {
       setSidebarCollapsed(true);
     }
+    const host = containerEl;
+    if (!host) return;
+    const syncWidth = () => {
+      const w = host.getBoundingClientRect().width;
+      if (w > 0) setContainerWidth(w);
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(host);
+      onCleanup(() => ro.disconnect());
+    }
+  });
+
+  onCleanup(() => {
+    stopDrag?.();
+  });
+
+  const isCompactLayout = () => containerWidth() < 832;
+
+  // Bounded push-layout widths: shrinking or growing one pane pushes adjacent panes cleanly
+  // with zero overlapping or crushed columns at any viewport width.
+  const layout = createMemo(() => {
+    const total = Math.max(320, containerWidth());
+    const collapsed = sidebarCollapsed();
+
+    if (isCompactLayout()) {
+      const handles = collapsed ? 0 : HANDLE_PX;
+      const maxHistory = Math.max(MIN_HISTORY_PX, Math.min(MAX_HISTORY_PX, total - handles - 220));
+      const historyPx = collapsed
+        ? COLLAPSED_HISTORY_PX
+        : clampChatWidth(historyWidth(), MIN_HISTORY_PX, maxHistory, total);
+      return {
+        codePx: 0,
+        codeMax: MAX_CODE_PX,
+        historyPx,
+        historyMax: maxHistory,
+      };
+    }
+
+    const handles = collapsed ? HANDLE_PX : HANDLE_PX * 2;
+    const reservedForHistoryMin = collapsed ? COLLAPSED_HISTORY_PX : MIN_HISTORY_PX;
+    const codeMax = Math.max(
+      MIN_CODE_PX,
+      Math.min(MAX_CODE_PX, total - reservedForHistoryMin - handles - MIN_CHAT_PX),
+    );
+    const codePx = clampChatWidth(codeWidth(), MIN_CODE_PX, codeMax, total);
+
+    const historyMax = Math.max(
+      MIN_HISTORY_PX,
+      Math.min(MAX_HISTORY_PX, total - codePx - handles - MIN_CHAT_PX),
+    );
+    const historyPx = collapsed
+      ? COLLAPSED_HISTORY_PX
+      : clampChatWidth(historyWidth(), MIN_HISTORY_PX, historyMax, total);
+
+    return {
+      codePx,
+      codeMax,
+      historyPx,
+      historyMax,
+    };
   });
 
   const activeSession = () => {
@@ -339,49 +410,116 @@ export function LandingChatWorkbench() {
     });
   }
 
-  function startResize(event: PointerEvent) {
-    if (event.button !== 0 || !containerEl) return;
+  function startPaneDrag(which: "code" | "history", event: PointerEvent) {
+    if (event.button !== 0 || !containerEl || stopDrag !== undefined) return;
     event.preventDefault();
     const host = containerEl;
-    setDragging(true);
+    const handle = event.currentTarget as HTMLElement;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startCode = layout().codePx;
+    const startHistory = layout().historyPx;
+    setActiveDrag(which);
+
+    try {
+      handle.setPointerCapture?.(pointerId);
+    } catch {
+      // Best-effort pointer capture; window listeners still track drag.
+    }
 
     const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId || !Number.isFinite(moveEvent.clientX)) return;
       const rect = host.getBoundingClientRect();
       if (rect.width <= 0) return;
-      const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100;
-      setCodePct(clampCodePct(pct));
+      const dx = moveEvent.clientX - startX;
+      if (which === "code") {
+        const handles = sidebarCollapsed() ? HANDLE_PX : HANDLE_PX * 2;
+        const maxCode = Math.max(
+          MIN_CODE_PX,
+          Math.min(MAX_CODE_PX, rect.width - layout().historyPx - handles - MIN_CHAT_PX),
+        );
+        setCodeWidth(clampChatWidth(startCode + dx, MIN_CODE_PX, maxCode, rect.width));
+      } else {
+        const handles = isCompactLayout() ? HANDLE_PX : HANDLE_PX * 2;
+        const codeUsed = isCompactLayout() ? 0 : layout().codePx;
+        const minChat = isCompactLayout() ? 220 : MIN_CHAT_PX;
+        const maxHistory = Math.max(
+          MIN_HISTORY_PX,
+          Math.min(MAX_HISTORY_PX, rect.width - codeUsed - handles - minChat),
+        );
+        setHistoryWidth(clampChatWidth(startHistory + dx, MIN_HISTORY_PX, maxHistory, rect.width));
+      }
     };
 
-    const onEnd = () => {
-      setDragging(false);
+    const endDrag = () => {
+      setActiveDrag(null);
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      handle.removeEventListener("lostpointercapture", onUp);
+      try {
+        if (handle.hasPointerCapture?.(pointerId)) {
+          handle.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if pointer already released.
+      }
+      stopDrag = undefined;
+    };
+
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      endDrag();
     };
 
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd);
-    window.addEventListener("pointercancel", onEnd);
-
-    onCleanup(onEnd);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    handle.addEventListener("lostpointercapture", onUp);
+    stopDrag = endDrag;
   }
 
-  function handleResizeKeyDown(event: KeyboardEvent) {
+  function handleCodeKeyDown(event: KeyboardEvent) {
+    const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
+    const max = layout().codeMax;
+    const total = containerWidth();
     if (event.key === "ArrowLeft") {
       event.preventDefault();
-      setCodePct((pct) => clampCodePct(pct - 4));
+      setCodeWidth(clampChatWidth(layout().codePx - step, MIN_CODE_PX, max, total));
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      setCodePct((pct) => clampCodePct(pct + 4));
+      setCodeWidth(clampChatWidth(layout().codePx + step, MIN_CODE_PX, max, total));
     } else if (event.key === "Home") {
       event.preventDefault();
-      setCodePct(MIN_CODE_PCT);
+      setCodeWidth(MIN_CODE_PX);
     } else if (event.key === "End") {
       event.preventDefault();
-      setCodePct(MAX_CODE_PCT);
+      setCodeWidth(max);
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      setCodePct(DEFAULT_CODE_PCT);
+      setCodeWidth(DEFAULT_CODE_PX);
+    }
+  }
+
+  function handleHistoryKeyDown(event: KeyboardEvent) {
+    const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
+    const max = layout().historyMax;
+    const total = containerWidth();
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setHistoryWidth(clampChatWidth(layout().historyPx - step, MIN_HISTORY_PX, max, total));
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setHistoryWidth(clampChatWidth(layout().historyPx + step, MIN_HISTORY_PX, max, total));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setHistoryWidth(MIN_HISTORY_PX);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setHistoryWidth(max);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setHistoryWidth(DEFAULT_HISTORY_PX);
     }
   }
 
@@ -389,48 +527,84 @@ export function LandingChatWorkbench() {
     <div
       ref={(el) => { containerEl = el; }}
       class="landing-chat-preview"
-      classList={{ "is-dragging": dragging() }}
-      style={{ "--chat-code-pct": `${codePct().toFixed(2)}%` }}
+      classList={{ "is-dragging": activeDrag() !== null }}
     >
-      <CodeBlock
-        class="landing-chat-code rounded-none border-0 shadow-none"
-        filename="assistant.tsx"
-        language="tsx"
-        showLineNumbers
-        code={chatExample.trimEnd()}
-      />
+      <div
+        class="landing-chat-code-pane"
+        style={{ width: `${layout().codePx}px` }}
+      >
+        <CodeBlock
+          class="landing-chat-code rounded-none border-0 shadow-none"
+          filename="assistant.tsx"
+          language="tsx"
+          showLineNumbers
+          code={chatExample.trimEnd()}
+        />
+      </div>
 
       <div
         role="separator"
         tabindex="0"
         aria-orientation="vertical"
         aria-label="Resize code block and chat workspace"
-        aria-valuemin={MIN_CODE_PCT}
-        aria-valuemax={MAX_CODE_PCT}
-        aria-valuenow={Math.round(codePct())}
-        title="Drag to resize panes (double-click to reset)"
-        class="landing-chat-resizer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onPointerDown={startResize}
-        onKeyDown={handleResizeKeyDown}
-        onDblClick={() => setCodePct(DEFAULT_CODE_PCT)}
+        aria-valuemin={MIN_CODE_PX}
+        aria-valuemax={Math.round(layout().codeMax)}
+        aria-valuenow={Math.round(layout().codePx)}
+        title="Drag to resize code pane (double-click to reset)"
+        class="landing-chat-resizer landing-chat-resizer--code group focus-visible:bg-primary/20 focus-visible:outline-none"
+        classList={{ "is-active": activeDrag() === "code" }}
+        onPointerDown={(event) => startPaneDrag("code", event)}
+        onKeyDown={handleCodeKeyDown}
+        onDblClick={() => setCodeWidth(DEFAULT_CODE_PX)}
       >
-        <span class="landing-chat-resizer-grip" aria-hidden="true" />
+        <IconGrip
+          size={14}
+          class="text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground"
+        />
       </div>
 
       <div class="landing-chat-workspace">
-        <ChatSessionList
-          class="landing-chat-sessions"
-          sessions={sessions().map((item) => item.summary)}
-          activeId={activeSession()?.summary.id}
-          onSelect={setActiveId}
-          onNew={handleNewSession}
-          onRename={handleRenameSession}
-          onDelete={handleDeleteSession}
-          confirmDelete
-          collapsible
-          collapsed={sidebarCollapsed()}
-          onCollapsedChange={setSidebarCollapsed}
-        />
+        <div
+          class="landing-chat-history-pane"
+          style={sidebarCollapsed() ? undefined : { width: `${layout().historyPx}px` }}
+        >
+          <ChatSessionList
+            class="landing-chat-sessions"
+            sessions={sessions().map((item) => item.summary)}
+            activeId={activeSession()?.summary.id}
+            onSelect={setActiveId}
+            onNew={handleNewSession}
+            onRename={handleRenameSession}
+            onDelete={handleDeleteSession}
+            confirmDelete
+            collapsible
+            collapsed={sidebarCollapsed()}
+            onCollapsedChange={setSidebarCollapsed}
+          />
+        </div>
+
+        <Show when={!sidebarCollapsed()}>
+          <div
+            role="separator"
+            tabindex="0"
+            aria-orientation="vertical"
+            aria-label="Resize chat history and conversation"
+            aria-valuemin={MIN_HISTORY_PX}
+            aria-valuemax={Math.round(layout().historyMax)}
+            aria-valuenow={Math.round(layout().historyPx)}
+            title="Drag to resize chat history (double-click to reset)"
+            class="landing-chat-resizer landing-chat-resizer--history group focus-visible:bg-primary/20 focus-visible:outline-none"
+            classList={{ "is-active": activeDrag() === "history" }}
+            onPointerDown={(event) => startPaneDrag("history", event)}
+            onKeyDown={handleHistoryKeyDown}
+            onDblClick={() => setHistoryWidth(DEFAULT_HISTORY_PX)}
+          >
+            <IconGrip
+              size={14}
+              class="text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground"
+            />
+          </div>
+        </Show>
 
         <div class="landing-chat-pane">
           <Show
