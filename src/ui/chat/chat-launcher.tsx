@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX }
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconMessage } from "../icons.js";
-import { useIsDesktop } from "../shell/nav-utils.js";
+import { isPropOmitted, useIsDesktop } from "../shell/nav-utils.js";
 
 /** Viewport-relative top-left coordinates in pixels for {@link ChatLauncher}. */
 export interface ChatLauncherPosition {
@@ -34,8 +34,8 @@ export interface ChatLauncherProps {
    */
   draggable?: boolean;
   /**
-   * Controlled viewport-relative position (top-left coordinates in pixels). When provided, the
-   * launcher renders at this clamped coordinate instead of the default bottom-right anchor.
+   * Controlled viewport-relative position (top-left coordinates in pixels). Passing this prop
+   * puts the launcher in controlled mode; `undefined` renders at the default bottom-right anchor.
    */
   position?: ChatLauncherPosition;
   /** Initial uncontrolled viewport-relative position when nothing is saved under `storageKey`. */
@@ -43,8 +43,8 @@ export interface ChatLauncherProps {
   /** Called with the clamped viewport-relative position whenever the launcher is dragged. */
   onPositionChange?: (position: ChatLauncherPosition) => void;
   /**
-   * Optional `localStorage` key used to persist the dragged position across sessions.
-   * When omitted, dragged positions remain in memory for the current session only.
+   * Optional `localStorage` key used to persist the dragged position across sessions in
+   * uncontrolled mode. When omitted, dragged positions remain in memory for the current session only.
    */
   storageKey?: string;
   /** Additional classes merged onto the button. */
@@ -70,6 +70,7 @@ const DEFAULT_VIEWPORT_HEIGHT = 720;
 const DEFAULT_ROOT_FONT_SIZE = 16;
 const DRAG_THRESHOLD_PX = 6;
 const DEFAULT_CORNER_PROXIMITY_PX = 64;
+const SUPPRESS_CLICK_TIMEOUT_MS = 50;
 
 const activeLauncherInsets = new Map<symbol, string>();
 
@@ -78,6 +79,7 @@ const PX_RE = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i;
 const REM_RE = /^([+-]?(?:\d+\.?\d*|\.\d+))rem$/i;
 const VW_RE = /^([+-]?(?:\d+\.?\d*|\.\d+))d?vw$/i;
 const VH_RE = /^([+-]?(?:\d+\.?\d*|\.\d+))d?vh$/i;
+const PCT_RE = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/;
 
 function normalizeBottomOffset(value: string | number | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -157,13 +159,23 @@ function viewportNow(): { width: number; height: number } {
   if (typeof window === "undefined") {
     return { width: DEFAULT_VIEWPORT_WIDTH, height: DEFAULT_VIEWPORT_HEIGHT };
   }
-  const width = Number.isFinite(window.innerWidth) && window.innerWidth > 0
-    ? window.innerWidth
-    : DEFAULT_VIEWPORT_WIDTH;
-  const height = Number.isFinite(window.innerHeight) && window.innerHeight > 0
-    ? window.innerHeight
-    : DEFAULT_VIEWPORT_HEIGHT;
-  return { width, height };
+  const innerW =
+    Number.isFinite(window.innerWidth) && window.innerWidth > 0
+      ? window.innerWidth
+      : DEFAULT_VIEWPORT_WIDTH;
+  const innerH =
+    Number.isFinite(window.innerHeight) && window.innerHeight > 0
+      ? window.innerHeight
+      : DEFAULT_VIEWPORT_HEIGHT;
+  if (typeof document !== "undefined" && document.compatMode === "CSS1Compat") {
+    const clientW = document.documentElement.clientWidth;
+    const clientH = document.documentElement.clientHeight;
+    return {
+      width: Number.isFinite(clientW) && clientW > 0 ? Math.min(clientW, innerW) : innerW,
+      height: Number.isFinite(clientH) && clientH > 0 ? Math.min(clientH, innerH) : innerH,
+    };
+  }
+  return { width: innerW, height: innerH };
 }
 
 function rootFontSizePx(): number {
@@ -218,6 +230,7 @@ function splitTopLevelCalc(expr: string): Array<{ sign: 1 | -1; term: string }> 
 
 function parseFallbackCssLengthPx(
   raw: string,
+  axis: "x" | "y",
   viewportWidth: number,
   viewportHeight: number,
   rootFontSize: number,
@@ -242,6 +255,10 @@ function parseFallbackCssLengthPx(
   if (vhMatch) {
     return (Number(vhMatch[1]) / 100) * viewportHeight;
   }
+  const pctMatch = PCT_RE.exec(value);
+  if (pctMatch) {
+    return (Number(pctMatch[1]) / 100) * (axis === "x" ? viewportWidth : viewportHeight);
+  }
   if (/^env\(/i.test(value) && value.endsWith(")")) {
     const inner = value.slice(4, -1);
     const commaIndex = inner.indexOf(",");
@@ -250,6 +267,7 @@ function parseFallbackCssLengthPx(
     }
     return parseFallbackCssLengthPx(
       inner.slice(commaIndex + 1),
+      axis,
       viewportWidth,
       viewportHeight,
       rootFontSize,
@@ -261,13 +279,14 @@ function parseFallbackCssLengthPx(
     for (const part of splitTopLevelCalc(inner)) {
       total +=
         part.sign *
-        parseFallbackCssLengthPx(part.term, viewportWidth, viewportHeight, rootFontSize);
+        parseFallbackCssLengthPx(part.term, axis, viewportWidth, viewportHeight, rootFontSize);
     }
     return total;
   }
   if (value.startsWith("(") && value.endsWith(")")) {
     return parseFallbackCssLengthPx(
       value.slice(1, -1),
+      axis,
       viewportWidth,
       viewportHeight,
       rootFontSize,
@@ -278,6 +297,7 @@ function parseFallbackCssLengthPx(
 
 function resolveCssLengthPx(
   raw: string | undefined,
+  axis: "x" | "y",
   viewportWidth: number,
   viewportHeight: number,
 ): number {
@@ -304,13 +324,19 @@ function resolveCssLengthPx(
     probe.style.position = "fixed";
     probe.style.visibility = "hidden";
     probe.style.pointerEvents = "none";
+    probe.style.boxSizing = "content-box";
     probe.style.top = "0";
     probe.style.left = "0";
-    probe.style.width = "0";
-    probe.style.height = "0";
-    probe.style.paddingTop = trimmed;
+    if (axis === "x") {
+      probe.style.width = trimmed;
+      probe.style.height = "0";
+    } else {
+      probe.style.width = "0";
+      probe.style.height = trimmed;
+    }
     document.body.appendChild(probe);
-    const computed = window.getComputedStyle(probe).paddingTop;
+    const computedStyle = window.getComputedStyle(probe);
+    const computed = axis === "x" ? computedStyle.width : computedStyle.height;
     probe.remove();
     const computedPx = PX_RE.exec(computed.trim());
     if (computedPx) {
@@ -320,7 +346,13 @@ function resolveCssLengthPx(
       }
     }
   }
-  const fallback = parseFallbackCssLengthPx(trimmed, viewportWidth, viewportHeight, rootFontSize);
+  const fallback = parseFallbackCssLengthPx(
+    trimmed,
+    axis,
+    viewportWidth,
+    viewportHeight,
+    rootFontSize,
+  );
   return Number.isFinite(fallback) ? Math.max(0, fallback) : 0;
 }
 
@@ -387,7 +419,7 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
 
   const isVisible = (): boolean => !props.open && !props.hidden;
   const isDraggable = (): boolean => props.draggable !== false;
-  const isControlled = (): boolean => props.position !== undefined;
+  const isControlled = (): boolean => !isPropOmitted(props, "position");
   const resolvedOffset = createMemo(() => normalizeBottomOffset(props.bottomOffset));
   const launcherInsetValue = createMemo(() => {
     const offset = resolvedOffset();
@@ -402,7 +434,10 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
   const [insetsVersion, setInsetsVersion] = createSignal(0);
   const [isDragging, setIsDragging] = createSignal(false);
   const [uncontrolledPosition, setUncontrolledPosition] = createSignal<ChatLauncherPosition | null>(
-    safeReadPosition(props.storageKey) ?? (props.defaultPosition ? { ...props.defaultPosition } : null),
+    isControlled()
+      ? null
+      : (safeReadPosition(props.storageKey) ??
+          (props.defaultPosition ? { ...props.defaultPosition } : null)),
   );
 
   const clearSuppressClick = (): void => {
@@ -421,7 +456,7 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     suppressClickTimer = setTimeout(() => {
       suppressNextClick = false;
       suppressClickTimer = undefined;
-    }, 0);
+    }, SUPPRESS_CLICK_TIMEOUT_MS);
   };
 
   const bounds = createMemo((): LauncherBounds => {
@@ -431,12 +466,13 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     const { width: btnWidth, height: btnHeight } = buttonSize();
     const bottomNavPx = resolveCssLengthPx(
       readRootProperty(BOTTOM_NAV_INSET_PROP),
+      "y",
       viewportWidth,
       viewportHeight,
     );
-    const offsetPx = resolveCssLengthPx(resolvedOffset(), viewportWidth, viewportHeight);
+    const offsetPx = resolveCssLengthPx(resolvedOffset(), "y", viewportWidth, viewportHeight);
     const chatInsetPx = isDesktop()
-      ? resolveCssLengthPx(readRootProperty(CHAT_INSET_PROP), viewportWidth, viewportHeight)
+      ? resolveCssLengthPx(readRootProperty(CHAT_INSET_PROP), "x", viewportWidth, viewportHeight)
       : 0;
     return resolveLauncherBounds(
       viewportWidth,
@@ -450,7 +486,7 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
 
   const rawPosition = createMemo((): ChatLauncherPosition | null => {
     if (isControlled()) {
-      return props.position ? { x: props.position.x, y: props.position.y } : null;
+      return props.position !== undefined ? { x: props.position.x, y: props.position.y } : null;
     }
     return uncontrolledPosition();
   });
@@ -496,9 +532,11 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       () => props.storageKey,
       (key) => {
         stopDrag?.();
-        setUncontrolledPosition(
-          safeReadPosition(key) ?? (props.defaultPosition ? { ...props.defaultPosition } : null),
-        );
+        if (!isControlled()) {
+          setUncontrolledPosition(
+            safeReadPosition(key) ?? (props.defaultPosition ? { ...props.defaultPosition } : null),
+          );
+        }
       },
       { defer: true },
     ),
@@ -547,19 +585,24 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       !isDraggable() ||
       stopDrag !== undefined ||
       typeof window === "undefined" ||
-      e.button !== 0
+      e.button !== 0 ||
+      (e.isPrimary === false && (e.isTrusted || e.pointerType === "touch")) ||
+      (e.pointerType === "mouse" && e.ctrlKey)
     ) {
       return;
     }
     clearSuppressClick();
+    // Refresh layout viewport so scrollbar visibility changes without a resize event are respected.
+    setViewport(viewportNow());
+
     const target = e.currentTarget as HTMLButtonElement;
     const activePointerId = e.pointerId;
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const rect = target.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      const measuredW = Math.round(rect.width);
-      const measuredH = Math.round(rect.height);
+    const measuredW = target.offsetWidth > 0 ? target.offsetWidth : Math.round(rect.width);
+    const measuredH = target.offsetHeight > 0 ? target.offsetHeight : Math.round(rect.height);
+    if (measuredW > 0 && measuredH > 0) {
       const current = buttonSize();
       if (current.width !== measuredW || current.height !== measuredH) {
         setButtonSize({ width: measuredW, height: measuredH });
@@ -568,11 +611,18 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
 
     const currentBounds = bounds();
     const currentClamped = clampedPosition();
+    const hasRenderedRect =
+      rect.width > 0 || rect.height > 0 || rect.left !== 0 || rect.top !== 0;
+    const effectiveW = measuredW > 0 ? measuredW : buttonSize().width;
+    const effectiveH = measuredH > 0 ? measuredH : buttonSize().height;
     const startPos: ChatLauncherPosition =
       currentClamped !== null
         ? currentClamped
-        : rect.width > 0 || rect.height > 0 || rect.left !== 0 || rect.top !== 0
-          ? { x: rect.left, y: rect.top }
+        : hasRenderedRect
+          ? {
+              x: Math.round(rect.left + (rect.width - effectiveW) / 2),
+              y: Math.round(rect.top + (rect.height - effectiveH) / 2),
+            }
           : { x: currentBounds.maxX, y: currentBounds.maxY };
 
     const preDragUncontrolled = uncontrolledPosition();
@@ -646,7 +696,7 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       cleanupDrag(false);
       if (dragged) {
         scheduleSuppressClickReset();
-        if (committed) {
+        if (!isControlled() && committed) {
           safeWritePosition(props.storageKey, committed);
         }
       }
@@ -678,13 +728,26 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     target.addEventListener("lostpointercapture", onLostCapture);
-    stopDrag = () => cleanupDrag(false);
+    stopDrag = () => {
+      const dragged = hasDragged;
+      cleanupDrag(false);
+      if (dragged && !disposed) {
+        scheduleSuppressClickReset();
+      }
+    };
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === "Enter" || e.key === " ") {
+      clearSuppressClick();
+    }
   };
 
   const onClick = (e: MouseEvent): void => {
     if (suppressNextClick) {
       clearSuppressClick();
       e.preventDefault();
+      e.stopPropagation();
       return;
     }
     props.onOpen();
@@ -715,6 +778,7 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       aria-label={props.label ?? ui.messages().chat.openAssistant}
       data-dragging={isDragging() ? "true" : undefined}
       onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
       onClick={onClick}
       style={buttonStyle()}
       class={cn(
@@ -728,8 +792,8 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
           : "cursor-pointer",
         !isDragging() &&
           (clampedPosition() === null
-            ? "transition-[transform,right] duration-[var(--pelen-chat-transition-duration,200ms)] ease-[var(--ease-out-expo)] hover:scale-105 hover:bg-primary/90 active:scale-95"
-            : "transition-transform duration-[var(--pelen-chat-transition-duration,200ms)] ease-[var(--ease-out-expo)] hover:scale-105 hover:bg-primary/90 active:scale-95"),
+            ? "transition-[transform,right] duration-[var(--pelen-chat-transition-duration,200ms)] ease-[var(--ease-out-expo)] hover:scale-105 hover:bg-primary/90 active:scale-95 motion-reduce:transition-none"
+            : "transition-transform duration-[var(--pelen-chat-transition-duration,200ms)] ease-[var(--ease-out-expo)] hover:scale-105 hover:bg-primary/90 active:scale-95 motion-reduce:transition-none"),
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         props.class,
       )}

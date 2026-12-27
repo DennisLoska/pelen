@@ -183,13 +183,13 @@ describe("ChatLauncher dragging and positioning", () => {
     expect(button.style.left).toBe("");
 
     // Touch drag with secondary pointer interference ignored
-    fireEvent.pointerDown(button, { clientX: 1240, clientY: 680, button: 0, pointerId: 5, pointerType: "touch" });
+    fireEvent.pointerDown(button, { clientX: 1240, clientY: 680, button: 0, pointerId: 5, pointerType: "touch", isPrimary: true });
     fireEvent.pointerMove(window, { clientX: 1140, clientY: 580, pointerId: 5, pointerType: "touch" });
     expect(button.style.left).toBe("1116px");
     expect(button.style.top).toBe("556px");
 
     // Secondary pointer must not move or end the active drag
-    fireEvent.pointerDown(button, { clientX: 100, clientY: 100, button: 0, pointerId: 6, pointerType: "touch" });
+    fireEvent.pointerDown(button, { clientX: 100, clientY: 100, button: 0, pointerId: 6, pointerType: "touch", isPrimary: false });
     fireEvent.pointerMove(window, { clientX: 200, clientY: 200, pointerId: 6, pointerType: "touch" });
     fireEvent.pointerUp(window, { clientX: 200, clientY: 200, pointerId: 6, pointerType: "touch" });
     expect(button).toHaveAttribute("data-dragging", "true");
@@ -200,6 +200,17 @@ describe("ChatLauncher dragging and positioning", () => {
     expect(button).not.toHaveAttribute("data-dragging");
     expect(button.style.left).toBe("1016px");
     expect(button.style.top).toBe("456px");
+
+    // Non-primary touch finger and macOS Ctrl+Click must not initiate a drag
+    fireEvent.pointerDown(button, { clientX: 1040, clientY: 480, button: 0, pointerId: 7, pointerType: "touch", isPrimary: false });
+    fireEvent.pointerMove(window, { clientX: 500, clientY: 200, pointerId: 7, pointerType: "touch" });
+    fireEvent.pointerUp(window, { clientX: 500, clientY: 200, pointerId: 7, pointerType: "touch" });
+    expect(button.style.left).toBe("1016px");
+
+    fireEvent.pointerDown(button, { clientX: 1040, clientY: 480, button: 0, pointerId: 8, pointerType: "mouse", ctrlKey: true });
+    fireEvent.pointerMove(window, { clientX: 500, clientY: 200, pointerId: 8, pointerType: "mouse" });
+    fireEvent.pointerUp(window, { clientX: 500, clientY: 200, pointerId: 8, pointerType: "mouse" });
+    expect(button.style.left).toBe("1016px");
   });
 
   it("captures pointer, tolerates capture errors, and reverts without persisting on pointercancel or lostpointercapture", () => {
@@ -529,5 +540,98 @@ describe("ChatLauncher dragging and positioning", () => {
     expect(degBtn.style.left).toBe("1216px");
     expect(degBtn.style.top).toBe("656px");
     degView.unmount();
+  });
+
+  it("supports controlled position starting as undefined, resetting to default anchor, and never leaking into storageKey", () => {
+    const [pos, setPos] = createSignal<ChatLauncherPosition | undefined>(undefined);
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+    render(() => (
+      <ChatLauncher
+        open={false}
+        onOpen={vi.fn()}
+        position={pos()}
+        onPositionChange={(next) => setPos(next)}
+        storageKey="controlled-should-not-write"
+      />
+    ));
+    const button = screen.getByRole("button", { name: "Open assistant" });
+    expect(button.style.left).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--pelen-launcher-inset")).toBe("4rem");
+
+    fireEvent.pointerDown(button, { clientX: 1240, clientY: 680, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 240, clientY: 180, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 240, clientY: 180, pointerId: 1 });
+    expect(pos()).toEqual({ x: 216, y: 156 });
+    expect(button.style.left).toBe("216px");
+    expect(button.style.top).toBe("156px");
+    expect(setItemSpy).not.toHaveBeenCalled();
+
+    // Resetting controlled position back to undefined returns cleanly to the default anchor
+    setPos(undefined);
+    expect(button.style.left).toBe("");
+    expect(button.style.top).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--pelen-launcher-inset")).toBe("4rem");
+  });
+
+  it("ignores CSS hover scale transforms when measuring start position/size, respects layout viewport clientWidth, and suppresses click after mid-drag teardown", () => {
+    const onOpen = vi.fn();
+    const parentClick = vi.fn();
+    const [draggable, setDraggable] = createSignal(true);
+    const origClientWidth = Object.getOwnPropertyDescriptor(document.documentElement, "clientWidth");
+    const origClientHeight = Object.getOwnPropertyDescriptor(document.documentElement, "clientHeight");
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1265 });
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 720 });
+
+    try {
+      render(() => (
+        <div onClick={parentClick}>
+          <ChatLauncher open={false} onOpen={onOpen} draggable={draggable()} />
+        </div>
+      ));
+      const button = screen.getByRole("button", { name: "Open assistant" });
+      expect(button).toHaveClass("motion-reduce:transition-none");
+
+      // Simulate hover:scale-105 on a 48x48 button anchored at (1201, 656) in a 1265x720 layout viewport
+      Object.defineProperty(button, "offsetWidth", { configurable: true, value: 48 });
+      Object.defineProperty(button, "offsetHeight", { configurable: true, value: 48 });
+      vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+        left: 1199.8,
+        top: 654.8,
+        width: 50.4,
+        height: 50.4,
+        right: 1250.2,
+        bottom: 705.2,
+        x: 1199.8,
+        y: 654.8,
+        toJSON: () => ({}),
+      });
+
+      fireEvent.pointerDown(button, { clientX: 1225, clientY: 680, button: 0, pointerId: 1 });
+      // Drag 200px left and 100px up -> exact untransformed target (1001, 556), no 1.2px scale jump
+      fireEvent.pointerMove(window, { clientX: 1025, clientY: 580, pointerId: 1 });
+      expect(button.style.left).toBe("1001px");
+      expect(button.style.top).toBe("556px");
+
+      // Drag far right -> clamps to layout clientWidth (1265 - 48 - 16 = 1201), not window.innerWidth (1280 -> 1216)
+      fireEvent.pointerMove(window, { clientX: 2000, clientY: 680, pointerId: 1 });
+      expect(button.style.left).toBe("1201px");
+
+      // Switching draggable to false mid-drag must still suppress the release click and stop propagation
+      setDraggable(false);
+      fireEvent.click(button);
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(parentClick).not.toHaveBeenCalled();
+    } finally {
+      if (origClientWidth) {
+        Object.defineProperty(document.documentElement, "clientWidth", origClientWidth);
+      } else {
+        delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+      }
+      if (origClientHeight) {
+        Object.defineProperty(document.documentElement, "clientHeight", origClientHeight);
+      } else {
+        delete (document.documentElement as unknown as Record<string, unknown>).clientHeight;
+      }
+    }
   });
 });

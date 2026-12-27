@@ -203,6 +203,27 @@ test("drags the chat launcher within viewport bounds without accidentally openin
   expect(clampedBox.y).toBeGreaterThanOrEqual(15);
   expect(clampedBox.y).toBeLessThanOrEqual(18);
 
+  // Dragging past the bottom-right viewport edge clamps cleanly inside the layout viewport (excluding scrollbar)
+  const layoutViewport = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.clientHeight,
+  }));
+  await page.mouse.move(clampedBox.x + clampedBox.width / 2, clampedBox.y + clampedBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(viewport.width + 200, viewport.height + 200, { steps: 10 });
+  await page.mouse.up();
+  await expect(sidebar).toHaveCount(0);
+
+  const bottomRightBox = (await launcher.boundingBox())!;
+  expect(bottomRightBox.x + bottomRightBox.width).toBeLessThanOrEqual(layoutViewport.width - 15);
+  expect(bottomRightBox.y + bottomRightBox.height).toBeLessThanOrEqual(layoutViewport.height - 15);
+
+  // Drag back to top-left so click + focus restoration verify a non-default dragged coordinate
+  await page.mouse.move(bottomRightBox.x + bottomRightBox.width / 2, bottomRightBox.y + bottomRightBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(-100, -100, { steps: 10 });
+  await page.mouse.up();
+
   // Clicking at the dragged position opens the sidebar and closing restores focus there
   await launcher.click();
   await expect(sidebar).toBeVisible();
