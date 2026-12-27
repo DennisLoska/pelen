@@ -981,6 +981,9 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
       completeObject: async () => {
         throw new Error("unused");
       },
+      transcribe: async () => {
+        throw new Error("unused");
+      },
     };
   }
 
@@ -1081,6 +1084,9 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
       completeObject: async () => {
         throw new Error("unused");
       },
+      transcribe: async () => {
+        throw new Error("unused");
+      },
     };
 
     const snapshot = await buildAiSettingsSnapshot(leakyRouter, null, { now: fixedNow });
@@ -1110,6 +1116,9 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
         throw new Error("unused");
       },
       completeObject: async () => {
+        throw new Error("unused");
+      },
+      transcribe: async () => {
         throw new Error("unused");
       },
     };
@@ -1151,6 +1160,9 @@ describe("createChatEngine resolveRouting", () => {
         throw new Error("unused");
       },
       completeObject: async () => {
+        throw new Error("unused");
+      },
+      transcribe: async () => {
         throw new Error("unused");
       },
       stream(request: CompletionRequest) {

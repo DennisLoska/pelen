@@ -611,6 +611,91 @@ export interface AiModelsClient {
   setEnabled(input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
 }
 
+/** Explicit provider and speech-to-text model override persisted for server-side voice transcription. */
+export interface AiVoiceOverride {
+  /** Registered STT-capable provider ID. */
+  provider: string;
+  /** Speech-to-text model ID on that provider. */
+  model: string;
+}
+
+/** Sanitized availability of one speech-to-text capable provider in {@link AiVoiceSettingsSnapshot}. */
+export interface AiVoiceProviderStatus {
+  /** Registered provider ID. */
+  id: string;
+  /** Provider kind (for example `"openai"`, `"gemini"`, `"openai-compatible"`, or `"custom"`). */
+  kind: string;
+  /** Whether credentials are configured for this provider (`true` or `false` only; never secrets). */
+  configured: boolean;
+  /** `"ready"`, in a Cooldown, or missing credentials. */
+  state: "ready" | "cooldown" | "unconfigured";
+  /** ISO 8601 end of the active Cooldown, when `state` is `"cooldown"`. */
+  cooldownUntil?: string;
+  /** Default transcription model for this provider. */
+  defaultModel: string;
+}
+
+/** Speech-to-text model entry exposed in {@link AiVoiceSettingsSnapshot}. */
+export interface AiVoiceCatalogModel {
+  /** Provider ID that serves this transcription model. */
+  provider: string;
+  /** Speech-to-text model ID. */
+  model: string;
+  /** Human-readable display label. */
+  label: string;
+  /** Optional concise description of trade-offs or capabilities. */
+  description?: string;
+  /** Whether this is the provider's default transcription model. */
+  default?: boolean;
+}
+
+/**
+ * Sanitized speech-to-text provider availability, catalog, and override state embedded on
+ * {@link AiSettingsSnapshot.voiceSettings}.
+ *
+ * @remarks
+ * Built on the server from the Router's transcription status. Never contains API keys
+ * (`configured: true | false` only). Providers without STT support (such as Anthropic) are excluded.
+ */
+export interface AiVoiceSettingsSnapshot {
+  /** Whether server-side transcription uses a persisted voice override or the default STT ladder. */
+  source: "override" | "defaults";
+  /** Whether the server persists voice override writes (`PUT`/`DELETE .../voice`). */
+  editable: boolean;
+  /** Effective transcription route currently ready to serve audio, or `null` when none is ready. */
+  effective: AiVoiceOverride | null;
+  /** Availability of the effective route, or the pinned override route when unavailable. */
+  effectiveStatus?: Pick<AiProviderStatus, "state" | "cooldownUntil">;
+  /** Active persisted voice override, or `null` when using the default transcription ladder. */
+  override: AiVoiceOverride | null;
+  /** STT-capable registered providers and their sanitized availability state. */
+  providers: AiVoiceProviderStatus[];
+  /** Curated and configured transcription models across STT-capable providers. */
+  catalog: AiVoiceCatalogModel[];
+  /** Deployment transcription fallback mini-ladder in priority order. */
+  routes: AiVoiceOverride[];
+}
+
+/** Client for saving and resetting the persisted server-side voice transcription override. */
+export interface AiVoiceSettingsClient {
+  /** Saves a voice transcription override and resolves to the updated {@link AiSettingsSnapshot}. */
+  save(override: AiVoiceOverride, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /** Clears the voice transcription override back to defaults and resolves to the updated {@link AiSettingsSnapshot}. */
+  reset(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+}
+
+/** Normalized transcript payload returned by `POST {basePath}/chat/transcribe`. */
+export interface ChatTranscriptionResult {
+  /** Transcribed plain text. */
+  text: string;
+  /** Provider and model route that produced the transcript. */
+  route: ChatRouteInfo;
+  /** Detected or reported language code, when supplied by the server. */
+  language?: string;
+  /** Audio duration in seconds, when reported by the server. */
+  durationSec?: number;
+}
+
 /**
  * AI Settings Snapshot: the serializable state that AI Settings UIs render.
  *
@@ -642,6 +727,8 @@ export interface AiSettingsSnapshot {
   ladderSettings?: AiLadderState;
   /** Optional model discovery and Disabled Model state when the server supports it. */
   modelSettings?: AiModelSettings;
+  /** Optional speech-to-text provider availability and override state when supported by the Router. */
+  voiceSettings?: AiVoiceSettingsSnapshot;
   /** ISO 8601 time the snapshot was built. */
   updatedAt: string;
 }
@@ -666,6 +753,8 @@ export interface AiSettingsClient {
   ladder?: AiLadderClient;
   /** Optional {@link AiModelsClient} for discovering Eligible Models and changing Disabled Models. */
   models?: AiModelsClient;
+  /** Optional {@link AiVoiceSettingsClient} for saving and resetting server-side voice overrides. */
+  voice?: AiVoiceSettingsClient;
 }
 
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);

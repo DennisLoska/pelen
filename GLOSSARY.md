@@ -160,6 +160,24 @@ A provider model ID that pelen ships static lifecycle metadata for in `KNOWN_MOD
 
 _Considered_: Model Registry, model list.
 
+### Known Transcription Model
+
+A curated speech-to-text model entry shipped in `KNOWN_TRANSCRIPTION_MODELS` (`@pelen/kit/ai`) for built-in providers that support audio transcription (`openai` and `gemini`; Anthropic is excluded).
+
+_Considered_: STT model catalog, speech model table.
+
+### Transcription Route
+
+A provider and model pair (`TranscriptionRoute`) selected to satisfy a speech-to-text transcription request on a Router's dedicated transcription mini-ladder, kept separate from the chat LLM Ladder while sharing the Router's providers, Env/Credential Sources, and Cooldowns.
+
+_Considered_: STT target, voice route.
+
+### Speech Transcriber
+
+The minimal speech-to-text interface (`SpeechTranscriber`) implemented by `@pelen/kit/ai`'s Router (`transcribe(request)`), accepted by `createChatTranscribeHandler` and `chatFeature({ voice })` so transcription endpoints can run against either a full Router or a custom adapter.
+
+_Considered_: STT adapter, transcription engine.
+
 ### Model Lifecycle
 
 A Known Model's status: `current`, `deprecated` (still served, with a replacement and possibly `retiresOn`), or `retired`.
@@ -486,21 +504,27 @@ _Considered_: Agent loop.
 
 ### AI Settings Snapshot
 
-A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder (unique provider IDs in first-appearance order), optional per-step availability on the active Route Ladder (`ladderRoutes`: `AiLadderRouteStatus[]`), optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route's own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider's default model.
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder (unique provider IDs in first-appearance order), optional per-step availability on the active Route Ladder (`ladderRoutes`: `AiLadderRouteStatus[]`), optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), optional speech-to-text voice transcription state (`voiceSettings`: `AiVoiceSettingsSnapshot`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route's own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider's default model.
 
 _Considered_: AI config payload, router status snapshot.
 
 ### AI Settings Service
 
-The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, discovering Eligible Models and managing Disabled Models (`models`), and optionally managing Ladder Overrides (`ladder`).
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, discovering Eligible Models and managing Disabled Models (`models`), optionally managing Ladder Overrides (`ladder`), and optionally managing Voice Overrides (`voice`).
 
 _Considered_: AI config service, override manager.
 
 ### AI Settings Client
 
-The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Eligible Model discovery and enable/disable methods (`models`) and optional Route Ladder methods (`ladder`).
+The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Eligible Model discovery and enable/disable methods (`models`), optional Route Ladder methods (`ladder`), and optional Voice Override methods (`voice`).
 
 _Considered_: AI config client, settings adapter.
+
+### Voice Override
+
+An explicit speech-to-text provider and model pair (`AiVoiceOverride`) persisted outside the default transcription Ladder via `PUT`/`DELETE {basePath}/ai/settings/voice` to pin audio transcription routing until cleared back to defaults.
+
+_Considered_: STT override, transcription pin.
 
 ### Fallback Ladder Editor
 

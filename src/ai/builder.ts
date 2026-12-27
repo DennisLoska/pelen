@@ -11,6 +11,7 @@ import type {
   RouterConfig,
   RouterHooks,
   RoutingPolicy,
+  TranscriptionConfig,
 } from "./types.js";
 import type { BudgetPolicy, ProviderPricingTable, UsageLedger } from "./usage/types.js";
 
@@ -27,6 +28,7 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
   let routerHooks: RouterHooks | undefined;
   let routerClock: Clock | undefined;
   let envSource: EnvSource | undefined;
+  let transcriptionConfig: TranscriptionConfig | undefined;
 
   const builder: RouterBuilder = {
     use(provider: ProviderConfig): RouterBuilder {
@@ -109,6 +111,11 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
+    transcription(config: TranscriptionConfig): RouterBuilder {
+      transcriptionConfig = snapshotConfig({ providers: [], transcription: config }).transcription;
+      return builder;
+    },
+
     build(): Router {
       const draft: RouterConfig = {
         providers,
@@ -146,6 +153,9 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       }
       if (envSource !== undefined) {
         draft.env = envSource;
+      }
+      if (transcriptionConfig !== undefined) {
+        draft.transcription = transcriptionConfig;
       }
 
       return create(snapshotConfig(draft));

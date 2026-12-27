@@ -16,10 +16,20 @@ import { allowsRoute, createModelDiscovery } from "../discovery.js";
 import { buildStatus } from "../status.js";
 import { completeStructured } from "../structured/structured.js";
 import type { StructuredCapabilityMemo } from "../structured/structured.js";
+import {
+  allowsTranscriptionRoute,
+  buildTranscriptionStatus,
+  normalizeTranscriptionAudio,
+  selectTranscriptionRoutes,
+  unsupportedTranscriptionHint,
+  type NormalizedTranscriptionAudio,
+  type TranscriptionRouteSelection,
+} from "../transcription.js";
 import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type {
   AttemptFailure, Clock, Completion, CompletionRequest, Cooldown, CooldownStore, ErrorCode, FallbackEvent,
   ProviderId, RequestOptions, Route, Router, RouterConfig, RouterEvent, RouterHooks, StreamEvent,
+  TranscriptionRequest, TranscriptionResult, TranscriptionTransportRequest,
   Transport, TransportRequest, Usage,
 } from "../types.js";
 import { normalizeUsageAttribution } from "../usage/attribution.js";
@@ -145,9 +155,16 @@ interface Attempt {
   request: TransportRequest;
 }
 
+interface RunControl {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly headers?: HeadersInit;
+  readonly attribution?: UsageAttribution;
+}
+
 class RequestRun {
   readonly deadline: Deadline;
-  private readonly selection: ReturnType<typeof selectRoutes>;
+  private readonly selection: TranscriptionRouteSelection;
   private readonly attribution: UsageAttribution | undefined;
   private readonly attempts: AttemptFailure[] = [];
   private count = 0;
@@ -157,7 +174,9 @@ class RequestRun {
     private readonly config: NormalizedRouterConfig,
     private readonly runtimes: ReadonlyMap<string, RuntimeProvider>,
     private readonly cooldowns: CooldownStore,
-    private readonly options: RequestOptions,
+    private readonly options: RunControl,
+    selection: TranscriptionRouteSelection,
+    private readonly enforceChatAllowlist: boolean,
     private readonly emit: (event: RouterEvent) => void,
     private readonly fallback: (event: FallbackEvent) => void,
     private readonly isBudgetBlocked: (provider: ProviderId) => Promise<boolean>,
@@ -167,7 +186,7 @@ class RequestRun {
       attribution: UsageAttribution | undefined,
     ) => Promise<void>,
   ) {
-    this.selection = selectRoutes(config, options);
+    this.selection = selection;
     this.attribution = normalizeUsageAttribution(options.attribution);
     this.deadline = requestDeadline(options.timeoutMs ?? config.timeoutMs, options.signal);
   }
@@ -199,7 +218,9 @@ class RequestRun {
       this.check(route);
       if (this.count >= this.config.policy.maxAttempts) break;
       const provider = this.config.providers.find(entry => entry.id === route.provider)!;
-      if (!matchesModel(route.model, provider.allow)) throw new ModelNotAllowedError(route);
+      if (this.enforceChatAllowlist && !matchesModel(route.model, provider.allow)) {
+        throw new ModelNotAllowedError(route);
+      }
       if (previous) this.fallback({ from: safeRoute(previous), to: safeRoute(route), reason: this.reason });
       previous = route;
       const runtime = this.runtimes.get(route.provider)!;
@@ -326,6 +347,49 @@ class RequestRun {
         checkDeadline(deadline, this.options.signal, candidate.route);
         const result: Completion = { ...completion, route: candidate.route };
         await this.recordUsage(result.route, result.usage, this.attribution);
+        return result;
+      } catch (error) {
+        failure = await this.failure(candidate, error, deadline);
+      } finally {
+        deadline.dispose();
+      }
+      if (!await this.retry(candidate, failure, retries)) throw failure;
+    }
+  }
+
+  async transcribe(
+    candidate: Candidate,
+    audio: NormalizedTranscriptionAudio,
+  ): Promise<TranscriptionResult> {
+    for (let retries = 0; ; retries++) {
+      const deadline = this.start(candidate);
+      let failure: PelenError;
+      try {
+        const { route, provider, runtime } = candidate;
+        const transport = await cancellable(() => runtime.transportFor(route), deadline.signal);
+        if (typeof transport.transcribe !== "function") {
+          throw new PelenError("unsupported_capability", {
+            route,
+            hint: unsupportedTranscriptionHint(provider),
+          });
+        }
+        const headers = mergeHeaders(this.config.headers, provider.headers, this.options.headers);
+        const prepared: TranscriptionTransportRequest = {
+          route,
+          audio: audio.audio,
+          mimeType: audio.mimeType,
+          filename: audio.filename,
+          ...(audio.language !== undefined ? { language: audio.language } : {}),
+          ...(audio.prompt !== undefined ? { prompt: audio.prompt } : {}),
+          signal: deadline.signal,
+          headers,
+        };
+        const transcription = await cancellable(() => transport.transcribe!(prepared), deadline.signal);
+        checkDeadline(deadline, this.options.signal, route);
+        const result: TranscriptionResult = { ...transcription, route };
+        if (result.usage !== undefined) {
+          await this.recordUsage(result.route, result.usage, this.attribution);
+        }
         return result;
       } catch (error) {
         failure = await this.failure(candidate, error, deadline);
@@ -552,7 +616,18 @@ export function createRouter(input: RouterConfig): Router {
   });
   const memo: StructuredCapabilityMemo = new Map();
   const runFor = (options: RequestOptions): RequestRun =>
-    new RequestRun(config, runtimes, cooldowns, options, emit, fallback, isBudgetBlocked, recordUsage);
+    new RequestRun(
+      config,
+      runtimes,
+      cooldowns,
+      options,
+      selectRoutes(config, options),
+      true,
+      emit,
+      fallback,
+      isBudgetBlocked,
+      recordUsage,
+    );
 
   async function execute<T>(
     options: RequestOptions,
@@ -573,9 +648,60 @@ export function createRouter(input: RouterConfig): Router {
     } finally { run.dispose(); }
   }
 
+  async function runTranscribe(request: TranscriptionRequest): Promise<TranscriptionResult> {
+    if (request === null || typeof request !== "object") {
+      throw new PelenError("invalid_request", { hint: "Transcription request must be an object." });
+    }
+    const selection = selectTranscriptionRoutes(config, request);
+    const control: RunControl = {
+      ...(request.signal !== undefined ? { signal: request.signal } : {}),
+      timeoutMs: request.timeoutMs ?? config.transcription.timeoutMs ?? config.timeoutMs,
+      ...(request.headers !== undefined ? { headers: request.headers } : {}),
+      ...(request.attribution !== undefined ? { attribution: request.attribution } : {}),
+    };
+    const run = new RequestRun(
+      config,
+      runtimes,
+      cooldowns,
+      control,
+      selection,
+      false,
+      emit,
+      fallback,
+      isBudgetBlocked,
+      recordUsage,
+    );
+    try {
+      const audio = await cancellable(() => normalizeTranscriptionAudio(request), run.deadline.signal);
+      checkDeadline(run.deadline, request.signal);
+      for await (const candidate of run.candidates()) {
+        try {
+          return await run.transcribe(candidate, audio);
+        } catch (error) {
+          if (error instanceof CooldownSkip) continue;
+          if (!run.canFallback(error, candidate.route)) throw error;
+        }
+      }
+      throw new PelenError("internal");
+    } catch (error) {
+      if (request.signal?.aborted) {
+        throw new PelenError("aborted");
+      }
+      if (run.deadline.remainingMs() <= 0 && !(error instanceof PelenError)) {
+        throw new PelenError("timeout");
+      }
+      throw error;
+    } finally {
+      run.dispose();
+    }
+  }
+
   return {
     complete(request) {
       return execute(request, (run, candidate) => run.complete(candidate, request));
+    },
+    transcribe(request) {
+      return runTranscribe(request);
     },
     async *stream(request) {
       const run = runFor(request);
@@ -631,6 +757,14 @@ export function createRouter(input: RouterConfig): Router {
     modelSettings: {
       allows: (route) => allowsRoute(runtimes, route),
       listProviderModels,
+    },
+    transcriptionSettings: {
+      status(options) {
+        return buildTranscriptionStatus(providers, config, cooldowns, config.clock, options);
+      },
+      allows(route) {
+        return allowsTranscriptionRoute(config, route);
+      },
     },
     usage: routerUsage,
     listModels(options) { return buildCatalog(providers, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }, config.routes); },

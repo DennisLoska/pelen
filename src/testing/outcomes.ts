@@ -6,6 +6,8 @@ import type {
   Route,
   StreamEvent,
   ToolCall,
+  TranscriptionResult,
+  TranscriptionTransportRequest,
   TransportRequest,
   Usage,
 } from "../ai/types.js";
@@ -19,6 +21,7 @@ export type ScriptOutcomeKind =
   | "reply.toolCalls"
   | "reply.object"
   | "reply.invalidJson"
+  | "reply.transcript"
   | "fail.rateLimited"
   | "fail.unavailable"
   | "fail.timeout"
@@ -60,6 +63,16 @@ export interface TextReplyOptions extends ReplyOptions {
 export interface ToolCallsReplyOptions extends ReplyOptions {
   /** Assistant text emitted before the tool calls. @default undefined */
   readonly text?: string;
+}
+
+/** Options for `reply.transcript`. */
+export interface TranscriptReplyOptions {
+  /** Detected or reported language code on the {@link TranscriptionResult}. @default undefined */
+  readonly language?: string;
+  /** Audio duration in seconds on the {@link TranscriptionResult}. @default undefined */
+  readonly durationSec?: number;
+  /** Token usage on the {@link TranscriptionResult}. @default undefined */
+  readonly usage?: Usage;
 }
 
 /** A tool call to script; `arguments` that are not strings are JSON-encoded. */
@@ -123,6 +136,13 @@ interface ReplySpec {
   readonly usage?: Usage;
   readonly pieces: readonly StreamPiece[];
 }
+interface TranscriptSpec {
+  readonly type: "transcript";
+  readonly text: string;
+  readonly language?: string;
+  readonly durationSec?: number;
+  readonly usage?: Usage;
+}
 interface FailSpec {
   readonly type: "fail";
   readonly error: () => unknown;
@@ -135,7 +155,7 @@ interface CutSpec {
 interface HangSpec {
   readonly type: "hang";
 }
-type OutcomeSpec = ReplySpec | FailSpec | CutSpec | HangSpec;
+type OutcomeSpec = ReplySpec | TranscriptSpec | FailSpec | CutSpec | HangSpec;
 
 const ERROR_CODES = [
   "rate_limited",
@@ -279,6 +299,14 @@ export interface ReplyBuilders {
    * @returns A reply outcome.
    */
   invalidJson(raw?: string, options?: ReplyOptions): ScriptOutcome;
+  /**
+   * Speech-to-text transcript for `router.transcribe()`.
+   * @param text - Transcribed text.
+   * @param options - Optional language, duration in seconds, and token usage.
+   * @returns A transcript reply outcome.
+   * @remarks Throws a `TypeError` for non-string text or a `RangeError` when `durationSec` is negative or non-finite.
+   */
+  transcript(text: string, options?: TranscriptReplyOptions): ScriptOutcome;
 }
 
 /** Failure outcome builders (see {@link fail}). Every failure throws a real `PelenError`. */
@@ -379,6 +407,24 @@ const replyBuilders: ReplyBuilders = {
   },
   invalidJson(raw = "{not json", options = {}) {
     return outcome("reply.invalidJson", replySpec(raw.length > 0 ? [{ type: "text", text: raw }] : [], options, "stop"));
+  },
+  transcript(text, options = {}) {
+    if (typeof text !== "string") throw new TypeError("reply.transcript: text must be a string");
+    if (
+      options.durationSec !== undefined &&
+      (typeof options.durationSec !== "number" || !Number.isFinite(options.durationSec) || options.durationSec < 0)
+    ) {
+      throw new RangeError(
+        `reply.transcript: durationSec must be a finite, non-negative number (received ${String(options.durationSec)})`,
+      );
+    }
+    return outcome("reply.transcript", {
+      type: "transcript",
+      text,
+      ...(options.language !== undefined ? { language: options.language } : {}),
+      ...(options.durationSec !== undefined ? { durationSec: options.durationSec } : {}),
+      ...(options.usage !== undefined ? { usage: { ...options.usage } } : {}),
+    });
   },
 };
 
@@ -504,6 +550,50 @@ export async function renderComplete(value: ScriptOutcome, request: TransportReq
   switch (spec.type) {
     case "reply":
       return completionOf(spec, request.route);
+    case "transcript":
+      return {
+        route: { provider: request.route.provider, model: request.route.model },
+        text: spec.text,
+        toolCalls: [],
+        finishReason: "stop",
+        ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
+      };
+    case "fail":
+      throw spec.error();
+    case "cut":
+      throw new PelenError(spec.code);
+    case "hang":
+      return untilAborted(request.signal);
+  }
+}
+
+/**
+ * Renders an outcome as a Transport `transcribe()` result (internal).
+ * @param value - Script Outcome.
+ * @param request - Transcription transport request (route and attempt signal).
+ * @returns The TranscriptionResult for transcript or reply outcomes.
+ * @throws The outcome's `PelenError` (or scripted value) for failure outcomes.
+ */
+export async function renderTranscribe(
+  value: ScriptOutcome,
+  request: TranscriptionTransportRequest,
+): Promise<TranscriptionResult> {
+  const spec = specOf(value);
+  switch (spec.type) {
+    case "transcript":
+      return {
+        text: spec.text,
+        route: { provider: request.route.provider, model: request.route.model },
+        ...(spec.language !== undefined ? { language: spec.language } : {}),
+        ...(spec.durationSec !== undefined ? { durationSec: spec.durationSec } : {}),
+        ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
+      };
+    case "reply":
+      return {
+        text: spec.text,
+        route: { provider: request.route.provider, model: request.route.model },
+        ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
+      };
     case "fail":
       throw spec.error();
     case "cut":
@@ -533,6 +623,17 @@ export async function* renderStream(value: ScriptOutcome, request: TransportRequ
         type: "finish",
         route: { provider: request.route.provider, model: request.route.model },
         reason: spec.finishReason,
+        ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
+      };
+      return;
+    }
+    case "transcript": {
+      yield { type: "start", route: { provider: request.route.provider, model: request.route.model } };
+      if (spec.text.length > 0) yield { type: "text-delta", text: spec.text };
+      yield {
+        type: "finish",
+        route: { provider: request.route.provider, model: request.route.model },
+        reason: "stop",
         ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
       };
       return;

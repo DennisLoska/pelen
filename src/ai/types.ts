@@ -1,5 +1,6 @@
 import type { CredentialSource, EnvSource } from "./env.js";
 import type { ModelId } from "./models.js";
+import type { TranscriptionModelDefinition } from "./transcription-models.js";
 import type { ProviderRateLimits } from "./transports/rate-limits.js";
 import type {
   BudgetPolicy,
@@ -855,6 +856,14 @@ export interface RouterConfig {
    * ```
    */
   env?: EnvSource;
+  /**
+   * Dedicated speech-to-text transcription configuration and optional fallback mini-ladder.
+   * Reuses the Router's registered providers, Env/Credential Sources, Cooldowns, and policy
+   * without sharing the chat LLM fallback ladder.
+   * @default undefined
+   * Automatically derives a transcription mini-ladder from STT-capable registered providers.
+   */
+  transcription?: TranscriptionConfig;
 }
 
 /**
@@ -963,6 +972,25 @@ export interface RouterBuilder {
    * ```
    */
   env(source: EnvSource): RouterBuilder;
+  /**
+   * Configures dedicated speech-to-text transcription routing, custom models, and timeout.
+   *
+   * @param config - Dedicated transcription mini-ladder, extra catalog models, and timeout.
+   * @returns The same builder, for chaining.
+   * @example
+   * ```ts
+   * import { gemini, openai, pelen } from "@pelen/kit/ai";
+   *
+   * const router = pelen()
+   *   .use(openai({ defaultModel: "gpt-6-luna" }))
+   *   .use(gemini({ defaultModel: "gemini-4-hydrogen" }))
+   *   .transcription({
+   *     routes: [{ provider: "openai", model: "gpt-4o-mini-transcribe" }],
+   *   })
+   *   .build();
+   * ```
+   */
+  transcription(config: TranscriptionConfig): RouterBuilder;
   /**
    * Validates the collected config and creates the Router.
    * @returns A ready Router.
@@ -1356,12 +1384,214 @@ export interface StructuredCompletion<T> {
 }
 
 /**
+ * Binary audio input accepted by {@link Router.transcribe} and {@link SpeechTranscriber.transcribe}.
+ */
+export type AudioInput = Uint8Array | ArrayBuffer | Blob;
+
+/**
+ * Provider and speech-to-text model pair targeted by a transcription request.
+ */
+export interface TranscriptionRoute {
+  /** Registered Provider ID serving the transcription request. */
+  readonly provider: ProviderId;
+  /** Speech-to-text model ID sent to the provider. */
+  readonly model: string;
+}
+
+/**
+ * Dedicated speech-to-text configuration for a {@link Router}.
+ *
+ * Separate from the chat LLM fallback ladder while reusing the Router's registered providers,
+ * credentials, Env/Credential Sources, Cooldowns, Clock, and routing policy.
+ */
+export interface TranscriptionConfig {
+  /**
+   * Ordered speech-to-text fallback mini-ladder. Each entry is a Provider ID (using its default
+   * transcription model) or an explicit {@link TranscriptionRoute}.
+   * @default undefined
+   * Automatically derived from STT-capable registered providers.
+   */
+  routes?: readonly (ProviderId | TranscriptionRoute)[];
+  /**
+   * Extra or custom {@link TranscriptionModelDefinition} entries added to the transcription catalog
+   * (for example Groq Whisper or local Voicebox / Speaches models on an `openai-compatible` provider).
+   * @default undefined
+   * Uses {@link KNOWN_TRANSCRIPTION_MODELS} for built-in OpenAI and Gemini providers.
+   */
+  models?: readonly TranscriptionModelDefinition[];
+  /**
+   * Default Deadline in milliseconds for transcription requests.
+   * @default undefined
+   * Inherits {@link RouterConfig.timeoutMs}.
+   */
+  timeoutMs?: number;
+}
+
+/**
+ * Audio transcription request for {@link Router.transcribe} and {@link SpeechTranscriber.transcribe}.
+ */
+export interface TranscriptionRequest {
+  /** Audio bytes, `ArrayBuffer`, or `Blob`/`File` to transcribe. Must be non-empty. */
+  audio: AudioInput;
+  /**
+   * MIME type of the audio payload (for example `"audio/webm"`, `"audio/wav"`, `"audio/mpeg"`,
+   * `"audio/mp4"`, `"audio/ogg"`, `"audio/flac"`, or `"audio/aac"`).
+   * @default undefined
+   * Inferred from `audio.type` when `audio` is a `Blob` or `File`, otherwise required.
+   */
+  mimeType?: string;
+  /**
+   * Optional filename hint forwarded to multipart audio APIs (for example `"recording.webm"`).
+   * @default undefined
+   * Derived from `audio.name` (for a `File`) or the normalized `mimeType`.
+   */
+  filename?: string;
+  /**
+   * Optional BCP-47 or ISO-639-1 language hint (for example `"en"`, `"de"`, or `"en-US"`).
+   * @default undefined
+   * Automatic language detection.
+   */
+  language?: string;
+  /**
+   * Optional domain vocabulary or style prompt to guide transcription accuracy.
+   * @default undefined
+   */
+  prompt?: string;
+  /**
+   * Explicit transcription fallback routes for this request.
+   * @default undefined
+   * Uses the Router's configured or automatically derived transcription ladder.
+   */
+  routes?: readonly TranscriptionRoute[];
+  /**
+   * Registered Provider ID to target for transcription.
+   * @default undefined
+   * Resolved from `model` (when prefixed with `provider/`) or the transcription ladder.
+   */
+  provider?: ProviderId;
+  /**
+   * Speech-to-text model ID, optionally prefixed with `provider/`.
+   * @default undefined
+   * Uses the selected provider's default transcription model.
+   */
+  model?: string;
+  /**
+   * Whether Fallback to later transcription routes is allowed; `true` re-enables fallback for a
+   * pinned `provider` or `model`, and `false` pins an unpinned request to its first route.
+   * @default undefined
+   * Pinned when `provider` or `model` is set, otherwise Fallback is allowed.
+   */
+  fallback?: boolean;
+  /**
+   * Signal that aborts the transcription request with `code` `"aborted"`.
+   * @default undefined
+   * Only the Deadline bounds the request.
+   */
+  signal?: AbortSignal;
+  /**
+   * Request Deadline in milliseconds covering every Attempt.
+   * @default undefined
+   * Uses `TranscriptionConfig.timeoutMs`, else `RouterConfig.timeoutMs`.
+   */
+  timeoutMs?: number;
+  /**
+   * Extra request headers merged over Router and Provider headers (reserved auth headers are dropped).
+   * @default undefined
+   */
+  headers?: HeadersInit;
+  /**
+   * Usage Attribution recorded with token usage when reported by the provider.
+   * Stripped before sending to any Provider Transport.
+   * @default undefined
+   */
+  attribution?: UsageAttribution;
+}
+
+/**
+ * Normalized result returned by {@link Router.transcribe} and {@link SpeechTranscriber.transcribe}.
+ */
+export interface TranscriptionResult {
+  /** Transcribed plain text. */
+  readonly text: string;
+  /** Route (provider and model) that produced the transcript. */
+  readonly route: TranscriptionRoute;
+  /** Detected or reported language code, when supplied by the provider. */
+  readonly language?: string;
+  /** Audio duration in seconds, when reported by the provider. */
+  readonly durationSec?: number;
+  /** Token usage, when reported by the provider. */
+  readonly usage?: Usage;
+}
+
+/**
+ * Minimal contract for transcribing audio into text, implemented by {@link Router} and custom
+ * transcription adapters.
+ */
+export interface SpeechTranscriber {
+  /**
+   * Transcribes an audio payload into text.
+   * @param request - Audio payload, MIME type, optional hints, and routing overrides.
+   * @returns Resolves to the normalized {@link TranscriptionResult}.
+   */
+  transcribe(request: TranscriptionRequest): Promise<TranscriptionResult>;
+}
+
+/**
+ * Sanitized availability of one speech-to-text capable Provider on a Router.
+ */
+export interface TranscriptionProviderStatus {
+  /** Registered Provider ID. */
+  readonly provider: ProviderId;
+  /** Provider kind (for example `"openai"`, `"gemini"`, `"openai-compatible"`, or `"custom"`). */
+  readonly kind: ProviderConfig["kind"];
+  /** Whether credentials resolve for this provider (`true` or `false` only; never secrets). */
+  readonly configured: boolean;
+  /** Availability state (`"ready"`, `"cooldown"`, or `"unconfigured"`). */
+  readonly state: "ready" | "cooldown" | "unconfigured";
+  /** ISO 8601 expiry timestamp of the active cooldown, when `state` is `"cooldown"`. */
+  readonly cooldownUntil?: string;
+  /** Default transcription model for this provider. */
+  readonly defaultModel: string;
+}
+
+/**
+ * Sanitized speech-to-text status, catalog, and deployment mini-ladder returned by
+ * {@link RouterTranscriptionSettings.status}.
+ */
+export interface RouterTranscriptionStatus {
+  /** STT-capable registered providers (unsupported providers such as Anthropic are excluded). */
+  readonly providers: readonly TranscriptionProviderStatus[];
+  /** Curated and configured transcription models across STT-capable providers. */
+  readonly catalog: readonly TranscriptionModelDefinition[];
+  /** Active deployment transcription fallback mini-ladder in priority order. */
+  readonly routes: readonly TranscriptionRoute[];
+}
+
+/**
+ * Router operations used to inspect speech-to-text availability and validate transcription routes.
+ */
+export interface RouterTranscriptionSettings {
+  /**
+   * Returns sanitized STT provider availability, catalog, and deployment transcription routes.
+   * @param options - Optional abort signal and deadline.
+   * @returns Resolves to the sanitized {@link RouterTranscriptionStatus}.
+   */
+  status(options?: Pick<StatusOptions, "signal" | "timeoutMs">): Promise<RouterTranscriptionStatus>;
+  /**
+   * Checks whether a transcription route targets a registered STT-capable provider with a valid model ID.
+   * @param route - Transcription route to validate.
+   * @returns `true` when the route is valid for transcription.
+   */
+  allows(route: TranscriptionRoute): boolean;
+}
+
+/**
  * Quota-aware LLM Router that walks Routes with Fallback, Retries and Cooldowns.
  *
  * @remarks Create one with {@link pelen} or {@link createRouter}. Resolve credentials on the server.
  * The default OpenCode Go Session uses Web Crypto.
  */
-export interface Router {
+export interface Router extends SpeechTranscriber {
   /**
    * Generates a completion, falling back along the Ladder when allowed.
    * @param request - Messages, tools and routing options.
@@ -1431,6 +1661,24 @@ export interface Router {
   readonly modelSettings?: RouterModelSettings;
   /** Usage query and cost-estimation facade backed by the Router's Usage Ledger and pricing table. */
   readonly usage?: RouterUsage;
+  /** Speech-to-text provider availability, catalog, and route validation facade, when implemented by the Router. */
+  readonly transcriptionSettings?: RouterTranscriptionSettings;
+  /**
+   * Transcribes an audio payload using the Router's dedicated speech-to-text mini-ladder (or an
+   * explicit `provider`/`model`), reusing existing Provider credentials and Cooldowns without
+   * sharing the chat LLM fallback ladder.
+   * @param request - Audio bytes or `Blob`, MIME type, optional hints, and routing options.
+   * @returns Resolves to the normalized {@link TranscriptionResult}.
+   * @throws {@link RoutesExhaustedError} Rejects when every transcription route was skipped or
+   * failed with a Fallback-eligible error, or `policy.maxAttempts` was reached.
+   * @throws {@link PelenError} Rejects with `code` `"invalid_request"` for empty/invalid audio,
+   * unsupported MIME type, or invalid options; `"unsupported_capability"` when targeting a
+   * provider without speech-to-text support (such as Anthropic) or when no STT-capable provider is
+   * registered; `"route_unresolved"` when `provider` or `model` cannot be resolved; `"auth"` when
+   * a pinned provider has no credentials; `"aborted"` on cancellation; `"timeout"` on deadline
+   * expiry; or the Transport error code for non-fallbackable failures.
+   */
+  transcribe(request: TranscriptionRequest): Promise<TranscriptionResult>;
   /**
    * Reports configuration, health, Cooldowns, usage and Provider Rate Limits for every Provider.
    * @param options - Route Ladder, health probing and Deadline.
@@ -1457,6 +1705,28 @@ export interface TransportRequest {
 }
 
 /**
+ * Single-route transcription request handed to {@link Transport.transcribe}.
+ */
+export interface TranscriptionTransportRequest {
+  /** Transcription route to execute. */
+  readonly route: TranscriptionRoute;
+  /** Normalized binary audio bytes (always non-empty). */
+  readonly audio: Uint8Array;
+  /** Normalized lowercase audio MIME type without parameters (for example `"audio/webm"`). */
+  readonly mimeType: string;
+  /** Safe filename hint with an extension matching `mimeType` (for example `"audio.webm"`). */
+  readonly filename: string;
+  /** Optional language hint. */
+  readonly language?: string;
+  /** Optional prompt hint. */
+  readonly prompt?: string;
+  /** Attempt Deadline signal; abort the Provider call when it fires. */
+  readonly signal: AbortSignal;
+  /** Merged Router, Provider, and request headers, lower-cased, without reserved auth headers. */
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/**
  * Module boundary that executes one Route against a Provider and normalizes its results.
  *
  * @remarks Throw {@link PelenError} with a precise `code` so the Router can Retry, set Cooldowns
@@ -1475,6 +1745,12 @@ export interface Transport {
    * @returns An async iterable of stream events.
    */
   stream(request: TransportRequest): AsyncIterable<StreamEvent>;
+  /**
+   * Transcribes an audio payload into text for {@link Router.transcribe}.
+   * @param request - Route, audio bytes, MIME type, filename, hints, signal, and headers.
+   * @returns Resolves to the {@link TranscriptionResult}.
+   */
+  transcribe?(request: TranscriptionTransportRequest): Promise<TranscriptionResult>;
   /**
    * Lists the Provider's live Models for {@link CatalogOptions.refresh}.
    * @param options - Abort signal.

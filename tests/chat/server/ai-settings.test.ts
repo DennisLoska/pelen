@@ -39,6 +39,7 @@ function makeRouter(): Router {
     complete: async () => { throw new Error("unused"); },
     stream: () => { throw new Error("unused"); },
     completeObject: async () => { throw new Error("unused"); },
+    transcribe: async () => { throw new Error("unused"); },
   };
 }
 
@@ -252,6 +253,7 @@ describe("createAiSettingsHandler", () => {
       complete: async () => { throw new Error("unused"); },
       stream: () => { throw new Error("unused"); },
       completeObject: async () => { throw new Error("unused"); },
+      transcribe: async () => { throw new Error("unused"); },
     });
 
     const authThrows = createAiSettingsHandler({
@@ -301,6 +303,7 @@ describe("createAiSettingsHandler", () => {
       complete: async () => { throw new Error("unused"); },
       stream: () => { throw new Error("unused"); },
       completeObject: async () => { throw new Error("unused"); },
+      transcribe: async () => { throw new Error("unused"); },
     };
     const handler = createAiSettingsHandler({
       router: statusFailsRouter,
@@ -617,6 +620,7 @@ describe("buildAiSettingsSnapshot", () => {
       complete: async () => { throw new Error("unused"); },
       stream: () => { throw new Error("unused"); },
       completeObject: async () => { throw new Error("unused"); },
+      transcribe: async () => { throw new Error("unused"); },
     };
 
     const snapshot = await buildAiSettingsSnapshot(router, null, { now: fixedNow });
@@ -657,6 +661,7 @@ describe("buildAiSettingsSnapshot", () => {
       complete: async () => { throw new Error("unused"); },
       stream: () => { throw new Error("unused"); },
       completeObject: async () => { throw new Error("unused"); },
+      transcribe: async () => { throw new Error("unused"); },
     };
 
     const snapshot = await buildAiSettingsSnapshot(router, null, {

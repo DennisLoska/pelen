@@ -8,6 +8,7 @@ import {
   isLadderId,
   parseLadderWrite,
   parseModelEnabledWrite,
+  parseVoiceOverrideWrite,
   SERVICE_ERROR_MESSAGES,
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
@@ -471,5 +472,57 @@ export function createAiSettingsModelsHandler<Ctx = undefined>(
     }
     if (req.signal.aborted) return cancelledResponse();
     return jsonResponse(200, result);
+  });
+}
+
+/**
+ * Creates a Fetch-standard handler for saving (`PUT`) and resetting (`DELETE`) server-side voice
+ * transcription overrides (`{basePath}/ai/settings/voice`).
+ *
+ * `PUT { provider, model }` validates and persists the voice transcription override and returns
+ * the updated AI Settings Snapshot; `DELETE` clears it back to defaults and returns the updated
+ * snapshot.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Shared AI Settings Service, authorization, logging, and body size limit.
+ * @returns An {@link AiSettingsHandler}.
+ * @remarks Server-only. Returns 404 after authorization when the service has no editable voice
+ * settings (`service.voice?.editable !== true`), 405 for methods other than `PUT`/`DELETE`, 400
+ * for invalid or unsupported providers (such as Anthropic), 413 for oversized bodies, and 499 for
+ * confirmed client cancellations (bypassing `onError`). Every response uses `cache-control: no-store`.
+ * @example
+ * ```ts
+ * import { createAiSettingsVoiceHandler } from "@pelen/kit/chat/server";
+ * import type { AiSettingsService } from "@pelen/kit/chat/server";
+ *
+ * declare const service: AiSettingsService;
+ * export const voiceSettings = createAiSettingsVoiceHandler({ service });
+ * ```
+ */
+export function createAiSettingsVoiceHandler<Ctx = undefined>(
+  opts: CreateAiSettingsServiceHandlerOptions<Ctx>,
+): AiSettingsHandler {
+  const maxBytes = opts.maxBodyBytes ?? MAX_BODY_BYTES;
+  const notFound = () => jsonError(404, "bad_request", SERVICE_ERROR_MESSAGES.voiceNotFound);
+  const invalidRequest = () => jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
+
+  return settingsHandler(opts, ["PUT", "DELETE"], async (req, ctx, report) => {
+    const voice = opts.service.voice;
+    if (voice === undefined || !voice.editable) return notFound();
+
+    if (req.method === "DELETE") {
+      const snapshot = await voice.resetOverride(ctx);
+      if (req.signal.aborted) return cancelledResponse();
+      return jsonResponse(200, snapshot);
+    }
+
+    const body = await readJsonBody(req, maxBytes, report);
+    if (body instanceof Response) return body;
+    if (req.signal.aborted) return cancelledResponse();
+    const input = parseVoiceOverrideWrite(body);
+    if (input === null) return invalidRequest();
+    const snapshot = await voice.setOverride(ctx, input, req.signal);
+    if (req.signal.aborted) return cancelledResponse();
+    return jsonResponse(200, snapshot);
   });
 }

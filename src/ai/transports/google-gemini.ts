@@ -5,9 +5,12 @@ import type {
   ModelDefinition,
   Route,
   StreamEvent,
+  TranscriptionResult,
+  TranscriptionTransportRequest,
   Transport,
   TransportRequest,
 } from "../types.js";
+import { encodeBase64 } from "./base64.js";
 import { buildGeminiRequest, normalizeGeminiModelId } from "./google-gemini-content.js";
 import {
   classifyGeminiFailure,
@@ -461,6 +464,106 @@ export class GoogleGeminiTransport implements Transport {
         await responseBody.cancel().catch(() => undefined);
       }
     }
+  }
+
+  async transcribe(transportRequest: TranscriptionTransportRequest): Promise<TranscriptionResult> {
+    const { route, signal, headers: requestHeaders } = transportRequest;
+    if (signal.aborted) {
+      throw new PelenError("aborted", { route });
+    }
+
+    const normalizedModel = normalizeGeminiModelId(route.model, route);
+    const instructions = [
+      "Transcribe the provided audio verbatim.",
+      ...(transportRequest.language !== undefined
+        ? [`Expected language: ${transportRequest.language}.`]
+        : []),
+      ...(transportRequest.prompt !== undefined
+        ? [`Domain context and spelling hints: ${transportRequest.prompt}`]
+        : []),
+    ].join(" ");
+
+    const body = {
+      systemInstruction: {
+        parts: [
+          {
+            text: "Transcribe the provided audio verbatim. Output only the spoken transcript with no commentary, preamble, formatting wrappers, or timestamps. If the audio contains no intelligible speech, return an empty string.",
+          },
+        ],
+      },
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              inlineData: {
+                mimeType: transportRequest.mimeType,
+                data: encodeBase64(transportRequest.audio),
+              },
+            },
+            { text: instructions },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0,
+      },
+    };
+
+    let serializedBody: string;
+    try {
+      serializedBody = JSON.stringify(body);
+    } catch {
+      throw new PelenError("invalid_request", { route });
+    }
+
+    const headers = this.buildHeaders(requestHeaders, {
+      contentType: "application/json",
+      accept: "application/json",
+      route,
+    });
+    const url = `${this.baseURL}/models/${encodeURIComponent(normalizedModel)}:generateContent`;
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: "POST",
+        headers,
+        body: serializedBody,
+        redirect: "manual",
+        signal,
+      });
+    } catch (error) {
+      throw mapGeminiTransportError(error, { route, signal });
+    }
+
+    await rejectIfRedirect(response, route);
+    this.reportRateLimits(response.headers);
+
+    if (!response.ok) {
+      const errorPayload = await readGeminiErrorBody(response);
+      throw classifyGeminiFailure({
+        status: response.status,
+        payload: errorPayload,
+        retryAfterHeader: response.headers.get("retry-after"),
+        route,
+        signal,
+      });
+    }
+
+    const payload = await readJsonResponse(response, route, signal);
+    const completion = normalizeGeminiCompletion(payload, {
+      route,
+      request: { messages: [], reasoning: "strip" },
+      signal,
+      headers: requestHeaders,
+    });
+
+    return {
+      text: completion.text.trim(),
+      route: { provider: route.provider, model: route.model },
+      ...(completion.usage !== undefined ? { usage: completion.usage } : {}),
+    };
   }
 
   async listModels(options: { signal: AbortSignal }): Promise<readonly ModelDefinition[]> {

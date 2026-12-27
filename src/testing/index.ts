@@ -23,6 +23,7 @@ export type {
   StreamCutOptions,
   TextReplyOptions,
   ToolCallsReplyOptions,
+  TranscriptReplyOptions,
 } from "./outcomes.js";
 export { scriptedModel, scriptedProvider } from "./provider.js";
 export type {
@@ -32,6 +33,7 @@ export type {
   ScriptedModel,
   ScriptedProvider,
   ScriptedProviderOptions,
+  ScriptedTranscriptionSnapshot,
 } from "./provider.js";
 
 // Section: Attempt Trace and assertions (Task 3)

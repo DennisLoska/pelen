@@ -1,28 +1,54 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { ContentPart, ModelCapabilities, RouteLadder, RouterLadderSettings, RouterModelSettings, RouterStatus } from "../dist/ai/index.js";
+import type {
+  ContentPart,
+  ModelCapabilities,
+  RouteLadder,
+  RouterLadderSettings,
+  RouterModelSettings,
+  RouterStatus,
+  RouterTranscriptionSettings,
+  SpeechTranscriber,
+  TranscriptionConfig,
+  TranscriptionModelDefinition,
+  TranscriptionRequest,
+  TranscriptionResult,
+  TranscriptionRoute,
+} from "../dist/ai/index.js";
 import type {
   AiLadderClient,
   AiLadderRouteStatus,
   AiModelsClient,
+  AiVoiceOverride,
+  AiVoiceSettingsClient,
+  AiVoiceSettingsSnapshot,
   ChatAttachmentRef,
+  ChatAudioInput,
   ChatEndpoints,
+  ChatTranscriptionResult,
+  CreateVoiceSettingsClientOptions,
   DeleteChatAttachmentOptions,
   StoredChatMessage as ClientStoredChatMessage,
+  TranscribeChatAudioOptions,
   UploadChatAttachmentOptions,
 } from "../dist/chat/index.js";
 import type { FileAttachmentStoreOptions } from "../dist/chat/fs/index.js";
 import type {
+  AiVoiceService,
   ChatAttachmentLimits,
   ChatAttachmentOptions,
   ChatAttachmentStore,
   ChatAttachmentUploadInput,
   ChatAttachmentsHandler,
+  ChatTranscribeHandler,
   CreateChatAttachmentsHandlerOptions,
+  CreateChatTranscribeHandlerOptions,
   MemoryAttachmentStoreOptions,
   RouterStreamInput,
   StoredChatAttachment,
   StoredChatMessage as ServerStoredChatMessage,
 } from "../dist/chat/server/index.js";
+import type { ChatVoiceFeatureOptions } from "../dist/server/index.js";
+import type { ScriptedTranscriptionSnapshot, TranscriptReplyOptions } from "../dist/testing/index.js";
 import type { ChatUploadOptions, ChatUploads, ComposerAttachment } from "../dist/ui/index.js";
 
 describe("public package API", () => {
@@ -580,4 +606,55 @@ describe("public package API", () => {
   it("exports identical StoredChatMessage types from chat and chat/server", () => {
     expectTypeOf<ClientStoredChatMessage>().toEqualTypeOf<ServerStoredChatMessage>();
   });
+
+  it("exports speech-to-text transcription runtime and type surfaces", async () => {
+    const [ai, chat, chatServer, testing] = await Promise.all([
+      import("../dist/ai/index.js"),
+      import("../dist/chat/index.js"),
+      import("../dist/chat/server/index.js"),
+      import("../dist/testing/index.js"),
+    ]);
+
+    expect(ai.KNOWN_TRANSCRIPTION_MODELS.openai.length).toBeGreaterThan(0);
+    expect(ai.KNOWN_TRANSCRIPTION_MODELS.gemini.length).toBeGreaterThan(0);
+    expect("anthropic" in ai.KNOWN_TRANSCRIPTION_MODELS).toBe(false);
+
+    expect(typeof chat.chatTranscribeEndpoint).toBe("function");
+    expect(chat.chatTranscribeEndpoint("/api")).toBe("/api/chat/transcribe");
+    expect(typeof chat.aiSettingsVoiceEndpoint).toBe("function");
+    expect(chat.aiSettingsVoiceEndpoint("/api/ai/settings")).toBe("/api/ai/settings/voice");
+    expect(typeof chat.transcribeChatAudio).toBe("function");
+    expect(typeof chat.createVoiceSettingsClient).toBe("function");
+    expect(typeof chat.ChatTranscribeError).toBe("function");
+    expect(chat.ALLOWED_TRANSCRIPTION_MIME_TYPES.length).toBeGreaterThan(0);
+    expect(chat.DEFAULT_MAX_TRANSCRIBE_BYTES).toBeGreaterThan(0);
+
+    expect(typeof chatServer.createChatTranscribeHandler).toBe("function");
+    expect(typeof chatServer.createAiSettingsVoiceHandler).toBe("function");
+
+    expect(typeof testing.reply.transcript).toBe("function");
+
+    expectTypeOf<SpeechTranscriber["transcribe"]>().toBeFunction();
+    expectTypeOf<TranscriptionRequest["mimeType"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<TranscriptionResult["text"]>().toEqualTypeOf<string>();
+    expectTypeOf<TranscriptionModelDefinition["id"]>().toEqualTypeOf<string>();
+    expectTypeOf<TranscriptionRoute["provider"]>().toEqualTypeOf<string>();
+    expectTypeOf<TranscriptionConfig["routes"]>().toEqualTypeOf<readonly (string | TranscriptionRoute)[] | undefined>();
+    expectTypeOf<RouterTranscriptionSettings["status"]>().toBeFunction();
+    expectTypeOf<RouterTranscriptionSettings["allows"]>().toBeFunction();
+    expectTypeOf<AiVoiceOverride["model"]>().toEqualTypeOf<string>();
+    expectTypeOf<AiVoiceSettingsSnapshot["editable"]>().toEqualTypeOf<boolean>();
+    expectTypeOf<AiVoiceSettingsClient["save"]>().toBeFunction();
+    expectTypeOf<AiVoiceSettingsClient["reset"]>().toBeFunction();
+    expectTypeOf<ChatAudioInput>().not.toBeNever();
+    expectTypeOf<ChatTranscriptionResult["text"]>().toEqualTypeOf<string>();
+    expectTypeOf<TranscribeChatAudioOptions["language"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<CreateVoiceSettingsClientOptions["url"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<CreateChatTranscribeHandlerOptions["transcriber"]>().toEqualTypeOf<SpeechTranscriber>();
+    expectTypeOf<ChatTranscribeHandler>().toEqualTypeOf<(request: Request) => Promise<Response>>();
+    expectTypeOf<AiVoiceService["setOverride"]>().toBeFunction();
+    expectTypeOf<ChatVoiceFeatureOptions["maxBytes"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<TranscriptReplyOptions["language"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ScriptedTranscriptionSnapshot["mimeType"]>().toEqualTypeOf<string>();
+  }, 30_000);
 });
