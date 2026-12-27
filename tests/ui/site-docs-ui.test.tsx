@@ -2,7 +2,7 @@
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal, For } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { computeRunMetrics } from "../../src/eval/index.js";
@@ -10,7 +10,14 @@ import { AppShell, ThemeSwitcher } from "../../src/ui/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
 import { DocPage } from "../../site/src/docs/doc-page.js";
-import { DocProse, plainInline, renderInlineMarkdown, renderMarkdown } from "../../site/src/docs/doc-prose.js";
+import {
+  collectHeadingSlugs,
+  DocProse,
+  plainInline,
+  renderInlineMarkdown,
+  renderMarkdown,
+  splitAfterH2Section,
+} from "../../site/src/docs/doc-prose.js";
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
 import { PropsTable } from "../../site/src/docs/props-table.js";
 import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
@@ -665,5 +672,144 @@ describe("Skills page preview expansion", () => {
     fireEvent(firstDetails, new Event("toggle"));
 
     expect(firstCard.className).not.toContain("md:col-span-2");
+  });
+
+  it("renders Existing projects and When to install before the skills cards and keeps TOC order aligned", () => {
+    const { container } = render(() => (
+      <MemoryRouter>
+        <Route path="*" component={Skills} />
+      </MemoryRouter>
+    ));
+
+    const existingHeading = container.querySelector<HTMLHeadingElement>(
+      "#existing-projects-use-a-single-line-in-agentsmd-recommended",
+    );
+    const installHeading = container.querySelector<HTMLHeadingElement>("#when-to-install-the-skills");
+    const includedHeading = container.querySelector<HTMLHeadingElement>("#included-skills");
+    const downloadHeading = container.querySelector<HTMLHeadingElement>("#download-directly");
+    const programmaticHeading = container.querySelector<HTMLHeadingElement>("#programmatic-access");
+    const llmsHeading = container.querySelector<HTMLHeadingElement>("#for-llms");
+    const cardsSection = container.querySelector<HTMLElement>('section[aria-label="Included skills"]');
+
+    expect(existingHeading).not.toBeNull();
+    expect(installHeading).not.toBeNull();
+    expect(includedHeading).not.toBeNull();
+    expect(cardsSection).not.toBeNull();
+    expect(downloadHeading).not.toBeNull();
+    expect(programmaticHeading).not.toBeNull();
+    expect(llmsHeading).not.toBeNull();
+
+    expect(cardsSection!.querySelectorAll("details")).toHaveLength(PELEN_SKILLS.length);
+
+    const orderedNodes = [
+      existingHeading!,
+      installHeading!,
+      includedHeading!,
+      cardsSection!,
+      downloadHeading!,
+      programmaticHeading!,
+      llmsHeading!,
+    ];
+    for (let i = 0; i < orderedNodes.length - 1; i++) {
+      const current = orderedNodes[i]!;
+      const next = orderedNodes[i + 1]!;
+      expect(
+        Boolean(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING),
+        `expected node ${i} to precede node ${i + 1}`,
+      ).toBe(true);
+    }
+
+    const tocLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('aside[aria-label="On this page"] a.doc-toc-link'),
+    );
+    expect(tocLinks.map((link) => link.textContent?.trim())).toEqual([
+      "Existing projects: use a single line in AGENTS.md (recommended)",
+      "When to install the skills",
+      "Included skills",
+      "Download directly",
+      "Programmatic access",
+      "For LLMs",
+    ]);
+
+    const tocTargets = tocLinks.map((link) => {
+      const href = link.getAttribute("href") ?? "";
+      expect(href.startsWith("#")).toBe(true);
+      const id = href.slice(1);
+      const matches = container.querySelectorAll(`[id="${id}"]`);
+      expect(matches, `TOC target #${id} must resolve uniquely`).toHaveLength(1);
+      return matches[0]!;
+    });
+
+    for (let i = 0; i < tocTargets.length - 1; i++) {
+      expect(
+        Boolean(tocTargets[i]!.compareDocumentPosition(tocTargets[i + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING),
+        `expected TOC target ${i} to precede target ${i + 1} in the DOM`,
+      ).toBe(true);
+    }
+  });
+
+  it("keeps DocPage renderBody interactive state mounted across reactive markdown updates and deduplicates split heading IDs", () => {
+    const initialMd = [
+      "# Guide",
+      "",
+      "Summary.",
+      "",
+      "## Intro",
+      "",
+      "### Notes",
+      "",
+      "First version.",
+      "",
+      "## Reference",
+      "",
+      "### Notes",
+      "",
+      "Reference body.",
+    ].join("\n");
+    const updatedMd = initialMd.replace("First version.", "Second version.");
+    const [markdown, setMarkdown] = createSignal(initialMd);
+
+    const { container } = render(() => (
+      <DocPage
+        markdown={markdown()}
+        docPath="docs/guide.md"
+        renderBody={(body) => {
+          const sections = createMemo(() => splitAfterH2Section(body(), "Intro"));
+          const beforeSlugs = createMemo(() => collectHeadingSlugs(sections().before));
+          return (
+            <>
+              <DocProse markdown={sections().before} />
+              <details data-testid="interactive-slot">
+                <summary>Toggle</summary>
+                <p>Interactive content</p>
+              </details>
+              <Show when={sections().after}>
+                {(rest) => <DocProse markdown={rest()} usedIds={beforeSlugs()} />}
+              </Show>
+            </>
+          );
+        }}
+      />
+    ));
+
+    const details = container.querySelector<HTMLDetailsElement>('[data-testid="interactive-slot"]')!;
+    details.open = true;
+
+    // Every TOC link resolves uniquely even with repeated "### Notes" across the split.
+    const tocLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('aside[aria-label="On this page"] a.doc-toc-link'),
+    );
+    expect(tocLinks.map((link) => link.getAttribute("href"))).toEqual(["#intro", "#notes", "#reference", "#notes-2"]);
+    for (const link of tocLinks) {
+      const id = link.getAttribute("href")!.slice(1);
+      expect(container.querySelectorAll(`[id="${id}"]`), `target #${id}`).toHaveLength(1);
+    }
+
+    // Updating markdown updates the prose without remounting the interactive <details> element.
+    setMarkdown(updatedMd);
+    expect(container.textContent).toContain("Second version.");
+    const detailsAfter = container.querySelector<HTMLDetailsElement>('[data-testid="interactive-slot"]')!;
+    expect(detailsAfter).toBe(details);
+    expect(detailsAfter.open).toBe(true);
   });
 });

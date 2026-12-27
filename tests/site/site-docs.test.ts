@@ -1254,4 +1254,101 @@ describe("site docs", () => {
     expect(gettingStartedDoc).toContain("[Agent skills](skills.md)");
     expect(gettingStartedDoc).not.toContain("\u2014");
   });
+
+  it("orders /skills prose and TOC with Existing projects and When to install before Included skills and reference sections", async () => {
+    const { loadDocProseModule } = await import("./helpers/load-doc-prose.js");
+    const { splitDoc, extractHeadings, collectHeadingSlugs, splitAfterH2Section, renderMarkdown } =
+      loadDocProseModule();
+    const skillsDoc = readFileSync(resolve(repoRoot, "site/content/skills.md"), "utf8");
+    const skillsRoute = readFileSync(resolve(repoRoot, "site/src/routes/skills.tsx"), "utf8");
+    const stylesSource = readFileSync(resolve(repoRoot, "site/src/styles.css"), "utf8");
+
+    const { body } = splitDoc(skillsDoc);
+    const headings = extractHeadings(body);
+    expect(headings.map((h) => h.text)).toEqual([
+      "Existing projects: use a single line in AGENTS.md (recommended)",
+      "When to install the skills",
+      "Included skills",
+      "Download directly",
+      "Programmatic access",
+      "For LLMs",
+    ]);
+
+    const { before, after } = splitAfterH2Section(body, "Included skills");
+    expect(before).toContain("## Existing projects: use a single line in `AGENTS.md` (recommended)");
+    expect(before).toContain("## When to install the skills");
+    expect(before).toContain("## Included skills");
+    expect(before).not.toContain("## Download directly");
+    expect(after).toMatch(/^## Download directly\b/);
+    expect(after).toContain("## Programmatic access");
+    expect(after).toContain("## For LLMs");
+
+    // CommonMark edge cases: fenced blocks, ATX closing hashes, 1-3 leading spaces, 4-space indented code,
+    // CRLF, inline Markdown in headings, and missing/last-section fallbacks.
+    const fenced = [
+      "## Included skills",
+      "",
+      "```md",
+      "## Not a section",
+      "```",
+      "",
+      "## Download directly",
+      "",
+      "Tail.",
+    ].join("\n");
+    const fencedSplit = splitAfterH2Section(fenced, "Included skills");
+    expect(fencedSplit.before).toContain("## Not a section");
+    expect(fencedSplit.after).toBe("## Download directly\n\nTail.");
+
+    expect(splitAfterH2Section("## C#\n\nIntro.\n\n## Next\n\nRest.", "C#")).toEqual({
+      before: "## C#\n\nIntro.",
+      after: "## Next\n\nRest.",
+    });
+    expect(splitAfterH2Section("## Foo##\n\nIntro.\n\n## Next\n\nRest.", "Foo##")).toEqual({
+      before: "## Foo##\n\nIntro.",
+      after: "## Next\n\nRest.",
+    });
+    expect(
+      splitAfterH2Section(
+        "  ## `Included` skills\r\n\r\n    ```md\r\n    ## Indented code\r\n\r\n  ## Next\r\n\r\nTail.",
+        "`Included` skills",
+      ),
+    ).toEqual({
+      before: "  ## `Included` skills\n\n    ```md\n    ## Indented code",
+      after: "  ## Next\n\nTail.",
+    });
+    expect(splitAfterH2Section("## Only section\n\nBody.", "Missing")).toEqual({
+      before: "## Only section\n\nBody.",
+      after: "",
+    });
+    expect(splitAfterH2Section("## Included skills\n\nLast section.", "Included skills")).toEqual({
+      before: "## Included skills\n\nLast section.",
+      after: "",
+    });
+
+    // Repeated headings across a split stay deduplicated consistently with single-pass extractHeadings.
+    const repeatedDoc = [
+      "## Included skills",
+      "### Notes",
+      "#### Setup",
+      "## Download directly",
+      "### Notes",
+      "## Setup",
+    ].join("\n\n");
+    const repeatedSplit = splitAfterH2Section(repeatedDoc, "Included skills");
+    const usedIds = collectHeadingSlugs(repeatedSplit.before);
+    const beforeHtml = renderMarkdown(repeatedSplit.before);
+    const afterHtml = renderMarkdown(repeatedSplit.after, { usedIds });
+    const renderedIds = Array.from(`${beforeHtml}${afterHtml}`.matchAll(/<h[23] id="([^"]+)">/g), (m) => m[1]);
+    expect(renderedIds).toEqual(extractHeadings(repeatedDoc).map((h) => h.id));
+    expect(renderedIds).toEqual(["included-skills", "notes", "download-directly", "notes-2", "setup-2"]);
+
+    // Unlayered .doc-prose > :last-child resets bottom margin cleanly for split prose blocks.
+    expect(stylesSource).toMatch(/\.doc-prose\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+
+    // The route splits the body via renderBody so the cards sit after Included skills and before Download directly.
+    expect(skillsRoute).toContain("renderBody=");
+    expect(skillsRoute).toContain('splitAfterH2Section(body(), "Included skills")');
+    expect(skillsRoute).toContain("collectHeadingSlugs(");
+  });
 });

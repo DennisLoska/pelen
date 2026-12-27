@@ -36,6 +36,10 @@ cp -r node_modules/@pelen/kit/skills/* .agents/skills/
 
 Once a project is established, you can remove the copied files and switch to the single-line `AGENTS.md` pointer to avoid version drift on future upgrades.
 
+## Included skills
+
+Each packaged skill covers one slice of `@pelen/kit`. Use the catalog on `/skills` to preview any `SKILL.md` inline, download it directly, or copy its `curl` command.
+
 ## Download directly
 
 Fetch any individual skill as raw Markdown, or grab the combined all-in-one bundle:

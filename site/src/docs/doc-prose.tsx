@@ -81,6 +81,8 @@ export function resolveDocImageSrc(raw: string): string | null {
 export interface RenderMarkdownOptions {
   /** Optional prefix prepended to heading IDs and internal fragment links so multiple documents on one page do not collide. */
   idPrefix?: string;
+  /** Unprefixed heading slugs already claimed by earlier `<DocProse>` blocks on the same page. */
+  usedIds?: ReadonlySet<string>;
 }
 
 export interface DocHeading {
@@ -119,10 +121,21 @@ export function extractHeadings(markdown: string, options?: RenderMarkdownOption
   return headings;
 }
 
+/** Collects all unprefixed heading slugs (`h1`..`h6`) used when rendering `markdown`, matching `createDocMarked`. */
+export function collectHeadingSlugs(markdown: string): Set<string> {
+  const usedIds = new Set<string>();
+  const lexer = new Marked({ gfm: true, async: false });
+  for (const token of lexer.lexer(stripFrontmatter(markdown))) {
+    if (token.type !== "heading") continue;
+    nextHeadingId((token as Tokens.Heading).text, usedIds, "");
+  }
+  return usedIds;
+}
+
 function createDocMarked(options?: RenderMarkdownOptions): Marked {
   const normalizedPrefix = options?.idPrefix ? slugify(options.idPrefix) : "";
   const prefix = normalizedPrefix ? `${normalizedPrefix}-` : "";
-  const usedIds = new Set<string>();
+  const usedIds = new Set<string>(options?.usedIds);
 
   return new Marked({
     gfm: true,
@@ -218,6 +231,44 @@ export function splitDoc(markdown: string): { title: string; summary: string; bo
   return { title, summary: summaryLines.join(" "), body: lines.slice(index).join("\n").trim() };
 }
 
+/**
+ * Splits a Markdown body right after the given `## <heading>` section (immediately before the
+ * next top-level `h2` heading, parsed with `marked` so CommonMark edge cases match `extractHeadings`).
+ * Falls back to `{ before: clean.trim(), after: "" }` when the heading is absent or is already the final section.
+ */
+export function splitAfterH2Section(body: string, heading: string): { before: string; after: string } {
+  const clean = stripFrontmatter(body);
+  const target = plainInline(heading).toLowerCase();
+  const tokens = new Marked({ gfm: true, async: false }).lexer(clean);
+  let foundTarget = false;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.type !== "heading" || (token as Tokens.Heading).depth !== 2) continue;
+    const h = token as Tokens.Heading;
+    if (!foundTarget) {
+      if (plainInline(h.text).toLowerCase() === target) {
+        foundTarget = true;
+      }
+    } else {
+      return {
+        before: tokens
+          .slice(0, i)
+          .map((t) => t.raw)
+          .join("")
+          .replace(/^\n+|\n+$/g, ""),
+        after: tokens
+          .slice(i)
+          .map((t) => t.raw)
+          .join("")
+          .replace(/^\n+|\n+$/g, ""),
+      };
+    }
+  }
+
+  return { before: clean.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, ""), after: "" };
+}
+
 /** Strips Markdown inline syntax for plain-text contexts while preserving code spans (such as `SCREAMING_SNAKE_CASE` symbols). */
 export function plainInline(markdown: string): string {
   return markdown
@@ -237,6 +288,8 @@ export interface DocProseProps {
   markdown: string;
   /** Optional prefix prepended to heading IDs and fragment links to keep IDs unique across multiple instances. */
   idPrefix?: string;
+  /** Unprefixed heading slugs already claimed by earlier `<DocProse>` blocks on the same page. */
+  usedIds?: ReadonlySet<string>;
   class?: string;
 }
 
@@ -279,7 +332,9 @@ function createCopyButtonIcon(kind: "copy" | "check"): SVGSVGElement {
 
 /** Docs typography for Markdown pages, with copy buttons on every code block. */
 export function DocProse(props: DocProseProps): JSX.Element {
-  const html = createMemo(() => renderMarkdown(props.markdown, { idPrefix: props.idPrefix }));
+  const html = createMemo(() =>
+    renderMarkdown(props.markdown, { idPrefix: props.idPrefix, usedIds: props.usedIds }),
+  );
   let root!: HTMLDivElement;
 
   createEffect(() => {

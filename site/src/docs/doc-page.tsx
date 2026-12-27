@@ -1,6 +1,6 @@
 import { A } from "@solidjs/router";
 import { buttonVariants, cn, PageHeader } from "@pelen/kit/ui";
-import { createMemo, For, Show, type JSX } from "solid-js";
+import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
 import { apiSpecifier } from "../registry/api.js";
 import { CopyMarkdownButton } from "./copy-markdown-button.js";
 import { DocProse, extractHeadings, InlineMarkdown, splitDoc } from "./doc-prose.js";
@@ -24,6 +24,8 @@ export interface DocPageProps {
   hideToc?: boolean;
   /** Interactive content rendered between the header and the prose. */
   children?: JSX.Element;
+  /** Optional custom body renderer replacing the default `<DocProse>` (and its `wide` prose width) while keeping the header and TOC derived from `markdown`. */
+  renderBody?: (body: Accessor<string>) => JSX.Element;
 }
 
 /** Standard docs page: header with Markdown actions, optional live content, prose, and sticky TOC. */
@@ -80,7 +82,12 @@ export function DocPage(props: DocPageProps): JSX.Element {
           />
         </div>
         {props.children}
-        <DocProse markdown={doc().body} class={props.wide ? "max-w-[52rem]" : undefined} />
+        <Show
+          when={props.renderBody}
+          fallback={<DocProse markdown={doc().body} class={props.wide ? "max-w-[52rem]" : undefined} />}
+        >
+          {(render) => render()(() => doc().body)}
+        </Show>
       </article>
       <Show when={showToc()}>
         <aside
