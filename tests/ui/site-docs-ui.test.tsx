@@ -2,7 +2,7 @@
 import { MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { For } from "solid-js";
+import { createSignal, For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { computeRunMetrics } from "../../src/eval/index.js";
@@ -439,6 +439,76 @@ describe("inline Markdown in docs chrome", () => {
     expect(screen.getByText("npm run site:build").tagName).toBe("CODE");
     expect(container.textContent).toContain("DividerProps only forwards native attributes.");
     expect(container.textContent).not.toContain("`");
+  });
+
+  it("DocPage highlights the active TOC link with aria-current and updates on click and markdown change", async () => {
+    const pageOne = [
+      "# Router Guide",
+      "",
+      "Overview of routing.",
+      "",
+      "## Overview",
+      "",
+      "First section.",
+      "",
+      "### Details",
+      "",
+      "Nested section.",
+      "",
+      "## Fallback",
+      "",
+      "Third section.",
+    ].join("\n");
+
+    const pageTwo = [
+      "# Chat Guide",
+      "",
+      "Streaming chat.",
+      "",
+      "## Protocol",
+      "",
+      "SSE events.",
+      "",
+      "## Client",
+      "",
+      "Client reducer.",
+      "",
+      "## Server",
+      "",
+      "Server handler.",
+    ].join("\n");
+
+    const [markdown, setMarkdown] = createSignal(pageOne);
+    const { container } = render(() => <DocPage markdown={markdown()} docPath="docs/ai.md" />);
+
+    const getTocLinks = () => Array.from(container.querySelectorAll<HTMLAnchorElement>("aside.doc-toc a.doc-toc-link"));
+    expect(getTocLinks()).toHaveLength(3);
+
+    // First heading is active initially
+    const [overviewLink, detailsLink, fallbackLink] = getTocLinks();
+    expect(overviewLink!.getAttribute("aria-current")).toBe("location");
+    expect(overviewLink!.className).toContain("doc-toc-link--active");
+    expect(detailsLink!.getAttribute("aria-current")).toBeNull();
+    expect(detailsLink!.className).toContain("doc-toc-link--sub");
+    expect(detailsLink!.className).not.toContain("doc-toc-link--active");
+    expect(fallbackLink!.getAttribute("aria-current")).toBeNull();
+
+    // Clicking an h3 TOC link immediately marks it active while preserving --sub
+    fireEvent.click(detailsLink!);
+    expect(detailsLink!.getAttribute("aria-current")).toBe("location");
+    expect(detailsLink!.className).toContain("doc-toc-link--sub");
+    expect(detailsLink!.className).toContain("doc-toc-link--active");
+    expect(overviewLink!.getAttribute("aria-current")).toBeNull();
+    expect(overviewLink!.className).not.toContain("doc-toc-link--active");
+
+    // Switching markdown (route change) resets active heading to the new page's first heading
+    setMarkdown(pageTwo);
+    const nextLinks = getTocLinks();
+    expect(nextLinks.map((a) => a.textContent)).toEqual(["Protocol", "Client", "Server"]);
+    expect(nextLinks[0]!.getAttribute("aria-current")).toBe("location");
+    expect(nextLinks[0]!.className).toContain("doc-toc-link--active");
+    expect(nextLinks[1]!.getAttribute("aria-current")).toBeNull();
+    expect(nextLinks[2]!.getAttribute("aria-current")).toBeNull();
   });
 });
 
