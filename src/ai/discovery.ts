@@ -505,10 +505,15 @@ function providerDiscovery(
               if (inventories.length > 0) {
                 active.failureBackoffUntil = -Infinity;
                 active.success = { at, result: outcome.chat, stt: outcome.stt };
-              } else if (
-                issues.some((issue) => issue === "timeout" || issue === "unavailable" || issue === "unsupported")
-              ) {
-                active.failureBackoffUntil = Math.max(active.failureBackoffUntil, at + FAILURE_BACKOFF_MS);
+              } else {
+                if (issues.includes("unsupported")) {
+                  delete active.success;
+                }
+                if (
+                  issues.some((issue) => issue === "timeout" || issue === "unavailable" || issue === "unsupported")
+                ) {
+                  active.failureBackoffUntil = Math.max(active.failureBackoffUntil, at + FAILURE_BACKOFF_MS);
+                }
               }
             }
           }

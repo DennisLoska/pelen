@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  RoutesExhaustedError,
   anthropic,
   custom,
   gemini,
@@ -8,6 +9,8 @@ import {
   openai,
   openaiCompatible,
   pelen,
+  type FallbackEvent,
+  type RouterEvent,
   type Transport,
 } from "../../src/ai/index.js";
 import type { AiVoiceOverride } from "../../src/chat/protocol.js";
@@ -831,5 +834,280 @@ describe("automated API-backed STT model discovery", () => {
     // Explicit refresh: true bypasses the non-refresh failure backoff.
     await router.transcriptionSettings!.status({ refresh: true });
     expect(offlineFetch.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+  });
+
+  it("lazily probes bare openai-compatible fallback steps on cold failure/budget-block and skips chat-only middle steps (R2-F1)", async () => {
+    const localTranscriptions: string[] = [];
+    const openaiFetch = vi.fn<typeof fetch>(async () => jsonResponse({ error: { message: "down" } }, 503));
+    const localFetch = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse([
+          { id: "qwen4-35b-a3b", type: "llm" },
+          { id: "whisper-large-v3", type: "asr" },
+        ]);
+      }
+      if (url.endsWith("/audio/transcriptions")) {
+        const form = init?.body as FormData;
+        localTranscriptions.push(String(form.get("model") ?? ""));
+        return jsonResponse({ text: "from local whisper" });
+      }
+      throw new Error(`unexpected local URL: ${url}`);
+    });
+
+    const fallbacks: FallbackEvent[] = [];
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        openaiCompatible({
+          id: "local-ai",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "qwen4-35b-a3b",
+          fetch: localFetch,
+        }),
+      ],
+      transcription: { routes: ["openai", "local-ai"] },
+      hooks: { onFallback: (ev) => fallbacks.push(ev) },
+      env: {},
+    });
+
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result).toEqual({
+      text: "from local whisper",
+      route: { provider: "local-ai", model: "whisper-large-v3" },
+    });
+    expect(localTranscriptions).toEqual(["whisper-large-v3"]);
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]?.to).toEqual({ provider: "local-ai", model: "whisper-large-v3" });
+
+    // Middle chat-only bare compatible step must be skipped cleanly in favor of gemini.
+    const chatOnlyLocal = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) return openaiModelsResponse([{ id: "qwen4-35b-a3b", type: "llm" }]);
+      throw new Error(`must not transcribe on chat-only local: ${url}`);
+    });
+    const geminiFetch = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        candidates: [{ content: { role: "model", parts: [{ text: "from gemini" }] }, finishReason: "STOP" }],
+      }),
+    );
+    const middleRouter = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        openaiCompatible({
+          id: "local-chat",
+          baseURL: "http://127.0.0.1:8001/v1",
+          defaultModel: "qwen4-35b-a3b",
+          fetch: chatOnlyLocal,
+        }),
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key", fetch: geminiFetch }),
+      ],
+      transcription: { routes: ["openai", "local-chat", "gemini"] },
+      env: {},
+    });
+
+    const rescued = await middleRouter.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(rescued).toEqual({
+      text: "from gemini",
+      route: { provider: "gemini", model: "gemini-2.5-flash" },
+    });
+  });
+
+  it("probes only compatible ASR servers during fallback so a hanging cloud provider does not block discovery (R2-F2)", async () => {
+    const clock = testClock();
+    const cooldowns = memoryCooldownStore({ now: () => clock.now() });
+    await cooldowns.set({
+      key: "openai",
+      provider: "openai",
+      reason: "rate_limited",
+      until: clock.now() + 60_000,
+    });
+    // Hanging openai fetch must never be called for /v1/models when falling back to speaches.
+    const hangingOpenaiFetch = vi.fn<typeof fetch>((_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      }),
+    );
+    const speachesFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) return openaiModelsResponse(["whisper-large-v3"]);
+      if (url.endsWith("/audio/transcriptions")) return jsonResponse({ text: "fast speaches" });
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: hangingOpenaiFetch }),
+        openaiCompatible({
+          id: "speaches",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "unused",
+          fetch: speachesFetch,
+        }),
+      ],
+      cooldowns,
+      clock,
+      timeoutMs: 300,
+      env: {},
+    });
+
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result).toEqual({
+      text: "fast speaches",
+      route: { provider: "speaches", model: "whisper-large-v3" },
+    });
+    expect(hangingOpenaiFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps status() and allows() aligned on hanging discovery under short timeoutMs (cold and stale cache) and on 404 unsupported (R2-F3, R2-F4, R2-F6)", async () => {
+    const clock = testClock();
+    let mode: "live" | "hang" | "unsupported" = "hang";
+    const openaiFetch = vi.fn<typeof fetch>((_input, init) => {
+      if (mode === "live") {
+        return Promise.resolve(openaiModelsResponse(["gpt-6-transcribe"]));
+      }
+      if (mode === "unsupported") {
+        return Promise.resolve(jsonResponse({ error: { message: "not found" } }, 404));
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      });
+    });
+
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", timeoutMs: 120, fetch: openaiFetch }),
+      ],
+      clock,
+      timeoutMs: 50,
+      env: {},
+    });
+
+    let saved: AiVoiceOverride | null = null;
+    const service = createAiSettingsService({
+      router,
+      getVoiceOverride: () => saved,
+      setVoiceOverride: (_ctx, next) => {
+        saved = next;
+      },
+    });
+    const handler = createAiSettingsVoiceHandler({ service });
+
+    // 1. Cold hanging fetch under short timeoutMs (50ms) degrades cleanly to static fallback.
+    const cold = await router.transcriptionSettings!.status({ timeoutMs: 50 });
+    expect(cold.catalog.map((m) => m.id)).toContain("gpt-4o-mini-transcribe");
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-4o-mini-transcribe" })).toBe(true);
+
+    // 2. Live refresh succeeds with novel gpt-6-transcribe.
+    mode = "live";
+    const live = await router.transcriptionSettings!.status({ refresh: true });
+    expect(live.catalog.map((m) => m.id)).toEqual(["gpt-6-transcribe"]);
+
+    // 3. Past FRESH_MS (< STALE_MS), hanging refresh under tight timeoutMs reuses stale live cache
+    // so status() and allows() stay aligned and PUT /ai/settings/voice accepts gpt-6-transcribe.
+    clock.advance(6 * 60_000);
+    mode = "hang";
+    const staleStatus = await router.transcriptionSettings!.status({ timeoutMs: 50 });
+    expect(staleStatus.catalog.map((m) => m.id)).toEqual(["gpt-6-transcribe"]);
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-transcribe" })).toBe(true);
+    const putStale = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", model: "gpt-6-transcribe" }),
+      }),
+    );
+    expect(putStale.status).toBe(200);
+    expect(saved).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+
+    // 4. HTTP 404 (unsupported) on explicit refresh evicts active.success so status() and allows()
+    // both fall back to static catalog and PUT accepts gpt-4o-mini-transcribe.
+    clock.advance(10_000);
+    mode = "unsupported";
+    const after404 = await router.transcriptionSettings!.status({ refresh: true });
+    expect(after404.catalog.map((m) => m.id)).toContain("gpt-4o-mini-transcribe");
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-transcribe" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-4o-mini-transcribe" })).toBe(true);
+    const putFallback = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini-transcribe" }),
+      }),
+    );
+    expect(putFallback.status).toBe(200);
+  });
+
+  it("enforces policy.maxAttempts, monotonic attempt numbering, and hooks.onFallback across lazy compatible expansion (R2-F5)", async () => {
+    const openaiFetch = vi.fn<typeof fetch>(async () => jsonResponse({ error: { message: "down" } }, 503));
+    const speachesFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) return openaiModelsResponse(["whisper-large-v3"]);
+      if (url.endsWith("/audio/transcriptions")) return jsonResponse({ text: "speaches ok" });
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    // 1. maxAttempts: 1 must stop after openai fails without attempting speaches.
+    const cappedRouter = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        openaiCompatible({
+          id: "speaches",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "unused",
+          fetch: speachesFetch,
+        }),
+      ],
+      policy: { maxAttempts: 1 },
+      env: {},
+    });
+    await expect(
+      cappedRouter.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" }),
+    ).rejects.toBeInstanceOf(RoutesExhaustedError);
+    expect(speachesFetch).not.toHaveBeenCalled();
+
+    // 2. With default maxAttempts, attempt numbers stay monotonic (1 -> 2) and onFallback fires.
+    const events: RouterEvent[] = [];
+    const fallbacks: FallbackEvent[] = [];
+    const fallbackRouter = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        openaiCompatible({
+          id: "speaches",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "unused",
+          fetch: speachesFetch,
+        }),
+      ],
+      hooks: {
+        onEvent: (ev) => events.push(ev),
+        onFallback: (ev) => fallbacks.push(ev),
+      },
+      env: {},
+    });
+
+    const result = await fallbackRouter.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result).toEqual({
+      text: "speaches ok",
+      route: { provider: "speaches", model: "whisper-large-v3" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const attemptStarts = events
+      .filter((ev): ev is Extract<RouterEvent, { type: "attempt-start" }> => ev.type === "attempt-start")
+      .map((ev) => [ev.attempt, `${ev.route.provider}/${ev.route.model}`]);
+    expect(attemptStarts).toEqual([
+      [1, "openai/gpt-4o-mini-transcribe"],
+      [2, "speaches/whisper-large-v3"],
+    ]);
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]).toMatchObject({
+      from: { provider: "openai", model: "gpt-4o-mini-transcribe" },
+      to: { provider: "speaches", model: "whisper-large-v3" },
+      reason: "provider_unavailable",
+    });
   });
 });

@@ -19,6 +19,7 @@ import type { StructuredCapabilityMemo } from "../structured/structured.js";
 import {
   allowsTranscriptionRoute,
   buildTranscriptionStatus,
+  NO_STT_PROVIDER_HINT,
   normalizeTranscriptionAudio,
   resolveProviderTranscriptionCatalog,
   selectTranscriptionRoutes,
@@ -164,10 +165,19 @@ interface RunControl {
   readonly attribution?: UsageAttribution;
 }
 
+interface RequestRunHooks {
+  readonly deadline?: Deadline;
+  readonly resolveRoute?: (route: Route) => Promise<Route | null>;
+  readonly expandRoutes?: (tried: ReadonlySet<string>) => Promise<readonly Route[]>;
+}
+
 class RequestRun {
   readonly deadline: Deadline;
+  private readonly ownsDeadline: boolean;
   private readonly selection: TranscriptionRouteSelection;
   private readonly attribution: UsageAttribution | undefined;
+  private readonly resolveRoute?: (route: Route) => Promise<Route | null>;
+  private readonly expandRoutes?: (tried: ReadonlySet<string>) => Promise<readonly Route[]>;
   private readonly attempts: AttemptFailure[] = [];
   private count = 0;
   private reason: TransitionReason = "unconfigured";
@@ -187,13 +197,24 @@ class RequestRun {
       usage: Usage | undefined,
       attribution: UsageAttribution | undefined,
     ) => Promise<void>,
+    runHooks?: RequestRunHooks,
   ) {
     this.selection = selection;
     this.attribution = normalizeUsageAttribution(options.attribution);
-    this.deadline = requestDeadline(options.timeoutMs ?? config.timeoutMs, options.signal);
+    this.resolveRoute = runHooks?.resolveRoute;
+    this.expandRoutes = runHooks?.expandRoutes;
+    if (runHooks?.deadline !== undefined) {
+      this.deadline = runHooks.deadline;
+      this.ownsDeadline = false;
+    } else {
+      this.deadline = requestDeadline(options.timeoutMs ?? config.timeoutMs, options.signal);
+      this.ownsDeadline = true;
+    }
   }
 
-  dispose(): void { this.deadline.dispose(); }
+  dispose(): void {
+    if (this.ownsDeadline) this.deadline.dispose();
+  }
 
   private check(route?: Route): void { checkDeadline(this.deadline, this.options.signal, route); }
 
@@ -215,10 +236,46 @@ class RequestRun {
   }
 
   async *candidates(): AsyncGenerator<Candidate> {
+    const queue: Route[] = [...this.selection.routes];
+    const tried = new Set<string>(queue.map(routeKey));
+    let expanded = false;
     let previous: Route | undefined;
-    for (const route of this.selection.routes) {
+    let index = 0;
+
+    while (true) {
+      if (index >= queue.length) {
+        if (
+          !expanded &&
+          this.expandRoutes !== undefined &&
+          this.count < this.config.policy.maxAttempts
+        ) {
+          expanded = true;
+          const extra = await this.bounded(() => this.expandRoutes!(tried));
+          let added = 0;
+          for (const candidateRoute of extra) {
+            const key = routeKey(candidateRoute);
+            if (tried.has(key)) continue;
+            tried.add(key);
+            queue.push(candidateRoute);
+            added += 1;
+          }
+          if (added > 0) continue;
+        }
+        break;
+      }
+
+      let route = queue[index++]!;
       this.check(route);
       if (this.count >= this.config.policy.maxAttempts) break;
+      if (this.resolveRoute !== undefined) {
+        const originalKey = routeKey(route);
+        const resolved = await this.bounded(() => this.resolveRoute!(route));
+        if (resolved === null) continue;
+        const resolvedKey = routeKey(resolved);
+        if (resolvedKey !== originalKey && tried.has(resolvedKey)) continue;
+        tried.add(resolvedKey);
+        route = resolved;
+      }
       const provider = this.config.providers.find(entry => entry.id === route.provider)!;
       if (this.enforceChatAllowlist && !matchesModel(route.model, provider.allow)) {
         throw new ModelNotAllowedError(route);
@@ -247,6 +304,9 @@ class RequestRun {
         continue;
       }
       yield { route, provider, runtime, key };
+    }
+    if (this.attempts.length === 0 && this.resolveRoute !== undefined) {
+      throw new PelenError("unsupported_capability", { hint: NO_STT_PROVIDER_HINT });
     }
     throw new RoutesExhaustedError(this.attempts);
   }
@@ -657,7 +717,7 @@ export function createRouter(input: RouterConfig): Router {
     }
     const timeoutMs = request.timeoutMs ?? config.transcription.timeoutMs ?? config.timeoutMs;
     const sharedDeadline = requestDeadline(timeoutMs, request.signal);
-    let activeRun: RequestRun | undefined;
+    const probedInRun = new Set<ProviderId>();
 
     try {
       // 1. Validate audio input BEFORE any discovery network requests so invalid payloads fail
@@ -718,142 +778,145 @@ export function createRouter(input: RouterConfig): Router {
         request.provider === undefined &&
         request.model === undefined;
 
-      const hasUnprobedCompatibleCandidate = (): boolean =>
-        config.providers.some(
+      // Probe ONLY unprobed openai-compatible candidate providers (never unrelated or failing
+      // cloud providers) within the shared request deadline.
+      const probeCompatibleProviders = async (targetIds?: readonly ProviderId[]): Promise<void> => {
+        const candidates = config.providers.filter(
           (provider) =>
             provider.kind === "openai-compatible" &&
             supportsTranscription(provider) &&
             (config.transcription.restrictedProviders === undefined ||
               config.transcription.restrictedProviders.has(provider.id)) &&
-            discovery.getCachedTranscriptionModels(provider.id) === undefined,
+            !probedInRun.has(provider.id) &&
+            discovery.getCachedTranscriptionModels(provider.id) === undefined &&
+            (targetIds === undefined || targetIds.includes(provider.id)),
         );
-
-      const findFirstReadyStep = async (
-        steps: readonly { readonly provider: ProviderId; readonly model: string }[],
-      ): Promise<{ readonly provider: ProviderId; readonly model: string } | undefined> => {
-        for (const step of steps) {
-          const runtime = runtimes.get(step.provider);
-          if (runtime === undefined) continue;
-          if (!(await cancellable(() => runtime.isConfigured(), sharedDeadline.signal))) continue;
-          const scopeKey = runtime.config.quotaScope?.(step) ?? step.provider;
-          if ((await cancellable(() => cooldowns.get(scopeKey), sharedDeadline.signal)) === undefined) {
-            return step;
-          }
-        }
-        return undefined;
-      };
-
-      let probedCompatible = false;
-      const discoverCompatibleWithinDeadline = async (): Promise<void> => {
-        probedCompatible = true;
-        const remaining = sharedDeadline.remainingMs();
-        if (remaining <= 0) return;
-        await buildTranscriptionStatus(
-          providers,
-          config,
-          cooldowns,
-          config.clock,
-          { signal: sharedDeadline.signal, timeoutMs: remaining },
-          discovery,
+        if (candidates.length === 0) return;
+        for (const candidate of candidates) probedInRun.add(candidate.id);
+        await Promise.all(
+          candidates.map(async (provider) => {
+            try {
+              await cancellable(
+                () =>
+                  discovery.listProviderTranscriptionModels(provider.id, {
+                    signal: sharedDeadline.signal,
+                  }),
+                sharedDeadline.signal,
+              );
+            } catch (error) {
+              if (request.signal?.aborted) throw error;
+              // Individual compatible server timeouts degrade cleanly without blocking healthy peers.
+            }
+          }),
         );
         checkDeadline(sharedDeadline, request.signal);
       };
 
-      let view = resolveCachedView();
-      if (isUnpinnedAuto && hasUnprobedCompatibleCandidate()) {
-        const firstReady = await findFirstReadyStep(view.derivedRoutes);
-        // Probe when no currently known route is configured & off cooldown, or when the first
-        // ready step is an unprobed bare openai-compatible provider (so live discovery replaces
-        // its chat defaultModel before sending audio).
-        const firstIsUnprobedBareCompatible =
-          firstReady !== undefined &&
-          (config.transcription.explicitRouteSteps?.some(
+      const bareCompatibleSteps = new Set<ProviderId>(
+        (config.transcription.explicitRouteSteps ?? [])
+          .filter(
             (step) =>
               step.bareProvider &&
-              step.route.provider === firstReady.provider &&
               runtimes.get(step.route.provider)?.config.kind === "openai-compatible" &&
-              discovery.getCachedTranscriptionModels(step.route.provider) === undefined,
-          ) ?? false);
-        if (firstReady === undefined || firstIsUnprobedBareCompatible) {
-          await discoverCompatibleWithinDeadline();
-          view = resolveCachedView();
-        }
+              (config.transcription.explicitModelsByProvider.get(step.route.provider)?.length ?? 0) === 0,
+          )
+          .map((step) => step.route.provider),
+      );
+
+      let view = resolveCachedView();
+
+      // If automatic unpinned routing has no routes at all (for example a router with only
+      // openai-compatible servers), probe compatible candidates before selection so we either
+      // discover real STT models or reject with unsupported_capability.
+      if (isUnpinnedAuto && view.derivedRoutes.length === 0) {
+        await probeCompatibleProviders();
+        view = resolveCachedView();
       }
 
-      const executeSelection = async (selection: TranscriptionRouteSelection): Promise<TranscriptionResult> => {
-        const remaining = sharedDeadline.remainingMs();
-        checkDeadline(sharedDeadline, request.signal);
-        const control: RunControl = {
-          signal: sharedDeadline.signal,
-          timeoutMs: Math.max(1, remaining),
-          ...(request.headers !== undefined ? { headers: request.headers } : {}),
-          ...(request.attribution !== undefined ? { attribution: request.attribution } : {}),
-        };
-        const run = new RequestRun(
-          config,
-          runtimes,
-          cooldowns,
-          control,
-          selection,
-          false,
-          emit,
-          fallback,
-          isBudgetBlocked,
-          recordUsage,
-        );
-        activeRun = run;
-        try {
-          for await (const candidate of run.candidates()) {
-            try {
-              return await run.transcribe(candidate, audio);
-            } catch (error) {
-              if (error instanceof CooldownSkip) continue;
-              if (!run.canFallback(error, candidate.route)) throw error;
-            }
-          }
-          throw new PelenError("internal");
-        } finally {
-          run.dispose();
-          if (activeRun === run) activeRun = undefined;
-        }
-      };
-
-      const initialSelection = selectTranscriptionRoutes(config, request, {
+      const selection = selectTranscriptionRoutes(config, request, {
         routes: view.derivedRoutes,
         catalog: view.cachedCatalog,
         defaultsByProvider: view.cachedDefaults,
       });
 
-      try {
-        return await executeSelection(initialSelection);
-      } catch (error) {
-        // If an unpinned automatic ladder exhausted (e.g., cloud provider returned 429/503 on a
-        // cold router) and an unprobed openai-compatible ASR server exists, probe it once within
-        // the remaining shared deadline and fall back to any newly discovered STT routes.
-        if (
-          error instanceof RoutesExhaustedError &&
-          !probedCompatible &&
-          isUnpinnedAuto &&
-          request.fallback !== false &&
-          hasUnprobedCompatibleCandidate() &&
-          sharedDeadline.remainingMs() > 0
-        ) {
-          const tried = new Set(initialSelection.routes.map(routeKey));
-          await discoverCompatibleWithinDeadline();
-          const refreshed = resolveCachedView();
-          const extraRoutes = refreshed.derivedRoutes.filter((route) => !tried.has(routeKey(route)));
-          if (extraRoutes.length > 0) {
-            try {
-              return await executeSelection({ routes: extraRoutes, pinned: false });
-            } catch (fallbackError) {
-              if (fallbackError instanceof RoutesExhaustedError) {
-                throw new RoutesExhaustedError([...error.attempts, ...fallbackError.attempts]);
+      // Lazily resolve any unprobed bare openai-compatible step immediately before attempting it,
+      // so chat defaultModels never receive audio when live discovery reveals real STT models (or
+      // confirms 0 STT models) while preserving exact route order and zero latency on earlier hits.
+      const resolveBareCompatibleStep =
+        request.routes === undefined && bareCompatibleSteps.size > 0
+          ? async (route: Route): Promise<Route | null> => {
+              if (
+                (request.model !== undefined && route.provider === request.provider) ||
+                !bareCompatibleSteps.has(route.provider) ||
+                probedInRun.has(route.provider) ||
+                discovery.getCachedTranscriptionModels(route.provider) !== undefined
+              ) {
+                return route;
               }
-              throw fallbackError;
+              await probeCompatibleProviders([route.provider]);
+              const provider = config.providers.find((entry) => entry.id === route.provider);
+              if (provider === undefined) return null;
+              const catalog = resolveProviderTranscriptionCatalog(
+                provider,
+                config.transcription,
+                discovery.getCachedTranscriptionModels(route.provider),
+              );
+              if (catalog.length === 0) return null;
+              const defaultEntry = catalog.find((entry) => entry.default === true) ?? catalog[0]!;
+              return { provider: route.provider, model: defaultEntry.id };
             }
+          : undefined;
+
+      // For automatic ladders without explicit routes, probe any remaining unprobed
+      // openai-compatible ASR servers lazily inside the same RequestRun (preserving maxAttempts,
+      // attempt numbering, cooldown/budget checks, and hooks.onFallback) if earlier routes skip
+      // or fail.
+      const expandCompatibleRoutes =
+        isUnpinnedAuto &&
+        request.fallback !== false &&
+        config.transcription.explicitRouteSteps === undefined
+          ? async (tried: ReadonlySet<string>): Promise<readonly Route[]> => {
+              await probeCompatibleProviders();
+              const refreshed = resolveCachedView();
+              return refreshed.derivedRoutes.filter((route) => !tried.has(routeKey(route)));
+            }
+          : undefined;
+
+      const control: RunControl = {
+        ...(request.signal !== undefined ? { signal: request.signal } : {}),
+        timeoutMs,
+        ...(request.headers !== undefined ? { headers: request.headers } : {}),
+        ...(request.attribution !== undefined ? { attribution: request.attribution } : {}),
+      };
+      const run = new RequestRun(
+        config,
+        runtimes,
+        cooldowns,
+        control,
+        selection,
+        false,
+        emit,
+        fallback,
+        isBudgetBlocked,
+        recordUsage,
+        {
+          deadline: sharedDeadline,
+          ...(resolveBareCompatibleStep !== undefined ? { resolveRoute: resolveBareCompatibleStep } : {}),
+          ...(expandCompatibleRoutes !== undefined ? { expandRoutes: expandCompatibleRoutes } : {}),
+        },
+      );
+      try {
+        for await (const candidate of run.candidates()) {
+          try {
+            return await run.transcribe(candidate, audio);
+          } catch (error) {
+            if (error instanceof CooldownSkip) continue;
+            if (!run.canFallback(error, candidate.route)) throw error;
           }
         }
-        throw error;
+        throw new PelenError("internal");
+      } finally {
+        run.dispose();
       }
     } catch (error) {
       if (request.signal?.aborted) {
@@ -864,7 +927,6 @@ export function createRouter(input: RouterConfig): Router {
       }
       throw error;
     } finally {
-      activeRun?.dispose();
       sharedDeadline.dispose();
     }
   }

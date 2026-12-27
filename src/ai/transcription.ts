@@ -873,7 +873,10 @@ export async function buildTranscriptionStatus(
   cooldowns: CooldownStore,
   clock: Clock,
   options: Pick<StatusOptions, "signal" | "timeoutMs"> & { refresh?: boolean } = {},
-  discovery?: Pick<ProviderDiscoveryController, "listProviderTranscriptionModels">,
+  discovery?: Pick<
+    ProviderDiscoveryController,
+    "listProviderTranscriptionModels" | "getCachedTranscriptionModels"
+  >,
 ): Promise<RouterTranscriptionStatus> {
   const deadline = requestDeadline(
     options.timeoutMs ?? config.transcription.timeoutMs ?? config.timeoutMs,
@@ -923,8 +926,21 @@ export async function buildTranscriptionStatus(
             );
           } catch (error) {
             if (options.signal?.aborted) throw error;
-            // Per-provider discovery timeout under a tight status deadline degrades to fallback.
+            // Per-provider discovery timeout under a tight status deadline degrades cleanly.
             discovered = undefined;
+          }
+          // Under a tight status deadline (timeoutMs < DEADLINE_MS), a per-provider timeout after
+          // FRESH_MS can settle with source="catalog" while scope.success is still within STALE_MS.
+          // Reuse the valid cached inventory so status() and allows() never disagree.
+          if (
+            !options.signal?.aborted &&
+            (discovered === undefined ||
+              (discovered.source === "catalog" && discovered.issues.includes("timeout")))
+          ) {
+            const cached = discovery.getCachedTranscriptionModels(runtime.id);
+            if (cached !== undefined) {
+              discovered = cached;
+            }
           }
         }
 
