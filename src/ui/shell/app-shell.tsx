@@ -425,7 +425,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
                   <Show
                     when={isCollapsed()}
                     fallback={
-                      <div class="flex min-w-0 flex-1 items-center whitespace-nowrap">
+                      <div class="-m-1.5 flex min-w-0 flex-1 items-center overflow-hidden p-1.5 whitespace-nowrap">
                         {local.brand}
                       </div>
                     }

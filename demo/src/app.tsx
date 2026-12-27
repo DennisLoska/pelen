@@ -154,7 +154,7 @@ function Workspace() {
   return (
     <AppShell
       collapsible
-      brand={<div class="controls flex-nowrap">
+      brand={<div class="controls min-w-0 flex-nowrap">
         <span class="grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><IconSparkles size={18} /></span>
         <span class="truncate tracking-tight">Pelenloth</span>
         <Show when={store.meta()}>{meta => <Badge variant="outline" class="shrink-0 text-[0.65rem]">{meta().mode}</Badge>}</Show>
