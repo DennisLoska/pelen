@@ -376,7 +376,7 @@ function LandingPreview() {
           <TabsContent value="router" class="mt-0 min-w-0">
             <div class="landing-router-preview">
               <CodeBlock
-                class="rounded-none border-0 shadow-none"
+                class="landing-router-code rounded-none border-0 shadow-none"
                 filename="router.ts"
                 language="ts"
                 showLineNumbers

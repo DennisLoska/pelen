@@ -898,14 +898,33 @@
   overflow: hidden;
 }
 
-.landing-chat-code pre {
+.landing-chat-code pre,
+.landing-router-code pre {
   flex: 1;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 1.25rem 1.15rem;
 }
 
-.landing-chat-code pre,
-.landing-router-preview pre {
-  padding: 1.25rem 1.15rem;
+.landing-chat-code pre code,
+.landing-router-code pre code {
+  table-layout: fixed;
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.landing-chat-code pre [data-line-number],
+.landing-router-code pre [data-line-number] {
+  width: 2.35rem;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.landing-chat-code pre [data-line-number] + span,
+.landing-router-code pre [data-line-number] + span {
+  vertical-align: top;
 }
 
 /* Tactile vertical drag handles matching Pelen's ChatSidebar IconGrip separator */
