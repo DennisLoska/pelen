@@ -240,7 +240,7 @@ function NavList(props: NavListProps): JSX.Element {
                 />
               </Show>
               <Show when={item.icon}>
-                {(Icon) => <Dynamic component={Icon()} size={16} />}
+                {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
               </Show>
               <span class="truncate">{item.label}</span>
               <Show when={item.badge}>
@@ -264,7 +264,7 @@ function NavList(props: NavListProps): JSX.Element {
                         )}
                       >
                         <Show when={item.icon}>
-                          {(Icon) => <Dynamic component={Icon()} size={16} />}
+                          {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
                         </Show>
                         <span class="truncate">{item.label}</span>
                         <Show when={item.badge}>
@@ -292,7 +292,7 @@ function NavList(props: NavListProps): JSX.Element {
                           )}
                         >
                           <Show when={item.icon}>
-                            {(Icon) => <Dynamic component={Icon()} size={16} />}
+                            {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
                           </Show>
                           <span class="min-w-0 flex-1 truncate">{item.label}</span>
                           <Show when={item.badge}>
@@ -354,9 +354,19 @@ function NavList(props: NavListProps): JSX.Element {
 }
 
 function itemMonogram(item: NavItem): string {
-  const source = (item.shortLabel ?? item.label).trim();
-  return source.length > 0 ? source.slice(0, 1).toUpperCase() : "?";
+  const source = item.shortLabel?.trim() || item.label.trim();
+  const first = Array.from(source)[0];
+  return first ? first.toUpperCase() : "?";
 }
+
+function TooltipDivTrigger(
+  props: JSX.HTMLAttributes<HTMLDivElement> & { type?: unknown },
+): JSX.Element {
+  const [, rest] = splitProps(props, ["aria-describedby", "type"]);
+  return <div {...rest} />;
+}
+
+let activeCollapsedTooltipCloser: (() => void) | undefined;
 
 function CollapsedNavTooltip(props: {
   enabled: boolean;
@@ -367,19 +377,49 @@ function CollapsedNavTooltip(props: {
   let pointerDown = false;
   let triggerEl: HTMLDivElement | undefined;
 
+  const closeSelf = (): void => {
+    setOpen(false);
+    if (activeCollapsedTooltipCloser === closeSelf) {
+      activeCollapsedTooltipCloser = undefined;
+    }
+  };
+
+  const openSelf = (): void => {
+    if (!props.enabled) {
+      closeSelf();
+      return;
+    }
+    if (activeCollapsedTooltipCloser && activeCollapsedTooltipCloser !== closeSelf) {
+      activeCollapsedTooltipCloser();
+    }
+    activeCollapsedTooltipCloser = closeSelf;
+    setOpen(true);
+  };
+
+  const removePointerListeners = (): void => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.removeEventListener("pointerup", clearPointerDown);
+    window.removeEventListener("pointercancel", clearPointerDown);
+    window.removeEventListener("blur", clearPointerDown);
+  };
+
   const clearPointerDown = (): void => {
     pointerDown = false;
+    removePointerListeners();
   };
 
   createEffect(() => {
     if (!props.enabled) {
-      setOpen(false);
+      closeSelf();
     }
   });
 
   onCleanup(() => {
-    if (typeof window !== "undefined") {
-      window.removeEventListener("pointerup", clearPointerDown);
+    removePointerListeners();
+    if (activeCollapsedTooltipCloser === closeSelf) {
+      activeCollapsedTooltipCloser = undefined;
     }
   });
 
@@ -387,11 +427,11 @@ function CollapsedNavTooltip(props: {
     <KobalteTooltip
       open={props.enabled && open()}
       onOpenChange={(next) => {
-        if (!props.enabled) {
-          setOpen(false);
-          return;
+        if (next && props.enabled) {
+          openSelf();
+        } else {
+          closeSelf();
         }
-        setOpen(next);
       }}
       disabled={!props.enabled}
       placement="right"
@@ -400,8 +440,7 @@ function CollapsedNavTooltip(props: {
       closeDelay={100}
     >
       <KobalteTooltip.Trigger
-        as="div"
-        type={undefined}
+        as={TooltipDivTrigger}
         ref={(el: HTMLDivElement) => {
           triggerEl = el;
         }}
@@ -409,18 +448,21 @@ function CollapsedNavTooltip(props: {
         onPointerDown={() => {
           pointerDown = true;
           if (typeof window !== "undefined") {
-            window.addEventListener("pointerup", clearPointerDown, { once: true });
+            removePointerListeners();
+            window.addEventListener("pointerup", clearPointerDown);
+            window.addEventListener("pointercancel", clearPointerDown);
+            window.addEventListener("blur", clearPointerDown);
           }
         }}
         onFocusIn={() => {
           if (props.enabled && !pointerDown) {
-            setOpen(true);
+            openSelf();
           }
         }}
         onFocusOut={(event: FocusEvent) => {
           const next = event.relatedTarget as Node | null;
           if (!next || !triggerEl?.contains(next)) {
-            setOpen(false);
+            closeSelf();
           }
         }}
       >
@@ -442,7 +484,7 @@ function CollapsedNavSubmenu(props: {
   const subItems = createMemo(() => {
     const out: NavItem[] = [];
     if (props.item.href) {
-      out.push({ ...props.item, badge: undefined });
+      out.push(props.item);
     }
     collectAllNavigableDescendants(props.item.children, out);
     return out;
@@ -504,7 +546,8 @@ function CollapsedNavSubmenu(props: {
                       props.onNavigate?.();
                     }}
                     class={cn(
-                      "flex h-9 items-center gap-2 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center gap-2 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      props.size === "mobile" ? "min-h-11" : "h-9",
                       childActive() && "bg-accent font-medium text-accent-foreground",
                     )}
                   >
@@ -741,7 +784,7 @@ export function SidebarNav(props: SidebarNavProps): JSX.Element {
                 fallback={
                   <div class="flex flex-col gap-1">
                     <Show when={section.title}>
-                      <div class="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <div class="truncate px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         {section.title}
                       </div>
                     </Show>

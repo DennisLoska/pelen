@@ -131,11 +131,21 @@ export interface AppShellProps {
 
 function ShellFooterInner(props: {
   footer: JSX.Element;
+  collapsedFooter?: JSX.Element;
+  hasCollapsedFooter?: boolean;
   themeMode?: ThemeSwitcherMode;
   allowDefault?: boolean;
   compact?: boolean;
 }): JSX.Element {
-  const customFooter = createMemo(() => props.footer);
+  const customFooter = createMemo(() => {
+    if (props.hasCollapsedFooter && props.compact) {
+      const collapsedValue = props.collapsedFooter;
+      if (collapsedValue !== undefined) {
+        return collapsedValue;
+      }
+    }
+    return props.footer;
+  });
   const shouldRender = () => {
     const value = customFooter();
     if (value === null || value === false) return false;
@@ -162,6 +172,8 @@ function ShellFooterInner(props: {
 
 function ShellFooter(props: {
   footer: JSX.Element;
+  collapsedFooter?: JSX.Element;
+  hasCollapsedFooter?: boolean;
   themeMode?: ThemeSwitcherMode;
   allowDefault?: boolean;
   compact?: boolean;
@@ -170,6 +182,8 @@ function ShellFooter(props: {
     <ThemeSwitcherModeContext.Provider value={props.themeMode}>
       <ShellFooterInner
         footer={props.footer}
+        collapsedFooter={props.collapsedFooter}
+        hasCollapsedFooter={props.hasCollapsedFooter}
         themeMode={props.themeMode}
         allowDefault={props.allowDefault}
         compact={props.compact}
@@ -269,9 +283,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
     const value = desktopCollapsedBrand();
     return value !== null && value !== false;
   };
-  const desktopCollapsedFooter = createMemo(() =>
-    showDesktopNav() && isCollapsed() ? local.collapsedFooter : undefined,
-  );
+  const hasCollapsedFooterProp = () => !isPropOmitted(props, "collapsedFooter");
   const sidebarContentColumnClass = () =>
     cn(
       "flex min-h-0 min-w-0 flex-1 flex-col md:transition-[padding-left] md:duration-200 md:ease-[var(--ease-out-expo)] motion-reduce:transition-none",
@@ -413,15 +425,24 @@ export function AppShell(props: AppShellProps): JSX.Element {
                   <Show
                     when={isCollapsed()}
                     fallback={
-                      <div class="min-w-0 flex-1 overflow-hidden">
+                      <div class="flex min-w-0 flex-1 items-center whitespace-nowrap">
                         {local.brand}
                       </div>
                     }
                   >
                     <Show when={showCollapsedBrandSlot()}>
-                      <div class="inline-flex max-w-12 items-center overflow-hidden">
-                        {desktopCollapsedBrand() !== undefined ? desktopCollapsedBrand() : local.brand}
-                      </div>
+                      <Show
+                        when={desktopCollapsedBrand() !== undefined}
+                        fallback={
+                          <div class="inline-flex max-w-12 items-center overflow-hidden whitespace-nowrap">
+                            {local.brand}
+                          </div>
+                        }
+                      >
+                        <div class="inline-flex items-center justify-center">
+                          {desktopCollapsedBrand()}
+                        </div>
+                      </Show>
                     </Show>
                   </Show>
                 </Show>
@@ -467,11 +488,9 @@ export function AppShell(props: AppShellProps): JSX.Element {
               </div>
               <Show when={showDesktopNav()}>
                 <ShellFooter
-                  footer={
-                    isCollapsed() && desktopCollapsedFooter() !== undefined
-                      ? desktopCollapsedFooter()
-                      : local.footer
-                  }
+                  footer={local.footer}
+                  collapsedFooter={local.collapsedFooter}
+                  hasCollapsedFooter={hasCollapsedFooterProp()}
                   themeMode="popover"
                   compact={isCollapsed()}
                 />

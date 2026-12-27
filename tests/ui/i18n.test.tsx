@@ -1191,9 +1191,14 @@ describe("Shell, Code, Data, Media, and System localization", () => {
       </PelenUiProvider>
     ));
 
+    const user = userEvent.setup();
     expect(screen.getByRole("navigation", { name: "Hauptnavigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Navigation öffnen" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Seitenleiste einklappen" })).toBeInTheDocument();
+    const collapseButton = screen.getByRole("button", { name: "Seitenleiste einklappen" });
+    expect(collapseButton).toBeInTheDocument();
+    await user.click(collapseButton);
+    expect(screen.getByRole("button", { name: "Seitenleiste ausklappen" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Seitenleiste ausklappen" }));
     expect(screen.getByRole("button", { name: "Code kopieren" })).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Suchen…")).toBeInTheDocument();
     expect(screen.getByText("Keine Ergebnisse gefunden.")).toBeInTheDocument();

@@ -803,4 +803,96 @@ describe("AppShell collapsible icon-only desktop sidebar", () => {
       media.restore();
     }
   });
+
+  it("inherits popover mode for ThemeSwitcher inside collapsedFooter and preserves custom footer mount when collapsedFooter is omitted", async () => {
+    const user = userEvent.setup();
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const withCollapsedFooter = render(() => (
+        <AppShell
+          brand="Acme"
+          collapsible
+          defaultCollapsed
+          currentPath="/"
+          nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+          footer={<div>Expanded footer</div>}
+          collapsedFooter={<ThemeSwitcher align="start" />}
+        >
+          content
+        </AppShell>
+      ));
+      const aside = withCollapsedFooter.container.querySelector("aside")!;
+      expect(within(aside).getByRole("button", { name: "Change theme" })).toBeInTheDocument();
+      expect(within(aside).queryByRole("button", { name: "Select theme" })).toBeNull();
+      withCollapsedFooter.unmount();
+
+      let footerMounts = 0;
+      function StatefulFooter() {
+        footerMounts += 1;
+        return <div data-testid="stateful-footer">Mounted once</div>;
+      }
+      const withoutCollapsedFooter = render(() => (
+        <AppShell
+          brand="Acme"
+          collapsible
+          currentPath="/"
+          nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+          footer={<StatefulFooter />}
+        >
+          content
+        </AppShell>
+      ));
+      expect(footerMounts).toBe(1);
+      await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+      expect(screen.getByTestId("stateful-footer")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+      expect(footerMounts).toBe(1);
+      withoutCollapsedFooter.unmount();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("ignores collapsible in layout='header' and supports collapsible with mobileNav='bottom-bar'", async () => {
+    const user = userEvent.setup();
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const headerView = render(() => (
+        <AppShell
+          layout="header"
+          collapsible
+          brand="Acme"
+          currentPath="/"
+          nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+        >
+          content
+        </AppShell>
+      ));
+      expect(screen.queryByRole("button", { name: "Collapse sidebar" })).toBeNull();
+      headerView.unmount();
+
+      const bottomBarView = render(() => (
+        <AppShell
+          layout="sidebar"
+          mobileNav="bottom-bar"
+          collapsible
+          brand="Acme"
+          currentPath="/"
+          nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+        >
+          content
+        </AppShell>
+      ));
+      const aside = bottomBarView.container.querySelector("aside")!;
+      const contentColumn = screen.getByRole("main").parentElement!;
+      expect(aside).toHaveClass("w-60");
+      expect(contentColumn).toHaveClass("md:pl-60");
+      await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+      expect(aside).toHaveClass("w-16");
+      expect(contentColumn).toHaveClass("md:pl-16");
+      bottomBarView.unmount();
+    } finally {
+      media.restore();
+    }
+  });
 });
