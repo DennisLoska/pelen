@@ -13,10 +13,10 @@ import {
   IconCopy,
   IconDownload,
 } from "@pelen/kit/ui";
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import markdown from "../../content/skills.md?raw";
 import { DocPage } from "../docs/doc-page.js";
-import { DocProse, splitAfterH2Section } from "../docs/doc-prose.js";
+import { collectHeadingSlugs, DocProse, splitAfterH2Section } from "../docs/doc-prose.js";
 import { assetUrl, createCopyFeedback } from "../lib/site.js";
 
 function CopyCurlButton(props: { name: string }) {
@@ -63,11 +63,12 @@ export function Skills() {
         </a>
       }
       renderBody={(body) => {
-        const { before, after } = splitAfterH2Section(body, "Included skills");
+        const sections = createMemo(() => splitAfterH2Section(body(), "Included skills"));
+        const beforeSlugs = createMemo(() => collectHeadingSlugs(sections().before));
         return (
           <>
             <div class="flex min-w-0 flex-col gap-5">
-              <DocProse markdown={before} class="[&>:last-child]:mb-0" />
+              <DocProse markdown={sections().before} />
               <section class="grid gap-4 md:grid-cols-2" aria-label="Included skills">
                 <For each={PELEN_SKILLS}>
                   {(skill) => {
@@ -115,8 +116,8 @@ export function Skills() {
                 </For>
               </section>
             </div>
-            <Show when={after}>
-              {(rest) => <DocProse markdown={rest()} />}
+            <Show when={sections().after}>
+              {(rest) => <DocProse markdown={rest()} usedIds={beforeSlugs()} />}
             </Show>
           </>
         );

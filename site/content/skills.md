@@ -38,7 +38,7 @@ Once a project is established, you can remove the copied files and switch to the
 
 ## Included skills
 
-Each packaged skill covers one slice of `@pelen/kit`. Browse the catalog below to preview any `SKILL.md`, download it directly, or copy its `curl` command.
+Each packaged skill covers one slice of `@pelen/kit`. Use the catalog on `/skills` to preview any `SKILL.md` inline, download it directly, or copy its `curl` command.
 
 ## Download directly
 

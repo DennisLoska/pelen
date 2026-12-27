@@ -9,10 +9,11 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const siteSrcDir = resolve(repoRoot, "site/src");
 
 export interface DocProseModule {
-  renderMarkdown(markdown: string, options?: { idPrefix?: string }): string;
+  renderMarkdown(markdown: string, options?: { idPrefix?: string; usedIds?: ReadonlySet<string> }): string;
   resolveDocHref(raw: string, idPrefix?: string): { href: string; external: boolean; newTab: boolean } | null;
   splitDoc(markdown: string): { title: string; summary: string; body: string };
   extractHeadings(markdown: string, options?: { idPrefix?: string }): Array<{ id: string; text: string; depth: 2 | 3 }>;
+  collectHeadingSlugs(markdown: string): Set<string>;
   splitAfterH2Section(body: string, heading: string): { before: string; after: string };
   slugify(text: string): string;
 }

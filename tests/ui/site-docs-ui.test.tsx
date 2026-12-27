@@ -2,7 +2,7 @@
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal, For } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { computeRunMetrics } from "../../src/eval/index.js";
@@ -10,7 +10,14 @@ import { AppShell, ThemeSwitcher } from "../../src/ui/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
 import { DocPage } from "../../site/src/docs/doc-page.js";
-import { DocProse, plainInline, renderInlineMarkdown, renderMarkdown } from "../../site/src/docs/doc-prose.js";
+import {
+  collectHeadingSlugs,
+  DocProse,
+  plainInline,
+  renderInlineMarkdown,
+  renderMarkdown,
+  splitAfterH2Section,
+} from "../../site/src/docs/doc-prose.js";
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
 import { PropsTable } from "../../site/src/docs/props-table.js";
 import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
@@ -739,5 +746,70 @@ describe("Skills page preview expansion", () => {
         `expected TOC target ${i} to precede target ${i + 1} in the DOM`,
       ).toBe(true);
     }
+  });
+
+  it("keeps DocPage renderBody interactive state mounted across reactive markdown updates and deduplicates split heading IDs", () => {
+    const initialMd = [
+      "# Guide",
+      "",
+      "Summary.",
+      "",
+      "## Intro",
+      "",
+      "### Notes",
+      "",
+      "First version.",
+      "",
+      "## Reference",
+      "",
+      "### Notes",
+      "",
+      "Reference body.",
+    ].join("\n");
+    const updatedMd = initialMd.replace("First version.", "Second version.");
+    const [markdown, setMarkdown] = createSignal(initialMd);
+
+    const { container } = render(() => (
+      <DocPage
+        markdown={markdown()}
+        docPath="docs/guide.md"
+        renderBody={(body) => {
+          const sections = createMemo(() => splitAfterH2Section(body(), "Intro"));
+          const beforeSlugs = createMemo(() => collectHeadingSlugs(sections().before));
+          return (
+            <>
+              <DocProse markdown={sections().before} />
+              <details data-testid="interactive-slot">
+                <summary>Toggle</summary>
+                <p>Interactive content</p>
+              </details>
+              <Show when={sections().after}>
+                {(rest) => <DocProse markdown={rest()} usedIds={beforeSlugs()} />}
+              </Show>
+            </>
+          );
+        }}
+      />
+    ));
+
+    const details = container.querySelector<HTMLDetailsElement>('[data-testid="interactive-slot"]')!;
+    details.open = true;
+
+    // Every TOC link resolves uniquely even with repeated "### Notes" across the split.
+    const tocLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('aside[aria-label="On this page"] a.doc-toc-link'),
+    );
+    expect(tocLinks.map((link) => link.getAttribute("href"))).toEqual(["#intro", "#notes", "#reference", "#notes-2"]);
+    for (const link of tocLinks) {
+      const id = link.getAttribute("href")!.slice(1);
+      expect(container.querySelectorAll(`[id="${id}"]`), `target #${id}`).toHaveLength(1);
+    }
+
+    // Updating markdown updates the prose without remounting the interactive <details> element.
+    setMarkdown(updatedMd);
+    expect(container.textContent).toContain("Second version.");
+    const detailsAfter = container.querySelector<HTMLDetailsElement>('[data-testid="interactive-slot"]')!;
+    expect(detailsAfter).toBe(details);
+    expect(detailsAfter.open).toBe(true);
   });
 });
