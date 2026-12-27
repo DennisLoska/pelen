@@ -1,9 +1,10 @@
 import { A } from "@solidjs/router";
-import { buttonVariants, PageHeader } from "@pelen/kit/ui";
+import { buttonVariants, cn, PageHeader } from "@pelen/kit/ui";
 import { createMemo, For, Show, type JSX } from "solid-js";
 import { apiSpecifier } from "../registry/api.js";
 import { CopyMarkdownButton } from "./copy-markdown-button.js";
 import { DocProse, extractHeadings, InlineMarkdown, splitDoc } from "./doc-prose.js";
+import { useActiveHeading } from "./use-active-heading.js";
 import { useScrollToHash } from "./use-scroll-to-hash.js";
 
 export interface DocPageProps {
@@ -31,8 +32,14 @@ export function DocPage(props: DocPageProps): JSX.Element {
   const apiSlugs = () => (props.api === undefined ? [] : typeof props.api === "string" ? [props.api] : [...props.api]);
   const headings = createMemo(() => extractHeadings(doc().body));
   const showToc = () => !props.wide && !props.hideToc && headings().length >= 3;
+  let tocRef: HTMLElement | undefined;
 
   useScrollToHash(() => doc().body);
+  const { activeId, selectHeading } = useActiveHeading({
+    headings,
+    enabled: showToc,
+    tocRef: () => tocRef,
+  });
 
   return (
     <div
@@ -76,20 +83,47 @@ export function DocPage(props: DocPageProps): JSX.Element {
         <DocProse markdown={doc().body} class={props.wide ? "max-w-[52rem]" : undefined} />
       </article>
       <Show when={showToc()}>
-        <aside class="doc-toc" aria-label="On this page">
+        <aside
+          ref={(el) => {
+            tocRef = el;
+          }}
+          class="doc-toc"
+          aria-label="On this page"
+        >
           <p class="doc-toc-title">On this page</p>
           <ul class="doc-toc-list">
             <For each={headings()}>
-              {(heading) => (
-                <li>
-                  <a
-                    href={`#${heading.id}`}
-                    class={heading.depth === 3 ? "doc-toc-link doc-toc-link--sub" : "doc-toc-link"}
-                  >
-                    {heading.text}
-                  </a>
-                </li>
-              )}
+              {(heading) => {
+                const isActive = () => activeId() === heading.id;
+                return (
+                  <li>
+                    <a
+                      href={`#${heading.id}`}
+                      aria-current={isActive() ? "location" : undefined}
+                      class={cn(
+                        "doc-toc-link",
+                        heading.depth === 3 && "doc-toc-link--sub",
+                        isActive() && "doc-toc-link--active",
+                      )}
+                      onClick={(event) => {
+                        if (
+                          event.defaultPrevented ||
+                          event.button !== 0 ||
+                          event.metaKey ||
+                          event.ctrlKey ||
+                          event.shiftKey ||
+                          event.altKey
+                        ) {
+                          return;
+                        }
+                        selectHeading(heading.id);
+                      }}
+                    >
+                      {heading.text}
+                    </a>
+                  </li>
+                );
+              }}
             </For>
           </ul>
         </aside>

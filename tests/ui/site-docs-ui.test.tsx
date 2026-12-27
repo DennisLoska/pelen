@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
-import { MemoryRouter, Route } from "@solidjs/router";
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { For } from "solid-js";
+import { createSignal, For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { computeRunMetrics } from "../../src/eval/index.js";
@@ -439,6 +439,152 @@ describe("inline Markdown in docs chrome", () => {
     expect(screen.getByText("npm run site:build").tagName).toBe("CODE");
     expect(container.textContent).toContain("DividerProps only forwards native attributes.");
     expect(container.textContent).not.toContain("`");
+  });
+
+  it("DocPage highlights the active TOC link with aria-current and updates on click and markdown change", async () => {
+    const pageOne = [
+      "# Router Guide",
+      "",
+      "Overview of routing.",
+      "",
+      "## Overview",
+      "",
+      "First section.",
+      "",
+      "### Details",
+      "",
+      "Nested section.",
+      "",
+      "## Fallback",
+      "",
+      "Third section.",
+    ].join("\n");
+
+    const pageTwo = [
+      "# Chat Guide",
+      "",
+      "Streaming chat.",
+      "",
+      "## Protocol",
+      "",
+      "SSE events.",
+      "",
+      "## Client",
+      "",
+      "Client reducer.",
+      "",
+      "## Server",
+      "",
+      "Server handler.",
+    ].join("\n");
+
+    const [markdown, setMarkdown] = createSignal(pageOne);
+    const { container } = render(() => <DocPage markdown={markdown()} docPath="docs/ai.md" />);
+
+    const getTocLinks = () => Array.from(container.querySelectorAll<HTMLAnchorElement>("aside.doc-toc a.doc-toc-link"));
+    expect(getTocLinks()).toHaveLength(3);
+
+    // First heading is active initially
+    const [overviewLink, detailsLink, fallbackLink] = getTocLinks();
+    expect(overviewLink!.getAttribute("aria-current")).toBe("location");
+    expect(overviewLink!.className).toContain("doc-toc-link--active");
+    expect(detailsLink!.getAttribute("aria-current")).toBeNull();
+    expect(detailsLink!.className).toContain("doc-toc-link--sub");
+    expect(detailsLink!.className).not.toContain("doc-toc-link--active");
+    expect(fallbackLink!.getAttribute("aria-current")).toBeNull();
+
+    // Modified and non-primary clicks (e.g. Cmd/Ctrl+click to open in a new tab) do not steal active state
+    fireEvent.click(fallbackLink!, { metaKey: true });
+    fireEvent.click(fallbackLink!, { ctrlKey: true });
+    fireEvent.click(fallbackLink!, { shiftKey: true });
+    fireEvent.click(fallbackLink!, { altKey: true });
+    fireEvent.click(fallbackLink!, { button: 1 });
+    expect(overviewLink!.getAttribute("aria-current")).toBe("location");
+    expect(fallbackLink!.getAttribute("aria-current")).toBeNull();
+    expect(fallbackLink!.className).not.toContain("doc-toc-link--active");
+
+    // Clicking an h3 TOC link immediately marks it active while preserving --sub
+    fireEvent.click(detailsLink!);
+    expect(detailsLink!.getAttribute("aria-current")).toBe("location");
+    expect(detailsLink!.className).toContain("doc-toc-link--sub");
+    expect(detailsLink!.className).toContain("doc-toc-link--active");
+    expect(overviewLink!.getAttribute("aria-current")).toBeNull();
+    expect(overviewLink!.className).not.toContain("doc-toc-link--active");
+
+    // Switching markdown (route change) resets active heading to the new page's first heading
+    setMarkdown(pageTwo);
+    const nextLinks = getTocLinks();
+    expect(nextLinks.map((a) => a.textContent)).toEqual(["Protocol", "Client", "Server"]);
+    expect(nextLinks[0]!.getAttribute("aria-current")).toBe("location");
+    expect(nextLinks[0]!.className).toContain("doc-toc-link--active");
+    expect(nextLinks[1]!.getAttribute("aria-current")).toBeNull();
+    expect(nextLinks[2]!.getAttribute("aria-current")).toBeNull();
+  });
+
+  it("DocPage syncs active TOC heading with @solidjs/router hash and route transitions", async () => {
+    const aiMarkdown = [
+      "# AI Guide",
+      "",
+      "Router summary.",
+      "",
+      "## Overview",
+      "",
+      "First section.",
+      "",
+      "### Details",
+      "",
+      "Nested section.",
+      "",
+      "## Fallback",
+      "",
+      "Third section.",
+    ].join("\n");
+
+    const chatMarkdown = [
+      "# Chat Guide",
+      "",
+      "Chat summary.",
+      "",
+      "## Protocol",
+      "",
+      "SSE events.",
+      "",
+      "## Client",
+      "",
+      "Client reducer.",
+      "",
+      "## Server",
+      "",
+      "Server handler.",
+    ].join("\n");
+
+    const history = createMemoryHistory();
+    history.set({ value: "/ai#fallback" });
+
+    const { container } = render(() => (
+      <MemoryRouter history={history}>
+        <Route path="/ai" component={() => <DocPage markdown={aiMarkdown} docPath="docs/ai.md" />} />
+        <Route path="/chat" component={() => <DocPage markdown={chatMarkdown} docPath="docs/chat.md" />} />
+      </MemoryRouter>
+    ));
+
+    const activeHref = () =>
+      container.querySelector<HTMLAnchorElement>('aside.doc-toc a[aria-current="location"]')?.getAttribute("href");
+
+    // Initial URL hash is active immediately
+    expect(activeHref()).toBe("#fallback");
+
+    // Router hash change updates active TOC link via location.hash effect
+    history.set({ value: "/ai#details" });
+    await waitFor(() => expect(activeHref()).toBe("#details"));
+
+    // Router navigation to a different doc route resets active heading to new page's first heading
+    history.set({ value: "/chat" });
+    await waitFor(() => expect(activeHref()).toBe("#protocol"));
+
+    // Navigating directly to a hash on another route highlights that target heading
+    history.set({ value: "/ai#overview" });
+    await waitFor(() => expect(activeHref()).toBe("#overview"));
   });
 });
 
