@@ -1,0 +1,390 @@
+import { describe, expect, it, vi } from "vitest";
+import { createMemoryModelStore, getLocalVoiceModel } from "../../../src/ui/voice/local-models.js";
+import {
+  createLocalWebGpuEngine,
+  decodeParakeetTokens,
+  decodeWhisperTokens,
+  loadOnnxRuntimeWeb,
+  parseParakeetVocab,
+  parseWhisperTokenizer,
+  runParakeetTdtGreedyDecode,
+  runWhisperGreedyDecode,
+  type OnnxInferenceSessionLike,
+  type OnnxRuntimeWebLike,
+  type OnnxTensorDtype,
+  type OnnxTensorLike,
+} from "../../../src/ui/voice/local-webgpu-engine.js";
+
+class FakeTensor implements OnnxTensorLike {
+  readonly type: OnnxTensorDtype;
+  readonly data: Float32Array | Int32Array | BigInt64Array;
+  readonly dims: readonly number[];
+
+  constructor(
+    type: OnnxTensorDtype,
+    data: Float32Array | Int32Array | BigInt64Array,
+    dims: readonly number[],
+  ) {
+    this.type = type;
+    this.data = data;
+    this.dims = dims;
+  }
+}
+
+const createTensor = (
+  dtype: OnnxTensorDtype,
+  data: Float32Array | Int32Array | BigInt64Array,
+  dims: readonly number[],
+) => new FakeTensor(dtype, data, dims);
+
+describe("Parakeet vocab and Whisper tokenizer decoding", () => {
+  it("parses NeMo vocab.txt and removes spaces before punctuation", () => {
+    const vocab = parseParakeetVocab(
+      ["<unk> 0", "▁Hello 1", ", 2", "▁world 3", "! 4", "<blk> 5"].join("\n"),
+    );
+    expect(vocab.blankTokenId).toBe(5);
+    expect(decodeParakeetTokens([5, 1, 2, 0, 3, 4, 5], vocab)).toBe("Hello, world!");
+  });
+
+  it("parses Whisper tokenizer.json and reverses GPT-2 byte-level BPE including UTF-8", () => {
+    // "Ġcafé" in GPT-2 byte encoding: space=Ġ, c=c, a=a, f=f, 0xc3=Ã, 0xa9=©
+    const tokenizerJson = JSON.stringify({
+      model: {
+        vocab: {
+          "ĠcafÃ©": 10,
+          "!": 11,
+        },
+      },
+      added_tokens: [
+        { id: 50257, content: "<|endoftext|>", special: true },
+        { id: 50259, content: "<|en|>", special: true },
+        { id: 50261, content: "<|de|>", special: true },
+      ],
+    });
+    const tok = parseWhisperTokenizer(tokenizerJson);
+    expect(tok.languageTokenIds.de).toBe(50261);
+    expect(decodeWhisperTokens([50259, 10, 11, 50257], tok)).toBe("café!");
+  });
+});
+
+describe("runParakeetTdtGreedyDecode", () => {
+  it("handles duration skips, LSTM state preservation across blanks, length clamping, and loop guards", async () => {
+    const calls: Array<{
+      target: number;
+      state1Val: number;
+      frameVal: number;
+      targetType: string;
+    }> = [];
+
+    // 4 frames, encoderHiddenSize=2; frame values are [10, 20, 30, 40] in channel 0.
+    const encoderOutputs = new Float32Array([10, 20, 30, 40, 0, 0, 0, 0]);
+    const vocabSize = 4; // 0: unk, 1: A, 2: B, 3: <blk>
+    const blank = 3;
+    const durations = [0, 1, 2]; // logits length = 7
+
+    let callIdx = 0;
+    const decoderSession: OnnxInferenceSessionLike = {
+      async run(feeds) {
+        const frameVal = Number(feeds.encoder_outputs!.data[0]);
+        const target = Number(feeds.targets!.data[0]);
+        const state1Val = Number(feeds.input_states_1!.data[0]);
+        calls.push({
+          target,
+          state1Val,
+          frameVal,
+          targetType: feeds.targets!.type ?? "",
+        });
+
+        const logits = new Float32Array(vocabSize + durations.length);
+        let nextState1 = state1Val;
+        if (callIdx === 0) {
+          // Frame 0: emit token 1 with duration 0 (stay on frame 0, state updates to 11).
+          logits[1] = 10;
+          logits[vocabSize + 0] = 10;
+          nextState1 = 11;
+        } else if (callIdx === 1) {
+          // Frame 0: emit blank with duration 0 (infinite-loop guard must advance to frame 1, state stays 11).
+          logits[blank] = 10;
+          logits[vocabSize + 0] = 10;
+          nextState1 = 999; // Must be ignored on blank!
+        } else if (callIdx === 2) {
+          // Frame 1: emit token 2 with duration 2 (jump straight to frame 3, state updates to 22).
+          logits[2] = 10;
+          logits[vocabSize + 2] = 10;
+          nextState1 = 22;
+        } else {
+          // Frame 3: emit blank with duration 1 (ends).
+          logits[blank] = 10;
+          logits[vocabSize + 1] = 10;
+        }
+        callIdx += 1;
+
+        return {
+          outputs: createTensor("float32", logits, [1, 1, 1, logits.length]),
+          output_states_1: createTensor("float32", new Float32Array([nextState1, 0]), [1, 1, 2]),
+          output_states_2: createTensor("float32", new Float32Array([nextState1, 0]), [1, 1, 2]),
+        };
+      },
+    };
+
+    const result = await runParakeetTdtGreedyDecode({
+      encoderOutputs,
+      encoderHiddenSize: 2,
+      encodedLength: 99, // Overestimated length must clamp to maxFrames = 4.
+      maxFrames: 4,
+      decoderSession,
+      createTensor,
+      vocabSize,
+      blankTokenId: blank,
+      durations,
+      decoderLayers: 1,
+      decoderHiddenSize: 2,
+      maxTokensPerStep: 5,
+      targetDtype: "int64",
+    });
+
+    expect(result.tokenIds).toEqual([1, 2]);
+    expect(result.tokenDurations).toEqual([0, 2]);
+    expect(calls).toEqual([
+      { target: blank, state1Val: 0, frameVal: 10, targetType: "int64" },
+      { target: 1, state1Val: 11, frameVal: 10, targetType: "int64" },
+      { target: 1, state1Val: 11, frameVal: 20, targetType: "int64" },
+      { target: 2, state1Val: 22, frameVal: 40, targetType: "int64" },
+    ]);
+  });
+
+  it("enforces maxTokensPerStep and honours AbortSignal", async () => {
+    const decoderSession: OnnxInferenceSessionLike = {
+      async run() {
+        const logits = new Float32Array([0, 10, 0, 10, 0]); // Always emits token 1 with duration 0.
+        return {
+          outputs: createTensor("float32", logits, [1, 1, 1, 5]),
+          output_states_1: createTensor("float32", new Float32Array([1]), [1, 1, 1]),
+          output_states_2: createTensor("float32", new Float32Array([1]), [1, 1, 1]),
+        };
+      },
+    };
+
+    const capped = await runParakeetTdtGreedyDecode({
+      encoderOutputs: new Float32Array([1]),
+      encoderHiddenSize: 1,
+      encodedLength: 1,
+      maxFrames: 1,
+      decoderSession,
+      createTensor,
+      vocabSize: 3,
+      blankTokenId: 2,
+      durations: [0, 1],
+      decoderLayers: 1,
+      decoderHiddenSize: 1,
+      maxTokensPerStep: 3,
+    });
+    expect(capped.tokenIds).toEqual([1, 1, 1]);
+
+    const ac = new AbortController();
+    ac.abort(new Error("cancelled"));
+    await expect(
+      runParakeetTdtGreedyDecode({
+        encoderOutputs: new Float32Array([1]),
+        encoderHiddenSize: 1,
+        encodedLength: 1,
+        maxFrames: 1,
+        decoderSession,
+        createTensor,
+        vocabSize: 3,
+        blankTokenId: 2,
+        durations: [0, 1],
+        decoderLayers: 1,
+        decoderHiddenSize: 1,
+        maxTokensPerStep: 3,
+        signal: ac.signal,
+      }),
+    ).rejects.toThrow("cancelled");
+  });
+});
+
+describe("runWhisperGreedyDecode", () => {
+  it("runs encoder once and autoregressively decodes until EOS", async () => {
+    const encRun = vi.fn().mockResolvedValue({
+      last_hidden_state: createTensor("float32", new Float32Array([1, 2]), [1, 1, 2]),
+    });
+    const emitted = [10, 11, 50];
+    let step = 0;
+    const decRun = vi.fn(async () => {
+      const next = emitted[step++]!;
+      const logits = new Float32Array(60);
+      logits[next] = 100;
+      return { logits: createTensor("float32", logits, [1, 1, 60]) };
+    });
+
+    const ids = await runWhisperGreedyDecode({
+      inputFeatures: new Float32Array(80 * 3000),
+      numMels: 80,
+      numFrames: 3000,
+      encoderSession: { run: encRun },
+      decoderSession: { run: decRun },
+      createTensor,
+      promptTokenIds: [1, 2, 3, 4],
+      eosTokenId: 50,
+      maxTokens: 20,
+    });
+
+    expect(encRun).toHaveBeenCalledTimes(1);
+    expect(decRun).toHaveBeenCalledTimes(3);
+    expect(ids).toEqual([10, 11]);
+  });
+});
+
+describe("createLocalWebGpuEngine", () => {
+  it("transcribes with Parakeet, falls back from WebGPU to WASM on session failure, and releases sessions", async () => {
+    const store = createMemoryModelStore();
+    const model = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    const encoderBytes = new Uint8Array([1]);
+    const decoderBytes = new Uint8Array([2]);
+    const vocabBytes = new TextEncoder().encode("<unk> 0\n▁Hi 1\n! 2\n<blk> 3\n");
+    const cfgBytes = new TextEncoder().encode("{}");
+
+    for (const file of model.files) {
+      if (file.role === "encoder") await store.put(file.url, encoderBytes);
+      else if (file.role === "decoder_joint") await store.put(file.url, decoderBytes);
+      else if (file.role === "vocab") await store.put(file.url, vocabBytes);
+      else await store.put(file.url, cfgBytes);
+    }
+
+    const encRelease = vi.fn();
+    const decRelease = vi.fn();
+    const providersTried: string[][] = [];
+    let decStep = 0;
+
+    const fakeOrt: OnnxRuntimeWebLike = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes, opts) {
+          providersTried.push([...(opts?.executionProviders ?? [])]);
+          if (opts?.executionProviders?.includes("webgpu")) {
+            throw new Error("WebGPU shader compile failed");
+          }
+          if (bytes === encoderBytes || bytes[0] === 1) {
+            return {
+              release: encRelease,
+              async run() {
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 0, 0, 0]), [1, 2, 2]),
+                  encoded_lengths: createTensor("int64", BigInt64Array.from([2n]), [1]),
+                };
+              },
+            };
+          }
+          return {
+            release: decRelease,
+            async run() {
+              const logits = new Float32Array(9); // 4 vocab + 5 durations
+              if (decStep === 0) {
+                logits[1] = 10;
+                logits[4 + 1] = 10;
+              } else {
+                logits[2] = 10;
+                logits[4 + 1] = 10;
+              }
+              decStep += 1;
+              return {
+                outputs: createTensor("float32", logits, [1, 1, 1, 9]),
+                output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+              };
+            },
+          };
+        },
+      },
+    };
+
+    const engine = createLocalWebGpuEngine({
+      model,
+      store,
+      ort: fakeOrt,
+      detectRuntime: async () => ({
+        webgpuSupported: true,
+        webgpuAdapterAvailable: true,
+        wasmSupported: true,
+        executionProvider: "webgpu",
+        statusMessage: "WebGPU ready",
+      }),
+    });
+
+    const result = await engine.transcribe(new Float32Array(1600));
+    expect(result).toEqual({ text: "Hi!", language: "en" });
+    expect(engine.getActiveExecutionProvider()).toBe("wasm");
+    expect(providersTried[0]).toContain("webgpu");
+    expect(providersTried[1]).toEqual(["wasm"]);
+
+    await engine.dispose();
+    expect(encRelease).toHaveBeenCalledTimes(1);
+    expect(decRelease).toHaveBeenCalledTimes(1);
+    expect(engine.getLoadedModelId()).toBeNull();
+  });
+
+  it("transcribes with Whisper and reports clear error when model is missing or onnxruntime-web absent", async () => {
+    const store = createMemoryModelStore();
+    const whisper = getLocalVoiceModel("whisper-tiny-int8")!;
+    const tokJson = JSON.stringify({
+      model: { vocab: { "Ġok": 7 } },
+      added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
+    });
+
+    const engineMissing = createLocalWebGpuEngine({ model: whisper, store });
+    await expect(engineMissing.transcribe(new Float32Array(1600))).rejects.toThrow("not downloaded");
+
+    for (const file of whisper.files) {
+      if (file.role === "encoder") await store.put(file.url, new Uint8Array([1]));
+      else if (file.role === "decoder") await store.put(file.url, new Uint8Array([2]));
+      else if (file.role === "tokenizer")
+        await store.put(file.url, new TextEncoder().encode(tokJson));
+      else await store.put(file.url, new TextEncoder().encode("{}"));
+    }
+
+    let step = 0;
+    const fakeOrt: OnnxRuntimeWebLike = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes) {
+          if (bytes[0] === 1) {
+            return {
+              async run() {
+                return {
+                  last_hidden_state: createTensor("float32", new Float32Array([0]), [1, 1, 1]),
+                };
+              },
+            };
+          }
+          return {
+            async run() {
+              const logits = new Float32Array(50260);
+              logits[step++ === 0 ? 7 : 50257] = 100;
+              return { logits: createTensor("float32", logits, [1, 1, 50260]) };
+            },
+          };
+        },
+      },
+    };
+
+    const whisperEngine = createLocalWebGpuEngine({
+      model: whisper,
+      store,
+      ort: fakeOrt,
+      detectRuntime: async () => ({
+        webgpuSupported: false,
+        webgpuAdapterAvailable: false,
+        wasmSupported: true,
+        executionProvider: "wasm",
+        statusMessage: "WASM fallback",
+      }),
+    });
+
+    expect(await whisperEngine.transcribe(new Float32Array(1600), { language: "en-US" })).toEqual({
+      text: "ok",
+      language: "en-US",
+    });
+
+    await expect(loadOnnxRuntimeWeb()).rejects.toThrow("onnxruntime-web");
+  });
+});

@@ -205,6 +205,7 @@ describe("planFor path map", () => {
     "src/ui/primitives/slider.tsx",
     "src/ui/shell/page-header.tsx",
     "src/ui/chat/tool-call-pill.tsx",
+    "src/ui/voice/browser-speech.ts",
   ])("sends %s to its site preview, because no Demo Surface shows it", (path) => {
     const plan = planFor({ changes: [modified(path)] });
     expect(rowsOf(plan)).toBe("V0 V1 V6");
