@@ -3,6 +3,8 @@ import type {
   AiSettingsPanelSections,
   AppShellProps,
   BarChartProps,
+  ChatLauncherPosition,
+  ChatLauncherProps,
   ChatMessageProps,
   ChatPanelProps,
   ChatPartRenderer,
@@ -92,5 +94,15 @@ describe("UI public API", () => {
     expectTypeOf<AppShellProps>().toHaveProperty("collapsedBrand");
     expectTypeOf<AppShellProps>().toHaveProperty("collapsedFooter");
     expectTypeOf<SidebarNavProps["collapsed"]>().toEqualTypeOf<boolean | undefined>();
+  });
+
+  it("publishes draggable ChatLauncher props and position contract", () => {
+    expectTypeOf<ChatLauncherProps["draggable"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ChatLauncherProps["position"]>().toEqualTypeOf<ChatLauncherPosition | undefined>();
+    expectTypeOf<ChatLauncherProps["defaultPosition"]>().toEqualTypeOf<ChatLauncherPosition | undefined>();
+    expectTypeOf<ChatLauncherProps["onPositionChange"]>().toEqualTypeOf<
+      ((position: ChatLauncherPosition) => void) | undefined
+    >();
+    expectTypeOf<ChatLauncherProps["storageKey"]>().toEqualTypeOf<string | undefined>();
   });
 });
