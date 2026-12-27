@@ -10,6 +10,17 @@ test("launches a run and keeps it", async ({ page, open, restart, checkA11y }) =
   };
   await open("eval");
 
+  const overviewChart = page.getByRole("img", { name: "Scorer performance" });
+  await expect(overviewChart).toBeVisible();
+  const overviewBars = await overviewChart.locator("rect").evaluateAll((rects) =>
+    rects.map((rect) => ({
+      height: Number(rect.getAttribute("height")),
+      rx: Number(rect.getAttribute("rx")),
+    })),
+  );
+  expect(overviewBars.length).toBeGreaterThan(0);
+  expect(overviewBars.every((bar) => bar.height === 14 && bar.rx === 3)).toBe(true);
+
   await page.getByRole("tab", { name: "Runs" }).click();
   await page.getByRole("button", { name: "New Run" }).click();
   const dialog = page.getByRole("dialog", { name: "Launch Evaluation Run" });
@@ -30,6 +41,16 @@ test("launches a run and keeps it", async ({ page, open, restart, checkA11y }) =
   await page.getByRole("combobox", { name: "Candidate run" }).click();
   await page.getByRole("option", { name: "Journey run" }).click();
   await expect(page.getByText("Run KPI Deltas")).toBeVisible();
+  const compareChart = page.getByRole("img", { name: "Per-scorer baseline vs candidate comparison" });
+  await expect(compareChart).toBeVisible();
+  const compareBars = await compareChart.locator("rect").evaluateAll((rects) =>
+    rects.map((rect) => ({
+      height: Number(rect.getAttribute("height")),
+      rx: Number(rect.getAttribute("rx")),
+    })),
+  );
+  expect(compareBars.length).toBeGreaterThan(0);
+  expect(compareBars.every((bar) => bar.height === 10 && bar.rx === 3)).toBe(true);
   await checkA11y("eval");
 });
 

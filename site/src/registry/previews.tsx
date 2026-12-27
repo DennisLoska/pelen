@@ -1557,8 +1557,8 @@ function BarChartPreview() {
         <Button size="sm" variant={barWidth() === undefined ? "secondary" : "outline"} onClick={() => setBarWidth(undefined)}>
           Auto width
         </Button>
-        <Button size="sm" variant={barWidth() === 12 ? "secondary" : "outline"} onClick={() => setBarWidth(12)}>
-          Narrow (12)
+        <Button size="sm" variant={barWidth() === 8 ? "secondary" : "outline"} onClick={() => setBarWidth(8)}>
+          Narrow (8)
         </Button>
         <Button size="sm" variant={barWidth() === 32 ? "secondary" : "outline"} onClick={() => setBarWidth(32)}>
           Wide (32)
