@@ -41,7 +41,7 @@ import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/
 import { SiteBrand } from "../lib/site-brand";
 import chatExample from "../examples/assistant.tsx?raw";
 import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
-import { LandingHeroConsole } from "./landing-hero-console";
+import { HeroStarfield, LandingHeroGeometry, SectionSigilDivider } from "./landing-geometry";
 import { githubMark, runtimeMarks } from "./landing-marks";
 import { createLandingMotion, LANDING_SECTIONS } from "./landing-motion";
 import "./landing.css";
@@ -247,29 +247,15 @@ function LandingHero() {
         <div class="landing-hero-orb landing-hero-orb--primary" />
         <div class="landing-hero-orb landing-hero-orb--secondary" />
         <div class="landing-hero-grid" />
-        <div class="landing-hero-beam" />
+        <HeroStarfield />
       </div>
 
       <div class="landing-inner landing-hero-inner">
         <div class="landing-hero-copy">
-          <div class="landing-hero-kicker">
-            <span class="landing-kicker-dot" aria-hidden="true" />
-            <span>MIT Open Source</span>
-            <span class="landing-kicker-sep" aria-hidden="true">·</span>
-            <span>19 Entry Points</span>
-            <span class="landing-kicker-extra">
-              <span class="landing-kicker-sep" aria-hidden="true">·</span>
-              <span>SolidJS + Fetch Core</span>
-            </span>
-          </div>
-
           <h1 id="landing-title">
             <span class="landing-h1-line">The open-source</span>{" "}
             <span class="landing-h1-line">TypeScript kit</span>{" "}
-            <span class="landing-h1-line landing-h1-accent">
-              <span>for </span>
-              <em class="landing-h1-serif">AI apps.</em>
-            </span>
+            <span class="landing-h1-line landing-h1-accent">for AI apps.</span>
           </h1>
 
           <p class="landing-hero-description">
@@ -325,7 +311,7 @@ function LandingHero() {
           </dl>
         </div>
 
-        <LandingHeroConsole />
+        <LandingHeroGeometry />
       </div>
     </section>
   );
@@ -394,9 +380,7 @@ function LandingPreview() {
       <div class="landing-section-head" data-reveal>
         <div>
           <span class="landing-chapter">01 / Live workbench</span>
-          <h2 id="landing-workbench-title">
-            Real components, <em class="landing-serif-em">live in the browser.</em>
-          </h2>
+          <h2 id="landing-workbench-title">Real components, live in the browser.</h2>
           <p class="landing-section-copy">
             Type into the scripted chat panel, drag fallback routes in AI Settings, or inspect the quota-aware router code directly.
           </p>
@@ -483,9 +467,7 @@ function ThemeTeaserBand() {
         <div class="landing-themes-head" data-reveal>
           <div>
             <span class="landing-chapter">02 / Design system</span>
-            <h2 id="landing-themes-title">
-              20 built-in themes, <em class="landing-serif-em">zero CSS config.</em>
-            </h2>
+            <h2 id="landing-themes-title">20 built-in themes, zero CSS config.</h2>
             <p class="landing-section-copy">
               Core, Omarchy, and editorial palettes with semantic surface, chart, and syntax tokens. Click any palette to re-theme this page live.
             </p>
@@ -539,9 +521,7 @@ function StarterSection() {
       <div class="landing-section-head" data-reveal>
         <div>
           <span class="landing-chapter">03 / Starter template</span>
-          <h2 id="landing-starter-title">
-            Scaffold a working app <em class="landing-serif-em">in one command.</em>
-          </h2>
+          <h2 id="landing-starter-title">Scaffold a working app in one command.</h2>
           <p class="landing-section-copy">
             <code>npx @pelen/kit create my-app</code> creates a SolidJS + Hono starter with streaming chat, session history, file uploads, and live fallback controls. Runs offline with zero API keys; add keys when ready.
           </p>
@@ -563,9 +543,7 @@ function ArchitectureSection() {
       <div class="landing-section-head" data-reveal>
         <div>
           <span class="landing-chapter">04 / End-to-end architecture</span>
-          <h2 id="landing-arch-title">
-            One package, <em class="landing-serif-em">zero vendor lock-in.</em>
-          </h2>
+          <h2 id="landing-arch-title">One package, zero vendor lock-in.</h2>
           <p class="landing-section-copy">
             Subpath boundaries keep browser, server, and host code separate so you adopt one layer or the whole stack.
           </p>
@@ -614,13 +592,14 @@ export function Home() {
         <LandingPreview />
         <ThemeTeaserBand />
         <StarterSection />
+        <div class="landing-inner">
+          <SectionSigilDivider />
+        </div>
         <ArchitectureSection />
         <section id="modules" class="landing-inner landing-modules" aria-labelledby="landing-modules-title">
           <div class="landing-modules-intro" data-reveal>
             <span class="landing-chapter">05 / Modular surface</span>
-            <h2 id="landing-modules-title">
-              Explore the <em class="landing-serif-em">kit.</em>
-            </h2>
+            <h2 id="landing-modules-title">Explore the kit.</h2>
             <p>19 Entry Points organized by domain. Start with one module or combine them all.</p>
             <A href="/api" class="landing-text-link">
               API reference <IconArrowRight size={16} />
@@ -652,9 +631,7 @@ export function Home() {
           <div class="landing-setup-intro" data-reveal>
             <div>
               <span class="landing-chapter">06 / Ready to build</span>
-              <h2 id="landing-setup-title">
-                Install <em class="landing-serif-em">Pelen.</em>
-              </h2>
+              <h2 id="landing-setup-title">Install Pelen.</h2>
               <p>Install the core package with a single runtime dependency or jump straight to the full quickstart.</p>
               <A href="/getting-started" class="landing-text-link">
                 Getting started guide <IconArrowRight size={16} />

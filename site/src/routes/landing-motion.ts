@@ -30,8 +30,8 @@ function prefersReducedMotion(): boolean {
 
 /**
  * Coordinates scroll-linked vertical progress, subtle bidirectional parallax offsets,
- * active section tracking, and IntersectionObserver reveals for the standalone landing page.
- * All motion cleanly disables under `prefers-reduced-motion: reduce`.
+ * scroll-coupled sacred-geometry rotation, active section tracking, and IntersectionObserver
+ * reveals for the standalone landing page. All motion cleanly disables under reduced motion.
  */
 export function createLandingMotion(rootRef: () => HTMLElement | undefined): LandingMotionState {
   const [scrollProgress, setScrollProgress] = createSignal(0);
@@ -65,6 +65,7 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
 
     const resetParallax = () => {
       root.style.setProperty("--hero-parallax", "0px");
+      root.style.setProperty("--scroll-deg", "0deg");
       for (const node of parallaxNodes) {
         node.style.setProperty("--p-y", "0px");
       }
@@ -81,7 +82,7 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       setScrolled(y > 14);
       root.style.setProperty("--scroll-progress", progress.toFixed(4));
 
-      // Active chapter tracking for the vertical spine.
+      // Active chapter tracking for the vertical progress spine.
       let current = LANDING_SECTIONS[0]!.id;
       const anchor = vh * 0.34;
       for (const section of sectionNodes) {
@@ -100,9 +101,11 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
         return;
       }
 
-      // Gentle atmospheric shift in the hero backdrop as the user scrolls down and back up.
+      // Gentle atmospheric shift and scroll-linked angular twist for geometric layers.
       const heroShift = Math.min(96, y * 0.14);
+      const scrollDeg = Math.min(72, y * 0.045);
       root.style.setProperty("--hero-parallax", `${heroShift.toFixed(1)}px`);
+      root.style.setProperty("--scroll-deg", `${scrollDeg.toFixed(2)}deg`);
 
       // Continuous bidirectional scroll parallax for elements carrying data-parallax="<maxPx>".
       const center = vh * 0.5;
@@ -123,7 +126,6 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       rafId = window.requestAnimationFrame(updateFrame);
     };
 
-    // Set up IntersectionObserver for scroll reveals (elements already above or inside the viewport appear immediately).
     let observer: IntersectionObserver | null = null;
     if (reducedMotion() || typeof IntersectionObserver === "undefined") {
       revealAllImmediately();
