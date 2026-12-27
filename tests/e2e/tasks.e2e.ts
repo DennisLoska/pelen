@@ -71,13 +71,16 @@ test("asks the assistant in the sidebar", async ({ page, open, checkA11y }) => {
   await expect(launcher).toHaveCount(0);
 
   if (isDesktop) {
-    // Wait for the push transition to settle and verify main is pushed left without overlap or horizontal overflow
+    // Wait for the 200ms slide-in and push transition to finish at the resting 420px position
     await expect.poll(async () => {
       const mainBox = await main.boundingBox();
       const sidebarBox = await sidebar.boundingBox();
-      if (!mainBox || !sidebarBox) return 999;
-      return Math.abs((mainBox.x + mainBox.width) - sidebarBox.x);
-    }).toBeLessThanOrEqual(2);
+      if (!mainBox || !sidebarBox) return false;
+      return (
+        Math.abs(sidebarBox.x - (viewport.width - 420)) <= 2 &&
+        Math.abs((mainBox.x + mainBox.width) - sidebarBox.x) <= 2
+      );
+    }).toBe(true);
 
     const pushedOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(pushedOverflow).toBeLessThanOrEqual(1);
