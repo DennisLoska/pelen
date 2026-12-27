@@ -259,15 +259,16 @@ export function SequenceStepList(props: {
               class={cn(
                 props.orientation === "horizontal"
                   ? "flex min-w-[140px] flex-1 flex-col gap-2"
-                  : "relative flex items-start gap-3 pb-3 last:pb-0",
+                  : "relative flex items-stretch gap-3",
               )}
             >
               <Show
                 when={props.orientation === "horizontal"}
                 fallback={
                   <>
-                    <div class="relative flex flex-col items-center self-stretch">
+                    <div class="relative flex flex-col items-center">
                       <span
+                        data-sequence-node=""
                         class={cn(
                           "z-10 flex size-6 shrink-0 items-center justify-center rounded-full border",
                           style().node,
@@ -280,12 +281,13 @@ export function SequenceStepList(props: {
                       </span>
                       <Show when={!isLast()}>
                         <span
-                          class={cn("mt-1 min-h-4 w-0.5 flex-1 rounded-full", style().rail)}
+                          data-sequence-rail=""
+                          class={cn("min-h-3 w-0.5 flex-1", style().rail)}
                           aria-hidden="true"
                         />
                       </Show>
                     </div>
-                    <div class="min-w-0 flex-1 pt-0.5">
+                    <div class={cn("min-w-0 flex-1 pt-0.5", !isLast() && "pb-3")}>
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="text-sm font-medium text-foreground">{step.label}</span>
                         <Show when={elapsed()}>
@@ -306,6 +308,7 @@ export function SequenceStepList(props: {
               >
                 <div class="flex items-center">
                   <span
+                    data-sequence-node=""
                     class={cn(
                       "z-10 flex size-6 shrink-0 items-center justify-center rounded-full border",
                       style().node,
@@ -317,7 +320,11 @@ export function SequenceStepList(props: {
                     </Show>
                   </span>
                   <Show when={!isLast()}>
-                    <span class={cn("h-0.5 flex-1 rounded-full", style().rail)} aria-hidden="true" />
+                    <span
+                      data-sequence-rail=""
+                      class={cn("h-0.5 flex-1", style().rail)}
+                      aria-hidden="true"
+                    />
                   </Show>
                 </div>
                 <div class="pr-3">

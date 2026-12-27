@@ -948,4 +948,69 @@ describe("SequenceCard", () => {
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
     expect(screen.queryByText("Beta")).not.toBeInTheDocument();
   });
+
+  it("connects vertical SequenceCard step circles directly with flush full-height rails across flat and grouped steps", () => {
+    const snapshot: SequenceSnapshot = {
+      title: "Vertical Connector Pipeline",
+      status: "running",
+      groups: [
+        {
+          id: "g1",
+          label: "Build & Test",
+          steps: [
+            {
+              id: "s1",
+              label: "Compile",
+              detail: "Type-check and bundle artifacts",
+              tone: "ok",
+              durationMs: 1200,
+              metrics: [{ label: "bundle", value: "18 KB" }],
+            },
+            {
+              id: "s2",
+              label: "Verify",
+              detail: "Run integration suite",
+              tone: "running",
+            },
+            {
+              id: "s3",
+              label: "Publish",
+              tone: "pending",
+            },
+          ],
+        },
+      ],
+    };
+
+    const { container } = render(() => <SequenceCard snapshot={snapshot} orientation="vertical" />);
+    const items = Array.from(container.querySelectorAll("ol > li"));
+    expect(items).toHaveLength(3);
+
+    for (let i = 0; i < items.length; i += 1) {
+      const li = items[i]!;
+      const isLast = i === items.length - 1;
+      // <li> itself must not apply bottom padding that interrupts the stretched rail column
+      expect(li.className).not.toMatch(/\bpb-\d+/);
+      expect(li.className).toContain("items-stretch");
+
+      const node = li.querySelector("[data-sequence-node]");
+      const rail = li.querySelector("[data-sequence-rail]");
+      expect(node).not.toBeNull();
+
+      const contentCol = li.children[1] as HTMLElement;
+      expect(contentCol).toBeDefined();
+
+      if (isLast) {
+        expect(rail).toBeNull();
+        expect(contentCol.className).not.toMatch(/\bpb-3\b/);
+      } else {
+        expect(rail).not.toBeNull();
+        // Rail must touch the circle directly with zero top margin gap
+        expect(rail!.className).not.toMatch(/\bmt-\d+/);
+        expect(rail!.className).toContain("flex-1");
+        // Inter-step spacing lives on the content column so the rail stretches to meet the next circle
+        expect(contentCol.className).toMatch(/\bpb-3\b/);
+      }
+    }
+  });
 });

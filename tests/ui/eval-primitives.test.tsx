@@ -119,6 +119,115 @@ describe("ProgressBar", () => {
 
     expect(container.innerHTML).not.toContain("NaN");
   });
+
+  it("renders centered percentage and fraction values inside the track with and without labels", async () => {
+    const { container } = render(() => (
+      <main class="grid gap-3">
+        <ProgressBar label="Download" value={0} max={100} valuePosition="center" />
+        <ProgressBar label="Upload" value={50} max={100} valuePosition="center" tone="success" />
+        <ProgressBar value={100} max={100} ariaLabel="Complete bar" valuePosition="center" tone="warning" />
+        <ProgressBar label="Checklist" value={0} max={10} valueFormat="fraction" valuePosition="center" />
+        <ProgressBar value={5} max={10} ariaLabel="Half steps" valueFormat="fraction" valuePosition="center" size="sm" />
+        <ProgressBar
+          label="Custom batch"
+          value={4}
+          max={100}
+          valueFormat="fraction"
+          valuePosition="center"
+          size="lg"
+          formatValue={(v, m) => `${v} of ${m} items`}
+        />
+        <ProgressBar label="Header fraction" value={1} max={10} showValue valueFormat="fraction" />
+        <ProgressBar label="Hidden center" value={5} max={10} valuePosition="center" showValue={false} />
+        <ProgressBar indeterminate ariaLabel="Loading center" valuePosition="center" />
+        <ProgressBar label="Muted centered" value={60} max={100} valuePosition="center" tone="muted" />
+        <ProgressBar label="Empty fraction" value={0} max={0} valueFormat="fraction" valuePosition="center" />
+        <ProgressBar
+          ariaLabel="Segmented center"
+          valuePosition="center"
+          segments={[
+            { label: "Done", value: 7, tone: "success" },
+            { label: "Left", value: 3, tone: "muted" },
+          ]}
+        />
+      </main>
+    ));
+
+    const bars = screen.getAllByRole("progressbar");
+    expect(bars).toHaveLength(11);
+
+    // 0% centered with label: header has label only, value lives inside the track
+    expect(bars[0]).toHaveAttribute("aria-valuetext", "0%");
+    expect(bars[0]).toHaveAttribute("data-value-position", "center");
+    expect(screen.getByText("0%")).toBeInTheDocument();
+    expect(bars[0]?.querySelectorAll("[data-progress-value]")).toHaveLength(1);
+    const zeroTrack = bars[0]?.querySelector("[data-progress-track]");
+    expect(zeroTrack?.className).toContain("h-6");
+    expect(zeroTrack?.contains(screen.getByText("0%"))).toBe(true);
+
+    // 50% centered with success tone: single DOM text node, split-contrast via CSS var + forced-colors fallback
+    expect(bars[1]).toHaveAttribute("aria-valuetext", "50%");
+    const fiftyLabel = screen.getByText("50%");
+    expect(fiftyLabel.style.backgroundPosition).toContain("50%");
+    expect(fiftyLabel.style.getPropertyValue("--pb-label-bg")).toContain("var(--success-foreground)");
+    expect(fiftyLabel.style.backgroundImage).toBe("");
+    expect(fiftyLabel.className).toContain("bg-[image:var(--pb-label-bg)]");
+    expect(fiftyLabel.className).toContain("forced-colors:bg-none");
+
+    // 100% centered WITHOUT label: no header element, aria-label preserved, background-position at 0%
+    expect(bars[2]).toHaveAttribute("aria-label", "Complete bar");
+    expect(bars[2]).toHaveAttribute("aria-valuetext", "100%");
+    const hundredLabel = screen.getByText("100%");
+    expect(hundredLabel.style.backgroundPosition).toContain("0%");
+    expect(hundredLabel.style.getPropertyValue("--pb-label-bg")).toContain("var(--warning-foreground)");
+    expect(bars[2]?.children).toHaveLength(1);
+
+    // Fraction 0/10 with label
+    expect(bars[3]).toHaveAttribute("aria-valuetext", "0/10");
+    expect(screen.getByText("0/10")).toBeInTheDocument();
+
+    // Fraction 5/10 WITHOUT label and size="sm" uses readable centered h-5 height
+    expect(bars[4]).toHaveAttribute("aria-label", "Half steps");
+    expect(bars[4]).toHaveAttribute("aria-valuetext", "5/10");
+    expect(bars[4]?.children).toHaveLength(1);
+    expect(bars[4]?.querySelector("[data-progress-track]")?.className).toContain("h-5");
+    expect(screen.getByText("5/10")).toBeInTheDocument();
+
+    // Custom formatValue overrides valueFormat and size="lg" uses h-7
+    expect(bars[5]).toHaveAttribute("aria-valuetext", "4 of 100 items");
+    expect(bars[5]?.querySelector("[data-progress-track]")?.className).toContain("h-7");
+    expect(screen.getByText("4 of 100 items")).toBeInTheDocument();
+
+    // Header fraction mode keeps compact track height
+    expect(bars[6]).toHaveAttribute("aria-valuetext", "1/10");
+    expect(bars[6]?.querySelector("[data-progress-track]")?.className).toContain("h-2.5");
+    expect(screen.getByText("1/10")).toBeInTheDocument();
+
+    // Explicit showValue={false} suppresses centered value and keeps compact height
+    expect(bars[7]?.querySelector("[data-progress-value]")).toBeNull();
+    expect(bars[7]?.querySelector("[data-progress-track]")?.className).toContain("h-2.5");
+
+    // Indeterminate with valuePosition="center" keeps compact track height and rounded-full fill
+    expect(bars[8]).toHaveAttribute("data-indeterminate");
+    expect(bars[8]?.querySelector("[data-progress-value]")).toBeNull();
+    expect(bars[8]?.querySelector("[data-progress-track]")?.className).toContain("h-2.5");
+    expect(bars[8]?.querySelector("[data-progress-track] > div")?.className).toContain("rounded-full");
+
+    // Muted centered tone uses solid bg-muted-foreground paired with var(--background) for WCAG AA contrast
+    const mutedLabel = screen.getByText("60%");
+    expect(mutedLabel.style.getPropertyValue("--pb-label-bg")).toContain("var(--background)");
+    expect(bars[9]?.querySelector("[data-progress-track] > div")?.className).toMatch(/\bbg-muted-foreground\b/);
+
+    // Fraction mode with max={0} renders "0/0" rather than "0/100"
+    expect(bars[10]).toHaveAttribute("aria-valuetext", "0/0");
+    expect(screen.getByText("0/0")).toBeInTheDocument();
+
+    // Multi-segment centered renders total inside track without header when label omitted
+    const segGroup = screen.getByRole("group", { name: "Segmented center" });
+    expect(segGroup.querySelector("[data-progress-track]")?.textContent).toContain("10");
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });
 
 describe("BarChart", () => {
@@ -328,6 +437,137 @@ describe("BarChart", () => {
 
     const lowThresholdText = screen.getByText("Threshold 10%");
     expect(lowThresholdText).toHaveAttribute("text-anchor", "start");
+  });
+
+  it("supports custom barWidth in vertical and horizontal orientations with clamping and layout adaptation", async () => {
+    const { container: vNarrow, unmount: unmountVNarrow } = render(() => (
+      <BarChart
+        title="Vertical Narrow"
+        orientation="vertical"
+        barWidth={10}
+        data={[
+          { id: "a", label: "A", value: 40 },
+          { id: "b", label: "B", value: 80 },
+        ]}
+      />
+    ));
+    const vNarrowRects = Array.from(vNarrow.querySelectorAll('svg[role="img"] rect'));
+    expect(vNarrowRects).toHaveLength(2);
+    for (const rect of vNarrowRects) {
+      expect(Number(rect.getAttribute("width"))).toBe(10);
+    }
+    unmountVNarrow();
+
+    const { container: vWide, unmount: unmountVWide } = render(() => (
+      <BarChart
+        title="Vertical Wide Grouped"
+        orientation="vertical"
+        barWidth={56}
+        series={[
+          { key: "s1", label: "Series 1" },
+          { key: "s2", label: "Series 2" },
+        ]}
+        data={[
+          { id: "a", label: "Alpha", values: { s1: 30, s2: 60 } },
+          { id: "b", label: "Beta", values: { s1: 50, s2: 90 } },
+          { id: "c", label: "Gamma", values: { s1: 70, s2: 40 } },
+        ]}
+      />
+    ));
+    const vWideSvg = vWide.querySelector('svg[role="img"]')!;
+    const vWideRects = Array.from(vWideSvg.querySelectorAll("rect"));
+    expect(vWideRects).toHaveLength(6);
+    for (const rect of vWideRects) {
+      expect(Number(rect.getAttribute("width"))).toBe(56);
+    }
+    // Adjacent bars and groups must never overlap: each rect x + width < next rect x
+    const xs = vWideRects.map((r) => Number(r.getAttribute("x")));
+    for (let i = 1; i < xs.length; i += 1) {
+      expect(xs[i]!).toBeGreaterThanOrEqual(xs[i - 1]! + 56);
+    }
+    const vWideViewBox = vWideSvg.getAttribute("viewBox")!.split(" ").map(Number);
+    expect(vWideViewBox[2]!).toBeGreaterThan(xs[xs.length - 1]! + 56);
+    unmountVWide();
+
+    const { container: hCustom, unmount: unmountHCustom } = render(() => (
+      <main>
+        <BarChart
+          title="Horizontal Thick"
+          orientation="horizontal"
+          barWidth={30}
+          data={[
+            { id: "a", label: "Alpha", value: 45 },
+            { id: "b", label: "Beta", value: 90 },
+          ]}
+        />
+        <BarChart
+          title="Horizontal Grouped Narrow"
+          orientation="horizontal"
+          barWidth={6}
+          series={[
+            { key: "b", label: "Base" },
+            { key: "c", label: "Cand" },
+          ]}
+          data={[{ id: "a", label: "Alpha", values: { b: 40, c: 75 } }]}
+        />
+      </main>
+    ));
+    const hSvgs = Array.from(hCustom.querySelectorAll('svg[role="img"]'));
+    expect(hSvgs).toHaveLength(2);
+    const thickRects = Array.from(hSvgs[0]!.querySelectorAll("rect"));
+    expect(thickRects.every((r) => Number(r.getAttribute("height")) === 30)).toBe(true);
+    const narrowRects = Array.from(hSvgs[1]!.querySelectorAll("rect"));
+    expect(narrowRects.every((r) => Number(r.getAttribute("height")) === 6)).toBe(true);
+    expect(narrowRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
+    // Grouped narrow horizontal value labels stay vertically separated (>= 14 units)
+    const groupedValTexts = Array.from(hSvgs[1]!.querySelectorAll("text")).filter(
+      (el) => el.textContent === "40" || el.textContent === "75",
+    );
+    expect(groupedValTexts).toHaveLength(2);
+    expect(
+      Math.abs(Number(groupedValTexts[1]!.getAttribute("y")) - Number(groupedValTexts[0]!.getAttribute("y"))),
+    ).toBeGreaterThanOrEqual(14);
+    expect(await axe(hCustom)).toHaveNoViolations();
+    unmountHCustom();
+
+    // Clamping (min 4, max 80) and fallback for non-positive / NaN
+    const { container: clampContainer } = render(() => (
+      <div>
+        <BarChart orientation="vertical" barWidth={1} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="vertical" barWidth={240} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="horizontal" barWidth={0} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="horizontal" barWidth={Number.NaN} data={[{ id: "a", label: "A", value: 10 }]} />
+      </div>
+    ));
+    const clampSvgs = Array.from(clampContainer.querySelectorAll('svg[role="img"]'));
+    expect(Number(clampSvgs[0]!.querySelector("rect")!.getAttribute("width"))).toBe(4);
+    expect(Number(clampSvgs[1]!.querySelector("rect")!.getAttribute("width"))).toBe(80);
+    expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("height"))).toBe(18);
+    expect(Number(clampSvgs[3]!.querySelector("rect")!.getAttribute("height"))).toBe(18);
+
+    // Narrow grouped vertical bars with 4-char labels ("100%") keep non-overlapping value label pitch
+    const { container: vNarrowGrouped } = render(() => (
+      <BarChart
+        title="Vertical Narrow Grouped"
+        orientation="vertical"
+        barWidth={4}
+        maxValue={100}
+        formatValue={(v) => `${v}%`}
+        series={[
+          { key: "s1", label: "S1" },
+          { key: "s2", label: "S2" },
+        ]}
+        data={[{ id: "a", label: "Alpha", values: { s1: 100, s2: 95 } }]}
+      />
+    ));
+    const ngSvg = vNarrowGrouped.querySelector('svg[role="img"]')!;
+    const ngLabels = Array.from(ngSvg.querySelectorAll("text")).filter(
+      (el) => el.textContent === "100%" || el.textContent === "95%",
+    );
+    expect(ngLabels).toHaveLength(2);
+    expect(
+      Math.abs(Number(ngLabels[1]!.getAttribute("x")) - Number(ngLabels[0]!.getAttribute("x"))),
+    ).toBeGreaterThanOrEqual(28);
   });
 });
 

@@ -11,7 +11,49 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   await expect(briefing.getByRole("button", { name: "Refresh briefing" })).toBeVisible();
 
   await expect(page.getByRole("img", { name: "Tasks by status" })).toBeVisible();
-  await expect(page.getByRole("img", { name: "Tasks by priority" })).toBeVisible();
+  const priorityChart = page.getByRole("img", { name: "Tasks by priority" });
+  await expect(priorityChart).toBeVisible();
+  const priorityBarWidths = await priorityChart.locator("rect").evaluateAll((rects) =>
+    rects.map((rect) => Number(rect.getAttribute("width"))),
+  );
+  expect(priorityBarWidths.length).toBeGreaterThan(0);
+  expect(priorityBarWidths.every((w) => w === 34)).toBe(true);
+
+  const completionBar = page.getByRole("progressbar", { name: "Completion progress" });
+  await expect(completionBar).toBeVisible();
+  await expect(completionBar).toHaveAttribute("aria-valuetext", /^\d+%$/);
+  const completedCountBar = page.getByRole("progressbar", { name: "Tasks completed" });
+  await expect(completedCountBar).toBeVisible();
+  await expect(completedCountBar).toHaveAttribute("aria-valuetext", /^\d+\/\d+$/);
+  const activeWorkloadBar = page.getByRole("progressbar", { name: "Active workload share" });
+  await expect(activeWorkloadBar).toBeVisible();
+  await expect(activeWorkloadBar).toHaveAttribute("aria-valuetext", /^\d+\/\d+$/);
+
+  const focusSchedule = briefing.locator('[data-orientation="vertical"]');
+  await expect(focusSchedule).toBeVisible();
+  const railGaps = await focusSchedule.evaluate((root) => {
+    const items = Array.from(root.querySelectorAll("ol > li"));
+    const gaps: Array<{ topGap: number; bottomGap: number }> = [];
+    for (let i = 0; i < items.length - 1; i += 1) {
+      const node = items[i]?.querySelector("[data-sequence-node]");
+      const rail = items[i]?.querySelector("[data-sequence-rail]");
+      const nextNode = items[i + 1]?.querySelector("[data-sequence-node]");
+      if (!node || !rail || !nextNode) continue;
+      const nRect = node.getBoundingClientRect();
+      const rRect = rail.getBoundingClientRect();
+      const nextRect = nextNode.getBoundingClientRect();
+      gaps.push({
+        topGap: Math.abs(rRect.top - nRect.bottom),
+        bottomGap: Math.abs(nextRect.top - rRect.bottom),
+      });
+    }
+    return gaps;
+  });
+  expect(railGaps.length).toBeGreaterThan(0);
+  for (const gap of railGaps) {
+    expect(gap.topGap).toBeLessThanOrEqual(1);
+    expect(gap.bottomGap).toBeLessThanOrEqual(1);
+  }
   const velocity = page.getByRole("img", { name: "Tasks completed per day over the past 14 days" });
   await expect.poll(() => velocity.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 

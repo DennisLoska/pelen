@@ -178,7 +178,10 @@ export {
   ProgressBar,
   type ProgressBarProps,
   type ProgressSegment,
+  type ProgressSize,
   type ProgressTone,
+  type ProgressValueFormat,
+  type ProgressValuePosition,
 } from "./primitives/progress-bar.js";
 export {
   RadioGroup,

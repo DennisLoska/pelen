@@ -1,6 +1,7 @@
 import * as ui from "../../dist/ui/index.js";
 import type {
   AiSettingsPanelSections,
+  BarChartProps,
   ChatMessageProps,
   ChatPanelProps,
   ChatPartRenderer,
@@ -15,6 +16,10 @@ import type {
   FallbackLadderEditorProps,
   PelenUiMessagesOverrides,
   PelenUiProviderProps,
+  ProgressBarProps,
+  ProgressSize,
+  ProgressValueFormat,
+  ProgressValuePosition,
 } from "../../dist/ui/index.js";
 import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -68,5 +73,12 @@ describe("UI public API", () => {
     expectTypeOf<NonNullable<ChatSessionListProps["sessionActions"]>>()
       .returns.toEqualTypeOf<readonly ChatSessionAction[]>();
     expectTypeOf<DropdownMenuContentProps>().toHaveProperty("onCloseAutoFocus");
+  });
+
+  it("publishes ProgressBar centered value and BarChart barWidth props", () => {
+    expectTypeOf<ProgressBarProps["valuePosition"]>().toEqualTypeOf<ProgressValuePosition | undefined>();
+    expectTypeOf<ProgressBarProps["valueFormat"]>().toEqualTypeOf<ProgressValueFormat | undefined>();
+    expectTypeOf<ProgressBarProps["size"]>().toEqualTypeOf<ProgressSize | undefined>();
+    expectTypeOf<BarChartProps["barWidth"]>().toEqualTypeOf<number | undefined>();
   });
 });
