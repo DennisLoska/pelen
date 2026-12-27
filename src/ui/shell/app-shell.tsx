@@ -10,9 +10,10 @@ import {
 } from "solid-js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconMenu } from "../icons.js";
+import { IconMenu, IconPanelLeftClose, IconPanelLeftOpen } from "../icons.js";
 import { buttonVariants } from "../primitives/button.js";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../primitives/sheet.js";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../primitives/tooltip.js";
 import { ThemeSwitcher, type ThemeSwitcherMode } from "../theme/theme-switcher.js";
 import { ThemeSwitcherModeContext } from "../theme/theme-switcher-context.js";
 import { AppHeader } from "./app-header.js";
@@ -36,6 +37,12 @@ export interface AppShellProps {
    * with single slot ownership.
    */
   brand: JSX.Element;
+  /**
+   * Optional compact brand mark (such as an icon-only logo) shown at the top of the desktop
+   * sidebar when `collapsible` is enabled and the sidebar is collapsed. Pass `null` to omit the
+   * brand mark while collapsed; when `undefined`, a compact clipped presentation of `brand` is shown.
+   */
+  collapsedBrand?: JSX.Element;
   /** Flat list of navigation items or grouped navigation sections. */
   nav: NavItem[] | NavSection[];
   /** Current active route pathname; changing it closes the mobile navigation drawer. */
@@ -44,11 +51,27 @@ export interface AppShellProps {
   link?: ShellLink;
   /**
    * Desktop layout mode:
-   * - `"sidebar"` (default): sticky left sidebar (`>= 48rem`) and {@link MobileTopbar} (`< 48rem`).
+   * - `"sidebar"` (default): viewport-anchored left sidebar (`>= 48rem`) and {@link MobileTopbar} (`< 48rem`).
    * - `"header"`: full-width sticky {@link AppHeader} with inline {@link TopNav}.
    * @default "sidebar"
    */
   layout?: AppShellLayout;
+  /**
+   * Enables a collapse/expand toggle in the desktop `"sidebar"` header so users can minimize the
+   * sidebar to a compact icon-only rail. Has no effect on mobile drawers or `layout="header"`.
+   * @default false
+   */
+  collapsible?: boolean;
+  /** Controlled collapsed state for the desktop sidebar (applies when `collapsible` is `true`). */
+  collapsed?: boolean;
+  /**
+   * Initial collapsed state for uncontrolled desktop sidebar collapsing (applies when `collapsible`
+   * is `true` and `collapsed` is `undefined`).
+   * @default false
+   */
+  defaultCollapsed?: boolean;
+  /** Called with the next collapsed state when the desktop sidebar collapse/expand toggle is activated. */
+  onCollapsedChange?: (collapsed: boolean) => void;
   /**
    * Mobile navigation presentation below `48rem`:
    * - `"drawer"` (default): slide-over {@link Sheet} opened from the header menu button.
@@ -76,6 +99,12 @@ export interface AppShellProps {
    * in `"sidebar"` layout; pass `null` to omit.
    */
   footer?: JSX.Element;
+  /**
+   * Optional compact footer rendered in the desktop sidebar when `collapsible` is enabled and
+   * the sidebar is collapsed. Pass `null` to omit the footer while collapsed; when `undefined`,
+   * falls back to `footer` (or the default {@link ThemeSwitcher}) centered inside the rail.
+   */
+  collapsedFooter?: JSX.Element;
   /** Optional action controls rendered on the right side of {@link MobileTopbar} in `"sidebar"` layout. */
   topbarActions?: JSX.Element;
   /**
@@ -102,10 +131,21 @@ export interface AppShellProps {
 
 function ShellFooterInner(props: {
   footer: JSX.Element;
+  collapsedFooter?: JSX.Element;
+  hasCollapsedFooter?: boolean;
   themeMode?: ThemeSwitcherMode;
   allowDefault?: boolean;
+  compact?: boolean;
 }): JSX.Element {
-  const customFooter = createMemo(() => props.footer);
+  const customFooter = createMemo(() => {
+    if (props.hasCollapsedFooter && props.compact) {
+      const collapsedValue = props.collapsedFooter;
+      if (collapsedValue !== undefined) {
+        return collapsedValue;
+      }
+    }
+    return props.footer;
+  });
   const shouldRender = () => {
     const value = customFooter();
     if (value === null || value === false) return false;
@@ -114,9 +154,14 @@ function ShellFooterInner(props: {
   };
   return (
     <Show when={shouldRender()}>
-      <div class="border-t border-border p-3">
+      <div
+        class={cn(
+          "border-t border-border",
+          props.compact ? "flex items-center justify-center px-2 py-3" : "p-3",
+        )}
+      >
         {customFooter() === undefined ? (
-          <ThemeSwitcher mode={props.themeMode ?? "auto"} />
+          <ThemeSwitcher mode={props.themeMode ?? "auto"} align={props.compact ? "start" : undefined} />
         ) : (
           customFooter()
         )}
@@ -127,15 +172,21 @@ function ShellFooterInner(props: {
 
 function ShellFooter(props: {
   footer: JSX.Element;
+  collapsedFooter?: JSX.Element;
+  hasCollapsedFooter?: boolean;
   themeMode?: ThemeSwitcherMode;
   allowDefault?: boolean;
+  compact?: boolean;
 }): JSX.Element {
   return (
     <ThemeSwitcherModeContext.Provider value={props.themeMode}>
       <ShellFooterInner
         footer={props.footer}
+        collapsedFooter={props.collapsedFooter}
+        hasCollapsedFooter={props.hasCollapsedFooter}
         themeMode={props.themeMode}
         allowDefault={props.allowDefault}
+        compact={props.compact}
       />
     </ThemeSwitcherModeContext.Provider>
   );
@@ -178,15 +229,21 @@ export function AppShell(props: AppShellProps): JSX.Element {
   const ui = usePelenUi();
   const [local] = splitProps(props, [
     "brand",
+    "collapsedBrand",
     "nav",
     "currentPath",
     "link",
     "layout",
+    "collapsible",
+    "collapsed",
+    "defaultCollapsed",
+    "onCollapsedChange",
     "mobileNav",
     "mobileNavItems",
     "navVariant",
     "fillViewport",
     "footer",
+    "collapsedFooter",
     "topbarActions",
     "headerActions",
     "statusStrip",
@@ -197,6 +254,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
     "children",
   ]);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const [internalCollapsed, setInternalCollapsed] = createSignal(Boolean(local.defaultCollapsed));
   const isDesktop = useIsDesktop();
   const resolvedHeaderStrip = children(() => local.headerStrip);
   const resolvedFooterStrip = children(() => local.footerStrip);
@@ -205,9 +263,32 @@ export function AppShell(props: AppShellProps): JSX.Element {
   const mobileNav = (): AppShellMobileNav => local.mobileNav ?? "drawer";
   const isBottomBar = () => mobileNav() === "bottom-bar";
   const fillViewport = () => Boolean(local.fillViewport);
+  const isCollapsible = () => layout() === "sidebar" && Boolean(local.collapsible);
+  const isCollapsed = () =>
+    isCollapsible() &&
+    (local.collapsed !== undefined ? local.collapsed : internalCollapsed());
+  const updateCollapsed = (next: boolean): void => {
+    if (local.collapsed === undefined) {
+      setInternalCollapsed(next);
+    }
+    local.onCollapsedChange?.(next);
+  };
   const mobileNavSource = () => local.mobileNavItems ?? local.nav;
   const showDesktopNav = () => (isBottomBar() ? isDesktop() : !drawerOpen());
   const showMobileBottomNav = () => isBottomBar() && !isDesktop();
+  const desktopCollapsedBrand = createMemo(() =>
+    isDesktop() && isCollapsed() ? local.collapsedBrand : undefined,
+  );
+  const showCollapsedBrandSlot = () => {
+    const value = desktopCollapsedBrand();
+    return value !== null && value !== false;
+  };
+  const hasCollapsedFooterProp = () => !isPropOmitted(props, "collapsedFooter");
+  const sidebarContentColumnClass = () =>
+    cn(
+      "flex min-h-0 min-w-0 flex-1 flex-col md:transition-[padding-left] md:duration-200 md:ease-[var(--ease-out-expo)] motion-reduce:transition-none",
+      isCollapsed() ? "md:pl-16" : "md:pl-60",
+    );
 
   createEffect(
     on(
@@ -323,25 +404,96 @@ export function AppShell(props: AppShellProps): JSX.Element {
         >
           <aside
             aria-hidden={drawerOpen() ? "true" : undefined}
-            class="hidden w-60 shrink-0 flex-col border-r border-border bg-card md:flex"
+            data-collapsed={isCollapsed() ? "true" : undefined}
+            class={cn(
+              "hidden shrink-0 flex-col overflow-x-hidden border-r border-border bg-card md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:transition-[width] md:duration-200 md:ease-[var(--ease-out-expo)] motion-reduce:transition-none",
+              isCollapsed() ? "w-16" : "w-60",
+            )}
           >
-            <div class="sticky top-0 flex h-dvh max-h-full flex-col">
-              <div class="flex h-14 shrink-0 items-center border-b border-border px-4 font-semibold text-foreground">
-                <Show when={isDesktop()}>{local.brand}</Show>
+            <div class="flex h-full min-h-0 flex-col">
+              <div
+                class={cn(
+                  "flex shrink-0 border-b border-border font-semibold text-foreground",
+                  isCollapsed()
+                    ? showCollapsedBrandSlot()
+                      ? "flex-col items-center gap-1.5 px-2 py-2.5"
+                      : "h-14 items-center justify-center px-2"
+                    : cn("h-14 items-center justify-between gap-2", isCollapsible() ? "px-3" : "px-4"),
+                )}
+              >
+                <Show when={isDesktop()}>
+                  <Show
+                    when={isCollapsed()}
+                    fallback={
+                      <div class="-m-1.5 flex min-w-0 flex-1 items-center overflow-hidden p-1.5 whitespace-nowrap">
+                        {local.brand}
+                      </div>
+                    }
+                  >
+                    <Show when={showCollapsedBrandSlot()}>
+                      <Show
+                        when={desktopCollapsedBrand() !== undefined}
+                        fallback={
+                          <div class="inline-flex max-w-12 items-center overflow-hidden whitespace-nowrap">
+                            {local.brand}
+                          </div>
+                        }
+                      >
+                        <div class="inline-flex items-center justify-center">
+                          {desktopCollapsedBrand()}
+                        </div>
+                      </Show>
+                    </Show>
+                  </Show>
+                </Show>
+                <Show when={isCollapsible()}>
+                  <Tooltip placement="right" gutter={8} openDelay={150} closeDelay={100}>
+                    <TooltipTrigger
+                      type="button"
+                      aria-label={
+                        isCollapsed()
+                          ? ui.messages().shell.expandSidebar
+                          : ui.messages().shell.collapseSidebar
+                      }
+                      aria-expanded={!isCollapsed()}
+                      onClick={() => updateCollapsed(!isCollapsed())}
+                      class={cn(
+                        buttonVariants({ variant: "ghost", size: "icon" }),
+                        "size-8 shrink-0 text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Show when={isCollapsed()} fallback={<IconPanelLeftClose size={16} />}>
+                        <IconPanelLeftOpen size={16} />
+                      </Show>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {isCollapsed()
+                        ? ui.messages().shell.expandSidebar
+                        : ui.messages().shell.collapseSidebar}
+                    </TooltipContent>
+                  </Tooltip>
+                </Show>
               </div>
-              <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+              <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3 pelen-scrollbar">
                 <Show when={showDesktopNav()}>
                   <SidebarNav
                     nav={local.nav}
                     currentPath={local.currentPath}
                     link={local.link}
                     size="desktop"
+                    collapsed={isCollapsed()}
                     label={ui.messages().shell.mainNav}
                   />
                 </Show>
               </div>
               <Show when={showDesktopNav()}>
-                <ShellFooter footer={local.footer} themeMode="popover" />
+                <ShellFooter
+                  footer={local.footer}
+                  collapsedFooter={local.collapsedFooter}
+                  hasCollapsedFooter={hasCollapsedFooterProp()}
+                  themeMode="popover"
+                  compact={isCollapsed()}
+                />
               </Show>
             </div>
           </aside>
@@ -349,7 +501,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
           <Show
             when={!isBottomBar()}
             fallback={
-              <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div class={sidebarContentColumnClass()}>
                 <MobileTopbar
                   brand={<Show when={!isDesktop()}>{local.brand}</Show>}
                   hideMenu
@@ -360,7 +512,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
             }
           >
             <Sheet open={drawerOpen()} onOpenChange={setDrawerOpen}>
-              <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div class={sidebarContentColumnClass()}>
                 <MobileTopbar
                   brand={<Show when={!isDesktop()}>{local.brand}</Show>}
                   menuTrigger={

@@ -89,6 +89,10 @@ export interface PelenUiShellMessages {
   readonly openNavigation: string;
   /** Accessible label for the optional header status strip region. */
   readonly headerStatus: string;
+  /** Accessible label for collapsing the desktop sidebar in {@link AppShell}. */
+  readonly collapseSidebar: string;
+  /** Accessible label for expanding a collapsed desktop sidebar in {@link AppShell}. */
+  readonly expandSidebar: string;
   /** Formats the accessible label for submenu expand/collapse triggers in {@link SidebarNav}. */
   readonly toggleSection: (label: string) => string;
 }

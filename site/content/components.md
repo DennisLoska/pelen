@@ -74,6 +74,7 @@ export function WorkspaceApp() {
 
 `<AppShell>` defaults to `layout="sidebar"` and `mobileNav="drawer"`, and also supports a full-width desktop header (`layout="header"` backed by `<AppHeader>` and `<TopNav>`) and a sticky mobile bottom bar (`mobileNav="bottom-bar"` backed by `<MobileBottomNav>`). Both mobile modes work with either desktop layout:
 
+- **Collapsible icon-only desktop sidebar:** in `layout="sidebar"`, pass `collapsible` (with optional `collapsed`, `defaultCollapsed`, `onCollapsedChange`, `collapsedBrand`, and `collapsedFooter`) so desktop users can smoothly minimize the viewport-anchored left sidebar to a 64px icon rail with right-placed hover/focus tooltips and horizontal dividers between `NavSection` groups.
 - **Top-header desktop navigation:** pass `layout="header"`, optional `navVariant="pills" | "tabs"`, `statusStrip` (for a compact `<SystemStatusStrip variant="compact" />`), and `headerActions` (defaults to `<ThemeSwitcher align="end" />`).
 - **Mobile bottom navigation:** pass `mobileNav="bottom-bar"` (with optional `mobileNavItems` and `NavItem.shortLabel`) to render `<MobileBottomNav>` with safe-area padding (`env(safe-area-inset-bottom)`).
 - **Coordinated bottom insets:** while visible below `md`, `<MobileBottomNav>` publishes `--pelen-bottom-nav-inset` on `document.documentElement`; `<ChatLauncher>` (plus optional `bottomOffset`) and `<Toaster>` bottom placements automatically clear the footer bar.

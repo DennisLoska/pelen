@@ -3,7 +3,7 @@ import {
   AppShell, Badge, Button, ChatLauncher, ChatPanel, ChatSidebar, createPelenChat, createSystemTelemetry,
   createVoiceRecorder, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
   IconSparkles, PelenApiProvider, SystemStatusStrip, ThemeSwitcher, toast, Toaster,
-  type ChatRenderAction, type ComposerVoice, type NavItem, type ShellLink,
+  type ChatRenderAction, type ComposerVoice, type NavSection, type ShellLink,
 } from "@pelen/kit/ui";
 import type { AiTriageChange, Todo } from "../shared/types.ts";
 import { createPelenlothRenderers } from "./components/ChatRenderers.tsx";
@@ -16,14 +16,26 @@ const EvalView = lazy(() => import("./views/EvalView.tsx").then(m => ({ default:
 const SettingsView = lazy(() => import("./views/SettingsView.tsx").then(m => ({ default: m.SettingsView })));
 const SystemView = lazy(() => import("./views/SystemView.tsx").then(m => ({ default: m.SystemView })));
 
-const navigation: NavItem[] = [
-  { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
-  { href: "/chat", label: "AI Copilot", icon: IconMessage },
-  { href: "/insights", label: "Insights", icon: IconMonitor },
-  { href: "/eval", label: "Evaluations", icon: IconGitBranch },
-  { href: "/settings", label: "Settings", icon: IconSliders },
-  { href: "/system", label: "System", icon: IconCpu },
+const navigation: NavSection[] = [
+  {
+    title: "Workspace",
+    items: [
+      { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
+      { href: "/chat", label: "AI Copilot", icon: IconMessage },
+      { href: "/insights", label: "Insights", icon: IconMonitor },
+      { href: "/eval", label: "Evaluations", icon: IconGitBranch },
+    ],
+  },
+  {
+    title: "Operations",
+    items: [
+      { href: "/settings", label: "Settings", icon: IconSliders },
+      { href: "/system", label: "System", icon: IconCpu },
+    ],
+  },
 ];
+
+const allNavItems = navigation.flatMap(section => section.items);
 
 function Workspace() {
   const store = createWorkspaceStore();
@@ -78,7 +90,7 @@ function Workspace() {
   window.addEventListener("popstate", changePage);
   onCleanup(() => window.removeEventListener("popstate", changePage));
   createEffect(() => {
-    const current = navigation.find(item => item.href === path());
+    const current = allNavItems.find(item => item.href === path());
     document.title = (current?.label ?? "Tasks") + " · Pelenloth";
   });
   createEffect(() => {
@@ -141,11 +153,13 @@ function Workspace() {
 
   return (
     <AppShell
-      brand={<div class="controls flex-nowrap">
-        <span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground"><IconSparkles size={18} /></span>
-        <span class="tracking-tight">Pelenloth</span>
-        <Show when={store.meta()}>{meta => <Badge variant="outline" class="text-[0.65rem]">{meta().mode}</Badge>}</Show>
+      collapsible
+      brand={<div class="controls min-w-0 flex-nowrap">
+        <span class="grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><IconSparkles size={18} /></span>
+        <span class="truncate tracking-tight">Pelenloth</span>
+        <Show when={store.meta()}>{meta => <Badge variant="outline" class="shrink-0 text-[0.65rem]">{meta().mode}</Badge>}</Show>
       </div>}
+      collapsedBrand={<span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground"><IconSparkles size={18} /></span>}
       nav={navigation} currentPath={path()} link={Link} fillViewport={path() === "/chat"}
       footer={<div class="grid gap-3">
         <SystemStatusStrip telemetry={telemetry} variant="compact" onClick={() => navigate("/system")} />
@@ -154,6 +168,7 @@ function Workspace() {
           <ThemeSwitcher align="start" />
         </div>
       </div>}
+      collapsedFooter={<ThemeSwitcher align="start" />}
     >
       <Show when={store.error()}>{message =>
         <div role="alert" class="controls border-b border-border bg-card p-3 text-sm text-destructive">

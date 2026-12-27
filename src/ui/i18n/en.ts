@@ -49,6 +49,8 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
     navigation: "Navigation",
     openNavigation: "Open navigation",
     headerStatus: "Header status",
+    collapseSidebar: "Collapse sidebar",
+    expandSidebar: "Expand sidebar",
     toggleSection: (label) => `Toggle ${label}`,
   },
   chat: {

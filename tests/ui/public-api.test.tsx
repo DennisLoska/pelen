@@ -1,6 +1,7 @@
 import * as ui from "../../dist/ui/index.js";
 import type {
   AiSettingsPanelSections,
+  AppShellProps,
   BarChartProps,
   ChatMessageProps,
   ChatPanelProps,
@@ -20,6 +21,7 @@ import type {
   ProgressSize,
   ProgressValueFormat,
   ProgressValuePosition,
+  SidebarNavProps,
 } from "../../dist/ui/index.js";
 import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -80,5 +82,15 @@ describe("UI public API", () => {
     expectTypeOf<ProgressBarProps["valueFormat"]>().toEqualTypeOf<ProgressValueFormat | undefined>();
     expectTypeOf<ProgressBarProps["size"]>().toEqualTypeOf<ProgressSize | undefined>();
     expectTypeOf<BarChartProps["barWidth"]>().toEqualTypeOf<number | undefined>();
+  });
+
+  it("publishes collapsible sidebar props on AppShell and SidebarNav", () => {
+    expectTypeOf<AppShellProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<AppShellProps["collapsed"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<AppShellProps["defaultCollapsed"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<AppShellProps["onCollapsedChange"]>().toEqualTypeOf<((collapsed: boolean) => void) | undefined>();
+    expectTypeOf<AppShellProps>().toHaveProperty("collapsedBrand");
+    expectTypeOf<AppShellProps>().toHaveProperty("collapsedFooter");
+    expectTypeOf<SidebarNavProps["collapsed"]>().toEqualTypeOf<boolean | undefined>();
   });
 });
