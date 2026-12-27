@@ -28,6 +28,10 @@ import type { CompletionUsage } from "openai/resources/completions";
 import type { Stream } from "openai/core/streaming";
 
 import {
+  attachDiscoveredModelMetadata,
+  extractOpenAIDiscoveryMetadata,
+} from "../discovery-metadata.js";
+import {
   isNonResponseFormatCapabilityError,
   PelenError,
   markNonResponseFormatCapabilityError,
@@ -1135,14 +1139,16 @@ export class OpenAIChatTransport implements Transport {
           continue;
         }
         const configured = this.modelsById.get(item.id);
-        models.push({
+        const model: ModelDefinition = {
           id: item.id,
           ...(configured?.name !== undefined ? { name: configured.name } : {}),
           protocol: configured?.protocol ?? "openai-chat",
           ...(configured?.capabilities !== undefined
             ? { capabilities: { ...configured.capabilities } }
             : {}),
-        });
+        };
+        const metadata = extractOpenAIDiscoveryMetadata(item as Record<string, unknown>);
+        models.push(attachDiscoveredModelMetadata(model, metadata));
       }
       return models;
     } catch (error) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropic, gemini, memoryCooldownStore, openai, openaiCompatible, pelen } from "../../../src/ai/index.js";
+import { anthropic, gemini, lmstudio, memoryCooldownStore, openai, openaiCompatible, pelen } from "../../../src/ai/index.js";
 import type { AiVoiceOverride } from "../../../src/chat/protocol.js";
 import {
   buildAiSettingsSnapshot,
@@ -7,18 +7,54 @@ import {
   createAiSettingsVoiceHandler,
 } from "../../../src/chat/server/index.js";
 
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function openaiModelsFetch(ids: readonly string[]): typeof fetch {
+  return async () =>
+    jsonResponse({
+      object: "list",
+      data: ids.map((id) => ({ id, object: "model", owned_by: "organization" })),
+    });
+}
+
+function geminiModelsFetch(ids: readonly string[]): typeof fetch {
+  return async () =>
+    jsonResponse({
+      models: ids.map((id) => ({
+        name: `models/${id}`,
+        supportedGenerationMethods: ["generateContent"],
+      })),
+    });
+}
+
+const offlineFetch: typeof fetch = async () => jsonResponse({ error: { message: "offline" } }, 503);
+
 describe("AI Settings voiceSettings snapshot & voice override handler", () => {
-  it("exposes sanitized STT providers & catalog, excludes Anthropic, and never leaks API keys", async () => {
+  it("exposes sanitized STT providers & catalog, excludes Anthropic and chat-only LM Studio, and never leaks API keys", async () => {
     const router = pelen({
       providers: [
         anthropic({ defaultModel: "claude-sonnet-5-5", apiKey: "sk-ant-SECRET-KEY" }),
-        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai-SECRET-KEY" }),
-        gemini({ defaultModel: "gemini-4-hydrogen" }), // unconfigured (env is {})
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai-SECRET-KEY",
+          fetch: openaiModelsFetch(["gpt-6-luna", "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"]),
+        }),
+        gemini({ defaultModel: "gemini-4-hydrogen", fetch: offlineFetch }), // unconfigured (env is {})
         openaiCompatible({
           id: "groq",
           baseURL: "https://api.groq.com/openai/v1",
           defaultModel: "whisper-large-v3-turbo",
           apiKey: "gsk-SECRET-KEY",
+          fetch: openaiModelsFetch(["whisper-large-v3-turbo", "llama-3.3-70b-versatile"]),
+        }),
+        lmstudio({
+          defaultModel: "qwen4-35b-a3b",
+          fetch: openaiModelsFetch(["qwen4-35b-a3b"]),
         }),
       ],
       env: {},
@@ -43,9 +79,13 @@ describe("AI Settings voiceSettings snapshot & voice override handler", () => {
       ["gemini", false, "unconfigured"],
       ["groq", true, "ready"],
     ]);
-    // Anthropic must be completely excluded from STT providers and catalog.
+    // Anthropic and chat-only LM Studio must be completely excluded from STT providers and catalog.
     expect(snapshot.voiceSettings?.providers.some((p) => p.id === "anthropic")).toBe(false);
+    expect(snapshot.voiceSettings?.providers.some((p) => p.id === "lmstudio")).toBe(false);
     expect(snapshot.voiceSettings?.catalog.some((m) => m.provider === "anthropic")).toBe(false);
+    expect(snapshot.voiceSettings?.catalog.some((m) => m.provider === "lmstudio")).toBe(false);
+    expect(snapshot.voiceSettings?.catalog.some((m) => m.model === "llama-3.3-70b-versatile")).toBe(false);
+    expect(snapshot.voiceSettings?.catalog.some((m) => m.provider === "groq" && m.model === "whisper-large-v3-turbo")).toBe(true);
     expect(snapshot.voiceSettings?.catalog.some((m) => m.provider === "openai" && m.model === "gpt-4o-mini-transcribe")).toBe(true);
     expect(snapshot.voiceSettings?.catalog.some((m) => m.provider === "gemini" && m.model === "gemini-2.5-flash")).toBe(true);
   });
@@ -54,8 +94,16 @@ describe("AI Settings voiceSettings snapshot & voice override handler", () => {
     const router = pelen({
       providers: [
         anthropic({ defaultModel: "claude-sonnet-5-5", apiKey: "sk-ant" }),
-        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai" }),
-        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key" }),
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai",
+          fetch: openaiModelsFetch(["gpt-4o-mini-transcribe", "whisper-1"]),
+        }),
+        gemini({
+          defaultModel: "gemini-4-hydrogen",
+          apiKey: "gm-key",
+          fetch: geminiModelsFetch(["gemini-2.5-flash", "gemini-2.5-flash-lite"]),
+        }),
       ],
       env: {},
     });
@@ -134,7 +182,7 @@ describe("AI Settings voiceSettings snapshot & voice override handler", () => {
 
   it("answers 404 when voice override editing is not enabled on the service", async () => {
     const router = pelen({
-      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai" })],
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: offlineFetch })],
       env: {},
     });
     const service = createAiSettingsService({ router });
@@ -154,8 +202,8 @@ describe("AI Settings voiceSettings snapshot & voice override handler", () => {
     let saved: AiVoiceOverride | null = null;
     const router = pelen({
       providers: [
-        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai" }),
-        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key" }),
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: offlineFetch }),
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key", fetch: offlineFetch }),
       ],
       env: {},
     });
@@ -201,6 +249,7 @@ describe("AI Settings voiceSettings snapshot & voice override handler", () => {
           defaultModel: "gpt-6-luna",
           apiKey: "sk-openai",
           quotaScope: (route) => `${route.provider}/${route.model}`,
+          fetch: offlineFetch,
         }),
       ],
       transcription: {
