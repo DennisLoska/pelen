@@ -21,10 +21,13 @@ import {
   IconVolumeMute,
 } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
-import { buildWaveformPeaks, formatMediaTime } from "./media-utils.js";
+import { buildWaveformPeaks, formatMediaTime, waveformBarMotion } from "./media-utils.js";
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const WAVEFORM_BARS = 32;
+
+/** Layout mode for {@link AudioPlayer}. */
+export type AudioPlayerLayout = "default" | "minimal";
 
 /** Props for {@link AudioPlayer}. */
 export interface AudioPlayerProps {
@@ -32,9 +35,18 @@ export interface AudioPlayerProps {
   src: string;
   /** Visual density variant. @default "standalone" */
   variant?: "inline" | "standalone";
+  /**
+   * Player layout geometry.
+   *
+   * `"default"` renders the standard `variant` layout (multi-row card for `"standalone"`, inline strip with title and time for `"inline"`).
+   * `"minimal"` renders a strictly single-row layout with play/pause on the left, interactive waveform bars in the middle, and secondary controls on the right, exposing `title` and `subtitle` via accessible labels and tooltip without adding a second row.
+   *
+   * @default "default"
+   */
+  layout?: AudioPlayerLayout;
   /** Optional track title. */
   title?: string;
-  /** Optional secondary subtitle (shown in standalone variant). */
+  /** Optional secondary subtitle (shown in standalone default layout and tooltip in minimal layout). */
   subtitle?: string;
   /** Optional known duration in seconds used before audio metadata loads. */
   durationSec?: number;
@@ -49,7 +61,7 @@ export interface AudioPlayerProps {
 }
 
 /**
- * Accessible waveform audio player styled as a visual sibling to {@link VideoPlayer}, with play/pause, hover-preview scrubbing, rate cycling, mute, and download controls.
+ * Accessible waveform audio player styled as a visual sibling to {@link VideoPlayer}, with play/pause, hover-preview scrubbing, animated playback waves, rate cycling, mute, download controls, and an optional minimal single-row layout.
  *
  * @example
  * ```tsx
@@ -57,14 +69,23 @@ export interface AudioPlayerProps {
  *
  * export function VoiceClip() {
  *   return (
- *     <AudioPlayer
- *       src="https://example.com/audio/narration.wav"
- *       variant="standalone"
- *       title="Scene 01 narration"
- *       subtitle="48 kHz · stereo"
- *       durationSec={18}
- *       downloadName="narration.wav"
- *     />
+ *     <>
+ *       <AudioPlayer
+ *         src="https://example.com/audio/narration.wav"
+ *         variant="standalone"
+ *         title="Scene 01 narration"
+ *         subtitle="48 kHz · stereo"
+ *         durationSec={18}
+ *         downloadName="narration.wav"
+ *       />
+ *       <AudioPlayer
+ *         src="https://example.com/audio/narration.wav"
+ *         layout="minimal"
+ *         title="Scene 01 narration"
+ *         durationSec={18}
+ *         downloadName="narration.wav"
+ *       />
+ *     </>
  *   );
  * }
  * ```
@@ -74,6 +95,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   const t = () => ui.messages().media;
   let audioEl: HTMLAudioElement | undefined;
   let dragging = false;
+  let playRequest = 0;
 
   const [playing, setPlaying] = createSignal(false);
   const [currentTime, setCurrentTime] = createSignal(0);
@@ -84,7 +106,23 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
 
   const safeSrc = createMemo(() => safeMediaUrl(props.src));
   const variant = createMemo(() => props.variant ?? "standalone");
+  const layout = createMemo<AudioPlayerLayout>(() => props.layout ?? "default");
   const playbackRate = createMemo(() => PLAYBACK_RATES[rateIndex()] ?? 1);
+
+  const groupLabel = createMemo(() => {
+    const title = props.title?.trim();
+    if (title) {
+      return t().audioPlayerFor ? t().audioPlayerFor!(title) : `Audio player: ${title}`;
+    }
+    return t().audioPlayer ?? "Audio player";
+  });
+
+  const minimalTooltip = createMemo(() => {
+    const parts = [props.title?.trim(), props.subtitle?.trim()].filter(
+      (part): part is string => Boolean(part),
+    );
+    return parts.length > 0 ? parts.join(" · ") : undefined;
+  });
 
   const syncAudioProps = (el: HTMLAudioElement): void => {
     const rate = playbackRate();
@@ -93,22 +131,27 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
     el.muted = muted();
   };
 
+  const pauseAudio = (): void => {
+    playRequest += 1;
+    if (audioEl) {
+      try {
+        audioEl.pause();
+      } catch {
+        // Ignore pause errors in non-media environments.
+      }
+    }
+    setPlaying(false);
+  };
+
   createEffect(
     on(
       safeSrc,
       (src) => {
         dragging = false;
-        if (audioEl) {
-          try {
-            audioEl.pause();
-          } catch {
-            // Ignore pause errors in non-media environments.
-          }
-          if (!src) {
-            audioEl = undefined;
-          }
+        pauseAudio();
+        if (!src) {
+          audioEl = undefined;
         }
-        setPlaying(false);
         setCurrentTime(0);
         setLoadedDuration(0);
       },
@@ -127,14 +170,8 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   });
 
   onCleanup(() => {
-    if (audioEl) {
-      try {
-        audioEl.pause();
-      } catch {
-        // Ignore pause errors in non-media environments.
-      }
-      audioEl = undefined;
-    }
+    pauseAudio();
+    audioEl = undefined;
   });
 
   const effectiveDuration = createMemo(() => {
@@ -171,16 +208,25 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   const togglePlay = (): void => {
     if (!audioEl) return;
     if (playing()) {
-      audioEl.pause();
-      setPlaying(false);
+      pauseAudio();
       return;
     }
+    playRequest += 1;
+    const request = playRequest;
     setPlaying(true);
     try {
       const result = audioEl.play();
-      if (result && typeof result.catch === "function") result.catch(() => setPlaying(false));
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {
+          if (request === playRequest) {
+            setPlaying(false);
+          }
+        });
+      }
     } catch {
-      setPlaying(false);
+      if (request === playRequest) {
+        setPlaying(false);
+      }
     }
   };
 
@@ -233,10 +279,12 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
     }
   };
 
-  const renderWaveform = (tall: boolean): JSX.Element => (
+  const renderWaveform = (density: "tall" | "inline" | "minimal"): JSX.Element => (
     <div
       role="slider"
       tabIndex={0}
+      data-audio-waveform=""
+      data-playing={playing() ? "true" : "false"}
       aria-label={props.title ? t().seekMedia(props.title) : t().audioTimeline}
       aria-valuemin={0}
       aria-valuemax={Math.round(effectiveDuration())}
@@ -268,12 +316,17 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
         dragging = false;
       }}
       class={cn(
-        "relative flex min-w-0 flex-1 cursor-pointer items-center gap-[3px] rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        tall ? "h-12" : "h-7",
+        "relative flex min-w-0 flex-1 cursor-pointer items-center rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        density === "tall"
+          ? "h-12 gap-[3px]"
+          : density === "minimal"
+            ? "h-8 gap-[2px]"
+            : "h-7 gap-[3px]",
       )}
     >
       <For each={peaks()}>
         {(amp, idx) => {
+          const motion = waveformBarMotion(idx());
           const barPos = () => (idx() + 0.5) / WAVEFORM_BARS;
           const isPlayed = () => progressRatio() > 0 && barPos() <= progressRatio();
           const isHovered = () => {
@@ -283,15 +336,23 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
           return (
             <span
               aria-hidden="true"
+              data-waveform-bar=""
+              data-played={isPlayed() ? "true" : "false"}
               class={cn(
-                "flex-1 rounded-full transition-colors duration-150",
+                "block min-w-0 flex-1 origin-center rounded-full transition-colors duration-150",
+                playing() &&
+                  "animate-[pelen-audio-wave_760ms_ease-in-out_infinite] motion-reduce:animate-none",
                 isPlayed()
                   ? "bg-primary"
                   : isHovered()
                     ? "bg-primary/45"
                     : "bg-muted-foreground/25",
               )}
-              style={{ height: `${Math.round(amp * 100)}%` }}
+              style={{
+                height: `${Math.round(amp * 100)}%`,
+                "animation-duration": playing() ? `${motion.durationMs}ms` : undefined,
+                "animation-delay": playing() ? `${motion.delayMs}ms` : undefined,
+              }}
             />
           );
         }}
@@ -324,11 +385,23 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
     >
       {(validSrc) => (
         <div
+          role={layout() === "minimal" ? "group" : undefined}
+          aria-label={layout() === "minimal" ? groupLabel() : undefined}
+          title={layout() === "minimal" ? minimalTooltip() : undefined}
           data-variant={variant()}
+          data-layout={layout()}
+          data-playing={playing() ? "true" : "false"}
           class={cn(
-            variant() === "standalone"
-              ? "flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-4 text-card-foreground shadow-sm"
-              : "flex items-center gap-2.5 rounded-xl border border-border/75 bg-muted/40 px-3 py-2 text-foreground",
+            layout() === "minimal"
+              ? cn(
+                  "flex min-w-0 flex-nowrap items-center gap-2 rounded-xl border",
+                  variant() === "standalone"
+                    ? "border-border/80 bg-card px-3 py-2 text-card-foreground shadow-sm"
+                    : "border-border/75 bg-muted/40 px-2.5 py-1.5 text-foreground",
+                )
+              : variant() === "standalone"
+                ? "flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-4 text-card-foreground shadow-sm"
+                : "flex items-center gap-2.5 rounded-xl border border-border/75 bg-muted/40 px-3 py-2 text-foreground",
             props.class,
           )}
         >
@@ -355,152 +428,210 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
           />
 
           <Show
-            when={variant() === "standalone"}
+            when={layout() === "minimal"}
             fallback={
-              <div class="flex min-w-0 flex-1 items-center gap-2.5">
-                <IconButton
-                  type="button"
-                  variant="default"
-                  size="xs"
-                  label={playing() ? t().pauseAudio : t().playAudio}
-                  onClick={togglePlay}
-                  class="shrink-0 rounded-full shadow-xs"
-                >
-                  <Show when={playing()} fallback={<IconPlay size={13} class="translate-x-0.5 fill-current" />}>
-                    <IconPause size={13} class="fill-current" />
-                  </Show>
-                </IconButton>
-
-                <Show when={props.title}>
-                  <span class="max-w-32 shrink-0 truncate text-xs font-medium text-foreground">
-                    {props.title}
-                  </span>
-                </Show>
-
-                {renderWaveform(false)}
-
-                <span class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                  {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
-                </span>
-
-                <button
-                  type="button"
-                  aria-label={t().playbackRateAria(playbackRate())}
-                  onClick={cycleRate}
-                  class="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-background/80 px-2 font-mono text-[11px] font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {`${playbackRate()}x`}
-                </button>
-
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  label={muted() ? t().unmuteAudio : t().muteAudio}
-                  onClick={toggleMute}
-                  class="shrink-0 rounded-full"
-                >
-                  <Show when={muted()} fallback={<IconVolume size={15} />}>
-                    <IconVolumeMute size={15} />
-                  </Show>
-                </IconButton>
-
-                <Show when={props.downloadName}>
-                  {(fileName) => (
-                    <a
-                      href={validSrc()}
-                      download={fileName()}
-                      aria-label={t().download(props.title ?? fileName())}
-                      class="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              <Show
+                when={variant() === "standalone"}
+                fallback={
+                  <div class="flex min-w-0 flex-1 items-center gap-2.5">
+                    <IconButton
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      label={playing() ? t().pauseAudio : t().playAudio}
+                      onClick={togglePlay}
+                      class="shrink-0 rounded-full shadow-xs"
                     >
-                      <IconDownload size={14} />
-                    </a>
-                  )}
+                      <Show when={playing()} fallback={<IconPlay size={13} class="translate-x-0.5 fill-current" />}>
+                        <IconPause size={13} class="fill-current" />
+                      </Show>
+                    </IconButton>
+
+                    <Show when={props.title}>
+                      <span class="max-w-32 shrink-0 truncate text-xs font-medium text-foreground">
+                        {props.title}
+                      </span>
+                    </Show>
+
+                    {renderWaveform("inline")}
+
+                    <span class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                      {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
+                    </span>
+
+                    <button
+                      type="button"
+                      aria-label={t().playbackRateAria(playbackRate())}
+                      onClick={cycleRate}
+                      class="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-background/80 px-2 font-mono text-[11px] font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {`${playbackRate()}x`}
+                    </button>
+
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      label={muted() ? t().unmuteAudio : t().muteAudio}
+                      onClick={toggleMute}
+                      class="shrink-0 rounded-full"
+                    >
+                      <Show when={muted()} fallback={<IconVolume size={15} />}>
+                        <IconVolumeMute size={15} />
+                      </Show>
+                    </IconButton>
+
+                    <Show when={props.downloadName}>
+                      {(fileName) => (
+                        <a
+                          href={validSrc()}
+                          download={fileName()}
+                          aria-label={t().download(props.title ?? fileName())}
+                          class="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <IconDownload size={14} />
+                        </a>
+                      )}
+                    </Show>
+                  </div>
+                }
+              >
+                <Show when={props.title || props.subtitle}>
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="flex min-w-0 flex-col gap-0.5">
+                      <Show when={props.title}>
+                        <span class="truncate text-sm font-semibold tracking-tight text-foreground">
+                          {props.title}
+                        </span>
+                      </Show>
+                      <Show when={props.subtitle}>
+                        <span class="truncate text-xs text-muted-foreground">{props.subtitle}</span>
+                      </Show>
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+                    >
+                      <IconAudio size={15} />
+                    </span>
+                  </div>
                 </Show>
-              </div>
+
+                <div class="flex items-center rounded-lg bg-muted/40 px-2.5 py-2 ring-1 ring-inset ring-border/50">
+                  {renderWaveform("tall")}
+                </div>
+
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <IconButton
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      label={playing() ? t().pauseAudio : t().playAudio}
+                      onClick={togglePlay}
+                      class="shrink-0 rounded-full shadow-xs"
+                    >
+                      <Show when={playing()} fallback={<IconPlay size={14} class="translate-x-0.5 fill-current" />}>
+                        <IconPause size={14} class="fill-current" />
+                      </Show>
+                    </IconButton>
+
+                    <span class="font-mono text-xs text-muted-foreground tabular-nums">
+                      {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
+                    </span>
+                  </div>
+
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={t().playbackRateAria(playbackRate())}
+                      onClick={cycleRate}
+                      class="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-muted/40 px-2.5 font-mono text-xs font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {`${playbackRate()}x`}
+                    </button>
+
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      label={muted() ? t().unmuteAudio : t().muteAudio}
+                      onClick={toggleMute}
+                      class="shrink-0 rounded-full"
+                    >
+                      <Show when={muted()} fallback={<IconVolume size={15} />}>
+                        <IconVolumeMute size={15} />
+                      </Show>
+                    </IconButton>
+
+                    <Show when={props.downloadName}>
+                      {(fileName) => (
+                        <a
+                          href={validSrc()}
+                          download={fileName()}
+                          aria-label={t().download(props.title ?? fileName())}
+                          class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <IconDownload size={14} />
+                        </a>
+                      )}
+                    </Show>
+                  </div>
+                </div>
+              </Show>
             }
           >
-            <Show when={props.title || props.subtitle}>
-              <div class="flex items-start justify-between gap-3">
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <Show when={props.title}>
-                    <span class="truncate text-sm font-semibold tracking-tight text-foreground">
-                      {props.title}
-                    </span>
-                  </Show>
-                  <Show when={props.subtitle}>
-                    <span class="truncate text-xs text-muted-foreground">{props.subtitle}</span>
-                  </Show>
-                </div>
-                <span
-                  aria-hidden="true"
-                  class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
-                >
-                  <IconAudio size={15} />
-                </span>
-              </div>
-            </Show>
+            <IconButton
+              type="button"
+              variant="default"
+              size="sm"
+              touchTarget="compact"
+              label={playing() ? t().pauseAudio : t().playAudio}
+              onClick={togglePlay}
+              class="shrink-0 rounded-full shadow-xs"
+            >
+              <Show when={playing()} fallback={<IconPlay size={14} class="translate-x-0.5 fill-current" />}>
+                <IconPause size={14} class="fill-current" />
+              </Show>
+            </IconButton>
 
-            <div class="flex items-center rounded-lg bg-muted/40 px-2.5 py-2 ring-1 ring-inset ring-border/50">
-              {renderWaveform(true)}
-            </div>
+            {renderWaveform("minimal")}
 
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5">
-                <IconButton
-                  type="button"
-                  variant="default"
-                  size="sm"
-                  label={playing() ? t().pauseAudio : t().playAudio}
-                  onClick={togglePlay}
-                  class="shrink-0 rounded-full shadow-xs"
-                >
-                  <Show when={playing()} fallback={<IconPlay size={14} class="translate-x-0.5 fill-current" />}>
-                    <IconPause size={14} class="fill-current" />
-                  </Show>
-                </IconButton>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                aria-label={t().playbackRateAria(playbackRate())}
+                onClick={cycleRate}
+                class="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-muted/40 px-2 font-mono text-[11px] font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {`${playbackRate()}x`}
+              </button>
 
-                <span class="font-mono text-xs text-muted-foreground tabular-nums">
-                  {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
-                </span>
-              </div>
-
-              <div class="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label={t().playbackRateAria(playbackRate())}
-                  onClick={cycleRate}
-                  class="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-muted/40 px-2.5 font-mono text-xs font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {`${playbackRate()}x`}
-                </button>
-
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  label={muted() ? t().unmuteAudio : t().muteAudio}
-                  onClick={toggleMute}
-                  class="shrink-0 rounded-full"
-                >
-                  <Show when={muted()} fallback={<IconVolume size={15} />}>
-                    <IconVolumeMute size={15} />
-                  </Show>
-                </IconButton>
-
-                <Show when={props.downloadName}>
-                  {(fileName) => (
-                    <a
-                      href={validSrc()}
-                      download={fileName()}
-                      aria-label={t().download(props.title ?? fileName())}
-                      class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <IconDownload size={14} />
-                    </a>
-                  )}
+              <IconButton
+                type="button"
+                variant="ghost"
+                size="xs"
+                label={muted() ? t().unmuteAudio : t().muteAudio}
+                onClick={toggleMute}
+                class="size-7 shrink-0 rounded-full"
+              >
+                <Show when={muted()} fallback={<IconVolume size={15} />}>
+                  <IconVolumeMute size={15} />
                 </Show>
-              </div>
+              </IconButton>
+
+              <Show when={props.downloadName}>
+                {(fileName) => (
+                  <a
+                    href={validSrc()}
+                    download={fileName()}
+                    aria-label={t().download(props.title ?? fileName())}
+                    class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <IconDownload size={14} />
+                  </a>
+                )}
+              </Show>
             </div>
           </Show>
         </div>

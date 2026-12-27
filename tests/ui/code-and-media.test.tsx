@@ -327,6 +327,146 @@ describe("AudioPlayer", () => {
     expect(pauseSpy).toHaveBeenCalledTimes(2);
   });
 
+  it("renders minimal layout as a strictly single-row player with play left, waveform middle, secondary controls right, and accessible title tooltip", async () => {
+    const { container } = render(() => (
+      <main>
+        <AudioPlayer
+          src="/sample.mp3"
+          layout="minimal"
+          title="Voice Memo"
+          subtitle="48 kHz · stereo"
+          durationSec={60}
+          downloadName="voice-memo.mp3"
+        />
+        <AudioPlayer
+          src="/inline-minimal.mp3"
+          variant="inline"
+          layout="minimal"
+          title="Compact Clip"
+          durationSec={20}
+        />
+      </main>
+    ));
+
+    const minimalGroup = screen.getByRole("group", { name: "Audio player: Voice Memo" });
+    expect(minimalGroup).toHaveAttribute("data-layout", "minimal");
+    expect(minimalGroup).toHaveAttribute("data-variant", "standalone");
+    expect(minimalGroup).toHaveAttribute("data-playing", "false");
+    expect(minimalGroup).toHaveAttribute("title", "Voice Memo · 48 kHz · stereo");
+    expect(minimalGroup.className).toContain("flex-nowrap");
+    expect(minimalGroup.className).toContain("items-center");
+
+    // Title and subtitle must not add a second visible row in minimal layout.
+    expect(within(minimalGroup).queryByText("Voice Memo")).toBeNull();
+    expect(within(minimalGroup).queryByText("48 kHz · stereo")).toBeNull();
+
+    // Direct visual children inside the single row (excluding hidden <audio>):
+    // [Play button, interactive waveform slider, secondary controls group].
+    const visualChildren = Array.from(minimalGroup.children).filter(
+      (el) => el.tagName.toLowerCase() !== "audio",
+    );
+    expect(visualChildren).toHaveLength(3);
+
+    const playBtn = within(minimalGroup).getByRole("button", { name: "Play audio" });
+    const slider = within(minimalGroup).getByRole("slider", { name: "Seek Voice Memo" });
+    const rateBtn = within(minimalGroup).getByRole("button", { name: "Playback rate 1x" });
+    const muteBtn = within(minimalGroup).getByRole("button", { name: "Mute audio" });
+    const downloadLink = within(minimalGroup).getByRole("link", { name: "Download Voice Memo" });
+
+    expect(visualChildren[0]).toBe(playBtn);
+    expect(visualChildren[1]).toBe(slider);
+    expect(visualChildren[2]?.contains(rateBtn)).toBe(true);
+    expect(visualChildren[2]?.contains(muteBtn)).toBe(true);
+    expect(visualChildren[2]?.contains(downloadLink)).toBe(true);
+
+    // Secondary controls and keyboard seeking work identically in minimal layout.
+    await fireEvent.click(rateBtn);
+    expect(rateBtn).toHaveTextContent("1.25x");
+    await fireEvent.click(muteBtn);
+    expect(within(minimalGroup).getByRole("button", { name: "Unmute audio" })).toBeInTheDocument();
+    await fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
+
+    const inlineMinimal = screen.getByRole("group", { name: "Audio player: Compact Clip" });
+    expect(inlineMinimal).toHaveAttribute("data-layout", "minimal");
+    expect(inlineMinimal).toHaveAttribute("data-variant", "inline");
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("animates waveform bars while playing in default and minimal layouts and guards against stale play rejections", async () => {
+    let rejectFirstPlay!: (reason?: unknown) => void;
+    const { container } = render(() => (
+      <main>
+        <AudioPlayer src="/default.mp3" title="Default Track" durationSec={40} />
+        <AudioPlayer src="/minimal.mp3" layout="minimal" title="Minimal Track" durationSec={40} />
+      </main>
+    ));
+
+    const players = container.querySelectorAll<HTMLElement>("[data-layout]");
+    expect(players).toHaveLength(2);
+    const defaultPlayer = players[0]!;
+    const minimalPlayer = players[1]!;
+    expect(defaultPlayer).toHaveAttribute("data-layout", "default");
+    expect(minimalPlayer).toHaveAttribute("data-layout", "minimal");
+
+    const minimalAudio = minimalPlayer.querySelector("audio") as HTMLAudioElement;
+    const playMock = vi
+      .spyOn(minimalAudio, "play")
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirstPlay = reject;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+    vi.spyOn(minimalAudio, "pause").mockImplementation(() => {});
+
+    // Idle bars do not animate.
+    const barsBefore = Array.from(minimalPlayer.querySelectorAll<HTMLElement>("[data-waveform-bar]"));
+    expect(barsBefore.length).toBe(32);
+    expect(barsBefore.every((bar) => !bar.className.includes("pelen-audio-wave"))).toBe(true);
+
+    // First play -> pause -> second play, then reject first promise: must stay playing.
+    await fireEvent.click(within(minimalPlayer).getByRole("button", { name: "Play audio" }));
+    await fireEvent.click(within(minimalPlayer).getByRole("button", { name: "Pause audio" }));
+    await fireEvent.click(within(minimalPlayer).getByRole("button", { name: "Play audio" }));
+    rejectFirstPlay(new Error("aborted"));
+    await Promise.resolve();
+
+    expect(playMock).toHaveBeenCalledTimes(2);
+    expect(minimalPlayer).toHaveAttribute("data-playing", "true");
+    const barsPlaying = Array.from(minimalPlayer.querySelectorAll<HTMLElement>("[data-waveform-bar]"));
+    expect(
+      barsPlaying.every(
+        (bar) =>
+          bar.className.includes("pelen-audio-wave") &&
+          bar.className.includes("motion-reduce:animate-none") &&
+          Boolean(bar.style.animationDuration) &&
+          Boolean(bar.style.animationDelay),
+      ),
+    ).toBe(true);
+
+    // Pausing stops wave animation cleanly.
+    await fireEvent.click(within(minimalPlayer).getByRole("button", { name: "Pause audio" }));
+    expect(minimalPlayer).toHaveAttribute("data-playing", "false");
+    expect(barsPlaying.every((bar) => !bar.className.includes("pelen-audio-wave"))).toBe(true);
+    expect(barsPlaying.every((bar) => bar.style.animationDuration === "")).toBe(true);
+
+    // Default layout also animates on play and clears on ended.
+    const defaultAudio = defaultPlayer.querySelector("audio") as HTMLAudioElement;
+    vi.spyOn(defaultAudio, "play").mockResolvedValue(undefined);
+    await fireEvent.click(within(defaultPlayer).getByRole("button", { name: "Play audio" }));
+    expect(defaultPlayer).toHaveAttribute("data-playing", "true");
+    const defaultBars = Array.from(defaultPlayer.querySelectorAll<HTMLElement>("[data-waveform-bar]"));
+    expect(defaultBars.length).toBe(32);
+    expect(defaultBars.every((bar) => bar.className.includes("pelen-audio-wave"))).toBe(true);
+
+    await fireEvent(defaultAudio, new Event("ended"));
+    expect(defaultPlayer).toHaveAttribute("data-playing", "false");
+    expect(defaultBars.every((bar) => !bar.className.includes("pelen-audio-wave"))).toBe(true);
+  });
+
   it("has no axe accessibility violations for inline and standalone variants", async () => {
     const { container } = render(() => (
       <main>
@@ -863,6 +1003,147 @@ describe("MediaCard and AssetGrid", () => {
     } finally {
       playSpy.mockRestore();
       pauseSpy.mockRestore();
+    }
+  });
+
+  it("plays and pauses audio on click inside AssetGrid and animates waveform bars while playing", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const onToggleSelect = vi.fn();
+
+    try {
+      const [list, setList] = createSignal<readonly MediaCardItem[]>(items);
+      const { container, unmount } = render(() => (
+        <main>
+          <AssetGrid items={list()} onToggleSelect={onToggleSelect} />
+        </main>
+      ));
+
+      const audioCard = container.querySelector<HTMLElement>('article[data-kind="audio"]');
+      expect(audioCard).not.toBeNull();
+      const audioEl = audioCard!.querySelector("audio") as HTMLAudioElement | null;
+      expect(audioEl).not.toBeNull();
+      expect(audioEl?.getAttribute("src")).toBe("/b.mp3");
+
+      // Clicking the selection checkbox must not trigger audio playback.
+      const selectCheckbox = within(audioCard!).getByRole("checkbox", { name: "Select Narration" });
+      await fireEvent.click(selectCheckbox);
+      expect(onToggleSelect).toHaveBeenCalledWith("3");
+      expect(playSpy).not.toHaveBeenCalled();
+
+      // Clicking the audio card preview plays audio and starts waveform animation.
+      const playBtn = within(audioCard!).getByRole("button", { name: "Play Narration" });
+      expect(playBtn).toHaveAttribute("aria-pressed", "false");
+      await fireEvent.click(playBtn);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      const pauseBtn = within(audioCard!).getByRole("button", { name: "Pause Narration" });
+      expect(pauseBtn).toHaveAttribute("aria-pressed", "true");
+      const waveform = audioCard!.querySelector<HTMLElement>("[data-audio-waveform]");
+      expect(waveform).toHaveAttribute("data-playing", "true");
+      const bars = Array.from(audioCard!.querySelectorAll<HTMLElement>("[data-waveform-bar]"));
+      expect(bars.length).toBe(24);
+      expect(
+        bars.every(
+          (bar) =>
+            bar.className.includes("pelen-audio-wave") &&
+            bar.className.includes("motion-reduce:animate-none") &&
+            Boolean(bar.style.animationDuration),
+        ),
+      ).toBe(true);
+
+      // Rebuilding cloned items (like polling or flagging) must keep audio playing without remounting.
+      setList(list().map((entry) => ({ ...entry })));
+      expect(within(audioCard!).getByRole("button", { name: "Pause Narration" })).toBeInTheDocument();
+      expect(waveform).toHaveAttribute("data-playing", "true");
+
+      // Time updates advance played progress bars.
+      Object.defineProperty(audioEl!, "currentTime", { value: 21, configurable: true });
+      await fireEvent(audioEl!, new Event("timeupdate"));
+      expect(bars[0]?.getAttribute("data-played")).toBe("true");
+      expect(bars[bars.length - 1]?.getAttribute("data-played")).toBe("false");
+
+      // Clicking again pauses audio and stops waveform animation.
+      await fireEvent.click(pauseBtn);
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(within(audioCard!).getByRole("button", { name: "Play Narration" })).toBeInTheDocument();
+      expect(waveform).toHaveAttribute("data-playing", "false");
+      expect(bars.every((bar) => !bar.className.includes("pelen-audio-wave"))).toBe(true);
+
+      expect(await axe(container)).toHaveNoViolations();
+      unmount();
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
+  });
+
+  it("plays audio inside AssetGrid even when onItemOpen is provided without triggering onOpen or nesting buttons", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const onItemOpen = vi.fn();
+
+    try {
+      const { container } = render(() => (
+        <main>
+          <AssetGrid items={items} onItemOpen={onItemOpen} />
+        </main>
+      ));
+
+      const audioCard = container.querySelector<HTMLElement>('article[data-kind="audio"]')!;
+      const playBtn = within(audioCard).getByRole("button", { name: "Play Narration" });
+      await fireEvent.click(playBtn);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(onItemOpen).not.toHaveBeenCalled();
+      expect(within(audioCard).getByRole("button", { name: "Pause Narration" })).toBeInTheDocument();
+      expect(audioCard.querySelector("[data-audio-waveform]")).toHaveAttribute("data-playing", "true");
+
+      // Clicking the card open button still fires onItemOpen.
+      const openBtn = within(audioCard).getByRole("button", { name: "Open Narration" });
+      await fireEvent.click(openBtn);
+      expect(onItemOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "3" }), 2);
+
+      expect(await axe(container)).toHaveNoViolations();
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
+  });
+
+  it("supports embedded default and minimal AudioPlayer inside AssetGrid slots without triggering onItemOpen", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const onItemOpen = vi.fn();
+
+    try {
+      render(() => (
+        <main>
+          <AssetGrid
+            items={[
+              { id: "slot-default", kind: "image", url: "/a.png", title: "Default Host" },
+              { id: "slot-minimal", kind: "image", url: "/b.png", title: "Minimal Host" },
+            ]}
+            onItemOpen={onItemOpen}
+            renderBody={(item) => (
+              <AudioPlayer
+                src={`/${item.id}.mp3`}
+                layout={item.id === "slot-minimal" ? "minimal" : "default"}
+                title={item.title}
+                durationSec={12}
+              />
+            )}
+          />
+        </main>
+      ));
+
+      const playButtons = screen.getAllByRole("button", { name: "Play audio" });
+      expect(playButtons).toHaveLength(2);
+      await fireEvent.click(playButtons[0]!);
+      await fireEvent.click(playButtons[1]!);
+      expect(playSpy).toHaveBeenCalledTimes(2);
+      expect(onItemOpen).not.toHaveBeenCalled();
+      expect(screen.getAllByRole("button", { name: "Pause audio" })).toHaveLength(2);
+    } finally {
+      playSpy.mockRestore();
     }
   });
 });

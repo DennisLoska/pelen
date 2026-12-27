@@ -46,6 +46,13 @@ export function buildWaveformPeaks(
   return out;
 }
 
+/** Builds deterministic per-bar animation timing in milliseconds for playing audio waveforms. */
+export function waveformBarMotion(index: number): { durationMs: number; delayMs: number } {
+  const durationMs = 620 + ((index * 137) % 360);
+  const delayMs = -((index * 93) % 680);
+  return { durationMs, delayMs };
+}
+
 /** Normalizes array or record metadata into display pill strings. */
 export function normalizeMetaPills(
   meta?: readonly string[] | Readonly<Record<string, string | number>>,

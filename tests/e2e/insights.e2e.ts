@@ -77,6 +77,55 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   await gridVideoPause.click();
   await expect(gridVideoPlay).toBeVisible();
 
+  const minimalAudio = gallery.getByRole("group", { name: "Audio player: Anchor of the Soul (Minimal)" });
+  await expect(minimalAudio).toBeVisible();
+  const minimalRowCheck = await minimalAudio.evaluate((root) => {
+    const rootRect = root.getBoundingClientRect();
+    const play = root.querySelector<HTMLElement>('button[aria-label="Play audio"]');
+    const slider = root.querySelector<HTMLElement>('[role="slider"]');
+    const rate = root.querySelector<HTMLElement>('button[aria-label^="Playback rate"]');
+    const mute = root.querySelector<HTMLElement>('button[aria-label="Mute audio"]');
+    const download = root.querySelector<HTMLElement>('a[download]');
+    if (!play || !slider || !rate || !mute || !download) return null;
+    const boxes = [play, slider, rate, mute, download].map((el) => el.getBoundingClientRect());
+    const centers = boxes.map((box) => box.top + box.height / 2);
+    const maxCenterDrift = Math.max(...centers) - Math.min(...centers);
+    const strictlyOrdered = boxes.every((box, i) => i === 0 || boxes[i - 1]!.right <= box.left + 1);
+    const fitsInside = boxes.every((box) => box.left >= rootRect.left - 1 && box.right <= rootRect.right + 1);
+    return {
+      height: rootRect.height,
+      sliderWidth: boxes[1]!.width,
+      maxCenterDrift,
+      strictlyOrdered,
+      fitsInside,
+    };
+  });
+  expect(minimalRowCheck).not.toBeNull();
+  expect(minimalRowCheck!.height).toBeLessThanOrEqual(60);
+  expect(minimalRowCheck!.sliderWidth).toBeGreaterThan(40);
+  expect(minimalRowCheck!.maxCenterDrift).toBeLessThanOrEqual(3);
+  expect(minimalRowCheck!.strictlyOrdered).toBe(true);
+  expect(minimalRowCheck!.fitsInside).toBe(true);
+
+  await minimalAudio.getByRole("button", { name: "Play audio" }).click();
+  await expect(minimalAudio.getByRole("button", { name: "Pause audio" })).toBeVisible();
+  await expect(minimalAudio).toHaveAttribute("data-playing", "true");
+  await minimalAudio.getByRole("button", { name: "Pause audio" }).click();
+  await expect(minimalAudio.getByRole("button", { name: "Play audio" })).toBeVisible();
+  await expect(minimalAudio).toHaveAttribute("data-playing", "false");
+
+  const audioCard = gallery.getByRole("article").filter({
+    has: page.getByRole("heading", { level: 3, name: "Anchor of the Soul" }),
+  });
+  const gridAudioPlay = audioCard.getByRole("button", { name: "Play Anchor of the Soul" });
+  await gridAudioPlay.click();
+  const gridAudioPause = audioCard.getByRole("button", { name: "Pause Anchor of the Soul" });
+  await expect(gridAudioPause).toBeVisible();
+  await expect(audioCard.locator("[data-audio-waveform]")).toHaveAttribute("data-playing", "true");
+  await gridAudioPause.click();
+  await expect(gridAudioPlay).toBeVisible();
+  await expect(audioCard.locator("[data-audio-waveform]")).toHaveAttribute("data-playing", "false");
+
   const poppyCard = gallery.getByRole("article").filter({
     has: page.getByRole("heading", { level: 3, name: "Poppy Meadow · Watercolor Path" }),
   });
@@ -120,4 +169,33 @@ test("keeps the video controls at 44px on a phone", async ({ page, open }) => {
   await expect(player.getByRole("button", { name: "Pause video" })).toBeVisible();
   await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
   await expect(player.getByRole("button", { name: "Play video" })).toBeVisible();
+
+  const minimalAudio = page.getByRole("group", { name: "Audio player: Anchor of the Soul (Minimal)" });
+  await minimalAudio.scrollIntoViewIfNeeded();
+  const mobileRow = await minimalAudio.evaluate((root) => {
+    const rootRect = root.getBoundingClientRect();
+    const play = root.querySelector<HTMLElement>('button[aria-label="Play audio"]');
+    const slider = root.querySelector<HTMLElement>('[role="slider"]');
+    const rate = root.querySelector<HTMLElement>('button[aria-label^="Playback rate"]');
+    const mute = root.querySelector<HTMLElement>('button[aria-label="Mute audio"]');
+    const download = root.querySelector<HTMLElement>('a[download]');
+    if (!play || !slider || !rate || !mute || !download) return null;
+    const boxes = [play, slider, rate, mute, download].map((el) => el.getBoundingClientRect());
+    const centers = boxes.map((box) => box.top + box.height / 2);
+    return {
+      height: rootRect.height,
+      sliderWidth: boxes[1]!.width,
+      maxCenterDrift: Math.max(...centers) - Math.min(...centers),
+      strictlyOrdered: boxes.every((box, i) => i === 0 || boxes[i - 1]!.right <= box.left + 1),
+      fitsInside: boxes.every((box) => box.left >= rootRect.left - 1 && box.right <= rootRect.right + 1),
+      noHorizontalOverflow: root.scrollWidth <= root.clientWidth + 1,
+    };
+  });
+  expect(mobileRow).not.toBeNull();
+  expect(mobileRow!.height).toBeLessThanOrEqual(60);
+  expect(mobileRow!.sliderWidth).toBeGreaterThan(40);
+  expect(mobileRow!.maxCenterDrift).toBeLessThanOrEqual(3);
+  expect(mobileRow!.strictlyOrdered).toBe(true);
+  expect(mobileRow!.fitsInside).toBe(true);
+  expect(mobileRow!.noHorizontalOverflow).toBe(true);
 });
