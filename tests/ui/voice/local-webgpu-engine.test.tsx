@@ -236,35 +236,51 @@ describe("runWhisperGreedyDecode", () => {
 });
 
 describe("createLocalWebGpuEngine", () => {
-  it("transcribes with Parakeet, falls back from WebGPU to WASM on session failure, and releases sessions", async () => {
+  it("routes built-in INT8 Parakeet and Whisper models directly to WASM even when WebGPU is available, and releases sessions", async () => {
     const store = createMemoryModelStore();
-    const model = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    const whisperBase = getLocalVoiceModel("whisper-base-int8")!;
     const encoderBytes = new Uint8Array([1]);
     const decoderBytes = new Uint8Array([2]);
     const vocabBytes = new TextEncoder().encode("<unk> 0\n▁Hi 1\n! 2\n<blk> 3\n");
     const cfgBytes = new TextEncoder().encode("{}");
 
-    for (const file of model.files) {
+    for (const file of parakeet.files) {
       if (file.role === "encoder") await store.put(file.url, encoderBytes);
       else if (file.role === "decoder_joint") await store.put(file.url, decoderBytes);
       else if (file.role === "vocab") await store.put(file.url, vocabBytes);
       else await store.put(file.url, cfgBytes);
+    }
+    for (const file of whisperBase.files) {
+      if (file.role === "encoder") await store.put(file.url, new Uint8Array([3]));
+      else if (file.role === "decoder") await store.put(file.url, new Uint8Array([4]));
+      else if (file.role === "tokenizer") {
+        await store.put(
+          file.url,
+          new TextEncoder().encode(
+            JSON.stringify({
+              model: { vocab: { "Ġok": 7 } },
+              added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
+            }),
+          ),
+        );
+      } else {
+        await store.put(file.url, cfgBytes);
+      }
     }
 
     const encRelease = vi.fn();
     const decRelease = vi.fn();
     const providersTried: string[][] = [];
     let decStep = 0;
+    let wStep = 0;
 
     const fakeOrt: OnnxRuntimeWebLike = {
       Tensor: FakeTensor,
       InferenceSession: {
         async create(bytes, opts) {
           providersTried.push([...(opts?.executionProviders ?? [])]);
-          if (opts?.executionProviders?.includes("webgpu")) {
-            throw new Error("WebGPU shader compile failed");
-          }
-          if (bytes === encoderBytes || bytes[0] === 1) {
+          if (bytes[0] === 1) {
             return {
               release: encRelease,
               async run() {
@@ -275,20 +291,145 @@ describe("createLocalWebGpuEngine", () => {
               },
             };
           }
+          if (bytes[0] === 2) {
+            return {
+              inputMetadata: [
+                { name: "encoder_outputs", type: "float32" },
+                { name: "targets", type: "int32" },
+                { name: "target_length", type: "int32" },
+              ],
+              release: decRelease,
+              async run(feeds) {
+                expect(feeds.targets?.type).toBe("int32");
+                const logits = new Float32Array(9); // 4 vocab + 5 durations
+                if (decStep === 0) {
+                  logits[1] = 10;
+                  logits[4 + 1] = 10;
+                } else {
+                  logits[2] = 10;
+                  logits[4 + 1] = 10;
+                }
+                decStep += 1;
+                return {
+                  outputs: createTensor("float32", logits, [1, 1, 1, 9]),
+                  prednet_lengths: createTensor("int32", new Int32Array([1]), [1]),
+                  output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                  output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                };
+              },
+            };
+          }
+          if (bytes[0] === 3) {
+            return {
+              async run() {
+                return {
+                  last_hidden_state: createTensor("float32", new Float32Array([0]), [1, 1, 1]),
+                };
+              },
+            };
+          }
           return {
-            release: decRelease,
             async run() {
-              const logits = new Float32Array(9); // 4 vocab + 5 durations
-              if (decStep === 0) {
-                logits[1] = 10;
-                logits[4 + 1] = 10;
-              } else {
-                logits[2] = 10;
-                logits[4 + 1] = 10;
-              }
-              decStep += 1;
+              const logits = new Float32Array(50260);
+              logits[wStep++ === 0 ? 7 : 50257] = 100;
+              return { logits: createTensor("float32", logits, [1, 1, 50260]) };
+            },
+          };
+        },
+      },
+    };
+
+    const webGpuRuntime = async () => ({
+      webgpuSupported: true,
+      webgpuAdapterAvailable: true,
+      wasmSupported: true,
+      executionProvider: "webgpu" as const,
+      statusMessage: "WebGPU ready",
+    });
+
+    const engine = createLocalWebGpuEngine({
+      model: parakeet,
+      store,
+      ort: fakeOrt,
+      detectRuntime: webGpuRuntime,
+    });
+
+    const result = await engine.transcribe(new Float32Array(1600));
+    expect(result).toEqual({ text: "Hi!", language: "en" });
+    expect(engine.getActiveExecutionProvider()).toBe("wasm");
+    expect(providersTried).toEqual([["wasm"], ["wasm"]]);
+
+    // Switching to Whisper Base INT8 also avoids WebGPU EP.
+    const wRes = await engine.transcribe(new Float32Array(1600), { model: whisperBase });
+    expect(wRes).toEqual({ text: "ok" });
+    expect(engine.getActiveExecutionProvider()).toBe("wasm");
+    expect(providersTried).toEqual([["wasm"], ["wasm"], ["wasm"], ["wasm"]]);
+
+    // Defense-in-depth: even a custom/stale INT8 model with supportsWebGpu: true routes to WASM.
+    providersTried.length = 0;
+    decStep = 0;
+    const staleInt8Model = {
+      ...parakeet,
+      id: "parakeet-custom-stale-int8",
+      supportsWebGpu: true,
+    };
+    const staleRes = await engine.transcribe(new Float32Array(1600), { model: staleInt8Model });
+    expect(staleRes).toEqual({ text: "Hi!", language: "en" });
+    expect(engine.getActiveExecutionProvider()).toBe("wasm");
+    expect(providersTried).toEqual([["wasm"], ["wasm"]]);
+
+    await engine.dispose();
+    expect(encRelease).toHaveBeenCalledTimes(2);
+    expect(decRelease).toHaveBeenCalledTimes(2);
+    expect(engine.getLoadedModelId()).toBeNull();
+  });
+
+  it("uses WebGPU for compatible float models, falls back to WASM on session failure, and rejects when no compatible provider is available", async () => {
+    const store = createMemoryModelStore();
+    const baseParakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    const fp16Model = {
+      ...baseParakeet,
+      id: "parakeet-tdt-fp16-custom",
+      quantization: "fp16",
+      supportsWebGpu: true,
+      supportsWasm: true,
+    };
+    for (const file of fp16Model.files) {
+      if (file.role === "encoder") await store.put(file.url, new Uint8Array([1]));
+      else if (file.role === "decoder_joint") await store.put(file.url, new Uint8Array([2]));
+      else if (file.role === "vocab") {
+        await store.put(file.url, new TextEncoder().encode("<unk> 0\n▁Hi 1\n<blk> 2\n"));
+      } else {
+        await store.put(file.url, new TextEncoder().encode("{}"));
+      }
+    }
+
+    const providersTried: string[][] = [];
+    let failWebGpu = false;
+    const fakeOrt: OnnxRuntimeWebLike = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes, opts) {
+          providersTried.push([...(opts?.executionProviders ?? [])]);
+          if (failWebGpu && opts?.executionProviders?.includes("webgpu")) {
+            throw new Error("WebGPU shader compile failed");
+          }
+          if (bytes[0] === 1) {
+            return {
+              async run() {
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 0]), [1, 2, 1]),
+                  encoded_lengths: createTensor("int64", BigInt64Array.from([1n]), [1]),
+                };
+              },
+            };
+          }
+          return {
+            async run() {
               return {
-                outputs: createTensor("float32", logits, [1, 1, 1, 9]),
+                outputs: createTensor("float32", new Float32Array([0, 10, 0, 0, 10, 0, 0, 0]), [
+                  1, 1, 1, 8,
+                ]),
                 output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
                 output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
               };
@@ -298,29 +439,59 @@ describe("createLocalWebGpuEngine", () => {
       },
     };
 
-    const engine = createLocalWebGpuEngine({
-      model,
+    const webGpuRuntime = async () => ({
+      webgpuSupported: true,
+      webgpuAdapterAvailable: true,
+      wasmSupported: true,
+      executionProvider: "webgpu" as const,
+      statusMessage: "WebGPU ready",
+    });
+
+    // 1. Float/FP16 model uses WebGPU when healthy.
+    const okEngine = createLocalWebGpuEngine({
+      model: fp16Model,
+      store,
+      ort: fakeOrt,
+      detectRuntime: webGpuRuntime,
+    });
+    expect((await okEngine.transcribe(new Float32Array(1600))).text).toBe("Hi");
+    expect(okEngine.getActiveExecutionProvider()).toBe("webgpu");
+    expect(providersTried).toEqual([
+      ["webgpu", "wasm"],
+      ["webgpu", "wasm"],
+    ]);
+    await okEngine.dispose();
+
+    // 2. Float/FP16 model falls back from WebGPU to WASM when WebGPU session creation fails.
+    providersTried.length = 0;
+    failWebGpu = true;
+    const fallbackEngine = createLocalWebGpuEngine({
+      model: fp16Model,
+      store,
+      ort: fakeOrt,
+      detectRuntime: webGpuRuntime,
+    });
+    expect((await fallbackEngine.transcribe(new Float32Array(1600))).text).toBe("Hi");
+    expect(fallbackEngine.getActiveExecutionProvider()).toBe("wasm");
+    expect(providersTried[0]).toContain("webgpu");
+    expect(providersTried[1]).toEqual(["wasm"]);
+    await fallbackEngine.dispose();
+
+    // 3. INT8 model without WASM support rejects explicitly instead of silently running WebGPU/WASM.
+    const noWasmEngine = createLocalWebGpuEngine({
+      model: baseParakeet,
       store,
       ort: fakeOrt,
       detectRuntime: async () => ({
         webgpuSupported: true,
         webgpuAdapterAvailable: true,
-        wasmSupported: true,
+        wasmSupported: false,
         executionProvider: "webgpu",
-        statusMessage: "WebGPU ready",
+        statusMessage: "WebGPU only",
       }),
     });
-
-    const result = await engine.transcribe(new Float32Array(1600));
-    expect(result).toEqual({ text: "Hi!", language: "en" });
-    expect(engine.getActiveExecutionProvider()).toBe("wasm");
-    expect(providersTried[0]).toContain("webgpu");
-    expect(providersTried[1]).toEqual(["wasm"]);
-
-    await engine.dispose();
-    expect(encRelease).toHaveBeenCalledTimes(1);
-    expect(decRelease).toHaveBeenCalledTimes(1);
-    expect(engine.getLoadedModelId()).toBeNull();
+    await expect(noWasmEngine.transcribe(new Float32Array(1600))).rejects.toThrow(/WebAssembly/i);
+    await noWasmEngine.dispose();
   });
 
   it("transcribes with Whisper and reports clear error when model is missing or onnxruntime-web absent", async () => {

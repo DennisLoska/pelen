@@ -135,6 +135,24 @@ describe("FFT, mel filterbank, and Parakeet/Whisper log-mel extractors", () => {
     }
 
     expect(extractParakeetLogMelFeatures(new Float32Array(0)).numFrames).toBe(0);
+
+    // Non-multiple-of-160 length matches NeMo nemo128 framing and zeros the extra trailing frame.
+    const uneven = sineWave(500, 16_000, 0.2).subarray(0, 3279);
+    const unevenFeat = extractParakeetLogMelFeatures(uneven);
+    expect(unevenFeat.numFrames).toBe(Math.floor(3279 / 160) + 1);
+    expect(unevenFeat.validFrames).toBe(Math.floor(3279 / 160));
+    for (let m = 0; m < unevenFeat.numMels; m += 1) {
+      expect(unevenFeat.data[m * unevenFeat.numFrames + unevenFeat.validFrames]).toBe(0);
+    }
+
+    // 1-frame edge case (160..319 samples) and pure silence produce exact finite zeros without NaN.
+    const oneFrame = extractParakeetLogMelFeatures(sineWave(440, 16_000, 0.015)); // 240 samples -> validFrames=1
+    expect(oneFrame.validFrames).toBe(1);
+    expect(oneFrame.data.every((v) => v === 0)).toBe(true);
+
+    const silence = extractParakeetLogMelFeatures(new Float32Array(16_000));
+    expect(silence.validFrames).toBe(100);
+    expect(silence.data.every((v) => v === 0)).toBe(true);
   });
 
   it("extracts [80, 3000] Whisper log-mel features with proper range clamping", () => {

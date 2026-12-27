@@ -37,7 +37,9 @@ export const LOCAL_VOICE_MODELS: readonly LocalVoiceModel[] = Object.freeze([
     sourceRepo: "istupakov/parakeet-tdt-0.6b-v2-onnx",
     languages: ["en"],
     quantization: "int8",
-    supportsWebGpu: true,
+    // Dynamic INT8 ONNX graphs (DynamicQuantizeLinear/MatMulInteger/ConvInteger) are silently
+    // corrupted by onnxruntime-web's WebGPU EP and run slower than WASM; run on WASM for accuracy.
+    supportsWebGpu: false,
     supportsWasm: true,
     totalBytes: 646_112_798,
     files: [
@@ -94,7 +96,9 @@ export const LOCAL_VOICE_MODELS: readonly LocalVoiceModel[] = Object.freeze([
     sourceRepo: "onnx-community/whisper-base",
     languages: ["multilingual"],
     quantization: "int8",
-    supportsWebGpu: true,
+    // Dynamic INT8 ONNX graphs (DynamicQuantizeLinear/MatMulInteger/ConvInteger) are silently
+    // corrupted by onnxruntime-web's WebGPU EP and run slower than WASM; run on WASM for accuracy.
+    supportsWebGpu: false,
     supportsWasm: true,
     totalBytes: 78_994_184,
     files: [
@@ -154,7 +158,9 @@ export const LOCAL_VOICE_MODELS: readonly LocalVoiceModel[] = Object.freeze([
     sourceRepo: "onnx-community/whisper-tiny",
     languages: ["multilingual"],
     quantization: "int8",
-    supportsWebGpu: true,
+    // Dynamic INT8 ONNX graphs (DynamicQuantizeLinear/MatMulInteger/ConvInteger) are silently
+    // corrupted by onnxruntime-web's WebGPU EP and run slower than WASM; run on WASM for accuracy.
+    supportsWebGpu: false,
     supportsWasm: true,
     totalBytes: 43_068_757,
     files: [

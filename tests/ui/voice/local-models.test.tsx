@@ -75,13 +75,14 @@ function makeChunkedResponse(chunks: Uint8Array[], status = 200, contentLength?:
 }
 
 describe("LOCAL_VOICE_MODELS catalog", () => {
-  it("marks NVIDIA Parakeet TDT 0.6B v2 INT8 as recommended with CC-BY-4.0 and includes Whisper MIT fallback", () => {
+  it("marks NVIDIA Parakeet TDT 0.6B v2 INT8 as recommended with CC-BY-4.0, routes INT8 catalog models to WASM, and includes Whisper MIT fallback", () => {
     const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8");
     expect(parakeet).toBeDefined();
     expect(parakeet?.recommended).toBe(true);
     expect(parakeet?.license).toBe("CC-BY-4.0");
     expect(parakeet?.architecture).toBe("parakeet-tdt");
-    expect(parakeet?.supportsWebGpu).toBe(true);
+    // Dynamic INT8 ONNX models must not use onnxruntime-web WebGPU EP (corrupts activations).
+    expect(parakeet?.supportsWebGpu).toBe(false);
     expect(parakeet?.supportsWasm).toBe(true);
     expect(parakeet?.totalBytes).toBeGreaterThan(600_000_000);
     expect(parakeet?.totalBytes).toBeLessThan(700_000_000);
@@ -94,11 +95,25 @@ describe("LOCAL_VOICE_MODELS catalog", () => {
     expect(whisperBase).toBeDefined();
     expect(whisperBase?.license).toBe("MIT");
     expect(whisperBase?.architecture).toBe("whisper");
+    expect(whisperBase?.supportsWebGpu).toBe(false);
+    expect(whisperBase?.supportsWasm).toBe(true);
     expect(whisperBase?.totalBytes).toBeGreaterThan(70_000_000);
     expect(whisperBase?.totalBytes).toBeLessThan(150_000_000);
     expect(whisperBase?.files.reduce((sum, f) => sum + f.sizeBytes, 0)).toBe(
       whisperBase?.totalBytes,
     );
+
+    const whisperTiny = getLocalVoiceModel("whisper-tiny-int8");
+    expect(whisperTiny).toBeDefined();
+    expect(whisperTiny?.supportsWebGpu).toBe(false);
+    expect(whisperTiny?.supportsWasm).toBe(true);
+
+    for (const entry of LOCAL_VOICE_MODELS) {
+      if (entry.quantization === "int8") {
+        expect(entry.supportsWebGpu).toBe(false);
+        expect(entry.supportsWasm).toBe(true);
+      }
+    }
 
     expect(LOCAL_VOICE_MODELS.filter((m) => m.recommended)).toHaveLength(1);
     expect(getLocalVoiceModel("missing-model")).toBeUndefined();
