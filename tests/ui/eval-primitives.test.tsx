@@ -530,20 +530,45 @@ describe("BarChart", () => {
     expect(await axe(hCustom)).toHaveNoViolations();
     unmountHCustom();
 
-    // Clamping (min 4, max 80) and fallback for non-positive / NaN
+    // Clamping (min 4, max 80), rx clamping below 3, and fallback for non-positive / non-finite
     const { container: clampContainer, unmount: unmountClamp } = render(() => (
       <div>
         <BarChart orientation="vertical" barWidth={1} data={[{ id: "a", label: "A", value: 10 }]} />
         <BarChart orientation="vertical" barWidth={240} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="horizontal" barWidth={4} data={[{ id: "a", label: "A", value: 10 }]} />
         <BarChart orientation="horizontal" barWidth={0} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="horizontal" barWidth={-8} data={[{ id: "a", label: "A", value: 10 }]} />
         <BarChart orientation="horizontal" barWidth={Number.NaN} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="horizontal" barWidth={Number.POSITIVE_INFINITY} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart
+          orientation="horizontal"
+          barWidth={-4}
+          series={[
+            { key: "b", label: "Base" },
+            { key: "c", label: "Cand" },
+          ]}
+          data={[{ id: "a", label: "A", values: { b: 10, c: 20 } }]}
+        />
+        <BarChart orientation="vertical" barWidth={0} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="vertical" barWidth={-8} data={[{ id: "a", label: "A", value: 10 }]} />
+        <BarChart orientation="vertical" barWidth={Number.POSITIVE_INFINITY} data={[{ id: "a", label: "A", value: 10 }]} />
       </div>
     ));
     const clampSvgs = Array.from(clampContainer.querySelectorAll('svg[role="img"]'));
     expect(Number(clampSvgs[0]!.querySelector("rect")!.getAttribute("width"))).toBe(4);
+    expect(Number(clampSvgs[0]!.querySelector("rect")!.getAttribute("rx"))).toBe(2);
     expect(Number(clampSvgs[1]!.querySelector("rect")!.getAttribute("width"))).toBe(80);
-    expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    expect(Number(clampSvgs[1]!.querySelector("rect")!.getAttribute("rx"))).toBe(3);
+    expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("height"))).toBe(4);
+    expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("rx"))).toBe(2);
     expect(Number(clampSvgs[3]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    expect(Number(clampSvgs[4]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    expect(Number(clampSvgs[5]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    expect(Number(clampSvgs[6]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
+    expect(Number(clampSvgs[7]!.querySelector("rect")!.getAttribute("height"))).toBe(10);
+    expect(Number(clampSvgs[8]!.querySelector("rect")!.getAttribute("width"))).toBe(28);
+    expect(Number(clampSvgs[9]!.querySelector("rect")!.getAttribute("width"))).toBe(28);
+    expect(Number(clampSvgs[10]!.querySelector("rect")!.getAttribute("width"))).toBe(28);
     unmountClamp();
 
     // Narrow grouped vertical bars with 4-char labels ("100%") keep non-overlapping value label pitch
@@ -630,14 +655,20 @@ describe("BarChart", () => {
     const svgs = Array.from(container.querySelectorAll('svg[role="img"]'));
     expect(svgs).toHaveLength(4);
 
-    // 1. Horizontal single-series default: height=14, rx=3, proportional label/row spacing
+    // 1. Horizontal single-series default: height=14, rx=3, exact refined label/row spacing
     const hSingleRects = Array.from(svgs[0]!.querySelectorAll("rect"));
     expect(hSingleRects.length).toBe(6); // 2 rows * (track + fill + hit)
     expect(hSingleRects.every((r) => Number(r.getAttribute("height")) === 14)).toBe(true);
     expect(hSingleRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
     const hSingleRow0Y = Number(hSingleRects[0]!.getAttribute("y"));
     const hSingleRow1Y = Number(hSingleRects[3]!.getAttribute("y"));
-    expect(hSingleRow1Y - (hSingleRow0Y + 14)).toBeGreaterThanOrEqual(24);
+    const hSingleLabel0 = Array.from(svgs[0]!.querySelectorAll("text")).find(
+      (t) => t.textContent === "JSON Schema",
+    )!;
+    // labelY = rowY + 12, barStartY = rowY + labelLineHeight(15) + labelBarGap(4) = rowY + 19 -> delta = 7
+    expect(hSingleRow0Y - Number(hSingleLabel0.getAttribute("y"))).toBe(7);
+    // Next bar starts after barHeight(14) + rowGap(12) + labelLineHeight(15) + labelBarGap(4) -> 31 units below row0 bar bottom
+    expect(hSingleRow1Y - (hSingleRow0Y + 14)).toBe(31);
     const hSingleVal98 = Array.from(svgs[0]!.querySelectorAll("text")).find((t) => t.textContent === "98%")!;
     expect(Number(hSingleVal98.getAttribute("y"))).toBe(hSingleRow0Y + 14 / 2 + 4);
 
@@ -652,15 +683,15 @@ describe("BarChart", () => {
     expect(hGroupedVals).toHaveLength(2);
     expect(
       Math.abs(Number(hGroupedVals[1]!.getAttribute("y")) - Number(hGroupedVals[0]!.getAttribute("y"))),
-    ).toBeGreaterThanOrEqual(14);
+    ).toBe(14);
 
-    // 3. Vertical single-series default: max width=28, rx=3
+    // 3. Vertical single-series default: width=28, rx=3
     const vSingleRects = Array.from(svgs[2]!.querySelectorAll("rect"));
     expect(vSingleRects).toHaveLength(4);
     expect(vSingleRects.every((r) => Number(r.getAttribute("width")) === 28)).toBe(true);
     expect(vSingleRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
 
-    // 4. Vertical grouped default: width <= 28, rx=3, non-overlapping bars
+    // 4. Vertical grouped default: width=28, rx=3, non-overlapping bars
     const vGroupedRects = Array.from(svgs[3]!.querySelectorAll("rect"));
     expect(vGroupedRects).toHaveLength(4);
     for (const rect of vGroupedRects) {
@@ -673,6 +704,62 @@ describe("BarChart", () => {
     }
 
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("expands default vertical grouped barGap for wide value labels and matches explicit barWidth={28}", () => {
+    const series = [
+      { key: "baseline", label: "Baseline" },
+      { key: "candidate", label: "Candidate" },
+      { key: "target", label: "Target" },
+    ];
+    const data = [
+      { id: "a", label: "Alpha", values: { baseline: 98.5, candidate: 100.0, target: 95.0 } },
+      { id: "b", label: "Beta", values: { baseline: 84.2, candidate: 91.4, target: 90.0 } },
+    ];
+    const formatValue = (v: number) => `${v.toFixed(1)}%`;
+
+    const { container } = render(() => (
+      <div>
+        <BarChart
+          title="Default Grouped Wide Labels"
+          orientation="vertical"
+          maxValue={100}
+          formatValue={formatValue}
+          series={series}
+          data={data}
+        />
+        <BarChart
+          title="Explicit 28 Grouped Wide Labels"
+          orientation="vertical"
+          barWidth={28}
+          maxValue={100}
+          formatValue={formatValue}
+          series={series}
+          data={data}
+        />
+      </div>
+    ));
+
+    const [defaultSvg, explicitSvg] = Array.from(container.querySelectorAll('svg[role="img"]'));
+    expect(defaultSvg).toBeDefined();
+    expect(explicitSvg).toBeDefined();
+
+    // Omitting barWidth produces identical layout to passing barWidth={28}
+    expect(defaultSvg!.getAttribute("viewBox")).toBe(explicitSvg!.getAttribute("viewBox"));
+    const defaultRects = Array.from(defaultSvg!.querySelectorAll("rect"));
+    const explicitRects = Array.from(explicitSvg!.querySelectorAll("rect"));
+    expect(defaultRects).toHaveLength(6);
+    expect(defaultRects.map((r) => r.getAttribute("x"))).toEqual(
+      explicitRects.map((r) => r.getAttribute("x")),
+    );
+    expect(defaultRects.every((r) => Number(r.getAttribute("width")) === 28)).toBe(true);
+
+    // "100.0%" is 6 chars -> minGroupedPitch = ceil(6 * 6.5) + 6 = 45 -> pitch within group >= 45
+    const xs = defaultRects.map((r) => Number(r.getAttribute("x")));
+    expect(xs[1]! - xs[0]!).toBeGreaterThanOrEqual(45);
+    expect(xs[2]! - xs[1]!).toBeGreaterThanOrEqual(45);
+    // Inter-group gap >= 28 units between group 0's last bar right edge and group 1's first bar left edge
+    expect(xs[3]! - (xs[2]! + 28)).toBeGreaterThanOrEqual(28);
   });
 });
 

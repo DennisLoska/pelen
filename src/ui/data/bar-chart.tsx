@@ -309,8 +309,9 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const seriesCount = seriesList ? seriesList.length : 1;
     const count = Math.max(1, props.data.length);
     const customBarWidth = resolveCustomBarWidth(props.barWidth);
+    const barWidth = customBarWidth ?? DEFAULT_VERTICAL_MAX_BAR_WIDTH;
     let maxValueChars = 3;
-    if (customBarWidth !== null && seriesCount > 1 && seriesList) {
+    if (seriesCount > 1 && seriesList) {
       for (const item of props.data) {
         for (const s of seriesList) {
           const len = Array.from(formatVal(finiteNonNegative(item.values?.[s.key]))).length;
@@ -320,17 +321,9 @@ export function BarChart(props: BarChartProps): JSX.Element {
     }
     const minGroupedPitch = Math.max(24, Math.ceil(maxValueChars * 6.5) + 6);
     const barGap =
-      customBarWidth !== null && seriesCount > 1
-        ? Math.max(4, minGroupedPitch - customBarWidth)
-        : 4;
-    const customClusterWidth =
-      customBarWidth !== null
-        ? seriesCount * customBarWidth + Math.max(0, seriesCount - 1) * barGap
-        : null;
-    const groupMinWidth =
-      customClusterWidth !== null
-        ? Math.max(84, Math.ceil(customClusterWidth + 28))
-        : Math.max(84, seriesCount * 28 + 28);
+      seriesCount > 1 ? Math.max(4, minGroupedPitch - barWidth) : 4;
+    const clusterWidth = seriesCount * barWidth + Math.max(0, seriesCount - 1) * barGap;
+    const groupMinWidth = Math.max(84, Math.ceil(clusterWidth + 28));
     const leftPad = 20;
     const rightPad = 20;
     const topPad = 24;
@@ -344,18 +337,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const plotHeight = viewHeight - topPad - bottomPad;
     const baselineY = topPad + plotHeight;
     const groupWidth = plotWidth / count;
-    const usableGroup = groupWidth * 0.72;
-    const barWidth =
-      customBarWidth ??
-      Math.max(
-        8,
-        Math.min(
-          DEFAULT_VERTICAL_MAX_BAR_WIDTH,
-          (usableGroup - Math.max(0, seriesCount - 1) * barGap) / seriesCount,
-        ),
-      );
     const barRadius = Math.min(3, barWidth / 2);
-    const clusterWidth = seriesCount * barWidth + Math.max(0, seriesCount - 1) * barGap;
     const max = computedMax();
 
     const groups = props.data.map((item, itemIdx) => {
