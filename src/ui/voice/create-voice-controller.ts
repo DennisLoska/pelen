@@ -15,6 +15,7 @@ import {
   type LocalWebGpuEngine,
 } from "./local-webgpu-engine.js";
 import type {
+  LocalVoiceModel,
   LocalVoiceRuntimeInfo,
   VoiceLevelState,
   VoiceMode,
@@ -198,8 +199,8 @@ export interface VoiceController extends VoiceLevelState {
   setProcessLocally(enabled: boolean): void;
   /** Currently selected local model ID for `"local"` (WebGPU/ONNX) mode. */
   localModelId: Accessor<string>;
-  /** Selects a local ONNX model ID for `"local"` (WebGPU/ONNX) mode. */
-  setLocalModelId(modelId: string): void;
+  /** Selects a local ONNX catalog model ID or custom {@link LocalVoiceModel} for `"local"` mode. */
+  setLocalModelId(model: string | LocalVoiceModel): void;
   /** Cached result from the latest local WebGPU/WASM runtime probe, or `null`. */
   localRuntime: Accessor<LocalVoiceRuntimeInfo | null>;
   /** Re-runs WebGPU/WASM runtime detection for Option 3 and updates `modeSupport()`. */
@@ -518,9 +519,11 @@ export function createVoiceController(
     browserSpeech.setProcessLocally(enabled);
   };
 
-  const setLocalModelId = (modelId: string): void => {
-    localEngine.setModel(modelId);
-    setLocalModelIdSignal(localEngine.getModel?.()?.id ?? modelId);
+  const setLocalModelId = (model: string | LocalVoiceModel): void => {
+    localEngine.setModel(model);
+    setLocalModelIdSignal(
+      localEngine.getModel?.()?.id ?? (typeof model === "string" ? model : model.id),
+    );
   };
 
   const start = async (): Promise<void> => {

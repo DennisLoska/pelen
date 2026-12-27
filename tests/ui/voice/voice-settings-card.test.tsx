@@ -1,15 +1,17 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AiProviderStatus,
+  AiSettingsClient,
   AiSettingsSnapshot,
   AiVoiceSettingsClient,
   AiVoiceSettingsSnapshot,
 } from "../../../src/chat/index.js";
 import { AiSettingsPanel } from "../../../src/ui/ai/ai-settings-panel.js";
+import { createAiSettings } from "../../../src/ui/ai/create-ai-settings.js";
 import { PelenApiProvider } from "../../../src/ui/api/pelen-api.js";
 import { PelenUiProvider } from "../../../src/ui/i18n/index.js";
 import type { BrowserSpeechEnv } from "../../../src/ui/voice/browser-speech.js";
@@ -21,6 +23,7 @@ import {
   LOCAL_VOICE_MODELS,
   createMemoryModelStore,
 } from "../../../src/ui/voice/local-models.js";
+import type { LocalModelStore, LocalVoiceModel } from "../../../src/ui/voice/types.js";
 import { VoiceSettingsCard } from "../../../src/ui/voice/voice-settings-card.js";
 import { defaultsSnapshot } from "../fixtures/ai-settings.js";
 
@@ -550,5 +553,290 @@ describe("VoiceSettingsCard", () => {
     ));
     expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
+  });
+
+  it("does not revert newer model overrides when an overlapping voice mutation finishes later (F1)", async () => {
+    let resolveVoiceSave!: (res: Response) => void;
+    let getCount = 0;
+    const modelOverrideSnap: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      source: "override",
+      override: { provider: "openai", model: "gpt-5.4-mini" },
+      effective: { provider: "openai", model: "gpt-5.4-mini" },
+      voiceSettings: sampleVoiceSettings,
+    };
+    const staleVoiceSnap: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      voiceSettings: {
+        ...sampleVoiceSettings,
+        source: "override",
+        override: { provider: "openai", model: "gpt-4o-transcribe" },
+        effective: { provider: "openai", model: "gpt-4o-transcribe" },
+      },
+    };
+    const mergedSnap: AiSettingsSnapshot = {
+      ...modelOverrideSnap,
+      voiceSettings: staleVoiceSnap.voiceSettings,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/voice" && method === "PUT") {
+        return await new Promise<Response>((resolve) => {
+          resolveVoiceSave = resolve;
+        });
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return Response.json(modelOverrideSnap);
+      }
+      getCount += 1;
+      return Response.json(getCount === 1 ? { ...defaultsSnapshot, voiceSettings: sampleVoiceSettings } : mergedSnap);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      createRoot(async (dispose) => {
+        try {
+          const ctrl = createAiSettings({ apiBase: "/api", fetch: fetchMock });
+          await ctrl.refresh();
+
+          const voicePromise = ctrl.voice!.save({
+            provider: "openai",
+            model: "gpt-4o-transcribe",
+          });
+          await ctrl.save({ provider: "openai", model: "gpt-5.4-mini" });
+          expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
+
+          resolveVoiceSave(Response.json(staleVoiceSnap));
+          const returned = await voicePromise;
+          // Panel forwards returned snapshot to applySnapshot; must NOT revert newer model override.
+          ctrl.applySnapshot(returned);
+          expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
+
+          await waitFor(() => {
+            expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
+            expect(ctrl.snapshot()?.voiceSettings?.override?.model).toBe("gpt-4o-transcribe");
+          });
+          dispose();
+          resolve();
+        } catch (err) {
+          dispose();
+          reject(err);
+        }
+      });
+    });
+  });
+
+  it("suppresses PelenApiProvider fallback in AiSettingsPanel controlled snapshot and client-without-voice modes (F2)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const snapWithVoice: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      voiceSettings: sampleVoiceSettings,
+    };
+
+    const { unmount } = render(() => (
+      <PelenApiProvider apiBase="/api">
+        <AiSettingsPanel
+          snapshot={snapWithVoice}
+          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
+        />
+      </PelenApiProvider>
+    ));
+
+    expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    unmount();
+
+    const clientWithoutVoice: AiSettingsClient = {
+      get: vi.fn(async () => snapWithVoice),
+      save: vi.fn(async () => snapWithVoice),
+      reset: vi.fn(async () => snapWithVoice),
+    };
+    render(() => (
+      <PelenApiProvider apiBase="/api">
+        <AiSettingsPanel
+          client={clientWithoutVoice}
+          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
+        />
+      </PelenApiProvider>
+    ));
+
+    expect(await screen.findByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("preserves restarted download progress when a canceled download rejects later and surfaces partial cache delete (F3, F4)", async () => {
+    const user = userEvent.setup();
+    const store = createMemoryModelStore();
+    let callCount = 0;
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: (res: Record<string, Uint8Array>) => void;
+
+    const downloadModel = vi.fn((model: LocalVoiceModel) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<Record<string, Uint8Array>>((_, reject) => {
+          rejectFirst = async (err) => {
+            // Simulate partial file cached before abort/error.
+            await store.put(model.files[0]!.url, new Uint8Array([1, 2, 3, 4]), model.files[0]!.contentType);
+            reject(err);
+          };
+        });
+      }
+      return new Promise<Record<string, Uint8Array>>((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+
+    render(() => (
+      <VoiceSettingsCard
+        defaultMode="local"
+        persistMode={false}
+        modelStore={store}
+        downloadModel={downloadModel}
+        detectLocalRuntime={async () => ({
+          webgpuSupported: true,
+          webgpuAdapterAvailable: true,
+          wasmSupported: true,
+          executionProvider: "webgpu",
+          statusMessage: "WebGPU ready.",
+        })}
+      />
+    ));
+
+    const parakeetCard = screen
+      .getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")
+      .closest("[data-local-model-id]") as HTMLElement;
+
+    // Start #1, cancel, immediately start #2 before #1 rejects (F3)
+    await user.click(within(parakeetCard).getByRole("button", { name: /^Download$/i }));
+    await user.click(within(parakeetCard).getByRole("button", { name: /^Cancel$/i }));
+    await user.click(within(parakeetCard).getByRole("button", { name: /^Download$/i }));
+    expect(within(parakeetCard).getByRole("button", { name: /^Cancel$/i })).toBeInTheDocument();
+
+    const abortErr = new Error("Aborted");
+    abortErr.name = "AbortError";
+    rejectFirst(abortErr);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Download #2 must still show Cancel and progress bar!
+    expect(within(parakeetCard).getByRole("button", { name: /^Cancel$/i })).toBeInTheDocument();
+
+    // Finish #2 without storing remaining files -> partial cache Delete cache must appear (F4)
+    resolveSecond({});
+    expect(
+      await within(parakeetCard).findByRole("button", { name: /Delete cache/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("handles rejecting modelStore checks safely without unhandled rejections (F6) and gates save/reset individually (F7)", async () => {
+    const brokenStore: LocalModelStore = {
+      kind: "memory",
+      async get() {
+        throw new Error("IndexedDB blocked");
+      },
+      async has() {
+        throw new Error("IndexedDB blocked");
+      },
+      async size() {
+        throw new Error("IndexedDB blocked");
+      },
+      async put() {},
+      async delete() {},
+      async list() {
+        throw new Error("IndexedDB blocked");
+      },
+      async clear() {},
+    };
+
+    const { unmount } = render(() => (
+      <VoiceSettingsCard
+        defaultMode="local"
+        persistMode={false}
+        modelStore={brokenStore}
+        detectLocalRuntime={async () => ({
+          webgpuSupported: false,
+          webgpuAdapterAvailable: false,
+          wasmSupported: true,
+          executionProvider: "wasm",
+          statusMessage: "WASM fallback.",
+        })}
+      />
+    ));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("IndexedDB blocked");
+    unmount();
+
+    // F7: editable: true with only onSaveVoiceOverride -> Reset stays disabled even when source === "override"
+    const overrideVoice: AiVoiceSettingsSnapshot = {
+      ...sampleVoiceSettings,
+      source: "override",
+      override: { provider: "openai", model: "gpt-4o-transcribe" },
+      effective: { provider: "openai", model: "gpt-4o-transcribe" },
+    };
+    const { unmount: unmount2 } = render(() => (
+      <VoiceSettingsCard
+        defaultMode="provider"
+        persistMode={false}
+        voiceSettings={overrideVoice}
+        onSaveVoiceOverride={vi.fn()}
+      />
+    ));
+    expect(screen.getByRole("button", { name: /Reset Voice Override/i })).toBeDisabled();
+    unmount2();
+
+    // F7: editable: true with no transport at all -> read-only notice & disabled radios
+    render(() => (
+      <VoiceSettingsCard
+        defaultMode="provider"
+        persistMode={false}
+        voiceSettings={sampleVoiceSettings}
+      />
+    ));
+    expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /GPT-4o Transcribe/i })).toBeDisabled();
+  });
+
+  it("supports custom localModels with a shared VoiceController when clicking Use (F8)", async () => {
+    const user = userEvent.setup();
+    const store = createMemoryModelStore();
+    const customModel: LocalVoiceModel = {
+      ...LOCAL_VOICE_MODELS[1]!,
+      id: "custom-whisper-org",
+      label: "Custom Whisper Org",
+      recommended: false,
+    };
+    for (const file of customModel.files) {
+      await store.put(file.url, new Uint8Array([1, 2]), file.contentType);
+    }
+
+    let ctrl!: ReturnType<typeof createVoiceController>;
+    render(() => {
+      ctrl = createVoiceController({ defaultMode: "local", persistMode: false });
+      return (
+        <VoiceSettingsCard
+          controller={ctrl}
+          localModels={[LOCAL_VOICE_MODELS[0]!, customModel]}
+          modelStore={store}
+          detectLocalRuntime={async () => ({
+            webgpuSupported: true,
+            webgpuAdapterAvailable: true,
+            wasmSupported: true,
+            executionProvider: "webgpu",
+            statusMessage: "WebGPU ready.",
+          })}
+        />
+      );
+    });
+
+    const customCard = screen
+      .getByText("Custom Whisper Org")
+      .closest("[data-local-model-id]") as HTMLElement;
+    const useBtn = await within(customCard).findByRole("button", { name: /^Use$/i });
+    await user.click(useBtn);
+    expect(ctrl.localModelId()).toBe("custom-whisper-org");
+    expect(ctrl.localEngine.getModel().id).toBe("custom-whisper-org");
   });
 });

@@ -133,8 +133,12 @@ export interface VoiceSettingsCardProps {
   voiceSettings?: AiVoiceSettingsSnapshot;
   /** Full provider list from {@link AiSettingsSnapshot.providers} used to mark non-STT providers (such as Anthropic) as unsupported. */
   allProviders?: readonly AiProviderStatus[];
-  /** Client used to save (`PUT`) or reset (`DELETE`) server-side voice overrides in Option 2. */
-  voiceClient?: AiVoiceSettingsClient;
+  /**
+   * Client used to save (`PUT`) or reset (`DELETE`) server-side voice overrides in Option 2.
+   * Pass `null` to disable automatic `PelenApiProvider` fallback and keep Option 2 read-only unless
+   * explicit save/reset callbacks are provided.
+   */
+  voiceClient?: AiVoiceSettingsClient | null;
   /** Explicit server voice override endpoint URL used when `voiceClient` and callbacks are omitted. */
   voiceEndpoint?: string;
   /** API Base used to derive the server voice override endpoint when `voiceClient` and `voiceEndpoint` are omitted. */
@@ -418,6 +422,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
   // --- Option 2: Provider API (Server) ----------------------------------------------------
 
   const resolvedVoiceClient = createMemo<AiVoiceSettingsClient | undefined>(() => {
+    if (props.voiceClient === null) return undefined;
     if (props.voiceClient !== undefined) return props.voiceClient;
     if (props.onSaveVoiceOverride !== undefined || props.onResetVoiceOverride !== undefined) {
       return undefined;
@@ -449,22 +454,28 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     ),
   );
 
+  const hasSaveTransport = (): boolean =>
+    resolvedVoiceClient() !== undefined || props.onSaveVoiceOverride !== undefined;
+
+  const hasResetTransport = (): boolean =>
+    resolvedVoiceClient() !== undefined || props.onResetVoiceOverride !== undefined;
+
   const canMutateVoice = (): boolean =>
-    Boolean(props.voiceSettings?.editable) &&
-    (resolvedVoiceClient() !== undefined ||
-      props.onSaveVoiceOverride !== undefined ||
-      props.onResetVoiceOverride !== undefined);
+    Boolean(props.voiceSettings?.editable) && (hasSaveTransport() || hasResetTransport());
+
+  const canSelectRoute = (): boolean =>
+    Boolean(props.voiceSettings?.editable) && hasSaveTransport();
 
   const canSaveVoice = (): boolean => {
     const sel = selectedRoute();
     const vs = props.voiceSettings;
-    if (!canMutateVoice() || !vs || !sel || providerSaving()) return false;
+    if (!vs?.editable || !hasSaveTransport() || !sel || providerSaving()) return false;
     return !isSameOverride(sel, vs.override);
   };
 
   const canResetVoice = (): boolean => {
     const vs = props.voiceSettings;
-    if (!canMutateVoice() || !vs || providerSaving()) return false;
+    if (!vs?.editable || !hasResetTransport() || providerSaving()) return false;
     return vs.source === "override";
   };
 
@@ -553,13 +564,29 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
   const [localError, setLocalError] = createSignal<string | null>(null);
   const downloadAborts = new Map<string, AbortController>();
 
+  let modelStatusSeq = 0;
+
   const refreshModelStatuses = async (): Promise<void> => {
+    const seq = ++modelStatusSeq;
     const activeStore = store();
-    const entries = await Promise.all(
-      models().map(async (model) => [model.id, await getLocalModelStatus(model, { store: activeStore })] as const),
-    );
-    if (!disposed) {
-      setModelStatuses(Object.fromEntries(entries));
+    try {
+      const entries = await Promise.all(
+        models().map(
+          async (model) =>
+            [model.id, await getLocalModelStatus(model, { store: activeStore })] as const,
+        ),
+      );
+      if (!disposed && seq === modelStatusSeq) {
+        setModelStatuses(Object.fromEntries(entries));
+      }
+    } catch (err) {
+      if (!disposed && seq === modelStatusSeq) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Could not inspect cached local models.";
+        setLocalError(message);
+      }
     }
   };
 
@@ -654,9 +681,6 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
           }
         },
       });
-      if (!disposed) {
-        await refreshModelStatuses();
-      }
     } catch (err) {
       if (!disposed && !abort.signal.aborted && !isAbortError(err)) {
         const message =
@@ -664,15 +688,19 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
         setLocalError(message);
       }
     } finally {
-      if (downloadAborts.get(model.id) === abort) {
+      const isCurrent = downloadAborts.get(model.id) === abort;
+      if (isCurrent) {
         downloadAborts.delete(model.id);
       }
       if (!disposed) {
-        setDownloadProgress((prev) => {
-          const next = { ...prev };
-          delete next[model.id];
-          return next;
-        });
+        if (isCurrent) {
+          setDownloadProgress((prev) => {
+            const next = { ...prev };
+            delete next[model.id];
+            return next;
+          });
+        }
+        await refreshModelStatuses();
       }
     }
   };
@@ -690,15 +718,15 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     });
   };
 
-  const handleUseLocalModel = (modelId: string): void => {
+  const handleUseLocalModel = (model: LocalVoiceModel): void => {
     if (props.localModelId === undefined) {
       if (props.controller) {
-        props.controller.setLocalModelId(modelId);
+        props.controller.setLocalModelId(model);
       } else {
-        setUncontrolledLocalModelId(modelId);
+        setUncontrolledLocalModelId(model.id);
       }
     }
-    props.onLocalModelChange?.(modelId);
+    props.onLocalModelChange?.(model.id);
   };
 
   const handleDeleteModelCache = async (model: LocalVoiceModel): Promise<void> => {
@@ -1069,7 +1097,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                         class="grid gap-2 sm:grid-cols-2"
                         onKeyDown={(e) => {
                           const list = vs().catalog;
-                          if (!vs().editable || providerSaving() || list.length === 0) return;
+                          if (!canSelectRoute() || providerSaving() || list.length === 0) return;
                           const forward = e.key === "ArrowRight" || e.key === "ArrowDown";
                           const backward = e.key === "ArrowLeft" || e.key === "ArrowUp";
                           if (!forward && !backward) return;
@@ -1099,7 +1127,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                                 type="button"
                                 role="radio"
                                 aria-checked={checked()}
-                                disabled={providerSaving() || !vs().editable}
+                                disabled={providerSaving() || !canSelectRoute()}
                                 onClick={() =>
                                   setSelectedRoute({
                                     provider: entry.provider,
@@ -1147,7 +1175,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                   </div>
 
                   <Show
-                    when={vs().editable}
+                    when={canMutateVoice()}
                     fallback={
                       <p class="text-xs text-muted-foreground">{t().readOnlyVoiceNotice}</p>
                     }
@@ -1293,7 +1321,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                                       type="button"
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleUseLocalModel(model.id)}
+                                      onClick={() => handleUseLocalModel(model)}
                                     >
                                       <IconCheck size={14} />
                                       <span>{t().useModel}</span>

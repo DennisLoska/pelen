@@ -569,9 +569,13 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                     {...(props.voiceController ? { controller: props.voiceController } : {})}
                     {...(snap().voiceSettings ? { voiceSettings: snap().voiceSettings } : {})}
                     allProviders={snap().providers}
-                    {...(controller()?.voice ?? props.voiceClient
-                      ? { voiceClient: controller()?.voice ?? props.voiceClient }
-                      : {})}
+                    voiceClient={
+                      controller() !== undefined
+                        ? props.client !== undefined && props.client.voice === undefined
+                          ? null
+                          : controller()!.voice
+                        : (props.voiceClient ?? null)
+                    }
                     {...(controller()?.applySnapshot ?? props.onVoiceSettingsSaved
                       ? {
                           onVoiceSettingsSaved:

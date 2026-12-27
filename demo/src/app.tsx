@@ -43,16 +43,33 @@ function Workspace() {
   const chat = createPelenChat({ uploads: true });
   const telemetry = createSystemTelemetry();
   const [draft, setDraft] = createSignal("");
+  let browserSessionPrefix: string | null = null;
   const voice = createVoiceController({
     defaultMode: "provider",
     mimeType: "audio/webm",
-    onTranscript: (text) => {
-      setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()} ${text}` : text));
+    onTranscript: (text, mode) => {
+      if (mode === "browser") {
+        // Browser Web Speech emits cumulative finalized transcripts per session under continuous mode.
+        if (browserSessionPrefix === null) {
+          browserSessionPrefix = draft().trimEnd();
+        }
+        const prefix = browserSessionPrefix;
+        setDraft(prefix.length > 0 ? `${prefix} ${text}` : text);
+      } else {
+        setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()} ${text}` : text));
+      }
     },
     onError: (message) => toast({ title: "Voice input failed", description: message, variant: "destructive" }),
   });
 
+  createEffect(() => {
+    if (voice.state() === "idle") {
+      browserSessionPrefix = null;
+    }
+  });
+
   async function sendChat(text: string, attachments?: ChatAttachmentRef[]) {
+    browserSessionPrefix = null;
     setDraft("");
     if (attachments !== undefined) {
       await chat.send(text, attachments);
@@ -70,6 +87,7 @@ function Workspace() {
     id => applied().has(id));
 
   function closeChat() {
+    browserSessionPrefix = null;
     voice.cancel();
     setChatOpen(false);
   }

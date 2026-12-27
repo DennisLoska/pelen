@@ -534,6 +534,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   };
 
   let ladderWrites = 0;
+  let voiceWrites = 0;
   let reconcileNeeded = false;
 
   const providerModelsUrl = (): string =>
@@ -571,6 +572,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       disposed ||
       !reconcileNeeded ||
       ladderWrites > 0 ||
+      voiceWrites > 0 ||
       activeMutationController ||
       models.busy()
     ) {
@@ -614,7 +616,10 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       const current = snapshot();
       if (
         current === undefined ||
-        (version === snapshotVersion && !activeMutationController && ladderWrites === 0)
+        (version === snapshotVersion &&
+          !activeMutationController &&
+          ladderWrites === 0 &&
+          voiceWrites === 0)
       ) {
         commitReconciled(data);
         return;
@@ -734,8 +739,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     method: "PUT" | "DELETE",
     override: AiVoiceOverride | undefined,
     callerSignal?: AbortSignal,
-  ): Promise<AiSettingsSnapshot> =>
-    withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
+  ): Promise<AiSettingsSnapshot> => {
+    const pending = withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
       const myWriteSeq = ++writeSeq;
       let data: unknown;
       if (target.client) {
@@ -766,13 +771,30 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         throw new Error("Invalid AI settings response.");
       }
       if (myWriteSeq > committedWriteSeq) {
+        // Clone and register so panel onVoiceSettingsSaved -> applySnapshot skips double-commit.
+        const result = { ...data };
+        ladderResults.add(result);
         detach();
-        commitWrite(data, myWriteSeq);
-      } else {
-        detach();
+        commitWrite(result, myWriteSeq);
+        return result;
       }
-      return data;
+
+      // Another write committed after this voice mutation began; reconcile once active writes settle.
+      reconcileNeeded = true;
+      const current = snapshot();
+      const result = { ...(current !== undefined ? current : data) };
+      ladderResults.add(result);
+      detach();
+      return result;
     }, callerSignal);
+    voiceWrites += 1;
+    const settled = (): void => {
+      voiceWrites -= 1;
+      settleReconcile();
+    };
+    pending.then(settled, settled);
+    return pending;
+  };
 
   const voice: AiVoiceSettingsClient = {
     save: (override, signal) => runVoiceMutation("PUT", override, signal),
