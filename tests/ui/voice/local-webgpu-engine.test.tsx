@@ -489,4 +489,148 @@ describe("createLocalWebGpuEngine", () => {
     expect(sawTargetType).toBe("int64");
     expect(releaseCalls).toBe(2);
   });
+
+  it("protects warm fast-path transcribe() from synchronous unload(), coalesces model switches during async release, and isolates per-waiter aborts", async () => {
+    const store = createMemoryModelStore();
+    const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    const whisper = getLocalVoiceModel("whisper-tiny-int8")!;
+    for (const file of parakeet.files) {
+      await store.put(
+        file.url,
+        file.role === "vocab"
+          ? new TextEncoder().encode("<unk> 0\n▁Hi 1\n<blk> 2\n")
+          : file.role === "encoder"
+            ? new Uint8Array([1])
+            : file.role === "decoder_joint"
+              ? new Uint8Array([2])
+              : new TextEncoder().encode("{}"),
+      );
+    }
+    for (const file of whisper.files) {
+      await store.put(
+        file.url,
+        file.role === "tokenizer"
+          ? new TextEncoder().encode(
+              JSON.stringify({
+                model: { vocab: { "Ġok": 7 } },
+                added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
+              }),
+            )
+          : file.role === "encoder"
+            ? new Uint8Array([3])
+            : file.role === "decoder"
+              ? new Uint8Array([4])
+              : new TextEncoder().encode("{}"),
+      );
+    }
+
+    let parakeetReleased = false;
+    const pendingReleases: Array<() => void> = [];
+    let whisperCreateCalls = 0;
+    const pendingWhisperCreates: Array<() => void> = [];
+    let wStep = 0;
+
+    const fakeOrt: OnnxRuntimeWebLike = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes) {
+          if (bytes[0] === 1) {
+            return {
+              release: () =>
+                new Promise<void>((res) => {
+                  pendingReleases.push(() => {
+                    parakeetReleased = true;
+                    res();
+                  });
+                }),
+              async run() {
+                if (parakeetReleased) throw new Error("Ran on released Parakeet session!");
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 0]), [1, 2, 1]),
+                  encoded_lengths: createTensor("int64", BigInt64Array.from([1n]), [1]),
+                };
+              },
+            };
+          }
+          if (bytes[0] === 2) {
+            return {
+              async run() {
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 10, 0, 0, 10, 0, 0, 0]), [1, 1, 1, 8]),
+                  output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                  output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                };
+              },
+            };
+          }
+          whisperCreateCalls += 1;
+          if (bytes[0] === 3 && whisperCreateCalls === 1) {
+            await new Promise<void>((res) => {
+              pendingWhisperCreates.push(res);
+            });
+          }
+          if (bytes[0] === 3) {
+            return {
+              async run() {
+                return {
+                  last_hidden_state: createTensor("float32", new Float32Array([0]), [1, 1, 1]),
+                };
+              },
+            };
+          }
+          return {
+            async run() {
+              const logits = new Float32Array(50260);
+              logits[wStep++ % 2 === 0 ? 7 : 50257] = 100;
+              return { logits: createTensor("float32", logits, [1, 1, 50260]) };
+            },
+          };
+        },
+      },
+    };
+
+    const engine = createLocalWebGpuEngine({
+      model: parakeet,
+      store,
+      ort: fakeOrt,
+      detectRuntime: async () => ({
+        webgpuSupported: false,
+        webgpuAdapterAvailable: false,
+        wasmSupported: true,
+        executionProvider: "wasm",
+        statusMessage: "WASM",
+      }),
+    });
+
+    // Warm up Parakeet.
+    expect((await engine.transcribe(new Float32Array(1600))).text).toBe("Hi");
+
+    // 1. Synchronous unload() right after warm transcribe() must NOT release before encoderSession.run() finishes.
+    const warmCall = engine.transcribe(new Float32Array(1600));
+    const unloadWarm = engine.unload();
+    expect(parakeetReleased).toBe(false);
+    await vi.waitFor(() => expect(pendingReleases.length).toBeGreaterThan(0));
+    pendingReleases.shift()?.();
+    const [warmResult] = await Promise.all([warmCall, unloadWarm]);
+    expect(warmResult.text).toBe("Hi");
+    expect(parakeetReleased).toBe(true);
+
+    // 2. Concurrent switches to Whisper while Parakeet release() is pending coalesce into one load,
+    //    and aborting caller 1 does NOT abort caller 2.
+    parakeetReleased = false;
+    pendingReleases.length = 0;
+    expect((await engine.transcribe(new Float32Array(1600))).text).toBe("Hi");
+
+    const ac1 = new AbortController();
+    const w1 = engine.transcribe(new Float32Array(1600), { model: whisper, signal: ac1.signal });
+    const w2 = engine.transcribe(new Float32Array(1600), { model: whisper });
+    ac1.abort(new Error("caller1 aborted"));
+    await expect(w1).rejects.toThrow("caller1 aborted");
+    await vi.waitFor(() => expect(pendingReleases.length).toBeGreaterThan(0));
+    pendingReleases.shift()?.();
+    await vi.waitFor(() => expect(pendingWhisperCreates.length).toBeGreaterThan(0));
+    pendingWhisperCreates.shift()?.();
+    expect((await w2).text).toBe("ok");
+    expect(whisperCreateCalls).toBe(2); // 1 encoder + 1 decoder only
+  });
 });

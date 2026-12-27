@@ -276,7 +276,7 @@ export async function loadOnnxRuntimeWeb(): Promise<OnnxRuntimeWebLike> {
   } catch (err) {
     const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
     throw new Error(
-      `Optional dependency "onnxruntime-web" could not be loaded${detail}. Install it with "npm install onnxruntime-web"; in Vite/Rollup browser apps pass "ort" or "loadOrt: () => import('onnxruntime-web')".`,
+      `Optional dependency "onnxruntime-web" could not be loaded${detail}. Install it with "npm install onnxruntime-web"; in Vite/Rollup browser apps pass "ort" or a "loadOrt" callback.`,
       { cause: err },
     );
   }
@@ -828,11 +828,24 @@ function resolveWhisperPrompt(
 export function createLocalWebGpuEngine(
   options: LocalWebGpuEngineOptions = {},
 ): LocalWebGpuEngine {
+  interface LoadWaiter {
+    aborted: boolean;
+    resolve: (bundle: LoadedModelBundle) => void;
+    reject: (err: unknown) => void;
+    cleanup: () => void;
+  }
+  interface InFlightLoad {
+    readonly modelId: string;
+    readonly generation: number;
+    readonly controller: AbortController;
+    readonly waiters: Set<LoadWaiter>;
+  }
+
   const store = options.store ?? createDefaultModelStore();
   let activeModel = resolveModel(options.model);
   let loaded: LoadedModelBundle | null = null;
   let loadGeneration = 0;
-  let inFlightLoad: { modelId: string; generation: number; promise: Promise<LoadedModelBundle> } | null = null;
+  let inFlightLoad: InFlightLoad | null = null;
   let ortModule: OnnxRuntimeWebLike | null = options.ort ?? null;
   let disposed = false;
   const activeBundleCounts = new WeakMap<LoadedModelBundle, number>();
@@ -891,9 +904,32 @@ export function createLocalWebGpuEngine(
     }
   };
 
+  const abortInFlightLoad = (load: InFlightLoad | null, reason: Error): void => {
+    if (!load) {
+      return;
+    }
+    load.controller.abort(reason);
+    const waiters = [...load.waiters];
+    load.waiters.clear();
+    for (const waiter of waiters) {
+      waiter.aborted = true;
+      waiter.cleanup();
+      waiter.reject(reason);
+    }
+  };
+
   const unload = async (): Promise<void> => {
     loadGeneration += 1;
+    const superseded = inFlightLoad;
     inFlightLoad = null;
+    abortInFlightLoad(
+      superseded,
+      new Error(
+        disposed
+          ? "Local WebGPU speech engine has been disposed."
+          : "Local WebGPU model load was superseded by unload or model change.",
+      ),
+    );
     const previous = loaded;
     loaded = null;
     await scheduleRelease(previous);
@@ -978,123 +1014,227 @@ export function createLocalWebGpuEngine(
     }
   };
 
-  const loadBundleInternal = async (
-    model: LocalVoiceModel,
-    generation: number,
-    signal?: AbortSignal,
-  ): Promise<LoadedModelBundle> => {
-    const files = await loadModelFiles(model, signal);
-    const ort = await ensureOrt();
-    const runtime = await detectRuntime();
-    if (runtime.executionProvider === "none") {
-      throw new Error(runtime.statusMessage);
-    }
-
-    const encoderBytes = files.encoder;
-    const decoderBytes =
-      model.architecture === "parakeet-tdt" ? files.decoder_joint : files.decoder;
-    if (!encoderBytes || !decoderBytes) {
-      throw new Error(`Model "${model.label}" is missing required ONNX weight files.`);
-    }
-
-    let executionProvider: "webgpu" | "wasm" =
-      runtime.executionProvider === "webgpu" && model.supportsWebGpu ? "webgpu" : "wasm";
-    let sessions: { encoder: OnnxInferenceSessionLike; decoder: OnnxInferenceSessionLike };
-
-    try {
-      sessions = await createSessionPair(ort, encoderBytes, decoderBytes, executionProvider);
-    } catch (err) {
-      if (executionProvider === "webgpu" && runtime.wasmSupported && model.supportsWasm) {
-        executionProvider = "wasm";
-        sessions = await createSessionPair(ort, encoderBytes, decoderBytes, "wasm");
-      } else {
-        throw err;
-      }
-    }
-
-    const textDecoder = new TextDecoder("utf-8");
-    let bundle: LoadedModelBundle;
-    if (model.architecture === "parakeet-tdt") {
-      const cfg = model.config as ParakeetTdtModelConfig;
-      const vocabBytes = files.vocab;
-      if (!vocabBytes) {
-        await releaseBundle({
-          modelId: model.id,
-          executionProvider,
-          encoderSession: sessions.encoder,
-          decoderSession: sessions.decoder,
-        });
-        throw new Error(`Model "${model.label}" is missing vocab.txt.`);
-      }
-      bundle = {
-        modelId: model.id,
-        executionProvider,
-        encoderSession: sessions.encoder,
-        decoderSession: sessions.decoder,
-        parakeetVocab: parseParakeetVocab(textDecoder.decode(vocabBytes), cfg.blankTokenId),
-      };
-    } else {
-      const tokenizerBytes = files.tokenizer;
-      if (!tokenizerBytes) {
-        await releaseBundle({
-          modelId: model.id,
-          executionProvider,
-          encoderSession: sessions.encoder,
-          decoderSession: sessions.decoder,
-        });
-        throw new Error(`Model "${model.label}" is missing tokenizer.json.`);
-      }
-      bundle = {
-        modelId: model.id,
-        executionProvider,
-        encoderSession: sessions.encoder,
-        decoderSession: sessions.decoder,
-        whisperTokenizer: parseWhisperTokenizer(textDecoder.decode(tokenizerBytes)),
-      };
-    }
-
-    if (disposed || generation !== loadGeneration) {
-      await releaseBundle(bundle);
-      throw new Error(
-        disposed
-          ? "Local WebGPU speech engine has been disposed."
-          : "Local WebGPU model load was superseded by unload or model change.",
+  const attachWaiter = (load: InFlightLoad, signal?: AbortSignal): Promise<LoadedModelBundle> => {
+    if (signal?.aborted) {
+      return Promise.reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : Object.assign(new Error("Transcription aborted."), { name: "AbortError" }),
       );
     }
-    const previous = loaded;
-    loaded = bundle;
-    if (previous && previous !== bundle) {
-      await scheduleRelease(previous);
-    }
-    return bundle;
+    return new Promise<LoadedModelBundle>((resolve, reject) => {
+      let onAbort: (() => void) | undefined;
+      const waiter: LoadWaiter = {
+        aborted: false,
+        resolve,
+        reject,
+        cleanup: () => {
+          if (signal && onAbort) {
+            signal.removeEventListener("abort", onAbort);
+            onAbort = undefined;
+          }
+        },
+      };
+      if (signal) {
+        onAbort = () => {
+          if (waiter.aborted) {
+            return;
+          }
+          waiter.aborted = true;
+          waiter.cleanup();
+          load.waiters.delete(waiter);
+          if (load.waiters.size === 0 && inFlightLoad === load) {
+            loadGeneration += 1;
+            inFlightLoad = null;
+            load.controller.abort(
+              signal.reason instanceof Error
+                ? signal.reason
+                : Object.assign(new Error("Transcription aborted."), { name: "AbortError" }),
+            );
+          }
+          waiter.reject(
+            signal.reason instanceof Error
+              ? signal.reason
+              : Object.assign(new Error("Transcription aborted."), { name: "AbortError" }),
+          );
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      load.waiters.add(waiter);
+    });
   };
 
-  const ensureLoaded = async (
+  const runLoad = async (
+    model: LocalVoiceModel,
+    load: InFlightLoad,
+    previous: LoadedModelBundle | null,
+  ): Promise<void> => {
+    const rejectRemaining = (err: unknown): void => {
+      if (inFlightLoad === load) {
+        inFlightLoad = null;
+      }
+      const waiters = [...load.waiters];
+      load.waiters.clear();
+      for (const waiter of waiters) {
+        waiter.aborted = true;
+        waiter.cleanup();
+        waiter.reject(err);
+      }
+    };
+
+    try {
+      if (previous) {
+        await scheduleRelease(previous);
+      }
+      if (disposed || load.generation !== loadGeneration || load.controller.signal.aborted) {
+        throw new Error(
+          disposed
+            ? "Local WebGPU speech engine has been disposed."
+            : "Local WebGPU model load was superseded by unload or model change.",
+        );
+      }
+
+      const files = await loadModelFiles(model, load.controller.signal);
+      const ort = await ensureOrt();
+      const runtime = await detectRuntime();
+      if (runtime.executionProvider === "none") {
+        throw new Error(runtime.statusMessage);
+      }
+      if (disposed || load.generation !== loadGeneration || load.controller.signal.aborted) {
+        throw new Error(
+          disposed
+            ? "Local WebGPU speech engine has been disposed."
+            : "Local WebGPU model load was superseded by unload or model change.",
+        );
+      }
+
+      const encoderBytes = files.encoder;
+      const decoderBytes =
+        model.architecture === "parakeet-tdt" ? files.decoder_joint : files.decoder;
+      if (!encoderBytes || !decoderBytes) {
+        throw new Error(`Model "${model.label}" is missing required ONNX weight files.`);
+      }
+
+      let executionProvider: "webgpu" | "wasm" =
+        runtime.executionProvider === "webgpu" && model.supportsWebGpu ? "webgpu" : "wasm";
+      let sessions: { encoder: OnnxInferenceSessionLike; decoder: OnnxInferenceSessionLike };
+
+      try {
+        sessions = await createSessionPair(ort, encoderBytes, decoderBytes, executionProvider);
+      } catch (err) {
+        if (executionProvider === "webgpu" && runtime.wasmSupported && model.supportsWasm) {
+          executionProvider = "wasm";
+          sessions = await createSessionPair(ort, encoderBytes, decoderBytes, "wasm");
+        } else {
+          throw err;
+        }
+      }
+
+      const textDecoder = new TextDecoder("utf-8");
+      let bundle: LoadedModelBundle;
+      if (model.architecture === "parakeet-tdt") {
+        const cfg = model.config as ParakeetTdtModelConfig;
+        const vocabBytes = files.vocab;
+        if (!vocabBytes) {
+          await releaseBundle({
+            modelId: model.id,
+            executionProvider,
+            encoderSession: sessions.encoder,
+            decoderSession: sessions.decoder,
+          });
+          throw new Error(`Model "${model.label}" is missing vocab.txt.`);
+        }
+        bundle = {
+          modelId: model.id,
+          executionProvider,
+          encoderSession: sessions.encoder,
+          decoderSession: sessions.decoder,
+          parakeetVocab: parseParakeetVocab(textDecoder.decode(vocabBytes), cfg.blankTokenId),
+        };
+      } else {
+        const tokenizerBytes = files.tokenizer;
+        if (!tokenizerBytes) {
+          await releaseBundle({
+            modelId: model.id,
+            executionProvider,
+            encoderSession: sessions.encoder,
+            decoderSession: sessions.decoder,
+          });
+          throw new Error(`Model "${model.label}" is missing tokenizer.json.`);
+        }
+        bundle = {
+          modelId: model.id,
+          executionProvider,
+          encoderSession: sessions.encoder,
+          decoderSession: sessions.decoder,
+          whisperTokenizer: parseWhisperTokenizer(textDecoder.decode(tokenizerBytes)),
+        };
+      }
+
+      if (disposed || load.generation !== loadGeneration || load.controller.signal.aborted) {
+        await releaseBundle(bundle);
+        throw new Error(
+          disposed
+            ? "Local WebGPU speech engine has been disposed."
+            : "Local WebGPU model load was superseded by unload or model change.",
+        );
+      }
+
+      // Synchronously publish, retain for every surviving waiter, and resolve without yielding.
+      const surviving = [...load.waiters].filter((waiter) => !waiter.aborted);
+      load.waiters.clear();
+      if (inFlightLoad === load) {
+        inFlightLoad = null;
+      }
+      if (surviving.length === 0) {
+        await releaseBundle(bundle);
+        return;
+      }
+      loaded = bundle;
+      for (const waiter of surviving) {
+        waiter.cleanup();
+        retainBundle(bundle);
+        waiter.resolve(bundle);
+      }
+    } catch (err) {
+      rejectRemaining(err);
+    }
+  };
+
+  const acquireRetainedBundle = (
     model: LocalVoiceModel,
     signal?: AbortSignal,
   ): Promise<LoadedModelBundle> => {
     if (disposed) {
-      throw new Error("Local WebGPU speech engine has been disposed.");
+      return Promise.reject(new Error("Local WebGPU speech engine has been disposed."));
     }
     if (loaded && loaded.modelId === model.id) {
-      return loaded;
+      retainBundle(loaded);
+      return Promise.resolve(loaded);
     }
     if (inFlightLoad && inFlightLoad.modelId === model.id) {
-      return await inFlightLoad.promise;
+      return attachWaiter(inFlightLoad, signal);
     }
-    if (loaded && loaded.modelId !== model.id) {
-      const previous = loaded;
-      loaded = null;
-      await scheduleRelease(previous);
-    }
+
+    const superseded = inFlightLoad;
+    const previous = loaded;
+    loaded = null;
     const generation = ++loadGeneration;
-    const promise = loadBundleInternal(model, generation, signal).finally(() => {
-      if (inFlightLoad?.generation === generation) {
-        inFlightLoad = null;
-      }
-    });
-    inFlightLoad = { modelId: model.id, generation, promise };
-    return await promise;
+    const load: InFlightLoad = {
+      modelId: model.id,
+      generation,
+      controller: new AbortController(),
+      waiters: new Set(),
+    };
+    inFlightLoad = load;
+    abortInFlightLoad(
+      superseded,
+      new Error("Local WebGPU model load was superseded by unload or model change."),
+    );
+
+    const waiterPromise = attachWaiter(load, signal);
+    void runLoad(model, load, previous);
+    return waiterPromise;
   };
 
   const transcribe = async (
@@ -1103,8 +1243,7 @@ export function createLocalWebGpuEngine(
   ): Promise<VoiceTranscriptionResult> => {
     const model = resolveModel(txOptions.model ?? activeModel);
     throwIfAborted(txOptions.signal);
-    const bundle = await ensureLoaded(model, txOptions.signal);
-    retainBundle(bundle);
+    const bundle = await acquireRetainedBundle(model, txOptions.signal);
     try {
       throwIfAborted(txOptions.signal);
       const ort = await ensureOrt();
