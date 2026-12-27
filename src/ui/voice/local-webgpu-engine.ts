@@ -790,6 +790,40 @@ function detectTargetDtype(session: OnnxInferenceSessionLike): "int32" | "int64"
   return type && type.toLowerCase().includes("int64") ? "int64" : "int32";
 }
 
+function isDynamicInt8Quantization(quantization: string): boolean {
+  const normalized = quantization.trim().toLowerCase();
+  return (
+    normalized === "int8" ||
+    normalized === "uint8" ||
+    normalized === "qint8" ||
+    normalized === "quint8"
+  );
+}
+
+function selectExecutionProvider(
+  model: LocalVoiceModel,
+  runtime: LocalVoiceRuntimeInfo,
+): "webgpu" | "wasm" {
+  if (runtime.executionProvider === "none") {
+    throw new Error(runtime.statusMessage);
+  }
+  const int8Model = isDynamicInt8Quantization(model.quantization);
+  if (runtime.executionProvider === "webgpu" && model.supportsWebGpu && !int8Model) {
+    return "webgpu";
+  }
+  if (runtime.wasmSupported && model.supportsWasm) {
+    return "wasm";
+  }
+  if ((int8Model || !model.supportsWebGpu) && model.supportsWasm && !runtime.wasmSupported) {
+    throw new Error(
+      `Model "${model.label}" (${model.quantization.toUpperCase()}) requires WebAssembly for accurate local inference, and WebAssembly is unavailable on this device.`,
+    );
+  }
+  throw new Error(
+    `Model "${model.label}" cannot run on this device: no compatible execution provider (WebGPU/WASM) is available.`,
+  );
+}
+
 function resolveWhisperPrompt(
   config: WhisperModelConfig,
   tokenizer: WhisperTokenizer,
@@ -815,6 +849,10 @@ function resolveWhisperPrompt(
  * @returns A {@link LocalWebGpuEngine} handle.
  * @remarks Dynamically imports `onnxruntime-web` only when transcribing unless
  * `ort` or `loadOrt` is supplied, keeping `openai` as the sole hard runtime dependency.
+ * Dynamically quantized INT8 models (including the built-in Parakeet and Whisper INT8
+ * catalog entries) are routed to the WASM execution provider because `onnxruntime-web`'s
+ * WebGPU EP silently corrupts INT8 quantized operator graphs; float/FP16/Q4 models with
+ * `supportsWebGpu: true` use WebGPU with automatic fallback to WASM.
  * Whisper transcription currently decodes the first 30-second chunk (`chunkLengthSec`).
  * @example
  * ```ts
@@ -1097,9 +1135,7 @@ export function createLocalWebGpuEngine(
       const files = await loadModelFiles(model, load.controller.signal);
       const ort = await ensureOrt();
       const runtime = await detectRuntime();
-      if (runtime.executionProvider === "none") {
-        throw new Error(runtime.statusMessage);
-      }
+      let executionProvider: "webgpu" | "wasm" = selectExecutionProvider(model, runtime);
       if (disposed || load.generation !== loadGeneration || load.controller.signal.aborted) {
         throw new Error(
           disposed
@@ -1115,8 +1151,6 @@ export function createLocalWebGpuEngine(
         throw new Error(`Model "${model.label}" is missing required ONNX weight files.`);
       }
 
-      let executionProvider: "webgpu" | "wasm" =
-        runtime.executionProvider === "webgpu" && model.supportsWebGpu ? "webgpu" : "wasm";
       let sessions: { encoder: OnnxInferenceSessionLike; decoder: OnnxInferenceSessionLike };
 
       try {
