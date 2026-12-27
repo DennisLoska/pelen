@@ -373,7 +373,7 @@
     "name": "AppShell",
     "export": "AppShell",
     "category": "layout",
-    "description": "Router-agnostic application layout supporting desktop sidebar or full-width top-header navigation (layout='sidebar' | 'header'), mobile drawer or sticky bottom bar (mobileNav='drawer' | 'bottom-bar'), fillViewport for full-height views, and automatic --pelen-chat-inset push coordination with ChatSidebar.",
+    "description": "Router-agnostic application layout supporting a viewport-anchored, optionally collapsible icon-only desktop sidebar or full-width top-header navigation (layout='sidebar' | 'header'), mobile drawer or sticky bottom bar (mobileNav='drawer' | 'bottom-bar'), fillViewport for full-height views, and automatic --pelen-chat-inset push coordination with ChatSidebar.",
     "usage": "import { A, useLocation } from \"@solidjs/router\";\nimport type { JSX } from \"solid-js\";\nimport { AppShell, type ShellLink } from \"@pelen/kit/ui\";\n\nconst Link: ShellLink = (props) => <A {...props} />;\n\nexport function Layout(props: { children?: JSX.Element }) {\n  const location = useLocation();\n  return (\n    <AppShell\n      brand={<span>Acme AI</span>}\n      currentPath={location.pathname}\n      link={Link}\n      nav={[{ title: \"App\", items: [{ href: \"/\", label: \"Dashboard\", match: \"exact\" }, { href: \"/chat\", label: \"Assistant\" }] }]}\n    >\n      {props.children}\n    </AppShell>\n  );\n}",
     "propsInterface": "AppShellProps"
   },
@@ -400,7 +400,7 @@
     "name": "SidebarNav",
     "export": "SidebarNav",
     "category": "layout",
-    "description": "Navigation list with grouped collapsible sections, nested expandable submenus, icons, badges, and an active indicator; used inside AppShell or on its own.",
+    "description": "Navigation list with grouped collapsible sections, nested expandable submenus, an icon-only collapsed rail mode with tooltips and section dividers, icons, badges, and an active indicator; used inside AppShell or on its own.",
     "usage": "import { IconMessage, SidebarNav } from \"@pelen/kit/ui\";\n\nexport function Nav() {\n  return (\n    <SidebarNav\n      currentPath=\"/components/button\"\n      nav={[\n        {\n          id: \"workspace\",\n          title: \"Workspace\",\n          collapsible: true,\n          defaultOpen: true,\n          items: [\n            { href: \"/\", label: \"Dashboard\", match: \"exact\" },\n            { href: \"/chat\", label: \"Assistant\", icon: IconMessage },\n          ],\n        },\n        {\n          id: \"components\",\n          title: \"Components\",\n          collapsible: true,\n          defaultOpen: false,\n          items: [\n            {\n              id: \"primitives\",\n              label: \"Primitives\",\n              children: [\n                { href: \"/components/button\", label: \"Button\", match: \"exact\" },\n                { href: \"/components/collapsible\", label: \"Collapsible\", match: \"exact\" },\n              ],\n            },\n          ],\n        },\n      ]}\n    />\n  );\n}",
     "propsInterface": "SidebarNavProps"
   },

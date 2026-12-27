@@ -37,7 +37,7 @@ Import Tailwind v4 bridges in your app CSS:
 
 ### Shell, Rich Chat, Media, Data, Telemetry, Usage & Eval Lab
 
-- Layout, shell & theme: `HStack`, `VStack`, `Grid`, `Divider`, `AppShell` (`layout="sidebar" | "header"`, `mobileNav="drawer" | "bottom-bar"`, `mobileNavItems`, `navVariant`, `statusStrip`, `headerActions`, `fillViewport`, auto `--pelen-chat-inset`), `AppHeader`, `TopNav` (`"pills" | "tabs"`), `SidebarNav` (collapsible sections, nested `children`), `MobileTopbar` (`hideMenu`), `MobileBottomNav` (`shortLabel`, safe-area padding, `--pelen-bottom-nav-inset` cleared by `ChatLauncher` + `bottomOffset` and `Toaster`), `PageHeader` (`variant="default" | "flush"`), `ThemeSwitcher`, `createTheme`, `cn`.
+- Layout, shell & theme: `HStack`, `VStack`, `Grid`, `Divider`, `AppShell` (`layout="sidebar" | "header"`, `collapsible`, `collapsed`, `defaultCollapsed`, `onCollapsedChange`, `collapsedBrand`, `collapsedFooter`, `mobileNav="drawer" | "bottom-bar"`, `mobileNavItems`, `navVariant`, `statusStrip`, `headerActions`, `fillViewport`, `--pelen-chat-inset`), `AppHeader`, `TopNav` (`"pills" | "tabs"`), `SidebarNav` (sections, `children`, `collapsed`), `MobileTopbar` (`hideMenu`), `MobileBottomNav` (`shortLabel`, `--pelen-bottom-nav-inset`), `PageHeader` (`variant="default" | "flush"`), `ThemeSwitcher`, `createTheme`, `cn`.
 - Chat & voice: `createPelenChat` (`uploads: true | ChatUploadOptions` -> `chat.uploads`), `ChatLauncher`, `ChatSidebar` (`mode="overlay" | "push"`, `--pelen-chat-inset` on `md+`, `onWidthChange`, `publishInset`), `ChatPanel` (auto-binds `chat.uploads`), `ChatComposer` (`onRetryAttachment`), `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList` (`onRename`, `sessionActions`, `onDelete`, `onBulkDelete`, `confirmDelete`, `formatDate`), `AttachmentStrip` (`onRetry`, `progress`, `error`, `retryable`), `ToolCallPill`, `Markdown` (`safeHref`, `size`, `stripThinking`, `headingOffset`). Pass `showUsage` on chat surfaces for `CostBadge` pills and session spend.
 - Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`onError`), `VideoPlayer` (`safeArtifactUrl` + validated `blob:`, `maxHeight`, `autoplay` never mutes, `ref`, `onLoadedMetadata`, floating controls, portaled settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, error fallback), `MediaCard` (`MediaCardSection`, `footer`, `onImageError`, dropdown-safe slots), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`; live read-only item).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart` (`barWidth`), `DiffView`, `CompareBar`.
@@ -167,6 +167,6 @@ export function JobChatDrawer(props: { chat: PelenChat; open: boolean; onClose: 
 ## Anti-patterns
 
 - Calling `createPelenChat`, `createVoiceRecorder`, or `createSystemTelemetry` inline in JSX instead of once in the component body.
-- Importing `@pelen/kit/ui` on the server or in React apps without SolidJS optional `peerDependencies`.
+- Importing `@pelen/kit/ui` on the server or in React apps without SolidJS optional peers.
 - Hardcoding colors instead of `cn(...)` with `@pelen/kit/themes` Semantic Tokens (`bg-card`, `text-foreground`, `border-border`) and `--syn-*`.
-- Passing unsanitized HTML or media URLs when `<Markdown>` (`safeHref`) and `safeMediaUrl` sanitize them.
+- Passing unsanitized HTML or media URLs instead of `<Markdown>` (`safeHref`) and `safeMediaUrl`.

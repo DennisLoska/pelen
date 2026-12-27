@@ -1,9 +1,11 @@
+import { Tooltip as KobalteTooltip } from "@kobalte/core/tooltip";
 import {
   createEffect,
   createMemo,
   createSignal,
   For,
   on,
+  onCleanup,
   Show,
   splitProps,
   type Component,
@@ -14,7 +16,13 @@ import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconChevronRight, type IconProps } from "../icons.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
-import { DefaultShellLink, normalizeSections } from "./nav-utils.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../primitives/popover.js";
+import { TooltipContent } from "../primitives/tooltip.js";
+import {
+  collectAllNavigableDescendants,
+  DefaultShellLink,
+  normalizeSections,
+} from "./nav-utils.js";
 
 /** Single navigation item rendered inside {@link SidebarNav}, {@link TopNav}, or {@link MobileBottomNav}. */
 export interface NavItem {
@@ -81,6 +89,12 @@ export interface SidebarNavProps {
   size?: "desktop" | "mobile";
   /** Accessible name for the `<nav>` landmark. @default "Main" */
   label?: string;
+  /**
+   * Renders the navigation as a compact icon-only rail with right-placed hover/focus tooltips,
+   * popover submenus for nested items, and subtle horizontal section dividers instead of heading text.
+   * @default false
+   */
+  collapsed?: boolean;
   /** Optional callback invoked when a navigation link is clicked. */
   onNavigate?: () => void;
 }
@@ -339,8 +353,273 @@ function NavList(props: NavListProps): JSX.Element {
   );
 }
 
+function itemMonogram(item: NavItem): string {
+  const source = (item.shortLabel ?? item.label).trim();
+  return source.length > 0 ? source.slice(0, 1).toUpperCase() : "?";
+}
+
+function CollapsedNavTooltip(props: {
+  enabled: boolean;
+  label: string;
+  children: JSX.Element;
+}): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+  let pointerDown = false;
+  let triggerEl: HTMLDivElement | undefined;
+
+  const clearPointerDown = (): void => {
+    pointerDown = false;
+  };
+
+  createEffect(() => {
+    if (!props.enabled) {
+      setOpen(false);
+    }
+  });
+
+  onCleanup(() => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerup", clearPointerDown);
+    }
+  });
+
+  return (
+    <KobalteTooltip
+      open={props.enabled && open()}
+      onOpenChange={(next) => {
+        if (!props.enabled) {
+          setOpen(false);
+          return;
+        }
+        setOpen(next);
+      }}
+      disabled={!props.enabled}
+      placement="right"
+      gutter={8}
+      openDelay={150}
+      closeDelay={100}
+    >
+      <KobalteTooltip.Trigger
+        as="div"
+        type={undefined}
+        ref={(el: HTMLDivElement) => {
+          triggerEl = el;
+        }}
+        class="w-full"
+        onPointerDown={() => {
+          pointerDown = true;
+          if (typeof window !== "undefined") {
+            window.addEventListener("pointerup", clearPointerDown, { once: true });
+          }
+        }}
+        onFocusIn={() => {
+          if (props.enabled && !pointerDown) {
+            setOpen(true);
+          }
+        }}
+        onFocusOut={(event: FocusEvent) => {
+          const next = event.relatedTarget as Node | null;
+          if (!next || !triggerEl?.contains(next)) {
+            setOpen(false);
+          }
+        }}
+      >
+        {props.children}
+      </KobalteTooltip.Trigger>
+      <TooltipContent>{props.label}</TooltipContent>
+    </KobalteTooltip>
+  );
+}
+
+function CollapsedNavSubmenu(props: {
+  item: NavItem;
+  currentPath: string;
+  link: ShellLink;
+  size?: "desktop" | "mobile";
+  onNavigate?: () => void;
+}): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+  const subItems = createMemo(() => {
+    const out: NavItem[] = [];
+    if (props.item.href) {
+      out.push({ ...props.item, badge: undefined });
+    }
+    collectAllNavigableDescendants(props.item.children, out);
+    return out;
+  });
+  const active = () =>
+    isNavItemActive(props.item, props.currentPath) ||
+    hasActiveDescendant(props.item.children, props.currentPath);
+
+  createEffect(
+    on(
+      () => props.currentPath,
+      () => setOpen(false),
+      { defer: true },
+    ),
+  );
+
+  return (
+    <Popover open={open()} onOpenChange={setOpen} placement="right-start">
+      <CollapsedNavTooltip enabled={!open()} label={props.item.label}>
+        <PopoverTrigger
+          aria-label={props.item.label}
+          class={cn(
+            "relative flex w-full cursor-pointer items-center justify-center rounded-md px-0 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            props.size === "mobile" ? "min-h-11" : "h-9",
+            active() && "bg-accent font-medium text-accent-foreground",
+          )}
+        >
+          <Show when={active()}>
+            <span
+              aria-hidden="true"
+              class="absolute inset-y-1.5 left-0 w-1 rounded-r bg-primary"
+            />
+          </Show>
+          <Show
+            when={props.item.icon}
+            fallback={
+              <span aria-hidden="true" class="text-xs font-semibold uppercase leading-none">
+                {itemMonogram(props.item)}
+              </span>
+            }
+          >
+            {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
+          </Show>
+        </PopoverTrigger>
+      </CollapsedNavTooltip>
+      <PopoverContent aria-label={props.item.label} class="min-w-48 p-1.5">
+        <ul class="flex flex-col gap-0.5">
+          <For each={subItems()}>
+            {(child) => {
+              const childActive = () => isNavItemActive(child, props.currentPath);
+              return (
+                <li>
+                  <Dynamic
+                    component={props.link}
+                    href={child.href!}
+                    aria-current={childActive() ? "page" : undefined}
+                    onClick={() => {
+                      setOpen(false);
+                      props.onNavigate?.();
+                    }}
+                    class={cn(
+                      "flex h-9 items-center gap-2 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      childActive() && "bg-accent font-medium text-accent-foreground",
+                    )}
+                  >
+                    <Show when={child.icon}>
+                      {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
+                    </Show>
+                    <span class="truncate">{child.label}</span>
+                    <Show when={child.badge}>
+                      <span class="ml-auto shrink-0">{child.badge}</span>
+                    </Show>
+                  </Dynamic>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function CollapsedNavList(props: {
+  items: NavItem[];
+  currentPath: string;
+  link: ShellLink;
+  size?: "desktop" | "mobile";
+  onNavigate?: () => void;
+}): JSX.Element {
+  return (
+    <ul class="flex flex-col gap-1">
+      <For each={props.items}>
+        {(item) => {
+          const active = () => isNavItemActive(item, props.currentPath);
+          const hasNavigableChildren = () =>
+            collectAllNavigableDescendants(item.children).length > 0;
+          const renderGlyph = () => (
+            <Show
+              when={item.icon}
+              fallback={
+                <span aria-hidden="true" class="text-xs font-semibold uppercase leading-none">
+                  {itemMonogram(item)}
+                </span>
+              }
+            >
+              {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
+            </Show>
+          );
+
+          return (
+            <li>
+              <Show
+                when={hasNavigableChildren()}
+                fallback={
+                  <Show
+                    when={item.href}
+                    fallback={
+                      <CollapsedNavTooltip enabled label={item.label}>
+                        <div
+                          class={cn(
+                            "flex w-full items-center justify-center rounded-md px-0 text-sm text-muted-foreground",
+                            props.size === "mobile" ? "min-h-11" : "h-9",
+                          )}
+                        >
+                          {renderGlyph()}
+                          <span class="sr-only">{item.label}</span>
+                        </div>
+                      </CollapsedNavTooltip>
+                    }
+                  >
+                    {(href) => (
+                      <CollapsedNavTooltip enabled label={item.label}>
+                        <Dynamic
+                          component={props.link}
+                          href={href()}
+                          aria-current={active() ? "page" : undefined}
+                          onClick={() => props.onNavigate?.()}
+                          class={cn(
+                            "relative flex w-full items-center justify-center rounded-md px-0 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            props.size === "mobile" ? "min-h-11" : "h-9",
+                            active() && "bg-accent font-medium text-accent-foreground",
+                          )}
+                        >
+                          <Show when={active()}>
+                            <span
+                              aria-hidden="true"
+                              class="absolute inset-y-1.5 left-0 w-1 rounded-r bg-primary"
+                            />
+                          </Show>
+                          {renderGlyph()}
+                          <span class="sr-only">{item.label}</span>
+                        </Dynamic>
+                      </CollapsedNavTooltip>
+                    )}
+                  </Show>
+                }
+              >
+                <CollapsedNavSubmenu
+                  item={item}
+                  currentPath={props.currentPath}
+                  link={props.link}
+                  size={props.size}
+                  onNavigate={props.onNavigate}
+                />
+              </Show>
+            </li>
+          );
+        }}
+      </For>
+    </ul>
+  );
+}
+
 /**
- * Router-agnostic sidebar navigation supporting flat items, collapsible sections, nested submenus, and active indicators.
+ * Router-agnostic sidebar navigation supporting flat items, collapsible sections, nested submenus,
+ * an icon-only collapsed rail with hover/focus tooltips and horizontal section dividers, and active indicators.
  *
  * @example
  * ```tsx
@@ -368,8 +647,19 @@ function NavList(props: NavListProps): JSX.Element {
  */
 export function SidebarNav(props: SidebarNavProps): JSX.Element {
   const ui = usePelenUi();
-  const [local] = splitProps(props, ["nav", "currentPath", "link", "size", "label", "onNavigate"]);
+  const [local] = splitProps(props, [
+    "nav",
+    "currentPath",
+    "link",
+    "size",
+    "label",
+    "collapsed",
+    "onNavigate",
+  ]);
   const sections = createMemo(() => normalizeSections(local.nav));
+  const nonEmptySections = createMemo(() =>
+    sections().filter((section) => section.items.length > 0),
+  );
   const [openOverrides, setOpenOverrides] = createSignal<Record<string, boolean>>({});
 
   const isKeyOpen = (key: string, defaultOpen: boolean, activeDescendant: boolean): boolean => {
@@ -409,74 +699,103 @@ export function SidebarNav(props: SidebarNavProps): JSX.Element {
   );
 
   return (
-    <nav aria-label={local.label ?? ui.messages().shell.mainNav} class="flex flex-col gap-4">
-      <For each={sections()}>
-        {(section, sectionIndex) => {
-          const sectionKey = () => getSectionKey(section, sectionIndex());
-          const isCollapsible = () => Boolean(section.collapsible && section.title);
-          const activeInside = () => hasActiveDescendant(section.items, local.currentPath);
-          const isOpen = () => isKeyOpen(sectionKey(), section.defaultOpen ?? true, activeInside());
+    <nav
+      aria-label={local.label ?? ui.messages().shell.mainNav}
+      class={cn("flex flex-col", local.collapsed ? "gap-1.5" : "gap-4")}
+    >
+      <Show
+        when={!local.collapsed}
+        fallback={
+          <For each={nonEmptySections()}>
+            {(section, sectionIndex) => (
+              <>
+                <Show when={sectionIndex() > 0}>
+                  <div
+                    role="separator"
+                    aria-orientation="horizontal"
+                    class="mx-auto my-1 h-px w-6 bg-border"
+                  />
+                </Show>
+                <CollapsedNavList
+                  items={section.items}
+                  currentPath={local.currentPath}
+                  link={local.link ?? DefaultShellLink}
+                  size={local.size}
+                  onNavigate={local.onNavigate}
+                />
+              </>
+            )}
+          </For>
+        }
+      >
+        <For each={sections()}>
+          {(section, sectionIndex) => {
+            const sectionKey = () => getSectionKey(section, sectionIndex());
+            const isCollapsible = () => Boolean(section.collapsible && section.title);
+            const activeInside = () => hasActiveDescendant(section.items, local.currentPath);
+            const isOpen = () => isKeyOpen(sectionKey(), section.defaultOpen ?? true, activeInside());
 
-          return (
-            <Show
-              when={isCollapsible()}
-              fallback={
-                <div class="flex flex-col gap-1">
-                  <Show when={section.title}>
-                    <div class="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {section.title}
-                    </div>
-                  </Show>
-                  <NavList
-                    items={section.items}
-                    parentKey={sectionKey()}
-                    currentPath={local.currentPath}
-                    link={local.link ?? DefaultShellLink}
-                    size={local.size}
-                    onNavigate={local.onNavigate}
-                    isKeyOpen={isKeyOpen}
-                    setKeyOpen={setKeyOpen}
-                  />
-                </div>
-              }
-            >
-              <Collapsible
-                open={isOpen()}
-                onOpenChange={(open) => setKeyOpen(sectionKey(), open)}
-                class="flex flex-col gap-1"
+            return (
+              <Show
+                when={isCollapsible()}
+                fallback={
+                  <div class="flex flex-col gap-1">
+                    <Show when={section.title}>
+                      <div class="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        {section.title}
+                      </div>
+                    </Show>
+                    <NavList
+                      items={section.items}
+                      parentKey={sectionKey()}
+                      currentPath={local.currentPath}
+                      link={local.link ?? DefaultShellLink}
+                      size={local.size}
+                      onNavigate={local.onNavigate}
+                      isKeyOpen={isKeyOpen}
+                      setKeyOpen={setKeyOpen}
+                    />
+                  </div>
+                }
               >
-                <CollapsibleTrigger
-                  class={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
-                    local.size === "mobile" ? "min-h-10" : "h-8",
-                  )}
+                <Collapsible
+                  open={isOpen()}
+                  onOpenChange={(open) => setKeyOpen(sectionKey(), open)}
+                  class="flex flex-col gap-1"
                 >
-                  <span class="truncate">{section.title}</span>
-                  <IconChevronRight
-                    size={14}
+                  <CollapsibleTrigger
                     class={cn(
-                      "shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                      isOpen() && "rotate-90",
+                      "flex w-full items-center justify-between gap-2 rounded-md px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
+                      local.size === "mobile" ? "min-h-10" : "h-8",
                     )}
-                  />
-                </CollapsibleTrigger>
-                <CollapsibleContent class="overflow-visible">
-                  <NavList
-                    items={section.items}
-                    parentKey={sectionKey()}
-                    currentPath={local.currentPath}
-                    link={local.link ?? DefaultShellLink}
-                    size={local.size}
-                    onNavigate={local.onNavigate}
-                    isKeyOpen={isKeyOpen}
-                    setKeyOpen={setKeyOpen}
-                  />
-                </CollapsibleContent>
-              </Collapsible>
-            </Show>
-          );
-        }}
-      </For>
+                  >
+                    <span class="truncate">{section.title}</span>
+                    <IconChevronRight
+                      size={14}
+                      class={cn(
+                        "shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                        isOpen() && "rotate-90",
+                      )}
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent class="overflow-visible">
+                    <NavList
+                      items={section.items}
+                      parentKey={sectionKey()}
+                      currentPath={local.currentPath}
+                      link={local.link ?? DefaultShellLink}
+                      size={local.size}
+                      onNavigate={local.onNavigate}
+                      isKeyOpen={isKeyOpen}
+                      setKeyOpen={setKeyOpen}
+                    />
+                  </CollapsibleContent>
+                </Collapsible>
+              </Show>
+            );
+          }}
+        </For>
+      </Show>
     </nav>
   );
 }

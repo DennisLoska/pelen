@@ -790,7 +790,7 @@ function ShellExample() {
   return (
     <div class="w-full min-w-0 overflow-hidden rounded-lg border border-border">
       <AppShell brand={<span>Acme AI</span>} currentPath={path()} nav={exampleNav} link={Link} footer={null}
-        class="min-h-56 [&>aside]:static [&>aside]:h-56 [&>aside]:w-32 [&>aside]:text-xs">
+        class="min-h-56 [&>aside]:static [&>aside]:h-56 [&>aside]:w-32 [&>aside]:text-xs [&>div]:md:pl-0">
         <div class="p-3 text-sm">{path() === "/dashboard" ? "Dashboard" : "Assistant"}</div>
       </AppShell>
     </div>

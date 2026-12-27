@@ -1107,7 +1107,7 @@ describe("Shell, Code, Data, Media, and System localization", () => {
     const [locale, setLocale] = createSignal<PelenUiLocale>("de");
     render(() => (
       <PelenUiProvider locale={locale()}>
-        <AppShell brand={<span>App</span>} nav={[{ href: "/", label: "Start" }]} currentPath="/">
+        <AppShell collapsible brand={<span>App</span>} nav={[{ href: "/", label: "Start" }]} currentPath="/">
           <CodeBlock code="const x = 1;" />
           <DataTable
             rows={[]}
@@ -1193,6 +1193,7 @@ describe("Shell, Code, Data, Media, and System localization", () => {
 
     expect(screen.getByRole("navigation", { name: "Hauptnavigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Navigation öffnen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Seitenleiste einklappen" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Code kopieren" })).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Suchen…")).toBeInTheDocument();
     expect(screen.getByText("Keine Ergebnisse gefunden.")).toBeInTheDocument();

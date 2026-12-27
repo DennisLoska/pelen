@@ -49,6 +49,8 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     navigation: "Navigation",
     openNavigation: "Navigation öffnen",
     headerStatus: "Statusleiste",
+    collapseSidebar: "Seitenleiste einklappen",
+    expandSidebar: "Seitenleiste ausklappen",
     toggleSection: (label) => `${label} umschalten`,
   },
   chat: {

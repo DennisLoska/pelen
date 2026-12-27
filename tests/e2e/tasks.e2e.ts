@@ -162,14 +162,17 @@ test("changes the theme and keeps it", async ({ page, open }) => {
   await expect(html).toHaveAttribute("data-theme", "tokyo-night");
 });
 
-test("keeps the desktop sidebar full-height, theme footer labeled, and all five Kanban lanes visible", async ({ page, open }) => {
+test("keeps the desktop sidebar viewport-anchored, collapsible to an icon rail, and all five Kanban lanes visible", async ({ page, open, checkA11y }) => {
   await open("tasks");
   const viewport = page.viewportSize();
   expect(viewport).not.toBeNull();
   if (!viewport || viewport.width < 1280) return;
 
   const aside = page.locator("aside");
+  const main = page.getByRole("main");
   await expect(aside).toBeVisible();
+  await expect(aside.getByText("Workspace", { exact: true })).toBeVisible();
+  await expect(aside.getByText("Operations", { exact: true })).toBeVisible();
   await expect(aside.getByText("Theme", { exact: true })).toBeVisible();
   await expect(aside.getByRole("button", { name: "Change theme" })).toBeVisible();
 
@@ -182,23 +185,76 @@ test("keeps the desktop sidebar full-height, theme footer labeled, and all five 
   const metrics = await page.evaluate(() => {
     const asideEl = document.querySelector("aside");
     const rootEl = asideEl?.parentElement ?? null;
-    const stickyEl = asideEl?.firstElementChild ?? null;
     const boardEl = document.querySelector(".board");
+    const asideRect = asideEl?.getBoundingClientRect();
     return {
       rootHeight: rootEl?.getBoundingClientRect().height ?? 0,
-      asideHeight: asideEl?.getBoundingClientRect().height ?? 0,
-      stickyHeight: stickyEl?.getBoundingClientRect().height ?? 0,
+      asideTop: asideRect?.top ?? -1,
+      asideHeight: asideRect?.height ?? 0,
+      asideWidth: asideRect?.width ?? 0,
+      asidePosition: asideEl ? getComputedStyle(asideEl).position : "",
       boardScrollWidth: boardEl?.scrollWidth ?? 0,
       boardClientWidth: boardEl?.clientWidth ?? 0,
     };
   });
 
   expect(metrics.rootHeight).toBeGreaterThan(viewport.height);
-  expect(metrics.asideHeight).toBeGreaterThanOrEqual(metrics.rootHeight - 1);
-  expect(metrics.stickyHeight).toBeLessThanOrEqual(viewport.height + 1);
+  expect(metrics.asidePosition).toBe("fixed");
+  expect(Math.abs(metrics.asideTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs(metrics.asideHeight - viewport.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(metrics.asideWidth - 240)).toBeLessThanOrEqual(2);
   expect(metrics.boardScrollWidth).toBeLessThanOrEqual(metrics.boardClientWidth + 1);
+
+  // Scrolling the page down keeps the fixed sidebar pinned to the top and full viewport height
+  await page.evaluate(() => window.scrollTo(0, 240));
+  const scrolled = await page.evaluate(() => {
+    const asideRect = document.querySelector("aside")?.getBoundingClientRect();
+    return {
+      scrollY: window.scrollY,
+      asideTop: asideRect?.top ?? -1,
+      asideHeight: asideRect?.height ?? 0,
+    };
+  });
+  expect(scrolled.scrollY).toBeGreaterThan(0);
+  expect(Math.abs(scrolled.asideTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs(scrolled.asideHeight - viewport.height)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   const doneBox = await doneLane.boundingBox();
   expect(doneBox).not.toBeNull();
   expect((doneBox?.x ?? 0) + (doneBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
+
+  // Collapse the desktop sidebar to the compact 64px icon rail
+  const collapseBtn = aside.getByRole("button", { name: "Collapse sidebar" });
+  await collapseBtn.click();
+  await expect(aside).toHaveAttribute("data-collapsed", "true");
+  await expect(aside.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+  await expect(aside.getByText("Workspace", { exact: true })).toHaveCount(0);
+  await expect(aside.getByText("Operations", { exact: true })).toHaveCount(0);
+  await expect(aside.getByRole("separator")).toHaveCount(1);
+  await expect(aside.getByRole("button", { name: "Change theme" })).toBeVisible();
+
+  await expect.poll(async () => {
+    const asideBox = await aside.boundingBox();
+    const mainBox = await main.boundingBox();
+    if (!asideBox || !mainBox) return false;
+    return Math.abs(asideBox.width - 64) <= 2 && Math.abs(mainBox.x - 64) <= 2;
+  }).toBe(true);
+
+  // Hovering an icon-only link reveals its accessible tooltip
+  const settingsLink = aside.getByRole("link", { name: "Settings" });
+  await settingsLink.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Settings");
+  await checkA11y("tasks");
+
+  // Expanding restores the 240px sidebar and section headings
+  await aside.getByRole("button", { name: "Expand sidebar" }).click();
+  await expect(aside).not.toHaveAttribute("data-collapsed", "true");
+  await expect(aside.getByText("Workspace", { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const asideBox = await aside.boundingBox();
+    const mainBox = await main.boundingBox();
+    if (!asideBox || !mainBox) return false;
+    return Math.abs(asideBox.width - 240) <= 2 && Math.abs(mainBox.x - 240) <= 2;
+  }).toBe(true);
 });

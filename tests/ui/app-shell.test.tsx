@@ -25,7 +25,7 @@ describe("App Shell navigation", () => {
     expect(isNavItemActive({ href: "/settings", label: "Settings", match: "exact" }, "/settings/ai")).toBe(false);
   });
 
-  it("renders desktop navigation, active state, default theme footer, and content", () => {
+  it("renders desktop navigation in a viewport-anchored fixed rail, active state, default theme footer, and content", () => {
     const { container } = render(() => (
       <AppShell
         brand="Acme"
@@ -36,12 +36,21 @@ describe("App Shell navigation", () => {
       </AppShell>
     ));
     const aside = container.querySelector("aside");
-    expect(aside).toHaveClass("w-60", "bg-card", "border-r", "md:flex");
-    expect(aside).not.toHaveClass("sticky", "h-dvh");
-    const stickyFrame = aside?.firstElementChild;
-    expect(stickyFrame).toHaveClass("sticky", "top-0", "flex", "h-dvh", "max-h-full", "flex-col");
-    expect(stickyFrame).toContainElement(screen.getByRole("navigation", { name: "Main" }));
-    expect(stickyFrame).toContainElement(screen.getByRole("button", { name: "Change theme" }));
+    expect(aside).toHaveClass(
+      "w-60",
+      "bg-card",
+      "border-r",
+      "md:fixed",
+      "md:inset-y-0",
+      "md:left-0",
+      "md:z-30",
+      "md:flex",
+    );
+    expect(aside).not.toHaveClass("sticky");
+    expect(aside).toContainElement(screen.getByRole("navigation", { name: "Main" }));
+    expect(aside).toContainElement(screen.getByRole("button", { name: "Change theme" }));
+    const contentColumn = screen.getByRole("main").parentElement;
+    expect(contentColumn).toHaveClass("md:pl-60");
     const settings = screen.getByRole("link", { name: "Settings" });
     expect(settings).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
@@ -597,5 +606,201 @@ describe("App Shell slot ownership and focus", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Change theme" })).toBeInTheDocument(),
     );
+  });
+});
+
+describe("AppShell collapsible icon-only desktop sidebar", () => {
+  it("toggles between expanded and collapsed icon-only rail in uncontrolled mode while keeping focus on the toggle button", async () => {
+    const user = userEvent.setup();
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const onCollapsedChange = vi.fn();
+      const { container } = render(() => (
+        <AppShell
+          brand={<span data-testid="full-brand">Acme Workspace</span>}
+          collapsedBrand={<span data-testid="mini-brand">A</span>}
+          collapsible
+          onCollapsedChange={onCollapsedChange}
+          currentPath="/search"
+          nav={[
+            {
+              title: "Workspace",
+              items: [{ href: "/", label: "Home", icon: IconSearch, match: "exact" }],
+            },
+            {
+              title: "Tools",
+              items: [{ href: "/search", label: "Search", icon: IconSearch }],
+            },
+          ]}
+        >
+          content
+        </AppShell>
+      ));
+
+      const aside = container.querySelector("aside")!;
+      const contentColumn = screen.getByRole("main").parentElement!;
+      const toggle = screen.getByRole("button", { name: "Collapse sidebar" });
+
+      expect(aside).toHaveClass("w-60", "motion-reduce:transition-none");
+      expect(aside).not.toHaveAttribute("data-collapsed");
+      expect(contentColumn).toHaveClass("md:pl-60", "motion-reduce:transition-none");
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("full-brand")).toBeInTheDocument();
+      expect(screen.queryByTestId("mini-brand")).toBeNull();
+      expect(screen.getByText("Workspace")).toBeInTheDocument();
+      expect(screen.getByText("Tools")).toBeInTheDocument();
+
+      toggle.focus();
+      await user.keyboard("{Enter}");
+
+      expect(onCollapsedChange).toHaveBeenCalledWith(true);
+      expect(aside).toHaveClass("w-16");
+      expect(aside).toHaveAttribute("data-collapsed", "true");
+      expect(contentColumn).toHaveClass("md:pl-16");
+      expect(toggle).toHaveAccessibleName("Expand sidebar");
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(toggle).toHaveFocus();
+      expect(screen.queryByTestId("full-brand")).toBeNull();
+      expect(screen.getByTestId("mini-brand")).toBeInTheDocument();
+      expect(screen.queryByText("Workspace")).toBeNull();
+      expect(screen.queryByText("Tools")).toBeNull();
+      expect(within(aside).getByRole("separator")).toBeInTheDocument();
+      expect(within(aside).getByRole("link", { name: "Search" })).toHaveAttribute("aria-current", "page");
+      expect(within(aside).getByRole("button", { name: "Change theme" })).toBeInTheDocument();
+      expect(await axe(container)).toHaveNoViolations();
+
+      await user.click(toggle);
+      expect(onCollapsedChange).toHaveBeenCalledWith(false);
+      expect(aside).toHaveClass("w-60");
+      expect(aside).not.toHaveAttribute("data-collapsed");
+      expect(contentColumn).toHaveClass("md:pl-60");
+      expect(toggle).toHaveAccessibleName("Collapse sidebar");
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("full-brand")).toBeInTheDocument();
+      expect(screen.queryByTestId("mini-brand")).toBeNull();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("falls back to compact brand and centered default ThemeSwitcher when collapsedBrand and collapsedFooter are omitted", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const { container } = render(() => (
+        <AppShell
+          brand={<span data-testid="fallback-brand">Acme</span>}
+          collapsible
+          defaultCollapsed
+          currentPath="/"
+          nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+        >
+          content
+        </AppShell>
+      ));
+      const aside = container.querySelector("aside")!;
+      expect(aside).toHaveClass("w-16");
+      expect(aside.querySelector('[data-testid="fallback-brand"]')).toBeInTheDocument();
+      expect(within(aside).getByRole("button", { name: "Change theme" })).toBeInTheDocument();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("supports defaultCollapsed, controlled collapsed state, and collapsedFooter", async () => {
+    const user = userEvent.setup();
+    const onCollapsedChange = vi.fn();
+    const [collapsed, setCollapsed] = createSignal(true);
+
+    const controlled = render(() => (
+      <AppShell
+        brand="Acme"
+        collapsible
+        collapsed={collapsed()}
+        onCollapsedChange={onCollapsedChange}
+        currentPath="/"
+        nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+        footer={<div data-testid="expanded-footer">Full Footer</div>}
+        collapsedFooter={<div data-testid="compact-footer">Mini</div>}
+      >
+        content
+      </AppShell>
+    ));
+
+    const aside = controlled.container.querySelector("aside")!;
+    expect(aside).toHaveClass("w-16");
+    expect(screen.getByTestId("compact-footer")).toBeInTheDocument();
+    expect(screen.queryByTestId("expanded-footer")).toBeNull();
+
+    // Controlled mode does not mutate width until prop changes
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(onCollapsedChange).toHaveBeenCalledWith(false);
+    expect(aside).toHaveClass("w-16");
+
+    setCollapsed(false);
+    expect(aside).toHaveClass("w-60");
+    expect(screen.getByTestId("expanded-footer")).toBeInTheDocument();
+    expect(screen.queryByTestId("compact-footer")).toBeNull();
+    controlled.unmount();
+
+    const uncontrolledDefault = render(() => (
+      <AppShell
+        brand="Acme"
+        collapsible
+        defaultCollapsed
+        collapsedBrand={null}
+        collapsedFooter={null}
+        currentPath="/"
+        nav={[{ href: "/", label: "Home", icon: IconSearch }]}
+      >
+        content
+      </AppShell>
+    ));
+
+    const defaultAside = uncontrolledDefault.container.querySelector("aside")!;
+    expect(defaultAside).toHaveClass("w-16");
+    expect(within(defaultAside).queryByText("Acme")).toBeNull();
+    expect(within(defaultAside).queryByRole("button", { name: "Change theme" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
+    uncontrolledDefault.unmount();
+  });
+
+  it("does not collapse mobile drawer navigation and keeps brand single-owned across viewport switches", async () => {
+    const user = userEvent.setup();
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const { container } = render(() => {
+        const brandEl = <span data-testid="single-brand">Acme</span>;
+        return (
+          <AppShell
+            brand={brandEl}
+            collapsedBrand={<span data-testid="collapsed-mark">A</span>}
+            collapsible
+            defaultCollapsed
+            currentPath="/"
+            nav={[
+              { title: "Main", items: [{ href: "/", label: "Home", icon: IconSearch }] },
+            ]}
+          >
+            content
+          </AppShell>
+        );
+      });
+
+      const aside = container.querySelector("aside")!;
+      expect(aside).toHaveClass("w-16");
+      expect(aside.querySelector('[data-testid="collapsed-mark"]')).toBeInTheDocument();
+      expect(screen.queryByTestId("single-brand")).toBeNull();
+
+      media.setMatches(false);
+      expect(container.querySelector("header")?.querySelector('[data-testid="single-brand"]')).toBeInTheDocument();
+      expect(screen.queryByTestId("collapsed-mark")).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Open navigation" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Main")).toBeInTheDocument();
+      expect(within(dialog).getByRole("link", { name: "Home" })).toHaveClass("min-h-11");
+    } finally {
+      media.restore();
+    }
   });
 });

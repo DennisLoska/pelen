@@ -388,4 +388,89 @@ describe("SidebarNav", () => {
     expect(nestedContent).not.toHaveClass("overflow-hidden");
     expect(nestedContent).toHaveClass("[&[hidden]]:hidden");
   });
+
+  it("renders collapsed icon-only rail with section dividers, monogram fallback, hover/focus tooltips, and submenu popovers", async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    const { container } = render(() => (
+      <SidebarNav
+        collapsed
+        currentPath="/components/button"
+        onNavigate={onNavigate}
+        link={(props) => (
+          <a
+            {...props}
+            onClick={(e) => {
+              e.preventDefault();
+              props.onClick?.(e);
+            }}
+          />
+        )}
+        nav={[
+          {
+            id: "workspace",
+            title: "Workspace",
+            items: [
+              { href: "/", label: "Dashboard", icon: IconCode, match: "exact" },
+              { href: "/notes", label: "Notes" },
+            ],
+          },
+          {
+            id: "components",
+            title: "Components",
+            collapsible: true,
+            defaultOpen: false,
+            items: [
+              {
+                id: "primitives",
+                label: "Primitives",
+                icon: IconCode,
+                children: [
+                  { href: "/components/button", label: "Button", match: "exact" },
+                  { href: "/components/tabs", label: "Tabs", match: "exact" },
+                ],
+              },
+            ],
+          },
+        ]}
+      />
+    ));
+
+    // Section heading text is hidden and replaced with a horizontal divider between sections
+    expect(screen.queryByText("Workspace")).toBeNull();
+    expect(screen.queryByText("Components")).toBeNull();
+    const dividers = screen.getAllByRole("separator");
+    expect(dividers).toHaveLength(1);
+    expect(dividers[0]).toHaveAttribute("aria-orientation", "horizontal");
+
+    // Icon-only links preserve accessible names via sr-only and use monogram fallback when icon is omitted
+    const dashboardLink = screen.getByRole("link", { name: "Dashboard" });
+    expect(dashboardLink.querySelector("svg")).toBeInTheDocument();
+    const notesLink = screen.getByRole("link", { name: "Notes" });
+    expect(notesLink.querySelector("svg")).toBeNull();
+    expect(notesLink.querySelector('[aria-hidden="true"]')).toHaveTextContent("N");
+
+    // Keyboard focus reveals the right-placed tooltip
+    dashboardLink.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Dashboard");
+    dashboardLink.blur();
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+    // Hover reveals the tooltip
+    await user.hover(notesLink);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Notes");
+    await user.unhover(notesLink);
+
+    // Nested children open in a popover when collapsed, with active indicator on parent trigger
+    const submenuTrigger = screen.getByRole("button", { name: "Primitives" });
+    expect(submenuTrigger).toHaveClass("bg-accent");
+    await user.click(submenuTrigger);
+    expect(await screen.findByRole("link", { name: "Button" })).toHaveAttribute("aria-current", "page");
+    const tabsLink = screen.getByRole("link", { name: "Tabs" });
+    await user.click(tabsLink);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Tabs" })).toBeNull());
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });
