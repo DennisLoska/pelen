@@ -45,6 +45,23 @@ export function stripBase(pathname: string): string {
 
 export type ToastNotifier = (opts: ToastOptions) => unknown;
 
+function fallbackExecCopy(text: string): boolean {
+  if (typeof document === "undefined" || !document.body) return false;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "-9999px";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return typeof document.execCommand === "function" && document.execCommand("copy");
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
+
 /** Copies text to the clipboard and reports the outcome with a toast. */
 export async function copyText(
   text: string,
@@ -52,14 +69,16 @@ export async function copyText(
   notify: ToastNotifier = toast,
 ): Promise<boolean> {
   try {
-    if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
-    await navigator.clipboard.writeText(text);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else if (!fallbackExecCopy(text)) {
+      throw new Error("Clipboard API unavailable");
+    }
     notify({ title: success, variant: "success", duration: 2500 });
     return true;
   } catch {
     notify({
-      title: "Couldn't copy",
-      description: "Your browser blocked clipboard access. Select the text and copy it manually.",
+      title: "Copy failed",
       variant: "destructive",
     });
     return false;

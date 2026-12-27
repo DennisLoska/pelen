@@ -1,4 +1,3 @@
-import type { UiMessage } from "@pelen/kit/chat";
 import { getTheme, setTheme, subscribeTheme, THEMES, type ThemeId } from "@pelen/kit/themes";
 import { A } from "@solidjs/router";
 import {
@@ -38,12 +37,12 @@ import { StarterShowcase } from "../docs/starter-showcase";
 import { extractRouterExample } from "../lib/router-example";
 import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/site";
 import { SiteBrand } from "../lib/site-brand";
-import chatExample from "../examples/assistant.tsx?raw";
-import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
+import { DemoAiSettings } from "../registry/previews";
+import { LandingChatWorkbench } from "./landing-chat-workbench";
 import {
+  HeroCelestialCore,
+  HeroConstellationPelen,
   HeroPortalBackdrop,
-  HeroZenithPolyhedron,
-  SACRED_SOLIDS,
   SectionSigilDivider,
 } from "./landing-geometry";
 import { githubMark, runtimeMarks } from "./landing-marks";
@@ -221,14 +220,10 @@ function LandingHero() {
   const copiedMessage = "Install command copied.";
   const scaffoldCopiedMessage = "Scaffold command copied.";
   const [feedback, setFeedback] = createSignal("");
-  const [solidIdx, setSolidIdx] = createSignal(0);
   const { copy } = createCopyFeedback(2500, (isCopied) => {
     if (!isCopied) setFeedback((message) => (message === copiedMessage || message === scaffoldCopiedMessage ? "" : message));
   });
   let copying = false;
-
-  const activeSolid = () => SACRED_SOLIDS[solidIdx() % SACRED_SOLIDS.length]!;
-  const cycleSolid = () => setSolidIdx((prev) => (prev + 1) % SACRED_SOLIDS.length);
 
   async function copyCommand(value: string, successText: string) {
     if (copying) return;
@@ -236,7 +231,7 @@ function LandingHero() {
     setFeedback("");
     try {
       await copy(value, successText, ({ variant }) => {
-        setFeedback(variant === "success" ? successText : "Couldn't copy. Select the command to copy it manually.");
+        setFeedback(variant === "success" ? successText : "Copy failed.");
       });
     } finally {
       copying = false;
@@ -256,9 +251,10 @@ function LandingHero() {
   return (
     <section id="hero" class="landing-hero" aria-labelledby="landing-title">
       <HeroPortalBackdrop />
+      <HeroConstellationPelen />
 
       <div class="landing-inner landing-hero-sanctuary">
-        <HeroZenithPolyhedron solidIdx={solidIdx()} onCycle={cycleSolid} />
+        <HeroCelestialCore />
 
         <h1 id="landing-title">
           <span class="landing-h1-line">The open-source</span>{" "}
@@ -309,11 +305,9 @@ function LandingHero() {
           </button>
         </div>
 
-        <p class="landing-copy-status" role="status">{feedback()}</p>
+        <p class="sr-only" role="status">{feedback()}</p>
 
         <div class="landing-hero-footer">
-          <span class="landing-hero-coord">19 ENTRY POINTS · 1 RUNTIME DEP · 20 THEMES</span>
-
           <button
             type="button"
             class="landing-descent"
@@ -322,17 +316,6 @@ function LandingHero() {
           >
             <span class="landing-descent-thread" aria-hidden="true" />
             <span class="landing-descent-star" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            class="landing-solid-stamp"
-            onClick={cycleSolid}
-            aria-label={`Current polyhedron: ${activeSolid().label}. Click to cycle.`}
-          >
-            <span>{activeSolid().numeral}</span>
-            <span aria-hidden="true">/</span>
-            <span>{activeSolid().label}</span>
           </button>
         </div>
       </div>
@@ -375,29 +358,6 @@ function RuntimeBand() {
 }
 
 function LandingPreview() {
-  const now = Date.now();
-  const initialMessages: UiMessage[] = [
-    {
-      id: "landing-question",
-      role: "user",
-      status: "done",
-      createdAt: now - 1000,
-      parts: [{ type: "text", text: "What happens if OpenAI hits a rate limit?" }],
-    },
-    {
-      id: "landing-answer",
-      role: "assistant",
-      status: "done",
-      createdAt: now,
-      parts: [
-        {
-          type: "text",
-          text: "**The router tries Anthropic next.** It skips OpenAI on subsequent requests until the cooldown ends.",
-        },
-      ],
-    },
-  ];
-
   return (
     <section id="workbench" class="landing-inner landing-section landing-workbench" aria-labelledby="landing-workbench-title">
       <div class="landing-section-head" data-reveal>
@@ -405,7 +365,7 @@ function LandingPreview() {
           <span class="landing-chapter">01 / Live workbench</span>
           <h2 id="landing-workbench-title">Real components, live in the browser.</h2>
           <p class="landing-section-copy">
-            Type into the scripted chat panel, drag fallback routes in AI Settings, or inspect the quota-aware router code directly.
+            Switch between pre-populated chats, drag the divider to resize the panes, reorder fallback routes in AI Settings, or inspect the router code directly.
           </p>
         </div>
         <A href="/components" class="landing-text-link mt-0">
@@ -421,34 +381,9 @@ function LandingPreview() {
               <TabsTrigger value="settings"><IconSliders size={15} /> AI settings</TabsTrigger>
               <TabsTrigger value="router"><IconGitBranch size={15} /> AI router</TabsTrigger>
             </TabsList>
-            <span class="landing-preview-status">
-              <span aria-hidden="true" /> Live in browser
-            </span>
           </div>
           <TabsContent value="chat" forceMount class="mt-0 min-w-0">
-            <div class="landing-chat-preview">
-              <CodeBlock
-                class="landing-chat-code rounded-none border-0 shadow-none"
-                filename="assistant.tsx"
-                language="tsx"
-                showLineNumbers
-                code={chatExample.trimEnd()}
-              />
-              <DemoChatPanel
-                initialMessages={initialMessages}
-                suggestions={[]}
-                variant="drawer"
-                class="landing-demo-chat"
-                composer={{ placeholder: "Ask about routing or themes…" }}
-                header={
-                  <div class="landing-chat-header">
-                    <img src={assetUrl("images/pelen-mark.svg")} alt="" width={18} height={18} />
-                    <span>Assistant</span>
-                    <span>Scripted replies</span>
-                  </div>
-                }
-              />
-            </div>
+            <LandingChatWorkbench />
           </TabsContent>
           <TabsContent value="settings" forceMount class="mt-0 min-w-0 p-3 sm:p-5">
             <DemoAiSettings />

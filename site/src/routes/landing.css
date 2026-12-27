@@ -17,12 +17,10 @@
 .landing-menu-button:focus-visible,
 .landing-nav a:focus-visible,
 .landing-spine-item:focus-visible,
-.hero-zenith-trigger:focus-visible,
 .landing-primary:focus-visible,
 .landing-command:focus-visible,
 .landing-scaffold-copy:focus-visible,
 .landing-descent:focus-visible,
-.landing-solid-stamp:focus-visible,
 .landing-theme-pill:focus-visible,
 .landing-runtime-guide:focus-visible,
 .landing-module:focus-visible,
@@ -39,22 +37,22 @@
 }
 
 /* =========================================================================
-   Sticky Frosted Header + Horizontal Scroll Progress Hairline
+   Floating Transparent Header + Horizontal Scroll Progress Hairline
    ========================================================================= */
 
 .landing-header {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 40;
   border-bottom: 1px solid transparent;
-  background: color-mix(in srgb, var(--background) 74%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  transition: border-color 180ms ease, background-color 180ms ease;
+  background: transparent;
+  transition: border-color 220ms ease, background-color 220ms ease;
 }
 
 .landing-header.is-scrolled {
-  border-bottom-color: var(--border);
+  border-bottom-color: color-mix(in srgb, var(--border) 82%, transparent);
   background: color-mix(in srgb, var(--background) 96%, transparent);
 }
 
@@ -264,15 +262,15 @@
   isolation: isolate;
   display: grid;
   align-items: center;
-  min-height: calc(100svh - 4rem);
+  min-height: 100svh;
   overflow: clip;
-  padding-block: clamp(1.25rem, 3vh, 2.5rem) clamp(1.5rem, 3.5vh, 2.5rem);
+  padding-block: clamp(4.25rem, 5.5vh, 4.75rem) clamp(1.25rem, 2.5vh, 2.25rem);
 }
 
 /* Full-bleed Vortex / Void-Vision SVG Portal Backdrop */
 .hero-portal-backdrop {
   position: absolute;
-  inset: -4rem 0 0;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   overflow: hidden;
@@ -327,14 +325,55 @@
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    ellipse 46% 34% at 50% 60%,
-    color-mix(in srgb, var(--background) 82%, transparent) 0%,
-    color-mix(in srgb, var(--background) 42%, transparent) 58%,
+    ellipse 44% 32% at 50% 60%,
+    color-mix(in srgb, var(--background) 74%, transparent) 0%,
+    color-mix(in srgb, var(--background) 34%, transparent) 60%,
     transparent 100%
   );
 }
 
-/* Single centered monumental axis */
+/* Full-width organic night-sky P-E-L-E-N celestial arch crowning the hero above the headline */
+.hero-constellation {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  padding-top: clamp(2.55rem, 4.4vh, 3.15rem);
+  padding-inline: clamp(0.45rem, 1.8vw, 1.75rem);
+  pointer-events: none;
+  transform: translate3d(0, calc(var(--hero-parallax, 0px) * -0.45), 0)
+    scale(calc(1 + var(--hero-progress, 0) * 0.06));
+  transform-origin: center top;
+  will-change: transform;
+}
+
+.hero-constellation-svg {
+  display: block;
+  width: min(100%, 92rem);
+  height: auto;
+  overflow: visible;
+}
+
+.constellation-letter {
+  opacity: 0.78;
+}
+
+.constellation-edge {
+  opacity: 0.56;
+}
+
+.constellation-pulse {
+  opacity: 0.8;
+}
+
+.constellation-halo,
+.constellation-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Single centered monumental axis nested beneath the celestial dome arch */
 .landing-hero-sanctuary {
   position: relative;
   z-index: 2;
@@ -342,45 +381,23 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
+  padding-top: clamp(6.75rem, 13vh, 8.5rem);
 }
 
-/* Centered Zenith 3D Wireframe Polyhedron Sculpture */
-.hero-zenith {
+/* Autonomous 3D Celestial Armillary Gyroscope nestled beneath the P-E-L-E-N arch */
+.hero-celestial-core {
   position: relative;
-  margin-bottom: clamp(0.65rem, 1.8vh, 1.35rem);
-}
-
-.hero-zenith-trigger {
-  display: grid;
-  place-items: center;
-  width: clamp(12.25rem, 23vw, 17.5rem);
+  width: clamp(10.25rem, 16vw, 14rem);
   aspect-ratio: 1;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  cursor: pointer;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  margin-bottom: clamp(0.45rem, 1.3vh, 1rem);
+  pointer-events: none;
 }
 
-.hero-zenith-trigger:hover {
-  transform: scale(1.045);
-}
-
-.hero-zenith-trigger:active {
-  transform: scale(0.975);
-}
-
-.hero-zenith-svg {
+.hero-celestial-svg {
   display: block;
   width: 100%;
   height: 100%;
   overflow: visible;
-}
-
-.zenith-ring-cw,
-.zenith-sigil-ccw {
-  transform-origin: 160px 160px;
 }
 
 .geo-core-star,
@@ -398,6 +415,9 @@
   letter-spacing: -0.038em;
   font-kerning: normal;
   text-wrap: balance;
+  text-shadow:
+    0 2px 28px color-mix(in srgb, var(--background) 92%, transparent),
+    0 0 10px color-mix(in srgb, var(--background) 78%, transparent);
 }
 
 .landing-h1-line {
@@ -415,6 +435,7 @@
   font-size: clamp(0.98rem, 1.3vw, 1.14rem);
   line-height: 1.64;
   text-wrap: balance;
+  text-shadow: 0 1px 18px color-mix(in srgb, var(--background) 92%, transparent);
 }
 
 /* Unified Monolith Command Dock (replaces generic two-button SaaS layout) */
@@ -543,29 +564,12 @@
   color: var(--primary);
 }
 
-.landing-copy-status {
-  min-height: 1.25rem;
-  margin-top: 0.45rem;
-  color: var(--muted-foreground);
-  font-size: 0.76rem;
-}
-
-/* Bottom hero sanctuary coordinates + vertical descent thread */
+/* Centered vertical descent thread at the bottom of the single-column sanctuary */
 .landing-hero-footer {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: end;
-  gap: 1rem;
+  display: flex;
+  justify-content: center;
   width: 100%;
-  margin-top: clamp(1rem, 2.5vh, 2.25rem);
-}
-
-.landing-hero-coord {
-  justify-self: start;
-  color: var(--muted-foreground);
-  font: 500 0.69rem/1.3 var(--font-mono);
-  letter-spacing: 0.08em;
-  opacity: 0.82;
+  margin-top: clamp(1.35rem, 3vh, 2.5rem);
 }
 
 .landing-descent {
@@ -598,27 +602,6 @@
   transform: rotate(45deg);
   border: 1.25px solid var(--primary);
   background: var(--background);
-}
-
-.landing-solid-stamp {
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.45rem;
-  border: 0;
-  border-bottom: 1px dashed var(--border);
-  background: transparent;
-  color: var(--muted-foreground);
-  font: 500 0.69rem/1.3 var(--font-mono);
-  letter-spacing: 0.09em;
-  cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease;
-}
-
-.landing-solid-stamp:hover {
-  color: var(--primary);
-  border-bottom-color: var(--primary);
 }
 
 /* Delicate horizon sigil between sections */
@@ -827,14 +810,6 @@
     animation: landing-spin-cw 148s linear infinite;
   }
 
-  .zenith-ring-cw {
-    animation: landing-spin-cw 64s linear infinite;
-  }
-
-  .zenith-sigil-ccw {
-    animation: landing-spin-ccw 92s linear infinite;
-  }
-
   .geo-spiral-pulse {
     animation: landing-spiral-flow 5.4s linear infinite;
   }
@@ -847,8 +822,98 @@
     animation: landing-twinkle 4.8s ease-in-out infinite;
   }
 
+  .constellation-letter {
+    animation: pelen-constellation-wave 5.6s ease-in-out infinite;
+  }
+
+  .constellation-pulse {
+    animation: pelen-constellation-flow 4.6s linear infinite;
+  }
+
+  .constellation-halo {
+    animation: pelen-star-breathe 4.4s ease-in-out infinite;
+  }
+
+  .constellation-ring {
+    animation: pelen-ring-pulse 4.4s ease-in-out infinite;
+  }
+
+  .constellation-node {
+    animation: pelen-node-twinkle 4.2s ease-in-out infinite;
+  }
+
+  .sky-field-star {
+    animation: pelen-sky-twinkle 5.2s ease-in-out infinite;
+  }
+
   .hero-portal-glow--core {
     animation: landing-glow-breathe 12s ease-in-out infinite;
+  }
+}
+
+@keyframes pelen-sky-twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes pelen-constellation-wave {
+  0%,
+  100% {
+    opacity: 0.44;
+  }
+  42% {
+    opacity: 0.96;
+  }
+  70% {
+    opacity: 0.62;
+  }
+}
+
+@keyframes pelen-constellation-flow {
+  from {
+    stroke-dashoffset: 162;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pelen-star-breathe {
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.28);
+    opacity: 0.95;
+  }
+}
+
+@keyframes pelen-ring-pulse {
+  0%,
+  100% {
+    transform: scale(0.84);
+    opacity: 0.25;
+  }
+  50% {
+    transform: scale(1.32);
+    opacity: 0.72;
+  }
+}
+
+@keyframes pelen-node-twinkle {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -954,27 +1019,23 @@
   color: var(--primary);
 }
 
-.landing-preview-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding-inline-end: 0.45rem;
-  color: var(--muted-foreground);
-  font: 500 0.74rem/1 var(--font-mono);
-  white-space: nowrap;
+.landing-chat-preview {
+  display: grid;
+  grid-template-columns: minmax(0, var(--chat-code-pct, 36%)) 0.65rem minmax(0, 1fr);
+  height: clamp(32rem, 62vh, 39rem);
+  overflow: hidden;
+  border-end-start-radius: calc(var(--radius) + 5px);
+  border-end-end-radius: calc(var(--radius) + 5px);
 }
 
-.landing-preview-status > span {
-  width: 0.42rem;
-  height: 0.42rem;
-  border-radius: 50%;
-  background: var(--success);
+.landing-chat-preview.is-dragging {
+  cursor: col-resize;
+  user-select: none;
 }
 
-.landing-chat-preview,
 .landing-router-preview {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
 }
 
 .landing-chat-preview > :first-child,
@@ -982,15 +1043,90 @@
   border-end-start-radius: calc(var(--radius) + 5px);
 }
 
+.landing-chat-code {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.landing-chat-code pre {
+  flex: 1;
+  overflow: auto;
+}
+
 .landing-chat-code pre,
 .landing-router-preview pre {
-  padding: 1.1rem 1rem;
+  padding: 1.25rem 1.15rem;
+}
+
+/* Tactile vertical drag handle between the code pane and chat workspace */
+.landing-chat-resizer {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 0.65rem;
+  height: 100%;
+  border-inline: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 80%, var(--card));
+  cursor: col-resize;
+  touch-action: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.landing-chat-resizer:hover,
+.landing-chat-preview.is-dragging .landing-chat-resizer {
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+  border-inline-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+.landing-chat-resizer-grip {
+  width: 3px;
+  height: 2.35rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted-foreground) 58%, transparent);
+  transition: background-color 140ms ease, height 140ms ease;
+}
+
+.landing-chat-resizer:hover .landing-chat-resizer-grip,
+.landing-chat-preview.is-dragging .landing-chat-resizer-grip {
+  height: 3rem;
+  background: var(--primary);
+}
+
+/* Chat workspace: collapsible ChatSessionList sidebar + full-height DemoChatPanel */
+.landing-chat-workspace {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--background);
+  border-end-end-radius: calc(var(--radius) + 5px);
+}
+
+.landing-chat-sessions {
+  flex: none;
+  height: 100%;
+  border-inline-end: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 88%, var(--background));
+}
+
+.landing-chat-sessions:not([data-collapsed="true"]) {
+  width: clamp(12.25rem, 22%, 14.75rem);
+}
+
+.landing-chat-pane {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
 }
 
 .landing-demo-chat {
-  height: 23rem;
-  border-inline-start: 1px solid var(--border);
-  border-end-end-radius: calc(var(--radius) + 5px);
+  height: 100%;
+  width: 100%;
+  min-width: 0;
   background: var(--background);
 }
 
@@ -1006,15 +1142,18 @@
   font-weight: 700;
 }
 
+.landing-chat-header > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .landing-chat-header > :last-child {
   margin-inline-start: auto;
+  flex: none;
   color: var(--muted-foreground);
   font-size: 0.72rem;
   font-weight: 500;
-}
-
-.landing-router-preview {
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
 }
 
 .landing-router-description {
@@ -1432,15 +1571,20 @@
 @media (max-width: 52rem) {
   .landing-chat-preview {
     grid-template-columns: minmax(0, 1fr);
+    height: 30rem;
   }
 
-  .landing-chat-code {
+  .landing-chat-code,
+  .landing-chat-resizer {
     display: none;
   }
 
-  .landing-demo-chat {
-    border-inline-start: 0;
+  .landing-chat-workspace {
     border-end-start-radius: calc(var(--radius) + 5px);
+  }
+
+  .landing-chat-sessions:not([data-collapsed="true"]) {
+    width: 11.5rem;
   }
 
   .landing-router-preview,
@@ -1459,21 +1603,6 @@
 
   .landing-router-description {
     border-inline-start: 0;
-  }
-
-  .landing-hero-footer {
-    grid-template-columns: 1fr;
-    justify-items: center;
-    gap: 0.75rem;
-  }
-
-  .landing-hero-coord,
-  .landing-solid-stamp {
-    justify-self: center;
-  }
-
-  .landing-descent {
-    display: none;
   }
 }
 
@@ -1524,12 +1653,21 @@
   }
 
   .landing-hero {
-    min-height: calc(100svh - 4rem);
-    padding-block: 1.25rem 2rem;
+    min-height: 100svh;
+    padding-block: 4.5rem 2rem;
   }
 
-  .hero-zenith-trigger {
-    width: min(56vw, 13.25rem);
+  .hero-constellation {
+    padding-top: 4.15rem;
+    padding-inline: 0.25rem;
+  }
+
+  .landing-hero-sanctuary {
+    padding-top: 4.75rem;
+  }
+
+  .hero-celestial-core {
+    width: min(48vw, 11.75rem);
   }
 
   .landing-hero h1 {
@@ -1572,11 +1710,6 @@
   .landing-primary {
     width: 100%;
   }
-
-  .landing-hero-coord {
-    font-size: 0.64rem;
-    letter-spacing: 0.05em;
-  }
 }
 
 @media (max-width: 34rem) {
@@ -1599,10 +1732,6 @@
     gap: 0.28rem;
     padding-inline: 0.35rem;
   }
-
-  .landing-preview-status {
-    display: none;
-  }
 }
 
 @media (max-width: 23rem) {
@@ -1621,14 +1750,12 @@
   .landing-github,
   .landing-spine-item,
   .landing-spine-dot,
-  .hero-zenith-trigger,
   .landing-primary,
   .landing-primary svg,
   .landing-command,
   .landing-command-icon,
   .landing-scaffold-copy,
   .landing-descent,
-  .landing-solid-stamp,
   .landing-theme-pill,
   .landing-pillar,
   .landing-module,
@@ -1642,6 +1769,7 @@
   }
 
   .hero-portal-backdrop,
+  .hero-constellation,
   .portal-scroll-zoom,
   .landing-descent,
   .landing [data-reveal] {
@@ -1649,7 +1777,6 @@
     transform: none;
   }
 
-  .hero-zenith-trigger:hover,
   .landing-primary:hover svg,
   .landing-descent:hover,
   .landing-theme-pill:hover,
@@ -1663,11 +1790,15 @@
   .portal-spin-cw,
   .portal-spin-ccw,
   .portal-fractal-spin,
-  .zenith-ring-cw,
-  .zenith-sigil-ccw,
   .geo-spiral-pulse,
   .geo-core-star,
   .geo-twinkle-star,
+  .constellation-letter,
+  .constellation-pulse,
+  .constellation-halo,
+  .constellation-ring,
+  .constellation-node,
+  .sky-field-star,
   .hero-portal-glow--core {
     animation: none;
   }
