@@ -5,7 +5,6 @@ import {
   For,
   on,
   onCleanup,
-  onMount,
   Show,
   type JSX,
 } from "solid-js";
@@ -360,16 +359,18 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     }
   };
 
-  onMount(() => {
-    void checkMicrophonePermission(props.browserEnv).then((state) => {
-      if (!disposed) setMicPermission(state);
-    });
-  });
-
+  let micProbed = false;
   createEffect(
     on(
-      () => [activeLanguage(), browserSupport().onDevice.supported] as const,
-      ([lang, supported]) => {
+      () => [activeMode(), activeLanguage(), browserSupport().onDevice.supported] as const,
+      ([mode, lang, supported]) => {
+        if (mode !== "browser") return;
+        if (!micProbed) {
+          micProbed = true;
+          void checkMicrophonePermission(props.browserEnv).then((state) => {
+            if (!disposed) setMicPermission(state);
+          });
+        }
         if (supported) {
           void refreshOnDeviceAvailability(lang);
         } else {
@@ -562,39 +563,49 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     }
   };
 
-  onMount(() => {
-    setRuntimeLoading(true);
-    const probe = props.detectLocalRuntime
-      ? props.detectLocalRuntime()
-      : props.controller
-        ? props.controller.refreshLocalRuntime()
-        : detectLocalVoiceRuntime();
-    void probe
-      .then((info) => {
-        if (!disposed) setRuntimeInfo(info);
-      })
-      .catch(() => {
-        if (!disposed) {
-          setRuntimeInfo({
-            webgpuSupported: false,
-            webgpuAdapterAvailable: false,
-            wasmSupported: false,
-            executionProvider: "none",
-            statusMessage: "Could not detect local browser runtime capabilities.",
+  let localProbed = false;
+  createEffect(
+    on(
+      () => activeMode(),
+      (mode) => {
+        if (mode !== "local" || localProbed) return;
+        localProbed = true;
+        setRuntimeLoading(true);
+        const probe = props.detectLocalRuntime
+          ? props.detectLocalRuntime()
+          : props.controller
+            ? props.controller.refreshLocalRuntime()
+            : detectLocalVoiceRuntime();
+        void probe
+          .then((info) => {
+            if (!disposed) setRuntimeInfo(info);
+          })
+          .catch(() => {
+            if (!disposed) {
+              setRuntimeInfo({
+                webgpuSupported: false,
+                webgpuAdapterAvailable: false,
+                wasmSupported: false,
+                executionProvider: "none",
+                statusMessage: "Could not detect local browser runtime capabilities.",
+              });
+            }
+          })
+          .finally(() => {
+            if (!disposed) setRuntimeLoading(false);
           });
-        }
-      })
-      .finally(() => {
-        if (!disposed) setRuntimeLoading(false);
-      });
-    void refreshModelStatuses();
-  });
+        void refreshModelStatuses();
+      },
+    ),
+  );
 
   createEffect(
     on(
       () => [models(), store()] as const,
       () => {
-        void refreshModelStatuses();
+        if (localProbed) {
+          void refreshModelStatuses();
+        }
       },
       { defer: true },
     ),
