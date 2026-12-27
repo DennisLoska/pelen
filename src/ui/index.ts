@@ -347,7 +347,11 @@ export {
   type ChatSessionListProps,
 } from "./chat/chat-session-list.js";
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";
-export { ChatLauncher, type ChatLauncherProps } from "./chat/chat-launcher.js";
+export {
+  ChatLauncher,
+  type ChatLauncherPosition,
+  type ChatLauncherProps,
+} from "./chat/chat-launcher.js";
 export {
   ChatSidebar,
   clampChatWidth,

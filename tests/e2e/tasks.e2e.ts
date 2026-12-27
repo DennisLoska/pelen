@@ -152,6 +152,68 @@ test("asks the assistant in the sidebar", async ({ page, open, checkA11y }) => {
   }
 });
 
+test("drags the chat launcher within viewport bounds without accidentally opening chat", async ({ page, open }) => {
+  const launcher = page.getByRole("button", { name: "Open assistant" });
+  const sidebar = page.getByRole("complementary", { name: "Pelenloth AI" });
+  await open("tasks");
+  await expect(launcher).toBeVisible();
+  await expect(sidebar).toHaveCount(0);
+
+  const viewport = page.viewportSize()!;
+  const initialBox = (await launcher.boundingBox())!;
+  const startX = initialBox.x + initialBox.width / 2;
+  const startY = initialBox.y + initialBox.height / 2;
+  const targetX = Math.max(80, startX - Math.min(260, Math.floor(viewport.width * 0.45)));
+  const targetY = Math.max(80, startY - Math.min(240, Math.floor(viewport.height * 0.35)));
+
+  // Smooth pointer drag moves the launcher without opening the chat sidebar
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(targetX, targetY, { steps: 14 });
+  await expect(launcher).toHaveAttribute("data-dragging", "true");
+  await page.mouse.up();
+  await expect(launcher).not.toHaveAttribute("data-dragging");
+  await expect(sidebar).toHaveCount(0);
+
+  const movedBox = (await launcher.boundingBox())!;
+  expect(Math.abs(movedBox.x - initialBox.x)).toBeGreaterThan(60);
+  expect(Math.abs(movedBox.y - initialBox.y)).toBeGreaterThan(60);
+  expect(movedBox.x).toBeGreaterThanOrEqual(15);
+  expect(movedBox.y).toBeGreaterThanOrEqual(15);
+  expect(movedBox.x + movedBox.width).toBeLessThanOrEqual(viewport.width - 15);
+  expect(movedBox.y + movedBox.height).toBeLessThanOrEqual(viewport.height - 15);
+
+  const clearedInset = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue("--pelen-launcher-inset").trim(),
+  );
+  expect(clearedInset).toBe("");
+
+  // Dragging past the top-left viewport edge clamps cleanly to the 16px safe margin
+  const movedCenterX = movedBox.x + movedBox.width / 2;
+  const movedCenterY = movedBox.y + movedBox.height / 2;
+  await page.mouse.move(movedCenterX, movedCenterY);
+  await page.mouse.down();
+  await page.mouse.move(-100, -100, { steps: 10 });
+  await page.mouse.up();
+  await expect(sidebar).toHaveCount(0);
+
+  const clampedBox = (await launcher.boundingBox())!;
+  expect(clampedBox.x).toBeGreaterThanOrEqual(15);
+  expect(clampedBox.x).toBeLessThanOrEqual(18);
+  expect(clampedBox.y).toBeGreaterThanOrEqual(15);
+  expect(clampedBox.y).toBeLessThanOrEqual(18);
+
+  // Clicking at the dragged position opens the sidebar and closing restores focus there
+  await launcher.click();
+  await expect(sidebar).toBeVisible();
+  await sidebar.getByRole("button", { name: "Close assistant" }).click();
+  await expect(sidebar).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+  const afterCloseBox = (await launcher.boundingBox())!;
+  expect(Math.abs(afterCloseBox.x - clampedBox.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(afterCloseBox.y - clampedBox.y)).toBeLessThanOrEqual(2);
+});
+
 test("changes the theme and keeps it", async ({ page, open }) => {
   const html = page.locator("html");
   await open("tasks");

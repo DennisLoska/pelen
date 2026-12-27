@@ -508,8 +508,8 @@
     "name": "ChatLauncher",
     "export": "ChatLauncher",
     "category": "chat",
-    "description": "Floating circular button that opens the chat sidebar, hides while open, supports custom bottomOffset, and clears --pelen-bottom-nav-inset automatically.",
-    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher } from \"@pelen/kit/ui\";\n\nexport function Launcher() {\n  const [open, setOpen] = createSignal(false);\n  return <ChatLauncher open={open()} onOpen={() => setOpen(true)} />;\n}",
+    "description": "Draggable floating circular button that opens the chat sidebar, clamps within viewport margins (respecting bottomOffset, --pelen-bottom-nav-inset, and --pelen-chat-inset), supports optional storageKey or controlled position, and hides while open.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher } from \"@pelen/kit/ui\";\n\nexport function Launcher() {\n  const [open, setOpen] = createSignal(false);\n  return <ChatLauncher open={open()} onOpen={() => setOpen(true)} storageKey=\"app-chat-launcher\" />;\n}",
     "propsInterface": "ChatLauncherProps"
   },
   {

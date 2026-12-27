@@ -38,7 +38,7 @@ Import Tailwind v4 bridges in your app CSS:
 ### Shell, Rich Chat, Media, Data, Telemetry, Usage & Eval Lab
 
 - Layout, shell & theme: `HStack`, `VStack`, `Grid`, `Divider`, `AppShell` (`layout="sidebar" | "header"`, `collapsible`, `collapsed`, `defaultCollapsed`, `onCollapsedChange`, `collapsedBrand`, `collapsedFooter`, `mobileNav="drawer" | "bottom-bar"`, `mobileNavItems`, `navVariant`, `statusStrip`, `headerActions`, `fillViewport`, `--pelen-chat-inset`), `AppHeader`, `TopNav` (`"pills" | "tabs"`), `SidebarNav` (sections, `children`, `collapsed`), `MobileTopbar` (`hideMenu`), `MobileBottomNav` (`shortLabel`, `--pelen-bottom-nav-inset`), `PageHeader` (`variant="default" | "flush"`), `ThemeSwitcher`, `createTheme`, `cn`.
-- Chat & voice: `createPelenChat` (`uploads: true | ChatUploadOptions` -> `chat.uploads`), `ChatLauncher`, `ChatSidebar` (`mode="overlay" | "push"`, `--pelen-chat-inset` on `md+`, `onWidthChange`, `publishInset`), `ChatPanel` (auto-binds `chat.uploads`), `ChatComposer` (`onRetryAttachment`), `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList` (`onRename`, `sessionActions`, `onDelete`, `onBulkDelete`, `confirmDelete`, `formatDate`), `AttachmentStrip` (`onRetry`, `progress`, `error`, `retryable`), `ToolCallPill`, `Markdown` (`safeHref`, `size`, `stripThinking`, `headingOffset`). Pass `showUsage` on chat surfaces for `CostBadge` pills and session spend.
+- Chat & voice: `createPelenChat` (`uploads: true | ChatUploadOptions` -> `chat.uploads`), `ChatLauncher` (`draggable`, `position`, `defaultPosition`, `onPositionChange`, `storageKey`, `bottomOffset`), `ChatSidebar` (`mode="overlay" | "push"`, `--pelen-chat-inset` on `md+`, `onWidthChange`, `publishInset`), `ChatPanel` (auto-binds `chat.uploads`), `ChatComposer` (`onRetryAttachment`), `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList` (`onRename`, `sessionActions`, `onDelete`, `onBulkDelete`, `confirmDelete`, `formatDate`), `AttachmentStrip` (`onRetry`, `progress`, `error`, `retryable`), `ToolCallPill`, `Markdown` (`safeHref`, `size`, `stripThinking`, `headingOffset`). Pass `showUsage` on chat surfaces for `CostBadge` pills and session spend.
 - Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`onError`), `VideoPlayer` (`safeArtifactUrl` + validated `blob:`, `maxHeight`, `autoplay` never mutes, `ref`, `onLoadedMetadata`, floating controls, portaled settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, error fallback), `MediaCard` (`MediaCardSection`, `footer`, `onImageError`, dropdown-safe slots), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`; live read-only item).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart` (`barWidth`), `DiffView`, `CompareBar`.
 - Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip`, `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
@@ -158,15 +158,15 @@ export function JobChatDrawer(props: { chat: PelenChat; open: boolean; onClose: 
 
 - Pass `variant="drawer"` inside `<ChatSidebar>`, `"page"` on `/chat`, and `"panel"` for cards.
 - Use `<ChatSidebar mode="push">` with `<AppShell>` (automatic on `md+`) or standalone views (`md:pr-[var(--pelen-chat-inset,0px)]` / `md:right-[var(--pelen-chat-inset,0px)]`).
-- Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on full-page chat routes.
+- Hide `<ChatLauncher hidden={isFullChatRoute()} />` on full-page chat routes.
 - Pass your router link via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>`.
 - Mount `<Toaster />` once near the root for `toast(...)`.
 - Adapt `createVoiceRecorder()` into `ComposerVoice` for `composer.voice` (`state`, `elapsedMs`, `levels`, `onToggle`, `onCancel`).
-- Share one `createSystemTelemetry(...)` across telemetry cards for a single stream.
+- Share one `createSystemTelemetry(...)` across cards.
 
 ## Anti-patterns
 
-- Calling `createPelenChat`, `createVoiceRecorder`, or `createSystemTelemetry` inline in JSX instead of once in the component body.
-- Importing `@pelen/kit/ui` on the server or in React apps without SolidJS optional peers.
+- Calling `createPelenChat`, `createVoiceRecorder`, or `createSystemTelemetry` inline in JSX instead of once per component.
+- Importing `@pelen/kit/ui` on the server or in React apps without SolidJS peers.
 - Hardcoding colors instead of `cn(...)` with `@pelen/kit/themes` Semantic Tokens (`bg-card`, `text-foreground`, `border-border`) and `--syn-*`.
-- Passing unsanitized HTML or media URLs instead of `<Markdown>` (`safeHref`) and `safeMediaUrl`.
+- Passing unsanitized HTML/media URLs instead of `<Markdown>` (`safeHref`) and `safeMediaUrl`.

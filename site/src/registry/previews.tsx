@@ -1005,7 +1005,7 @@ function SidebarExample(props: { launcher?: boolean }) {
       </div>
     </div>
     <Show when={props.launcher}>
-      <ChatLauncher open={open()} onOpen={() => setOpen(true)} class="absolute" />
+      <ChatLauncher open={open()} onOpen={() => setOpen(true)} draggable={false} class="absolute" />
     </Show>
     <ChatSidebar
       open={open()}
