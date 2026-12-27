@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { formatBytes } from "../../../src/ui/chat/attachment-strip.js";
 import {
   LOCAL_VOICE_MODELS,
   clearLocalModelCache,
@@ -103,6 +104,22 @@ describe("LOCAL_VOICE_MODELS catalog", () => {
     expect(LOCAL_VOICE_MODELS.filter((m) => m.recommended)).toHaveLength(1);
     expect(getLocalVoiceModel("missing-model")).toBeUndefined();
   });
+
+  it("keeps model descriptions consistent with formatBytes(totalBytes) pills", () => {
+    for (const model of LOCAL_VOICE_MODELS) {
+      const formatted = formatBytes(model.totalBytes);
+      const pillMatch = /^(\d+(?:\.\d+)?)\s*MB$/.exec(formatted);
+      expect(pillMatch, `${model.id} formatted size ${formatted} should be in MB`).not.toBeNull();
+      const descMatch = /~?(\d+(?:\.\d+)?)\s*MB/i.exec(model.description);
+      expect(descMatch, `${model.id} description should state a matching MB size`).not.toBeNull();
+      expect(Number(descMatch![1])).toBe(Math.round(Number(pillMatch![1])));
+    }
+
+    const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    expect(formatBytes(parakeet.totalBytes)).toBe("616.2 MB");
+    expect(parakeet.description).toContain("~616 MB");
+    expect(parakeet.description).not.toContain("646 MB");
+  });
 });
 
 describe("detectLocalVoiceRuntime", () => {
@@ -122,6 +139,71 @@ describe("detectLocalVoiceRuntime", () => {
     expect(info.webgpuAdapterAvailable).toBe(true);
     expect(info.executionProvider).toBe("webgpu");
     expect(info.statusMessage).toContain("Radeon 8060S");
+  });
+
+  it("explains HTTPS or localhost requirement when isSecureContext is false", async () => {
+    const wasmFallback = await detectLocalVoiceRuntime({
+      navigator: {},
+      wasmSupported: true,
+      isSecureContext: false,
+    });
+    expect(wasmFallback.webgpuSupported).toBe(false);
+    expect(wasmFallback.webgpuAdapterAvailable).toBe(false);
+    expect(wasmFallback.executionProvider).toBe("wasm");
+    expect(wasmFallback.statusMessage).toContain("HTTPS");
+    expect(wasmFallback.statusMessage).toContain("localhost");
+    expect(wasmFallback.statusMessage.toLowerCase()).toContain("wasm");
+    expect(wasmFallback.statusMessage).not.toContain("WebGPU is not supported in this browser");
+
+    const noWasm = await detectLocalVoiceRuntime({
+      navigator: {},
+      wasmSupported: false,
+      isSecureContext: false,
+    });
+    expect(noWasm.webgpuSupported).toBe(false);
+    expect(noWasm.executionProvider).toBe("none");
+    expect(noWasm.statusMessage).toContain("HTTPS");
+    expect(noWasm.statusMessage).toContain("localhost");
+    expect(noWasm.statusMessage).toContain("WebAssembly");
+    expect(noWasm.statusMessage).not.toContain("WebGPU is not supported in this browser");
+
+    // Reads globalThis.isSecureContext when env.isSecureContext is omitted.
+    vi.stubGlobal("isSecureContext", false);
+    try {
+      const fromGlobal = await detectLocalVoiceRuntime({
+        navigator: {},
+        wasmSupported: true,
+      });
+      expect(fromGlobal.executionProvider).toBe("wasm");
+      expect(fromGlobal.statusMessage).toContain("HTTPS");
+      expect(fromGlobal.statusMessage).toContain("localhost");
+      expect(fromGlobal.statusMessage).not.toContain("WebGPU is not supported in this browser");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // Insecure context takes precedence even if navigator.gpu is mocked.
+    const mockedGpuInsecure = await detectLocalVoiceRuntime({
+      navigator: {
+        gpu: {
+          requestAdapter: async () => ({ info: { description: "Mock GPU" } }),
+        },
+      },
+      wasmSupported: true,
+      isSecureContext: false,
+    });
+    expect(mockedGpuInsecure.webgpuSupported).toBe(false);
+    expect(mockedGpuInsecure.executionProvider).toBe("wasm");
+    expect(mockedGpuInsecure.statusMessage).toContain("HTTPS");
+
+    // Secure context without navigator.gpu still reports browser WebGPU unsupported.
+    const secureMissing = await detectLocalVoiceRuntime({
+      navigator: {},
+      wasmSupported: true,
+      isSecureContext: true,
+    });
+    expect(secureMissing.executionProvider).toBe("wasm");
+    expect(secureMissing.statusMessage).toContain("WebGPU is not supported in this browser");
   });
 
   it("falls back to WASM when WebGPU is missing, returns null, or throws", async () => {

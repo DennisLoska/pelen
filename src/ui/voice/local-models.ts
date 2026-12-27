@@ -29,7 +29,7 @@ export const LOCAL_VOICE_MODELS: readonly LocalVoiceModel[] = Object.freeze([
     id: "parakeet-tdt-0.6b-v2-int8",
     label: "NVIDIA Parakeet TDT 0.6B v2 (INT8)",
     description:
-      "Highest accuracy for English with punctuation and capitalization (~646 MB download).",
+      "Highest accuracy for English with punctuation and capitalization (~616 MB download).",
     architecture: "parakeet-tdt",
     recommended: true,
     license: "CC-BY-4.0",
@@ -86,7 +86,7 @@ export const LOCAL_VOICE_MODELS: readonly LocalVoiceModel[] = Object.freeze([
     id: "whisper-base-int8",
     label: "Whisper Base (INT8)",
     description:
-      "Lighter multilingual fallback suitable for lower-RAM or CPU/WASM devices (~79 MB download).",
+      "Lighter multilingual fallback suitable for lower-RAM or CPU/WASM devices (~75 MB download).",
     architecture: "whisper",
     recommended: false,
     license: "MIT",
@@ -146,7 +146,7 @@ export const LOCAL_VOICE_MODELS: readonly LocalVoiceModel[] = Object.freeze([
     id: "whisper-tiny-int8",
     label: "Whisper Tiny (INT8)",
     description:
-      "Fastest compact multilingual fallback for constrained hardware (~43 MB download).",
+      "Fastest compact multilingual fallback for constrained hardware (~41 MB download).",
     architecture: "whisper",
     recommended: false,
     license: "MIT",
@@ -234,6 +234,8 @@ export interface LocalVoiceRuntimeEnv {
   };
   /** WebAssembly capability override for tests. */
   wasmSupported?: boolean;
+  /** Whether the browsing context is secure (`https:` or `localhost`). */
+  isSecureContext?: boolean;
 }
 
 /**
@@ -262,6 +264,26 @@ export async function detectLocalVoiceRuntime(
   const wasmSupported =
     env?.wasmSupported ??
     (typeof WebAssembly === "object" && typeof WebAssembly.instantiate === "function");
+  const isSecureContext =
+    env?.isSecureContext ??
+    (typeof globalThis !== "undefined" &&
+    "isSecureContext" in globalThis &&
+    typeof (globalThis as { isSecureContext?: unknown }).isSecureContext === "boolean"
+      ? (globalThis as { isSecureContext: boolean }).isSecureContext
+      : undefined);
+
+  if (isSecureContext === false) {
+    return {
+      webgpuSupported: false,
+      webgpuAdapterAvailable: false,
+      wasmSupported,
+      executionProvider: wasmSupported ? "wasm" : "none",
+      statusMessage: wasmSupported
+        ? "WebGPU and microphone access require HTTPS or localhost (this page is served over insecure HTTP); using WASM CPU fallback (slower)."
+        : "WebGPU and microphone access require HTTPS or localhost (this page is served over insecure HTTP), and WebAssembly is unavailable.",
+    };
+  }
+
   const gpu = nav?.gpu;
   const webgpuSupported = typeof gpu?.requestAdapter === "function";
 
