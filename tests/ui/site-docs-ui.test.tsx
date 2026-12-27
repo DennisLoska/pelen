@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
-import { MemoryRouter, Route } from "@solidjs/router";
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal, For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -493,6 +493,16 @@ describe("inline Markdown in docs chrome", () => {
     expect(detailsLink!.className).not.toContain("doc-toc-link--active");
     expect(fallbackLink!.getAttribute("aria-current")).toBeNull();
 
+    // Modified and non-primary clicks (e.g. Cmd/Ctrl+click to open in a new tab) do not steal active state
+    fireEvent.click(fallbackLink!, { metaKey: true });
+    fireEvent.click(fallbackLink!, { ctrlKey: true });
+    fireEvent.click(fallbackLink!, { shiftKey: true });
+    fireEvent.click(fallbackLink!, { altKey: true });
+    fireEvent.click(fallbackLink!, { button: 1 });
+    expect(overviewLink!.getAttribute("aria-current")).toBe("location");
+    expect(fallbackLink!.getAttribute("aria-current")).toBeNull();
+    expect(fallbackLink!.className).not.toContain("doc-toc-link--active");
+
     // Clicking an h3 TOC link immediately marks it active while preserving --sub
     fireEvent.click(detailsLink!);
     expect(detailsLink!.getAttribute("aria-current")).toBe("location");
@@ -509,6 +519,72 @@ describe("inline Markdown in docs chrome", () => {
     expect(nextLinks[0]!.className).toContain("doc-toc-link--active");
     expect(nextLinks[1]!.getAttribute("aria-current")).toBeNull();
     expect(nextLinks[2]!.getAttribute("aria-current")).toBeNull();
+  });
+
+  it("DocPage syncs active TOC heading with @solidjs/router hash and route transitions", async () => {
+    const aiMarkdown = [
+      "# AI Guide",
+      "",
+      "Router summary.",
+      "",
+      "## Overview",
+      "",
+      "First section.",
+      "",
+      "### Details",
+      "",
+      "Nested section.",
+      "",
+      "## Fallback",
+      "",
+      "Third section.",
+    ].join("\n");
+
+    const chatMarkdown = [
+      "# Chat Guide",
+      "",
+      "Chat summary.",
+      "",
+      "## Protocol",
+      "",
+      "SSE events.",
+      "",
+      "## Client",
+      "",
+      "Client reducer.",
+      "",
+      "## Server",
+      "",
+      "Server handler.",
+    ].join("\n");
+
+    const history = createMemoryHistory();
+    history.set({ value: "/ai#fallback" });
+
+    const { container } = render(() => (
+      <MemoryRouter history={history}>
+        <Route path="/ai" component={() => <DocPage markdown={aiMarkdown} docPath="docs/ai.md" />} />
+        <Route path="/chat" component={() => <DocPage markdown={chatMarkdown} docPath="docs/chat.md" />} />
+      </MemoryRouter>
+    ));
+
+    const activeHref = () =>
+      container.querySelector<HTMLAnchorElement>('aside.doc-toc a[aria-current="location"]')?.getAttribute("href");
+
+    // Initial URL hash is active immediately
+    expect(activeHref()).toBe("#fallback");
+
+    // Router hash change updates active TOC link via location.hash effect
+    history.set({ value: "/ai#details" });
+    await waitFor(() => expect(activeHref()).toBe("#details"));
+
+    // Router navigation to a different doc route resets active heading to new page's first heading
+    history.set({ value: "/chat" });
+    await waitFor(() => expect(activeHref()).toBe("#protocol"));
+
+    // Navigating directly to a hash on another route highlights that target heading
+    history.set({ value: "/ai#overview" });
+    await waitFor(() => expect(activeHref()).toBe("#overview"));
   });
 });
 

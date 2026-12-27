@@ -176,11 +176,13 @@ describe("computeActiveHeadingId", () => {
 });
 
 describe("parseHashHeadingId", () => {
-  const ids = ["overview", "api-reference", "café-notes"];
+  const ids = ["a", "overview", "api-reference", "café-notes"];
 
-  it("matches valid hash fragments with and without encoding", () => {
+  it("matches valid hash fragments with and without encoding or leading #", () => {
     expect(parseHashHeadingId("#api-reference", ids)).toBe("api-reference");
     expect(parseHashHeadingId("#caf%C3%A9-notes", ids)).toBe("café-notes");
+    expect(parseHashHeadingId("#a", ids)).toBe("a");
+    expect(parseHashHeadingId("a", ids)).toBe("a");
   });
 
   it("returns undefined for empty, unknown, or malformed hashes", () => {

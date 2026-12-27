@@ -80,7 +80,7 @@ export function parseHashHeadingId(
   hash: string | undefined,
   headingIds: readonly string[],
 ): string | undefined {
-  if (!hash || hash.length <= 1) return undefined;
+  if (!hash) return undefined;
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   if (!raw) return undefined;
   let decoded: string;
