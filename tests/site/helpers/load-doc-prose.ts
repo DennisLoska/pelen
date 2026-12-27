@@ -12,6 +12,8 @@ export interface DocProseModule {
   renderMarkdown(markdown: string, options?: { idPrefix?: string }): string;
   resolveDocHref(raw: string, idPrefix?: string): { href: string; external: boolean; newTab: boolean } | null;
   splitDoc(markdown: string): { title: string; summary: string; body: string };
+  extractHeadings(markdown: string, options?: { idPrefix?: string }): Array<{ id: string; text: string; depth: 2 | 3 }>;
+  splitAfterH2Section(body: string, heading: string): { before: string; after: string };
   slugify(text: string): string;
 }
 

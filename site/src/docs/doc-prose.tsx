@@ -218,6 +218,53 @@ export function splitDoc(markdown: string): { title: string; summary: string; bo
   return { title, summary: summaryLines.join(" "), body: lines.slice(index).join("\n").trim() };
 }
 
+/**
+ * Splits a Markdown body right after the given `## <heading>` section (immediately before the
+ * next `##` heading outside fenced code blocks). Falls back to `{ before: body.trim(), after: "" }`
+ * when the heading is absent or is already the final section.
+ */
+export function splitAfterH2Section(body: string, heading: string): { before: string; after: string } {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const target = heading.trim().toLowerCase();
+  let fence: { char: string; length: number } | null = null;
+  let foundTarget = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trimStart();
+
+    if (fence) {
+      const close = /^(`{3,}|~{3,})\s*$/.exec(trimmed);
+      if (close?.[1] && close[1][0] === fence.char && close[1].length >= fence.length) {
+        fence = null;
+      }
+      continue;
+    }
+
+    const open = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (open?.[1] && (open[1][0] !== "`" || !trimmed.slice(open[1].length).includes("`"))) {
+      fence = { char: open[1][0]!, length: open[1].length };
+      continue;
+    }
+
+    const h2 = /^##\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!h2?.[1]) continue;
+
+    if (!foundTarget) {
+      if (plainInline(h2[1]).toLowerCase() === target) {
+        foundTarget = true;
+      }
+    } else {
+      return {
+        before: lines.slice(0, i).join("\n").trim(),
+        after: lines.slice(i).join("\n").trim(),
+      };
+    }
+  }
+
+  return { before: body.trim(), after: "" };
+}
+
 /** Strips Markdown inline syntax for plain-text contexts while preserving code spans (such as `SCREAMING_SNAKE_CASE` symbols). */
 export function plainInline(markdown: string): string {
   return markdown

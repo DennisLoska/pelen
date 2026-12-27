@@ -1254,4 +1254,59 @@ describe("site docs", () => {
     expect(gettingStartedDoc).toContain("[Agent skills](skills.md)");
     expect(gettingStartedDoc).not.toContain("\u2014");
   });
+
+  it("orders /skills prose and TOC with Existing projects and When to install before Included skills and reference sections", async () => {
+    const { loadDocProseModule } = await import("./helpers/load-doc-prose.js");
+    const { splitDoc, extractHeadings, splitAfterH2Section } = loadDocProseModule();
+    const skillsDoc = readFileSync(resolve(repoRoot, "site/content/skills.md"), "utf8");
+    const skillsRoute = readFileSync(resolve(repoRoot, "site/src/routes/skills.tsx"), "utf8");
+
+    const { body } = splitDoc(skillsDoc);
+    const headings = extractHeadings(body);
+    expect(headings.map((h) => h.text)).toEqual([
+      "Existing projects: use a single line in AGENTS.md (recommended)",
+      "When to install the skills",
+      "Included skills",
+      "Download directly",
+      "Programmatic access",
+      "For LLMs",
+    ]);
+
+    const { before, after } = splitAfterH2Section(body, "Included skills");
+    expect(before).toContain("## Existing projects: use a single line in `AGENTS.md` (recommended)");
+    expect(before).toContain("## When to install the skills");
+    expect(before).toContain("## Included skills");
+    expect(before).not.toContain("## Download directly");
+    expect(after).toMatch(/^## Download directly\b/);
+    expect(after).toContain("## Programmatic access");
+    expect(after).toContain("## For LLMs");
+
+    // Ignores ## headings inside fenced code blocks and falls back cleanly when heading is missing or last.
+    const fenced = [
+      "## Included skills",
+      "",
+      "```md",
+      "## Not a section",
+      "```",
+      "",
+      "## Download directly",
+      "",
+      "Tail.",
+    ].join("\n");
+    const fencedSplit = splitAfterH2Section(fenced, "Included skills");
+    expect(fencedSplit.before).toContain("## Not a section");
+    expect(fencedSplit.after).toBe("## Download directly\n\nTail.");
+    expect(splitAfterH2Section("## Only section\n\nBody.", "Missing")).toEqual({
+      before: "## Only section\n\nBody.",
+      after: "",
+    });
+    expect(splitAfterH2Section("## Included skills\n\nLast section.", "Included skills")).toEqual({
+      before: "## Included skills\n\nLast section.",
+      after: "",
+    });
+
+    // The route splits the body via renderBody so the cards sit after Included skills and before Download directly.
+    expect(skillsRoute).toContain("renderBody=");
+    expect(skillsRoute).toContain('splitAfterH2Section(body, "Included skills")');
+  });
 });

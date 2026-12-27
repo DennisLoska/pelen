@@ -666,4 +666,78 @@ describe("Skills page preview expansion", () => {
 
     expect(firstCard.className).not.toContain("md:col-span-2");
   });
+
+  it("renders Existing projects and When to install before the skills cards and keeps TOC order aligned", () => {
+    const { container } = render(() => (
+      <MemoryRouter>
+        <Route path="*" component={Skills} />
+      </MemoryRouter>
+    ));
+
+    const existingHeading = container.querySelector<HTMLHeadingElement>(
+      "#existing-projects-use-a-single-line-in-agentsmd-recommended",
+    );
+    const installHeading = container.querySelector<HTMLHeadingElement>("#when-to-install-the-skills");
+    const includedHeading = container.querySelector<HTMLHeadingElement>("#included-skills");
+    const downloadHeading = container.querySelector<HTMLHeadingElement>("#download-directly");
+    const programmaticHeading = container.querySelector<HTMLHeadingElement>("#programmatic-access");
+    const llmsHeading = container.querySelector<HTMLHeadingElement>("#for-llms");
+    const cardsSection = container.querySelector<HTMLElement>('section[aria-label="Included skills"]');
+
+    expect(existingHeading).not.toBeNull();
+    expect(installHeading).not.toBeNull();
+    expect(includedHeading).not.toBeNull();
+    expect(cardsSection).not.toBeNull();
+    expect(downloadHeading).not.toBeNull();
+    expect(programmaticHeading).not.toBeNull();
+    expect(llmsHeading).not.toBeNull();
+
+    expect(cardsSection!.querySelectorAll("details")).toHaveLength(PELEN_SKILLS.length);
+
+    const orderedNodes = [
+      existingHeading!,
+      installHeading!,
+      includedHeading!,
+      cardsSection!,
+      downloadHeading!,
+      programmaticHeading!,
+      llmsHeading!,
+    ];
+    for (let i = 0; i < orderedNodes.length - 1; i++) {
+      const current = orderedNodes[i]!;
+      const next = orderedNodes[i + 1]!;
+      expect(
+        Boolean(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING),
+        `expected node ${i} to precede node ${i + 1}`,
+      ).toBe(true);
+    }
+
+    const tocLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('aside[aria-label="On this page"] a.doc-toc-link'),
+    );
+    expect(tocLinks.map((link) => link.textContent?.trim())).toEqual([
+      "Existing projects: use a single line in AGENTS.md (recommended)",
+      "When to install the skills",
+      "Included skills",
+      "Download directly",
+      "Programmatic access",
+      "For LLMs",
+    ]);
+
+    const tocTargets = tocLinks.map((link) => {
+      const href = link.getAttribute("href") ?? "";
+      expect(href.startsWith("#")).toBe(true);
+      const id = href.slice(1);
+      const matches = container.querySelectorAll(`[id="${id}"]`);
+      expect(matches, `TOC target #${id} must resolve uniquely`).toHaveLength(1);
+      return matches[0]!;
+    });
+
+    for (let i = 0; i < tocTargets.length - 1; i++) {
+      expect(
+        Boolean(tocTargets[i]!.compareDocumentPosition(tocTargets[i + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING),
+        `expected TOC target ${i} to precede target ${i + 1} in the DOM`,
+      ).toBe(true);
+    }
+  });
 });

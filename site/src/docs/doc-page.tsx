@@ -24,6 +24,8 @@ export interface DocPageProps {
   hideToc?: boolean;
   /** Interactive content rendered between the header and the prose. */
   children?: JSX.Element;
+  /** Optional custom body renderer replacing the default `<DocProse>` while keeping the header and TOC derived from `markdown`. */
+  renderBody?: (body: string) => JSX.Element;
 }
 
 /** Standard docs page: header with Markdown actions, optional live content, prose, and sticky TOC. */
@@ -80,7 +82,11 @@ export function DocPage(props: DocPageProps): JSX.Element {
           />
         </div>
         {props.children}
-        <DocProse markdown={doc().body} class={props.wide ? "max-w-[52rem]" : undefined} />
+        {props.renderBody ? (
+          props.renderBody(doc().body)
+        ) : (
+          <DocProse markdown={doc().body} class={props.wide ? "max-w-[52rem]" : undefined} />
+        )}
       </article>
       <Show when={showToc()}>
         <aside
