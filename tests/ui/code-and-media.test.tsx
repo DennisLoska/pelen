@@ -422,9 +422,9 @@ describe("AudioPlayer", () => {
       .mockResolvedValueOnce(undefined);
     vi.spyOn(minimalAudio, "pause").mockImplementation(() => {});
 
-    // Idle bars do not animate.
+    // Idle bars do not animate (minimal layout uses 20 bars to stay crisp in narrow containers).
     const barsBefore = Array.from(minimalPlayer.querySelectorAll<HTMLElement>("[data-waveform-bar]"));
-    expect(barsBefore.length).toBe(32);
+    expect(barsBefore.length).toBe(20);
     expect(barsBefore.every((bar) => !bar.className.includes("pelen-audio-wave"))).toBe(true);
 
     // First play -> pause -> second play, then reject first promise: must stay playing.
@@ -465,6 +465,55 @@ describe("AudioPlayer", () => {
     await fireEvent(defaultAudio, new Event("ended"));
     expect(defaultPlayer).toHaveAttribute("data-playing", "false");
     expect(defaultBars.every((bar) => !bar.className.includes("pelen-audio-wave"))).toBe(true);
+  });
+
+  it("trims whitespace-only titles for slider/download labels and resets hover/drag state on layout change", async () => {
+    const [layout, setLayout] = createSignal<"default" | "minimal">("minimal");
+    render(() => (
+      <main>
+        <AudioPlayer
+          src="/sample.mp3"
+          layout={layout()}
+          title="   "
+          durationSec={60}
+          downloadName="clip.mp3"
+        />
+      </main>
+    ));
+
+    const slider = screen.getByRole("slider", { name: "Audio timeline" });
+    expect(screen.getByRole("link", { name: "Download clip.mp3" })).toBeInTheDocument();
+
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 100,
+      bottom: 20,
+      width: 100,
+      height: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    await fireEvent.pointerDown(slider, { button: 0, clientX: 50, pointerId: 1 });
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBe(30);
+
+    // Switching layout resets dragging and hoverRatio so moving over the new slider does not drag-seek.
+    setLayout("default");
+    const nextSlider = screen.getByRole("slider", { name: "Audio timeline" });
+    vi.spyOn(nextSlider, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 100,
+      bottom: 20,
+      width: 100,
+      height: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    await fireEvent.pointerMove(nextSlider, { clientX: 90 });
+    expect(Number(nextSlider.getAttribute("aria-valuenow"))).toBe(30);
   });
 
   it("has no axe accessibility violations for inline and standalone variants", async () => {
@@ -1144,6 +1193,51 @@ describe("MediaCard and AssetGrid", () => {
       expect(screen.getAllByRole("button", { name: "Pause audio" })).toHaveLength(2);
     } finally {
       playSpy.mockRestore();
+    }
+  });
+
+  it("keeps standalone MediaCard audio playback and loaded duration intact when unrelated item fields change", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    try {
+      const [item, setItem] = createSignal<MediaCardItem>({
+        id: "standalone-audio",
+        kind: "audio",
+        url: "/track.mp3",
+        title: "Take 01",
+        subtitle: "Draft",
+      });
+
+      const { container } = render(() => (
+        <main>
+          <MediaCard item={item()} />
+        </main>
+      ));
+
+      const audio = container.querySelector("audio") as HTMLAudioElement;
+      Object.defineProperty(audio, "duration", { value: 45, configurable: true });
+      await fireEvent(audio, new Event("loadedmetadata"));
+
+      await fireEvent.click(screen.getByRole("button", { name: "Play Take 01" }));
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelector("[data-audio-waveform]")).toHaveAttribute("data-playing", "true");
+
+      // Update unrelated metadata (title, subtitle, meta) with the same kind and URL.
+      setItem({
+        ...item(),
+        title: "Take 01 (Approved)",
+        subtitle: "Final",
+        meta: ["Approved"],
+      });
+
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Pause Take 01 (Approved)" })).toBeInTheDocument();
+      expect(container.querySelector("[data-audio-waveform]")).toHaveAttribute("data-playing", "true");
+      expect(container.textContent).toContain("0:45");
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
     }
   });
 });

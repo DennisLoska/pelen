@@ -25,6 +25,7 @@ import { buildWaveformPeaks, formatMediaTime, waveformBarMotion } from "./media-
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const WAVEFORM_BARS = 32;
+const MINIMAL_WAVEFORM_BARS = 20;
 
 /** Layout mode for {@link AudioPlayer}. */
 export type AudioPlayerLayout = "default" | "minimal";
@@ -50,7 +51,7 @@ export interface AudioPlayerProps {
   subtitle?: string;
   /** Optional known duration in seconds used before audio metadata loads. */
   durationSec?: number;
-  /** Optional normalized peak amplitudes (`0..1`). Defaults to deterministic 32-bar peaks. */
+  /** Optional normalized peak amplitudes (`0..1`). Defaults to deterministic peaks (32 bars in default layout, 20 bars in minimal layout). */
   peaks?: readonly number[];
   /** When set, renders a safe download anchor with this filename. */
   downloadName?: string;
@@ -108,9 +109,13 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   const variant = createMemo(() => props.variant ?? "standalone");
   const layout = createMemo<AudioPlayerLayout>(() => props.layout ?? "default");
   const playbackRate = createMemo(() => PLAYBACK_RATES[rateIndex()] ?? 1);
+  const trimmedTitle = createMemo(() => props.title?.trim() || undefined);
+  const waveformBarCount = createMemo(() =>
+    layout() === "minimal" ? MINIMAL_WAVEFORM_BARS : WAVEFORM_BARS,
+  );
 
   const groupLabel = createMemo(() => {
-    const title = props.title?.trim();
+    const title = trimmedTitle();
     if (title) {
       return t().audioPlayerFor ? t().audioPlayerFor!(title) : `Audio player: ${title}`;
     }
@@ -118,7 +123,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   });
 
   const minimalTooltip = createMemo(() => {
-    const parts = [props.title?.trim(), props.subtitle?.trim()].filter(
+    const parts = [trimmedTitle(), props.subtitle?.trim()].filter(
       (part): part is string => Boolean(part),
     );
     return parts.length > 0 ? parts.join(" · ") : undefined;
@@ -159,6 +164,17 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
     ),
   );
 
+  createEffect(
+    on(
+      [layout, variant],
+      () => {
+        dragging = false;
+        setHoverRatio(null);
+      },
+      { defer: true },
+    ),
+  );
+
   createEffect(() => {
     const src = safeSrc();
     const rate = playbackRate();
@@ -182,7 +198,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   });
 
   const peaks = createMemo(() =>
-    buildWaveformPeaks(`${props.src}|${props.title ?? ""}`, props.peaks, WAVEFORM_BARS),
+    buildWaveformPeaks(`${props.src}|${props.title ?? ""}`, props.peaks, waveformBarCount()),
   );
   const progressRatio = createMemo(() => {
     const dur = effectiveDuration();
@@ -285,7 +301,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
       tabIndex={0}
       data-audio-waveform=""
       data-playing={playing() ? "true" : "false"}
-      aria-label={props.title ? t().seekMedia(props.title) : t().audioTimeline}
+      aria-label={trimmedTitle() ? t().seekMedia(trimmedTitle()!) : t().audioTimeline}
       aria-valuemin={0}
       aria-valuemax={Math.round(effectiveDuration())}
       aria-valuenow={Math.round(currentTime())}
@@ -318,45 +334,52 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
       class={cn(
         "relative flex min-w-0 flex-1 cursor-pointer items-center rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         density === "tall"
-          ? "h-12 gap-[3px]"
+          ? "h-12"
           : density === "minimal"
-            ? "h-8 gap-[2px]"
-            : "h-7 gap-[3px]",
+            ? "h-8"
+            : "h-7",
       )}
     >
-      <For each={peaks()}>
-        {(amp, idx) => {
-          const motion = waveformBarMotion(idx());
-          const barPos = () => (idx() + 0.5) / WAVEFORM_BARS;
-          const isPlayed = () => progressRatio() > 0 && barPos() <= progressRatio();
-          const isHovered = () => {
-            const h = hoverRatio();
-            return h !== null && barPos() <= h && !isPlayed();
-          };
-          return (
-            <span
-              aria-hidden="true"
-              data-waveform-bar=""
-              data-played={isPlayed() ? "true" : "false"}
-              class={cn(
-                "block min-w-0 flex-1 origin-center rounded-full transition-colors duration-150",
-                playing() &&
-                  "animate-[pelen-audio-wave_760ms_ease-in-out_infinite] motion-reduce:animate-none",
-                isPlayed()
-                  ? "bg-primary"
-                  : isHovered()
-                    ? "bg-primary/45"
-                    : "bg-muted-foreground/25",
-              )}
-              style={{
-                height: `${Math.round(amp * 100)}%`,
-                "animation-duration": playing() ? `${motion.durationMs}ms` : undefined,
-                "animation-delay": playing() ? `${motion.delayMs}ms` : undefined,
-              }}
-            />
-          );
-        }}
-      </For>
+      <div
+        class={cn(
+          "flex h-full min-w-0 flex-1 items-center overflow-hidden",
+          density === "minimal" ? "gap-[2px]" : "gap-[3px]",
+        )}
+      >
+        <For each={peaks()}>
+          {(amp, idx) => {
+            const motion = waveformBarMotion(idx());
+            const barPos = () => (idx() + 0.5) / waveformBarCount();
+            const isPlayed = () => progressRatio() > 0 && barPos() <= progressRatio();
+            const isHovered = () => {
+              const h = hoverRatio();
+              return h !== null && barPos() <= h && !isPlayed();
+            };
+            return (
+              <span
+                aria-hidden="true"
+                data-waveform-bar=""
+                data-played={isPlayed() ? "true" : "false"}
+                class={cn(
+                  "block min-w-0 flex-1 origin-center rounded-full transition-colors duration-150",
+                  playing() &&
+                    "animate-[pelen-audio-wave_760ms_ease-in-out_infinite] motion-reduce:animate-none",
+                  isPlayed()
+                    ? "bg-primary"
+                    : isHovered()
+                      ? "bg-primary/45"
+                      : "bg-muted-foreground/25",
+                )}
+                style={{
+                  height: `${Math.round(amp * 100)}%`,
+                  "animation-duration": playing() ? `${motion.durationMs}ms` : undefined,
+                  "animation-delay": playing() ? `${motion.delayMs}ms` : undefined,
+                }}
+              />
+            );
+          }}
+        </For>
+      </div>
       <Show when={progressRatio() > 0}>
         <span
           aria-hidden="true"
@@ -486,7 +509,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                         <a
                           href={validSrc()}
                           download={fileName()}
-                          aria-label={t().download(props.title ?? fileName())}
+                          aria-label={t().download(trimmedTitle() ?? fileName())}
                           class="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <IconDownload size={14} />
@@ -569,7 +592,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                         <a
                           href={validSrc()}
                           download={fileName()}
-                          aria-label={t().download(props.title ?? fileName())}
+                          aria-label={t().download(trimmedTitle() ?? fileName())}
                           class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <IconDownload size={14} />
@@ -625,7 +648,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                   <a
                     href={validSrc()}
                     download={fileName()}
-                    aria-label={t().download(props.title ?? fileName())}
+                    aria-label={t().download(trimmedTitle() ?? fileName())}
                     class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <IconDownload size={14} />

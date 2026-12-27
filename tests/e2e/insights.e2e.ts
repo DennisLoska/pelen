@@ -107,9 +107,24 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   expect(minimalRowCheck!.strictlyOrdered).toBe(true);
   expect(minimalRowCheck!.fitsInside).toBe(true);
 
+  const reducedMotion = await page.evaluate(
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+
   await minimalAudio.getByRole("button", { name: "Play audio" }).click();
   await expect(minimalAudio.getByRole("button", { name: "Pause audio" })).toBeVisible();
   await expect(minimalAudio).toHaveAttribute("data-playing", "true");
+  expect(
+    await minimalAudio
+      .locator("[data-waveform-bar]")
+      .first()
+      .evaluate((el) => window.getComputedStyle(el).animationName),
+  ).toBe(reducedMotion ? "none" : "pelen-audio-wave");
+  await expect
+    .poll(() =>
+      minimalAudio.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime),
+    )
+    .toBeGreaterThan(0);
   await minimalAudio.getByRole("button", { name: "Pause audio" }).click();
   await expect(minimalAudio.getByRole("button", { name: "Play audio" })).toBeVisible();
   await expect(minimalAudio).toHaveAttribute("data-playing", "false");
@@ -122,6 +137,17 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   const gridAudioPause = audioCard.getByRole("button", { name: "Pause Anchor of the Soul" });
   await expect(gridAudioPause).toBeVisible();
   await expect(audioCard.locator("[data-audio-waveform]")).toHaveAttribute("data-playing", "true");
+  expect(
+    await audioCard
+      .locator("[data-waveform-bar]")
+      .first()
+      .evaluate((el) => window.getComputedStyle(el).animationName),
+  ).toBe(reducedMotion ? "none" : "pelen-audio-wave");
+  await expect
+    .poll(() =>
+      audioCard.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime),
+    )
+    .toBeGreaterThan(0);
   await gridAudioPause.click();
   await expect(gridAudioPlay).toBeVisible();
   await expect(audioCard.locator("[data-audio-waveform]")).toHaveAttribute("data-playing", "false");

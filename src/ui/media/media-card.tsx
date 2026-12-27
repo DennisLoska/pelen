@@ -209,8 +209,10 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
       .some((node) => node !== null && node !== undefined && node !== false && node !== ""),
   );
 
+  const itemKind = createMemo(() => props.item.kind);
+
   const safeUrl = createMemo(() =>
-    safeMediaUrl(props.item.url, { allowDataImage: props.item.kind === "image" }),
+    safeMediaUrl(props.item.url, { allowDataImage: itemKind() === "image" }),
   );
 
   const safePoster = createMemo(() =>
@@ -311,7 +313,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
 
   createEffect(
     on(
-      () => [props.item.kind, safeUrl()] as const,
+      [itemKind, safeUrl],
       ([kind, url]) => {
         pauseCardVideo();
         if (kind !== "video" || !url) {
