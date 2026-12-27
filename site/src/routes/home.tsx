@@ -106,7 +106,7 @@ const modules = [
   { title: "Agent skills", entry: "skills", path: "/skills", icon: IconWrench, description: "Seven packaged agent skills that keep Claude Code, Codex, and OpenCode aligned with Pelen APIs." },
 ];
 
-function LandingHeader(props: { scrolled: boolean; scrollProgress: number }) {
+function LandingHeader(props: { scrolled: boolean }) {
   const [expanded, setExpanded] = createSignal(false);
   const navId = createUniqueId();
   let toggle!: HTMLButtonElement;
@@ -165,14 +165,15 @@ function LandingHeader(props: { scrolled: boolean; scrollProgress: number }) {
       <div class="landing-progress-track" aria-hidden="true">
         <div
           class="landing-progress-fill"
-          style={{ transform: `scaleX(${props.scrollProgress})` }}
+          data-scroll-progress-x
+          style={{ transform: "scaleX(0)" }}
         />
       </div>
     </header>
   );
 }
 
-function LandingScrollSpine(props: { activeSection: string; scrollProgress: number }) {
+function LandingScrollSpine(props: { activeSection: string }) {
   function jumpTo(id: string) {
     const target = document.getElementById(id);
     if (!target) return;
@@ -188,7 +189,8 @@ function LandingScrollSpine(props: { activeSection: string; scrollProgress: numb
       <div class="landing-spine-rail" aria-hidden="true">
         <div
           class="landing-spine-fill"
-          style={{ transform: `scaleY(${props.scrollProgress})` }}
+          data-scroll-progress-y
+          style={{ transform: "scaleY(0)" }}
         />
       </div>
       <ol class="landing-spine-list">
@@ -216,22 +218,20 @@ function LandingScrollSpine(props: { activeSection: string; scrollProgress: numb
 
 function LandingHero() {
   const command = installCommand("npm", "@pelen/kit");
-  const scaffoldCommand = "npx @pelen/kit create my-app";
   const copiedMessage = "Install command copied.";
-  const scaffoldCopiedMessage = "Scaffold command copied.";
   const [feedback, setFeedback] = createSignal("");
   const { copy } = createCopyFeedback(2500, (isCopied) => {
-    if (!isCopied) setFeedback((message) => (message === copiedMessage || message === scaffoldCopiedMessage ? "" : message));
+    if (!isCopied) setFeedback((message) => (message === copiedMessage ? "" : message));
   });
   let copying = false;
 
-  async function copyCommand(value: string, successText: string) {
+  async function copyCommand() {
     if (copying) return;
     copying = true;
     setFeedback("");
     try {
-      await copy(value, successText, ({ variant }) => {
-        setFeedback(variant === "success" ? successText : "Copy failed.");
+      await copy(command, copiedMessage, ({ variant }) => {
+        setFeedback(variant === "success" ? copiedMessage : "Copy failed.");
       });
     } finally {
       copying = false;
@@ -273,7 +273,7 @@ function LandingHero() {
             type="button"
             class="landing-command"
             aria-label={`Copy ${command}`}
-            onClick={() => void copyCommand(command, copiedMessage)}
+            onClick={() => void copyCommand()}
           >
             <span class="landing-prompt" aria-hidden="true">$</span>
             <code>{command}</code>
@@ -288,21 +288,6 @@ function LandingHero() {
             <span>Get started</span>
             <IconArrowRight size={17} />
           </A>
-        </div>
-
-        <div class="landing-scaffold-whisper">
-          <span>or scaffold a starter:</span>
-          <button
-            type="button"
-            class="landing-scaffold-copy"
-            aria-label={`Copy ${scaffoldCommand}`}
-            onClick={() => void copyCommand(scaffoldCommand, scaffoldCopiedMessage)}
-          >
-            <code>{scaffoldCommand}</code>
-            <Show when={feedback() === scaffoldCopiedMessage} fallback={<IconCopy size={12} />}>
-              <IconCheck size={12} />
-            </Show>
-          </button>
         </div>
 
         <p class="sr-only" role="status">{feedback()}</p>
@@ -538,12 +523,13 @@ export function Home() {
   const motion = createLandingMotion(() => rootEl);
 
   return (
-    <div ref={(el) => { rootEl = el; }} class="landing">
-      <LandingHeader scrolled={motion.scrolled()} scrollProgress={motion.scrollProgress()} />
-      <LandingScrollSpine
-        activeSection={motion.activeSection()}
-        scrollProgress={motion.scrollProgress()}
-      />
+    <div
+      ref={(el) => { rootEl = el; }}
+      class="landing"
+      classList={{ "is-hero-offscreen": motion.heroOffscreen() }}
+    >
+      <LandingHeader scrolled={motion.scrolled()} />
+      <LandingScrollSpine activeSection={motion.activeSection()} />
       <main>
         <LandingHero />
         <RuntimeBand />

@@ -17,9 +17,9 @@ export const LANDING_SECTIONS: readonly LandingSectionMeta[] = [
 ];
 
 export interface LandingMotionState {
-  scrollProgress: Accessor<number>;
   scrolled: Accessor<boolean>;
   activeSection: Accessor<string>;
+  heroOffscreen: Accessor<boolean>;
   reducedMotion: Accessor<boolean>;
 }
 
@@ -29,14 +29,15 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Coordinates scroll-linked vertical progress, hero portal depth expansion,
- * bidirectional parallax offsets, active section tracking, and IntersectionObserver
- * reveals for the standalone landing page. Disables cleanly under reduced motion.
+ * Coordinates scroll-linked progress bars, hero portal depth expansion, active section
+ * tracking, offscreen hero animation pausing, and IntersectionObserver reveals without
+ * mutating inherited CSS custom properties on the page root or triggering layout thrashing
+ * during scroll frames.
  */
 export function createLandingMotion(rootRef: () => HTMLElement | undefined): LandingMotionState {
-  const [scrollProgress, setScrollProgress] = createSignal(0);
   const [scrolled, setScrolled] = createSignal(false);
   const [activeSection, setActiveSection] = createSignal<string>(LANDING_SECTIONS[0]!.id);
+  const [heroOffscreen, setHeroOffscreen] = createSignal(false);
   const [reducedMotion, setReducedMotion] = createSignal(prefersReducedMotion());
 
   onMount(() => {
@@ -48,14 +49,38 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
         ? window.matchMedia("(prefers-reduced-motion: reduce)")
         : null;
 
+    const heroEl = document.getElementById("hero");
+    const progressFillX = root.querySelector<HTMLElement>("[data-scroll-progress-x]");
+    const progressFillY = root.querySelector<HTMLElement>("[data-scroll-progress-y]");
+    const portalBackdrop = root.querySelector<HTMLElement>(".hero-portal-backdrop");
+    const constellationEl = root.querySelector<HTMLElement>(".hero-constellation");
+    const descentEl = root.querySelector<HTMLElement>(".landing-descent");
     const revealNodes = Array.from(root.querySelectorAll<HTMLElement>("[data-reveal]"));
-    const parallaxNodes = Array.from(root.querySelectorAll<HTMLElement>("[data-parallax]"));
-    const sectionNodes = LANDING_SECTIONS.map((meta) => ({
+
+    const sections = LANDING_SECTIONS.map((meta) => ({
       id: meta.id,
       el: document.getElementById(meta.id),
-    })).filter((entry): entry is { id: string; el: HTMLElement } => entry.el !== null);
+      top: 0,
+    })).filter((entry): entry is { id: string; el: HTMLElement; top: number } => entry.el !== null);
 
+    let vh = window.innerHeight || 1;
+    let docHeight = 1;
+    let heroCutoff = vh * 1.25;
     let rafId = 0;
+    let measureRafId = 0;
+    let heroAtRest = false;
+
+    const measureLayout = () => {
+      measureRafId = 0;
+      vh = window.innerHeight || 1;
+      docHeight = Math.max(document.documentElement.scrollHeight - vh, 1);
+      const heroRect = heroEl?.getBoundingClientRect();
+      heroCutoff = (heroRect ? heroRect.height : vh) + 160;
+      const scrollY = window.scrollY || 0;
+      for (const section of sections) {
+        section.top = section.el.getBoundingClientRect().top + scrollY;
+      }
+    };
 
     const revealAllImmediately = () => {
       for (const node of revealNodes) {
@@ -63,64 +88,65 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       }
     };
 
-    const resetParallax = () => {
-      root.style.setProperty("--hero-parallax", "0px");
-      root.style.setProperty("--hero-progress", "0");
-      root.style.setProperty("--scroll-deg", "0deg");
-      for (const node of parallaxNodes) {
-        node.style.setProperty("--p-y", "0px");
-      }
+    const resetHeroTransforms = () => {
+      if (portalBackdrop) portalBackdrop.style.transform = "";
+      if (constellationEl) constellationEl.style.transform = "";
+      if (descentEl) descentEl.style.opacity = "";
+      heroAtRest = false;
     };
 
     const updateFrame = () => {
       rafId = 0;
       const y = window.scrollY || 0;
-      const vh = window.innerHeight || 1;
-      const docHeight = Math.max(document.documentElement.scrollHeight - vh, 1);
       const progress = Math.min(1, Math.max(0, y / docHeight));
 
-      setScrollProgress(progress);
-      setScrolled(y > 14);
-      root.style.setProperty("--scroll-progress", progress.toFixed(4));
+      // Direct GPU transform updates on leaf bars: zero SolidJS signal churn per pixel.
+      if (progressFillX) progressFillX.style.transform = `scaleX(${progress.toFixed(4)})`;
+      if (progressFillY) progressFillY.style.transform = `scaleY(${progress.toFixed(4)})`;
 
-      // Active chapter tracking for the vertical progress spine.
+      const isScrolled = y > 14;
+      if (scrolled() !== isScrolled) setScrolled(isScrolled);
+
+      // Active chapter lookup using cached layout offsets (zero getBoundingClientRect calls).
       let current = LANDING_SECTIONS[0]!.id;
-      const anchor = vh * 0.34;
-      for (const section of sectionNodes) {
-        const rect = section.el.getBoundingClientRect();
-        if (rect.top <= anchor) {
+      const anchor = y + vh * 0.34;
+      for (const section of sections) {
+        if (section.top <= anchor) {
           current = section.id;
         }
       }
-      if (progress > 0.96 && sectionNodes.length > 0) {
-        current = sectionNodes[sectionNodes.length - 1]!.id;
+      if (progress > 0.96 && sections.length > 0) {
+        current = sections[sections.length - 1]!.id;
       }
-      setActiveSection(current);
+      if (activeSection() !== current) setActiveSection(current);
 
       if (reducedMotion()) {
-        resetParallax();
+        resetHeroTransforms();
         return;
       }
 
-      // Hero portal depth expansion (0 at top -> 1 after scrolling one viewport height).
+      // Skip all hero GPU layer writes once scrolled cleanly below the hero viewport.
+      if (y > heroCutoff) {
+        if (!heroAtRest) {
+          heroAtRest = true;
+          if (descentEl) descentEl.style.opacity = "0";
+        }
+        return;
+      }
+      heroAtRest = false;
+
       const heroProgress = Math.min(1, Math.max(0, y / Math.max(vh * 0.95, 480)));
       const heroShift = Math.min(110, y * 0.16);
-      const scrollDeg = Math.min(54, y * 0.048);
-      root.style.setProperty("--hero-progress", heroProgress.toFixed(4));
-      root.style.setProperty("--hero-parallax", `${heroShift.toFixed(1)}px`);
-      root.style.setProperty("--scroll-deg", `${scrollDeg.toFixed(2)}deg`);
 
-      // Continuous bidirectional scroll parallax for elements carrying data-parallax="<maxPx>".
-      const center = vh * 0.5;
-      for (const node of parallaxNodes) {
-        const strength = Number(node.dataset.parallax ?? "0");
-        if (!Number.isFinite(strength) || strength === 0) continue;
-        const rect = node.getBoundingClientRect();
-        if (rect.bottom < -120 || rect.top > vh + 120) continue;
-        const nodeCenter = rect.top + rect.height * 0.5;
-        const normalized = Math.max(-1, Math.min(1, (nodeCenter - center) / vh));
-        const shift = normalized * strength;
-        node.style.setProperty("--p-y", `${shift.toFixed(1)}px`);
+      // Pure translate3d on HTML wrappers (zero scale() or inner-SVG re-rasterization on scroll).
+      if (portalBackdrop) {
+        portalBackdrop.style.transform = `translate3d(0, ${heroShift.toFixed(1)}px, 0)`;
+      }
+      if (constellationEl) {
+        constellationEl.style.transform = `translate3d(0, ${(-heroShift * 0.45).toFixed(1)}px, 0)`;
+      }
+      if (descentEl) {
+        descentEl.style.opacity = Math.max(0, 1 - heroProgress * 1.45).toFixed(3);
       }
     };
 
@@ -129,23 +155,43 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       rafId = window.requestAnimationFrame(updateFrame);
     };
 
-    let observer: IntersectionObserver | null = null;
+    const scheduleMeasure = () => {
+      if (measureRafId !== 0) return;
+      measureRafId = window.requestAnimationFrame(() => {
+        measureLayout();
+        scheduleFrame();
+      });
+    };
+
+    // Pause hero CSS animations automatically once scrolled offscreen so lower sections run at full speed.
+    let heroObserver: IntersectionObserver | null = null;
+    if (heroEl && typeof IntersectionObserver !== "undefined") {
+      heroObserver = new IntersectionObserver(
+        (entries) => {
+          const visible = entries.some((entry) => entry.isIntersecting);
+          setHeroOffscreen(!visible);
+        },
+        { rootMargin: "80px 0px 80px 0px", threshold: 0 },
+      );
+      heroObserver.observe(heroEl);
+    }
+
+    let revealObserver: IntersectionObserver | null = null;
     if (reducedMotion() || typeof IntersectionObserver === "undefined") {
       revealAllImmediately();
     } else {
-      const vh = window.innerHeight || 900;
       for (const node of revealNodes) {
         const rect = node.getBoundingClientRect();
         if (rect.top < vh * 0.94) {
           node.classList.add("is-revealed");
         }
       }
-      observer = new IntersectionObserver(
+      revealObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             if (entry.isIntersecting) {
               entry.target.classList.add("is-revealed");
-              observer?.unobserve(entry.target);
+              revealObserver?.unobserve(entry.target);
             }
           }
         },
@@ -153,41 +199,51 @@ export function createLandingMotion(rootRef: () => HTMLElement | undefined): Lan
       );
       for (const node of revealNodes) {
         if (!node.classList.contains("is-revealed")) {
-          observer.observe(node);
+          revealObserver.observe(node);
         }
       }
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(scheduleMeasure);
+      resizeObserver.observe(root);
     }
 
     const onMotionPrefChange = (event: MediaQueryListEvent) => {
       setReducedMotion(event.matches);
       if (event.matches) {
         revealAllImmediately();
-        resetParallax();
-        observer?.disconnect();
-        observer = null;
+        resetHeroTransforms();
+        revealObserver?.disconnect();
+        revealObserver = null;
       } else {
-        scheduleFrame();
+        scheduleMeasure();
       }
     };
 
     mediaQuery?.addEventListener("change", onMotionPrefChange);
     window.addEventListener("scroll", scheduleFrame, { passive: true });
-    window.addEventListener("resize", scheduleFrame, { passive: true });
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
+    measureLayout();
     updateFrame();
 
     onCleanup(() => {
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      if (measureRafId !== 0) window.cancelAnimationFrame(measureRafId);
       window.removeEventListener("scroll", scheduleFrame);
-      window.removeEventListener("resize", scheduleFrame);
+      window.removeEventListener("resize", scheduleMeasure);
       mediaQuery?.removeEventListener("change", onMotionPrefChange);
-      observer?.disconnect();
+      heroObserver?.disconnect();
+      revealObserver?.disconnect();
+      resizeObserver?.disconnect();
     });
   });
 
   return {
-    scrollProgress,
     scrolled,
     activeSection,
+    heroOffscreen,
     reducedMotion,
   };
 }

@@ -1,14 +1,17 @@
 .landing {
-  --scroll-progress: 0;
-  --hero-progress: 0;
-  --hero-parallax: 0px;
-  --scroll-deg: 0deg;
   position: relative;
   min-height: 100dvh;
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans, system-ui, sans-serif);
   overflow-x: clip;
+}
+
+/* Pause all hero animations automatically once scrolled past the hero viewport */
+.landing.is-hero-offscreen .landing-hero *,
+.landing.is-hero-offscreen .landing-hero *::before,
+.landing.is-hero-offscreen .landing-hero *::after {
+  animation-play-state: paused !important;
 }
 
 /* Explicit focus rings for landing-owned controls only (never reaching into ChatPanel). */
@@ -19,7 +22,6 @@
 .landing-spine-item:focus-visible,
 .landing-primary:focus-visible,
 .landing-command:focus-visible,
-.landing-scaffold-copy:focus-visible,
 .landing-descent:focus-visible,
 .landing-theme-pill:focus-visible,
 .landing-runtime-guide:focus-visible,
@@ -260,6 +262,7 @@
 .landing-hero {
   position: relative;
   isolation: isolate;
+  contain: layout paint;
   display: grid;
   align-items: center;
   min-height: 100svh;
@@ -274,30 +277,39 @@
   z-index: -1;
   pointer-events: none;
   overflow: hidden;
-  transform: translate3d(0, var(--hero-parallax, 0px), 0);
   will-change: transform;
 }
 
+/* Pure CSS radial gradients (zero filter: blur() GPU passes) */
 .hero-portal-glow {
   position: absolute;
   left: 50%;
   border-radius: 999px;
-  filter: blur(88px);
   transform: translateX(-50%);
 }
 
 .hero-portal-glow--core {
-  top: 8%;
-  width: clamp(24rem, 52vw, 48rem);
-  height: clamp(20rem, 42vw, 38rem);
-  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  top: 2%;
+  width: clamp(32rem, 66vw, 62rem);
+  height: clamp(26rem, 54vw, 50rem);
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--primary) 17%, transparent) 0%,
+    color-mix(in srgb, var(--primary) 6%, transparent) 48%,
+    transparent 100%
+  );
 }
 
 .hero-portal-glow--outer {
-  top: 26%;
-  width: clamp(30rem, 68vw, 62rem);
-  height: clamp(22rem, 46vw, 40rem);
-  background: color-mix(in srgb, var(--chart-3, var(--info)) 10%, transparent);
+  top: 20%;
+  width: clamp(38rem, 80vw, 76rem);
+  height: clamp(28rem, 56vw, 52rem);
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--chart-3, var(--info)) 11%, transparent) 0%,
+    color-mix(in srgb, var(--chart-3, var(--info)) 3%, transparent) 52%,
+    transparent 100%
+  );
 }
 
 .hero-portal-svg {
@@ -306,18 +318,6 @@
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.portal-scroll-zoom {
-  transform-origin: 720px 410px;
-  transform: scale(calc(1 + var(--hero-progress, 0) * 0.24)) rotate(var(--scroll-deg, 0deg));
-  will-change: transform;
-}
-
-.portal-spin-cw,
-.portal-spin-ccw,
-.portal-fractal-spin {
-  transform-origin: 720px 410px;
 }
 
 /* Calm radial sanctuary scrim right behind the central typography so contrast stays razor-sharp */
@@ -342,35 +342,38 @@
   padding-top: clamp(2.55rem, 4.4vh, 3.15rem);
   padding-inline: clamp(0.45rem, 1.8vw, 1.75rem);
   pointer-events: none;
-  transform: translate3d(0, calc(var(--hero-parallax, 0px) * -0.45), 0)
-    scale(calc(1 + var(--hero-progress, 0) * 0.06));
-  transform-origin: center top;
   will-change: transform;
 }
 
-.hero-constellation-svg {
-  display: block;
+.hero-constellation-stage {
+  position: relative;
   width: min(100%, 92rem);
-  height: auto;
+  aspect-ratio: 1440 / 560;
+}
+
+.hero-constellation-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
   overflow: visible;
 }
 
-.constellation-letter {
-  opacity: 0.78;
+.constellation-anchor {
+  position: absolute;
+  width: 15.97%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
 }
 
-.constellation-edge {
-  opacity: 0.56;
-}
-
-.constellation-pulse {
-  opacity: 0.8;
-}
-
-.constellation-halo,
-.constellation-ring {
-  transform-box: fill-box;
-  transform-origin: center;
+.constellation-glyph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  opacity: 0.84;
+  will-change: transform, opacity;
 }
 
 /* Single centered monumental axis nested beneath the celestial dome arch */
@@ -381,15 +384,15 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding-top: clamp(6.75rem, 13vh, 8.5rem);
+  padding-top: clamp(8.2rem, 16vh, 10.2rem);
 }
 
-/* Autonomous 3D Celestial Armillary Gyroscope nestled beneath the P-E-L-E-N arch */
+/* Autonomous 3D Celestial Armillary Gyroscope nestled beneath the lowered P-E-L-E-N arch */
 .hero-celestial-core {
   position: relative;
-  width: clamp(10.25rem, 16vw, 14rem);
+  width: clamp(9.5rem, 14.5vw, 13.1rem);
   aspect-ratio: 1;
-  margin-bottom: clamp(0.45rem, 1.3vh, 1rem);
+  margin-bottom: clamp(0.15rem, 0.7vh, 0.55rem);
   pointer-events: none;
 }
 
@@ -398,12 +401,6 @@
   width: 100%;
   height: 100%;
   overflow: visible;
-}
-
-.geo-core-star,
-.geo-twinkle-star {
-  transform-box: fill-box;
-  transform-origin: center;
 }
 
 /* Monumental Single-Column Display Headline */
@@ -438,7 +435,7 @@
   text-shadow: 0 1px 18px color-mix(in srgb, var(--background) 92%, transparent);
 }
 
-/* Unified Monolith Command Dock (replaces generic two-button SaaS layout) */
+/* Unified Monolith Command Dock (zero backdrop-filter readback for 120fps scrolling) */
 .landing-dock {
   display: inline-flex;
   align-items: stretch;
@@ -446,9 +443,7 @@
   padding: 0.34rem;
   border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
   border-radius: calc(var(--radius) + 8px);
-  background: color-mix(in srgb, var(--surface) 88%, var(--background));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--surface) 94%, var(--background));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--foreground) 8%, transparent),
     0 20px 50px -22px color-mix(in srgb, var(--foreground) 26%, transparent),
@@ -532,44 +527,12 @@
   transform: translateX(3px);
 }
 
-/* Raw dashed whisper link below dock (zero extra pill clutter) */
-.landing-scaffold-whisper {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.42rem;
-  margin-top: 0.95rem;
-  color: var(--muted-foreground);
-  font-size: 0.8rem;
-}
-
-.landing-scaffold-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.1rem 0.15rem;
-  border: 0;
-  border-bottom: 1px dashed color-mix(in srgb, var(--primary) 55%, var(--border));
-  background: transparent;
-  color: var(--foreground);
-  font: 500 0.77rem/1.4 var(--font-mono);
-  cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease;
-}
-
-.landing-scaffold-copy:hover {
-  border-bottom-style: solid;
-  border-bottom-color: var(--primary);
-  color: var(--primary);
-}
-
 /* Centered vertical descent thread at the bottom of the single-column sanctuary */
 .landing-hero-footer {
   display: flex;
   justify-content: center;
   width: 100%;
-  margin-top: clamp(1.35rem, 3vh, 2.5rem);
+  margin-top: clamp(1.5rem, 3.2vh, 2.5rem);
 }
 
 .landing-descent {
@@ -582,7 +545,6 @@
   border-radius: 999px;
   background: transparent;
   cursor: pointer;
-  opacity: calc(1 - var(--hero-progress, 0) * 1.4);
   transition: transform 180ms ease;
 }
 
@@ -798,183 +760,61 @@
     transform: translate3d(0, 0, 0);
   }
 
-  .portal-spin-cw {
-    animation: landing-spin-cw 120s linear infinite;
+  .constellation-glyph--a {
+    animation:
+      pelen-constellation-drift-a var(--drift-dur, 12.5s) ease-in-out var(--drift-delay, 0s) infinite,
+      pelen-constellation-wave 5.6s ease-in-out var(--wave-delay, 0s) infinite;
   }
 
-  .portal-spin-ccw {
-    animation: landing-spin-ccw 86s linear infinite;
-  }
-
-  .portal-fractal-spin {
-    animation: landing-spin-cw 148s linear infinite;
-  }
-
-  .geo-spiral-pulse {
-    animation: landing-spiral-flow 5.4s linear infinite;
-  }
-
-  .geo-core-star {
-    animation: landing-star-pulse 3.6s ease-in-out infinite;
-  }
-
-  .geo-twinkle-star {
-    animation: landing-twinkle 4.8s ease-in-out infinite;
-  }
-
-  .constellation-letter {
-    animation: pelen-constellation-wave 5.6s ease-in-out infinite;
-  }
-
-  .constellation-pulse {
-    animation: pelen-constellation-flow 4.6s linear infinite;
-  }
-
-  .constellation-halo {
-    animation: pelen-star-breathe 4.4s ease-in-out infinite;
-  }
-
-  .constellation-ring {
-    animation: pelen-ring-pulse 4.4s ease-in-out infinite;
-  }
-
-  .constellation-node {
-    animation: pelen-node-twinkle 4.2s ease-in-out infinite;
-  }
-
-  .sky-field-star {
-    animation: pelen-sky-twinkle 5.2s ease-in-out infinite;
-  }
-
-  .hero-portal-glow--core {
-    animation: landing-glow-breathe 12s ease-in-out infinite;
+  .constellation-glyph--b {
+    animation:
+      pelen-constellation-drift-b var(--drift-dur, 14s) ease-in-out var(--drift-delay, 0s) infinite,
+      pelen-constellation-wave 5.6s ease-in-out var(--wave-delay, 0s) infinite;
   }
 }
 
-@keyframes pelen-sky-twinkle {
+@keyframes pelen-constellation-drift-a {
   0%,
   100% {
-    opacity: 0.2;
+    transform: translate3d(0, 0, 0) rotate(0deg);
   }
-  50% {
-    opacity: 0.85;
+  28% {
+    transform: translate3d(4%, -5%, 0) rotate(6deg);
+  }
+  62% {
+    transform: translate3d(-4.5%, -1.5%, 0) rotate(-5.2deg);
+  }
+  84% {
+    transform: translate3d(-1.5%, 4.5%, 0) rotate(2.8deg);
+  }
+}
+
+@keyframes pelen-constellation-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  32% {
+    transform: translate3d(-4.5%, 4.5%, 0) rotate(-6.4deg);
+  }
+  66% {
+    transform: translate3d(4%, 2%, 0) rotate(5.4deg);
+  }
+  86% {
+    transform: translate3d(2%, -4.5%, 0) rotate(-3.2deg);
   }
 }
 
 @keyframes pelen-constellation-wave {
   0%,
   100% {
-    opacity: 0.44;
+    opacity: 0.52;
   }
   42% {
-    opacity: 0.96;
+    opacity: 0.98;
   }
   70% {
-    opacity: 0.62;
-  }
-}
-
-@keyframes pelen-constellation-flow {
-  from {
-    stroke-dashoffset: 162;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes pelen-star-breathe {
-  0%,
-  100% {
-    transform: scale(0.8);
-    opacity: 0.42;
-  }
-  50% {
-    transform: scale(1.28);
-    opacity: 0.95;
-  }
-}
-
-@keyframes pelen-ring-pulse {
-  0%,
-  100% {
-    transform: scale(0.84);
-    opacity: 0.25;
-  }
-  50% {
-    transform: scale(1.32);
-    opacity: 0.72;
-  }
-}
-
-@keyframes pelen-node-twinkle {
-  0%,
-  100% {
-    opacity: 0.65;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-@keyframes landing-spin-cw {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes landing-spin-ccw {
-  from {
-    transform: rotate(360deg);
-  }
-  to {
-    transform: rotate(0deg);
-  }
-}
-
-@keyframes landing-spiral-flow {
-  from {
-    stroke-dashoffset: 94;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes landing-star-pulse {
-  0%,
-  100% {
-    transform: scale(0.88) rotate(0deg);
-    opacity: 0.78;
-  }
-  50% {
-    transform: scale(1.16) rotate(45deg);
-    opacity: 1;
-  }
-}
-
-@keyframes landing-twinkle {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 0.88;
-  }
-}
-
-@keyframes landing-glow-breathe {
-  0%,
-  100% {
-    opacity: 0.78;
-    transform: translateX(-50%) scale(0.96);
-  }
-  50% {
-    opacity: 1;
-    transform: translateX(-50%) scale(1.06);
+    opacity: 0.7;
   }
 }
 
@@ -1663,11 +1503,11 @@
   }
 
   .landing-hero-sanctuary {
-    padding-top: 4.75rem;
+    padding-top: 5.25rem;
   }
 
   .hero-celestial-core {
-    width: min(48vw, 11.75rem);
+    width: min(46vw, 11.25rem);
   }
 
   .landing-hero h1 {
@@ -1754,7 +1594,6 @@
   .landing-primary svg,
   .landing-command,
   .landing-command-icon,
-  .landing-scaffold-copy,
   .landing-descent,
   .landing-theme-pill,
   .landing-pillar,
@@ -1770,7 +1609,6 @@
 
   .hero-portal-backdrop,
   .hero-constellation,
-  .portal-scroll-zoom,
   .landing-descent,
   .landing [data-reveal] {
     opacity: 1;
@@ -1787,19 +1625,8 @@
     transform: none;
   }
 
-  .portal-spin-cw,
-  .portal-spin-ccw,
-  .portal-fractal-spin,
-  .geo-spiral-pulse,
-  .geo-core-star,
-  .geo-twinkle-star,
-  .constellation-letter,
-  .constellation-pulse,
-  .constellation-halo,
-  .constellation-ring,
-  .constellation-node,
-  .sky-field-star,
-  .hero-portal-glow--core {
+  .constellation-glyph--a,
+  .constellation-glyph--b {
     animation: none;
   }
 }

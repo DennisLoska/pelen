@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount } from "solid-js";
+import { For, onCleanup, onMount } from "solid-js";
 
 type V3 = readonly [number, number, number];
 type Edge = readonly [number, number];
@@ -89,35 +89,29 @@ function buildOctahedron(): SolidGeom {
 const OUTER_ICOSAHEDRON = buildIcosahedron();
 const INNER_OCTAHEDRON = buildOctahedron();
 
-interface ProjectedEdge {
-  readonly x1: number;
-  readonly y1: number;
-  readonly x2: number;
-  readonly y2: number;
-  readonly opacity: number;
-  readonly strokeWidth: number;
-}
-
 interface ProjectedVertex {
-  readonly x: number;
-  readonly y: number;
-  readonly r: number;
-  readonly opacity: number;
+  x: number;
+  y: number;
+  r: number;
+  opacity: number;
+  depth: number;
 }
 
 interface ProjectedRing {
-  readonly backD: string;
-  readonly frontD: string;
-  readonly node: { readonly x: number; readonly y: number; readonly r: number; readonly front: boolean };
-  readonly tone: "primary" | "info" | "fg";
-  readonly dashed: boolean;
+  backD: string;
+  frontD: string;
+  nodeX: number;
+  nodeY: number;
+  nodeR: number;
+  nodeFront: boolean;
 }
 
 interface CelestialCoreFrame {
-  readonly rings: readonly ProjectedRing[];
-  readonly outerEdges: readonly ProjectedEdge[];
-  readonly outerVertices: readonly ProjectedVertex[];
-  readonly innerEdges: readonly ProjectedEdge[];
+  rings: readonly ProjectedRing[];
+  outerBackD: string;
+  outerFrontD: string;
+  outerVertices: readonly ProjectedVertex[];
+  innerD: string;
 }
 
 function rotatePoint([x0, y0, z0]: V3, rx: number, ry: number, rz: number): V3 {
@@ -141,48 +135,49 @@ function rotatePoint([x0, y0, z0]: V3, rx: number, ry: number, rz: number): V3 {
   return [x3, y2, z3] as const;
 }
 
-function projectSolid(
+/**
+ * Project a 3D solid into batched back/front SVG path strings so each animation frame updates
+ * a tiny fixed set of SVG paths directly on the DOM with zero SolidJS reconciliation overhead.
+ */
+function projectSolidPaths(
   solid: SolidGeom,
   rx: number,
   ry: number,
   rz: number,
-  strokeScale = 1,
-): { edges: ProjectedEdge[]; vertices: ProjectedVertex[] } {
+): { backD: string; frontD: string; vertices: ProjectedVertex[] } {
   const focal = 4.2;
 
-  const projected = solid.vertices.map((pt) => {
+  const vertices: ProjectedVertex[] = solid.vertices.map((pt) => {
     const [x3, y2, z3] = rotatePoint(pt, rx, ry, rz);
     const k = focal / (focal + z3);
     const depth = Math.max(0.22, Math.min(1, (k - 0.72) / 0.56));
     return {
       x: CORE_C + x3 * k * solid.scale,
       y: CORE_C + y2 * k * solid.scale,
+      r: 1.3 + depth * 1.65,
+      opacity: 0.34 + depth * 0.66,
       depth,
     };
   });
 
-  const edges: ProjectedEdge[] = solid.edges.map(([a, b]) => {
-    const pa = projected[a]!;
-    const pb = projected[b]!;
-    const depth = (pa.depth + pb.depth) * 0.5;
-    return {
-      x1: pa.x,
-      y1: pa.y,
-      x2: pb.x,
-      y2: pb.y,
-      opacity: 0.22 + depth * 0.72,
-      strokeWidth: (0.72 + depth * 0.85) * strokeScale,
-    };
-  });
+  const backParts: string[] = [];
+  const frontParts: string[] = [];
+  for (const [a, b] of solid.edges) {
+    const pa = vertices[a]!;
+    const pb = vertices[b]!;
+    const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+    if ((pa.depth + pb.depth) * 0.5 >= 0.56) {
+      frontParts.push(seg);
+    } else {
+      backParts.push(seg);
+    }
+  }
 
-  const vertices: ProjectedVertex[] = projected.map((p) => ({
-    x: p.x,
-    y: p.y,
-    r: 1.3 + p.depth * 1.65,
-    opacity: 0.34 + p.depth * 0.66,
-  }));
-
-  return { edges, vertices };
+  return {
+    backD: backParts.join(""),
+    frontD: frontParts.join(""),
+    vertices,
+  };
 }
 
 /**
@@ -198,10 +193,8 @@ function projectArmillaryRing(
   worldRy: number,
   worldRz: number,
   nodePhase: number,
-  tone: "primary" | "info" | "fg",
-  dashed: boolean,
 ): ProjectedRing {
-  const segments = 56;
+  const segments = 48;
   const focal = 4.2;
   const scale = 104;
   const backSegs: string[] = [];
@@ -250,16 +243,12 @@ function projectArmillaryRing(
 
   const sat = projectAt(nodePhase);
   return {
-    backD: backSegs.join(" "),
-    frontD: frontSegs.join(" "),
-    node: {
-      x: sat.x,
-      y: sat.y,
-      r: Number((1.7 + sat.k * 1.4).toFixed(2)),
-      front: sat.z <= 0,
-    },
-    tone,
-    dashed,
+    backD: backSegs.join(""),
+    frontD: frontSegs.join(""),
+    nodeX: sat.x,
+    nodeY: sat.y,
+    nodeR: Number((1.7 + sat.k * 1.35).toFixed(2)),
+    nodeFront: sat.z <= 0,
   };
 }
 
@@ -269,20 +258,21 @@ function projectCelestialCore(
   rz: number,
   t: number,
 ): CelestialCoreFrame {
-  const outer = projectSolid(OUTER_ICOSAHEDRON, rx, ry, rz, 1);
-  const inner = projectSolid(INNER_OCTAHEDRON, -rx * 1.35 + 0.35, -ry * 1.2 - 0.4, rz * 1.4, 0.92);
+  const outer = projectSolidPaths(OUTER_ICOSAHEDRON, rx, ry, rz);
+  const inner = projectSolidPaths(INNER_OCTAHEDRON, -rx * 1.35 + 0.35, -ry * 1.2 - 0.4, rz * 1.4);
 
   const rings: ProjectedRing[] = [
-    projectArmillaryRing(1.24, 1.18, 0.24, t * 0.12, rx * 0.42, ry * 0.42, rz * 0.35, t * 0.45, "primary", false),
-    projectArmillaryRing(1.08, 0.42, 1.14, -t * 0.16, rx * 0.42, ry * 0.42, rz * 0.35, t * 0.62 + 2.1, "info", true),
-    projectArmillaryRing(0.92, -0.82, 0.78, t * 0.1, rx * 0.42, ry * 0.42, rz * 0.35, -t * 0.5 + 4.2, "fg", false),
+    projectArmillaryRing(1.24, 1.18, 0.24, t * 0.12, rx * 0.42, ry * 0.42, rz * 0.35, t * 0.45),
+    projectArmillaryRing(1.08, 0.42, 1.14, -t * 0.16, rx * 0.42, ry * 0.42, rz * 0.35, t * 0.62 + 2.1),
+    projectArmillaryRing(0.92, -0.82, 0.78, t * 0.1, rx * 0.42, ry * 0.42, rz * 0.35, -t * 0.5 + 4.2),
   ];
 
   return {
     rings,
-    outerEdges: outer.edges,
+    outerBackD: outer.backD,
+    outerFrontD: outer.frontD,
     outerVertices: outer.vertices,
-    innerEdges: inner.edges,
+    innerD: inner.backD + inner.frontD,
   };
 }
 
@@ -340,31 +330,24 @@ function buildPortalFractalTunnel(): readonly { readonly points: string; readonl
   return result;
 }
 
-/** Generate 96 engraved outer astrolabe ticks spanning the wide celestial ring. */
-function buildOuterAstrolabeTicks(innerR: number): readonly {
-  readonly x1: number;
-  readonly y1: number;
-  readonly x2: number;
-  readonly y2: number;
-  readonly major: boolean;
-}[] {
-  return Array.from({ length: 96 }, (_, i) => {
+/** Generate 96 engraved outer astrolabe ticks batched into 2 SVG path strings (minor & major). */
+function buildOuterAstrolabeTickPaths(innerR: number): { readonly majorD: string; readonly minorD: string } {
+  const majorParts: string[] = [];
+  const minorParts: string[] = [];
+  for (let i = 0; i < 96; i++) {
     const a = (i / 96) * TAU - Math.PI / 2;
     const major = i % 8 === 0;
     const outerR = innerR + (major ? 18 : 7);
-    return {
-      x1: Number((PORTAL_CX + Math.cos(a) * innerR).toFixed(1)),
-      y1: Number((PORTAL_CY + Math.sin(a) * innerR).toFixed(1)),
-      x2: Number((PORTAL_CX + Math.cos(a) * outerR).toFixed(1)),
-      y2: Number((PORTAL_CY + Math.sin(a) * outerR).toFixed(1)),
-      major,
-    };
-  });
+    const seg = `M${(PORTAL_CX + Math.cos(a) * innerR).toFixed(1)},${(PORTAL_CY + Math.sin(a) * innerR).toFixed(1)}L${(PORTAL_CX + Math.cos(a) * outerR).toFixed(1)},${(PORTAL_CY + Math.sin(a) * outerR).toFixed(1)}`;
+    if (major) majorParts.push(seg);
+    else minorParts.push(seg);
+  }
+  return { majorD: majorParts.join(""), minorD: minorParts.join("") };
 }
 
-const PORTAL_SPIRALS = buildPortalSpirals();
+const PORTAL_SPIRALS_PATH = buildPortalSpirals().join(" ");
 const PORTAL_FRACTALS = buildPortalFractalTunnel();
-const OUTER_TICKS = buildOuterAstrolabeTicks(472);
+const OUTER_TICK_PATHS = buildOuterAstrolabeTickPaths(472);
 
 // Subtle outer-margin prism accents flanking the wide astrolabe
 const PORTAL_STARS = [
@@ -397,7 +380,12 @@ interface LocalStar {
 
 interface ConstellationLetter {
   readonly char: string;
+  readonly cx: number;
+  readonly cy: number;
   readonly delaySec: number;
+  readonly driftVariant: "a" | "b";
+  readonly driftDurationSec: number;
+  readonly driftDelaySec: number;
   readonly stars: readonly ConstellationStar[];
   readonly edges: readonly (readonly [string, string])[];
 }
@@ -409,11 +397,13 @@ interface SkyFieldStar {
   readonly opacity: number;
   readonly tone: "fg" | "primary" | "info";
   readonly sparkle: boolean;
-  readonly delaySec: number;
-  readonly durationSec: number;
 }
 
-/** Rotate and place an organic local star asterism onto the celestial dome arch. */
+/**
+ * Rotate an organic local star asterism by its astronomical tilt around (0, 0) while recording
+ * its celestial center (cx, cy) so each constellation can drift and subtly rotate around its
+ * own center in SVG space.
+ */
 function placeAsterism(
   char: string,
   delaySec: number,
@@ -421,6 +411,9 @@ function placeAsterism(
   cy: number,
   tiltDeg: number,
   scale: number,
+  driftVariant: "a" | "b",
+  driftDurationSec: number,
+  driftDelaySec: number,
   localStars: readonly LocalStar[],
   edges: readonly (readonly [string, string])[],
 ): ConstellationLetter {
@@ -432,25 +425,38 @@ function placeAsterism(
     const sy = s.y * scale;
     return {
       id: s.id,
-      x: Number((cx + sx * cos - sy * sin).toFixed(1)),
-      y: Number((cy + sx * sin + sy * cos).toFixed(1)),
+      x: Number((sx * cos - sy * sin).toFixed(1)),
+      y: Number((sx * sin + sy * cos).toFixed(1)),
       mag: s.mag,
     };
   });
-  return { char, delaySec, stars, edges };
+  return {
+    char,
+    cx,
+    cy,
+    delaySec,
+    driftVariant,
+    driftDurationSec,
+    driftDelaySec,
+    stars,
+    edges,
+  };
 }
 
 // Organic night-sky star signs spelling P - E - L - E - N along a sweeping celestial half-circle
-// dome above the hero headline. Each letter carries its own astronomical tilt and non-uniform
-// star spacing (including two structurally distinct E asterisms) so it reads like real stars.
+// dome above the hero headline. Each letter carries its own astronomical tilt, non-uniform star
+// spacing (including two structurally distinct E asterisms), and gentle independent drift/rotation.
 const PELEN_CONSTELLATION: readonly ConstellationLetter[] = [
   placeAsterism(
     "P",
     0,
-    176,
-    356,
-    -23,
-    1.03,
+    172,
+    352,
+    -22,
+    1.02,
+    "a",
+    12.4,
+    -1.2,
     [
       { id: "p0", x: -42, y: 74, mag: 2 },
       { id: "p1", x: -33, y: 4, mag: 2 },
@@ -473,10 +479,13 @@ const PELEN_CONSTELLATION: readonly ConstellationLetter[] = [
   placeAsterism(
     "E",
     0.85,
-    418,
-    202,
+    416,
+    216,
     -13,
-    0.96,
+    0.95,
+    "b",
+    14.2,
+    -4.6,
     [
       { id: "e1_0", x: -37, y: -72, mag: 1 },
       { id: "e1_1", x: -46, y: 2, mag: 2 },
@@ -503,9 +512,12 @@ const PELEN_CONSTELLATION: readonly ConstellationLetter[] = [
     "L",
     1.7,
     720,
-    102,
+    148,
     7,
     0.84,
+    "a",
+    11.6,
+    -7.1,
     [
       { id: "l0", x: -38, y: -64, mag: 1 },
       { id: "l1", x: -46, y: 2, mag: 3 },
@@ -523,10 +535,13 @@ const PELEN_CONSTELLATION: readonly ConstellationLetter[] = [
   placeAsterism(
     "E",
     2.55,
-    1022,
-    202,
+    1024,
+    216,
     16,
-    0.96,
+    0.95,
+    "b",
+    13.6,
+    -2.9,
     [
       { id: "e2_0", x: -44, y: -68, mag: 2 },
       { id: "e2_1", x: -35, y: -3, mag: 1 },
@@ -552,10 +567,13 @@ const PELEN_CONSTELLATION: readonly ConstellationLetter[] = [
   placeAsterism(
     "N",
     3.4,
-    1264,
-    356,
-    23,
-    1.03,
+    1268,
+    352,
+    22,
+    1.02,
+    "a",
+    15.0,
+    -9.4,
     [
       { id: "n0", x: -48, y: 74, mag: 2 },
       { id: "n1", x: -39, y: 2, mag: 3 },
@@ -580,24 +598,7 @@ const CONSTELLATION_STAR_LOOKUP: ReadonlyMap<string, ConstellationStar> = new Ma
   PELEN_CONSTELLATION.flatMap((letter) => letter.stars.map((s) => [s.id, s] as const)),
 );
 
-/** Curved celestial bridge arcs linking adjacent asterisms smoothly along the dome. */
-function buildBridgeArcs(): readonly string[] {
-  const pairs: readonly (readonly [string, string, number])[] = [
-    ["p4", "e1_1", -34],
-    ["e1_4", "l1", -32],
-    ["l4", "e2_0", -30],
-    ["e2_6", "n2", -34],
-  ];
-  return pairs.map(([fromId, toId, lift]) => {
-    const a = CONSTELLATION_STAR_LOOKUP.get(fromId)!;
-    const b = CONSTELLATION_STAR_LOOKUP.get(toId)!;
-    const mx = (a.x + b.x) * 0.5;
-    const my = (a.y + b.y) * 0.5 + lift;
-    return `M${a.x},${a.y} Q${mx.toFixed(1)},${my.toFixed(1)} ${b.x},${b.y}`;
-  });
-}
-
-/** Deterministic deep-sky background starfield concentrated softly along the celestial dome band. */
+/** Deterministic deep-sky background starfield scattered organically along the celestial dome band. */
 function buildNightSkyField(): readonly SkyFieldStar[] {
   let seed = 0x50454c45;
   const next = () => {
@@ -606,8 +607,8 @@ function buildNightSkyField(): readonly SkyFieldStar[] {
   };
   const stars: SkyFieldStar[] = [];
   const tones: readonly ("fg" | "primary" | "info")[] = ["fg", "fg", "fg", "primary", "info"];
-  for (let i = 0; i < 96; i++) {
-    const alongBand = i < 64;
+  for (let i = 0; i < 88; i++) {
+    const alongBand = i < 58;
     let x: number;
     let y: number;
     if (alongBand) {
@@ -615,12 +616,12 @@ function buildNightSkyField(): readonly SkyFieldStar[] {
       const t = next();
       x = 34 + t * 1372;
       const dx = (x - 720) / 680;
-      const archY = 98 + dx * dx * 320;
-      const spread = (next() - 0.5) * 210 + (next() - 0.5) * 90;
-      y = Math.max(18, Math.min(535, archY + spread));
+      const archY = 146 + dx * dx * 265;
+      const spread = (next() - 0.5) * 205 + (next() - 0.5) * 85;
+      y = Math.max(24, Math.min(540, archY + spread));
     } else {
       x = 24 + next() * 1392;
-      y = 18 + next() * 518;
+      y = 24 + next() * 516;
     }
     const rRoll = next();
     const r = rRoll > 0.9 ? 1.85 : rRoll > 0.58 ? 1.25 : 0.8;
@@ -629,49 +630,41 @@ function buildNightSkyField(): readonly SkyFieldStar[] {
       x: Number(x.toFixed(1)),
       y: Number(y.toFixed(1)),
       r,
-      opacity: Number((0.18 + next() * 0.56).toFixed(2)),
+      opacity: Number((0.28 + next() * 0.52).toFixed(2)),
       tone: tones[Math.floor(next() * tones.length)]!,
       sparkle,
-      delaySec: Number((next() * 6.4).toFixed(2)),
-      durationSec: Number((3.4 + next() * 4.2).toFixed(2)),
     });
   }
   return stars;
 }
 
-const CONSTELLATION_BRIDGE_ARCS = buildBridgeArcs();
 const NIGHT_SKY_FIELD = buildNightSkyField();
 
 /**
  * Full-width organic night-sky star sign arching in a celestial half-circle dome above the hero
  * sentence, spelling P-E-L-E-N with angled constellations, a deep-sky starfield, and rolling
- * stellar pulsation.
+ * pulsation. The starfield + ecliptic dome rasterize once as a single static SVG layer, while
+ * each of the five constellation glyphs is its own compact GPU-composited SVG layer drifting,
+ * rotating, and pulsing smoothly on the compositor thread.
  */
 export function HeroConstellationPelen() {
   return (
     <div class="hero-constellation" aria-hidden="true">
-      <svg
-        class="hero-constellation-svg"
-        viewBox="0 0 1440 560"
-        preserveAspectRatio="xMidYMin meet"
-      >
-        <defs>
-          <filter id="pelen-star-glow" x="-60%" y="-60%" width="220%" height="220%">
-            <feGaussianBlur stdDeviation="4.2" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <radialGradient id="pelen-star-halo" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.72" />
-            <stop offset="50%" stop-color="var(--primary)" stop-opacity="0.18" />
-            <stop offset="100%" stop-color="var(--primary)" stop-opacity="0" />
-          </radialGradient>
-        </defs>
-
-        {/* Deep-sky night starfield scattered organically across the celestial vault */}
-        <g class="constellation-starfield">
+      <div class="hero-constellation-stage">
+        {/* Static deep-sky starfield + celestial ecliptic dome arc (rasterized once) */}
+        <svg
+          class="hero-constellation-layer"
+          viewBox="0 0 1440 560"
+          preserveAspectRatio="xMidYMid meet"
+        >
+          <path
+            d="M 44 445 Q 720 -148 1396 445"
+            fill="none"
+            stroke="var(--primary)"
+            stroke-width="0.9"
+            stroke-dasharray="2 12"
+            opacity="0.2"
+          />
           <For each={NIGHT_SKY_FIELD}>
             {(s) => {
               const fill =
@@ -685,194 +678,152 @@ export function HeroConstellationPelen() {
                   d={starPath(s.x, s.y, s.r * 3.1, s.r * 0.65)}
                   fill={fill}
                   opacity={s.opacity}
-                  class="sky-field-star"
-                  style={{
-                    "animation-delay": `${s.delaySec}s`,
-                    "animation-duration": `${s.durationSec}s`,
-                  }}
                 />
               ) : (
-                <circle
-                  cx={s.x}
-                  cy={s.y}
-                  r={s.r}
-                  fill={fill}
-                  opacity={s.opacity}
-                  class="sky-field-star"
-                  style={{
-                    "animation-delay": `${s.delaySec}s`,
-                    "animation-duration": `${s.durationSec}s`,
-                  }}
-                />
+                <circle cx={s.x} cy={s.y} r={s.r} fill={fill} opacity={s.opacity} />
               );
             }}
           </For>
-        </g>
+        </svg>
 
-        {/* Subtle celestial ecliptic dome arc anchoring the five constellations in the sky */}
-        <path
-          d="M 48 486 Q 720 -26 1392 486"
-          fill="none"
-          stroke="var(--primary)"
-          stroke-width="0.9"
-          stroke-dasharray="2 12"
-          opacity="0.2"
-        />
-
-        {/* Delicate curved astronomical filaments linking P -> E -> L -> E -> N */}
-        <g class="constellation-bridges">
-          <For each={CONSTELLATION_BRIDGE_ARCS}>
-            {(d) => (
-              <path
-                d={d}
-                fill="none"
-                stroke="var(--info, var(--primary))"
-                stroke-width="0.95"
-                stroke-dasharray="3 9"
-                opacity="0.26"
-              />
-            )}
-          </For>
-        </g>
-
-        {/* Five angled constellation letterforms with rolling organic pulsation */}
+        {/* Five individually composited constellation glyphs drifting, rotating, and pulsing on GPU */}
         <For each={PELEN_CONSTELLATION}>
-          {(letter, letterIdx) => (
-            <g
-              class="constellation-letter"
-              style={{ "animation-delay": `${letter.delaySec}s` }}
-            >
-              {/* Glowing base constellation edges + traveling starlight pulse */}
-              <For each={letter.edges}>
-                {([fromId, toId], edgeIdx) => {
-                  const a = CONSTELLATION_STAR_LOOKUP.get(fromId)!;
-                  const b = CONSTELLATION_STAR_LOOKUP.get(toId)!;
-                  return (
-                    <>
-                      <line
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke="var(--primary)"
-                        stroke-width="4"
-                        stroke-linecap="round"
-                        opacity="0.16"
-                        filter="url(#pelen-star-glow)"
-                      />
-                      <line
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke="var(--primary)"
-                        stroke-width="1.35"
-                        stroke-linecap="round"
-                        class="constellation-edge"
-                      />
-                      <line
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke="var(--foreground)"
-                        stroke-width="1.55"
-                        stroke-linecap="round"
-                        stroke-dasharray="20 142"
-                        class="constellation-pulse"
-                        style={{ "animation-delay": `${letter.delaySec + edgeIdx() * 0.24}s` }}
-                      />
-                    </>
-                  );
+          {(letter, idx) => {
+            const haloId = `pelen-star-halo-${idx()}`;
+            return (
+              <div
+                class="constellation-anchor"
+                style={{
+                  left: `${((letter.cx / 1440) * 100).toFixed(3)}%`,
+                  top: `${((letter.cy / 560) * 100).toFixed(3)}%`,
                 }}
-              </For>
+              >
+                <svg
+                  class={`constellation-glyph constellation-glyph--${letter.driftVariant}`}
+                  viewBox="-115 -115 230 230"
+                  style={{
+                    "--drift-dur": `${letter.driftDurationSec}s`,
+                    "--drift-delay": `${letter.driftDelaySec}s`,
+                    "--wave-delay": `${letter.delaySec}s`,
+                  }}
+                >
+                  <defs>
+                    <radialGradient id={haloId} cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.78" />
+                      <stop offset="46%" stop-color="var(--primary)" stop-opacity="0.22" />
+                      <stop offset="100%" stop-color="var(--primary)" stop-opacity="0" />
+                    </radialGradient>
+                  </defs>
 
-              {/* Star nodes of three astronomical magnitudes */}
-              <For each={letter.stars}>
-                {(star, starIdx) => {
-                  const twinkleDelay = `${((letterIdx() * 0.71 + starIdx() * 0.47) % 4.9).toFixed(2)}s`;
-                  const twinkleDur = `${(3.7 + ((letterIdx() + starIdx()) % 4) * 0.65).toFixed(2)}s`;
-                  return (
-                    <g
-                      class="constellation-node"
-                      style={{
-                        "animation-delay": twinkleDelay,
-                        "animation-duration": twinkleDur,
-                      }}
-                    >
-                      {star.mag === 1 && (
+                  <For each={letter.edges}>
+                    {([fromId, toId]) => {
+                      const a = CONSTELLATION_STAR_LOOKUP.get(fromId)!;
+                      const b = CONSTELLATION_STAR_LOOKUP.get(toId)!;
+                      return (
                         <>
-                          <circle
-                            cx={star.x}
-                            cy={star.y}
-                            r="22"
-                            fill="url(#pelen-star-halo)"
-                            class="constellation-halo"
-                            style={{ "animation-delay": `${letter.delaySec}s` }}
-                          />
-                          <circle
-                            cx={star.x}
-                            cy={star.y}
-                            r="10.5"
-                            fill="none"
+                          <line
+                            x1={a.x}
+                            y1={a.y}
+                            x2={b.x}
+                            y2={b.y}
                             stroke="var(--primary)"
-                            stroke-width="0.9"
-                            opacity="0.48"
-                            class="constellation-ring"
-                            style={{ "animation-delay": `${letter.delaySec}s` }}
+                            stroke-width="5.2"
+                            stroke-linecap="round"
+                            opacity="0.12"
                           />
-                          <path
-                            d={starPath(star.x, star.y, 12.2, 2.55)}
-                            fill="var(--foreground)"
-                            filter="url(#pelen-star-glow)"
+                          <line
+                            x1={a.x}
+                            y1={a.y}
+                            x2={b.x}
+                            y2={b.y}
+                            stroke="var(--primary)"
+                            stroke-width="2.4"
+                            stroke-linecap="round"
+                            opacity="0.28"
                           />
-                          <circle cx={star.x} cy={star.y} r="3.1" fill="var(--primary)" />
+                          <line
+                            x1={a.x}
+                            y1={a.y}
+                            x2={b.x}
+                            y2={b.y}
+                            stroke="var(--foreground)"
+                            stroke-width="1.3"
+                            stroke-linecap="round"
+                            opacity="0.72"
+                          />
                         </>
-                      )}
-                      {star.mag === 2 && (
-                        <>
-                          <circle
-                            cx={star.x}
-                            cy={star.y}
-                            r="13"
-                            fill="url(#pelen-star-halo)"
-                            opacity="0.7"
-                          />
-                          <path
-                            d={starPath(star.x, star.y, 7.6, 1.7)}
-                            fill="var(--primary)"
-                          />
-                          <circle cx={star.x} cy={star.y} r="2.5" fill="var(--foreground)" />
-                        </>
-                      )}
-                      {star.mag === 3 && (
-                        <>
-                          <circle
-                            cx={star.x}
-                            cy={star.y}
-                            r="6"
-                            fill="url(#pelen-star-halo)"
-                            opacity="0.52"
-                          />
-                          <circle cx={star.x} cy={star.y} r="2.45" fill="var(--primary)" />
-                          <circle cx={star.x} cy={star.y} r="1.25" fill="var(--foreground)" />
-                        </>
-                      )}
-                    </g>
-                  );
-                }}
-              </For>
-            </g>
-          )}
+                      );
+                    }}
+                  </For>
+
+                  <For each={letter.stars}>
+                    {(star) => (
+                      <>
+                        {star.mag === 1 && (
+                          <>
+                            <circle cx={star.x} cy={star.y} r="24" fill={`url(#${haloId})`} />
+                            <circle
+                              cx={star.x}
+                              cy={star.y}
+                              r="10.5"
+                              fill="none"
+                              stroke="var(--primary)"
+                              stroke-width="0.9"
+                              opacity="0.52"
+                            />
+                            <path
+                              d={starPath(star.x, star.y, 12.2, 2.55)}
+                              fill="var(--foreground)"
+                            />
+                            <circle cx={star.x} cy={star.y} r="3.1" fill="var(--primary)" />
+                          </>
+                        )}
+                        {star.mag === 2 && (
+                          <>
+                            <circle
+                              cx={star.x}
+                              cy={star.y}
+                              r="13"
+                              fill={`url(#${haloId})`}
+                              opacity="0.72"
+                            />
+                            <path
+                              d={starPath(star.x, star.y, 7.6, 1.7)}
+                              fill="var(--primary)"
+                            />
+                            <circle cx={star.x} cy={star.y} r="2.5" fill="var(--foreground)" />
+                          </>
+                        )}
+                        {star.mag === 3 && (
+                          <>
+                            <circle
+                              cx={star.x}
+                              cy={star.y}
+                              r="6"
+                              fill={`url(#${haloId})`}
+                              opacity="0.55"
+                            />
+                            <circle cx={star.x} cy={star.y} r="2.45" fill="var(--primary)" />
+                            <circle cx={star.x} cy={star.y} r="1.25" fill="var(--foreground)" />
+                          </>
+                        )}
+                      </>
+                    )}
+                  </For>
+                </svg>
+              </div>
+            );
+          }}
         </For>
-      </svg>
+      </div>
     </div>
   );
 }
 
 /**
  * Monumental full-viewport Sacred-Geometry Vortex Portal spanning the entire single-column hero.
- * Expands and counter-rotates smoothly as the user scrolls down through the portal.
+ * Rendered as a single static high-resolution SVG layer (rasterized once on load with zero
+ * rotating full-viewport overdraw) while gliding smoothly via GPU translate3d scroll parallax.
  */
 export function HeroPortalBackdrop() {
   return (
@@ -901,147 +852,104 @@ export function HeroPortalBackdrop() {
 
         <circle cx={PORTAL_CX} cy={PORTAL_CY} r="640" fill="url(#pelen-portal-veil)" />
 
-        {/* Architectural cardinal meridian & horizon hairlines */}
         <g stroke="var(--border)" stroke-width="0.9" opacity="0.48">
           <line x1={PORTAL_CX} y1="0" x2={PORTAL_CX} y2={PORTAL_H} stroke-dasharray="3 9" />
           <line x1="0" y1={PORTAL_CY} x2={PORTAL_W} y2={PORTAL_CY} stroke-dasharray="3 9" />
         </g>
 
-        {/* Scroll-coupled expanding portal assembly */}
-        <g class="portal-scroll-zoom">
-          {/* Outer celestial astrolabe ring & 96 engraved ticks */}
-          <g class="portal-spin-cw">
-            <circle
-              cx={PORTAL_CX}
-              cy={PORTAL_CY}
-              r="538"
-              fill="none"
-              stroke="var(--border)"
-              stroke-width="1"
-              stroke-dasharray="2 10"
-              opacity="0.65"
-            />
-            <circle
-              cx={PORTAL_CX}
-              cy={PORTAL_CY}
-              r="472"
-              fill="none"
-              stroke="var(--primary)"
-              stroke-width="1"
-              opacity="0.32"
-            />
-            <circle
-              cx={PORTAL_CX}
-              cy={PORTAL_CY}
-              r="360"
-              fill="none"
-              stroke="var(--info, var(--primary))"
-              stroke-width="0.9"
-              stroke-dasharray="6 10"
-              opacity="0.28"
-            />
-            <For each={OUTER_TICKS}>
-              {(tick) => (
-                <line
-                  x1={tick.x1}
-                  y1={tick.y1}
-                  x2={tick.x2}
-                  y2={tick.y2}
-                  stroke={tick.major ? "var(--primary)" : "var(--muted-foreground)"}
-                  stroke-width={tick.major ? "1.45" : "0.85"}
-                  opacity={tick.major ? "0.6" : "0.26"}
-                />
-              )}
-            </For>
-          </g>
+        {/* Outer celestial astrolabe rings & 96 engraved ticks */}
+        <circle
+          cx={PORTAL_CX}
+          cy={PORTAL_CY}
+          r="538"
+          fill="none"
+          stroke="var(--border)"
+          stroke-width="1"
+          stroke-dasharray="2 10"
+          opacity="0.65"
+        />
+        <circle
+          cx={PORTAL_CX}
+          cy={PORTAL_CY}
+          r="472"
+          fill="none"
+          stroke="var(--primary)"
+          stroke-width="1"
+          opacity="0.32"
+        />
+        <circle
+          cx={PORTAL_CX}
+          cy={PORTAL_CY}
+          r="360"
+          fill="none"
+          stroke="var(--info, var(--primary))"
+          stroke-width="0.9"
+          stroke-dasharray="6 10"
+          opacity="0.28"
+        />
+        <path d={OUTER_TICK_PATHS.minorD} fill="none" stroke="var(--muted-foreground)" stroke-width="0.85" opacity="0.26" />
+        <path d={OUTER_TICK_PATHS.majorD} fill="none" stroke="var(--primary)" stroke-width="1.45" opacity="0.6" />
 
-          {/* Tilted astronomical orbital ellipses sweeping across the full canvas */}
-          <g opacity="0.34">
-            <ellipse
-              cx={PORTAL_CX}
-              cy={PORTAL_CY}
-              rx="615"
-              ry="205"
-              transform={`rotate(-18 ${PORTAL_CX} ${PORTAL_CY})`}
-              fill="none"
-              stroke="var(--primary)"
-              stroke-width="1"
-              stroke-dasharray="5 9"
-            />
-            <ellipse
-              cx={PORTAL_CX}
-              cy={PORTAL_CY}
-              rx="615"
-              ry="205"
-              transform={`rotate(18 ${PORTAL_CX} ${PORTAL_CY})`}
-              fill="none"
-              stroke="var(--info, var(--primary))"
-              stroke-width="0.95"
-              stroke-dasharray="2 10"
-              opacity="0.78"
-            />
-          </g>
-
-          {/* 6 sweeping logarithmic Vortex spiral arms with animated starlight pulses */}
-          <g class="portal-spin-ccw">
-            <For each={PORTAL_SPIRALS}>
-              {(d, i) => (
-                <>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="url(#pelen-portal-spiral)"
-                    stroke-width="1.25"
-                    stroke-linecap="round"
-                    opacity="0.38"
-                  />
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="var(--primary)"
-                    stroke-width="1.9"
-                    stroke-linecap="round"
-                    stroke-dasharray="18 76"
-                    class="geo-spiral-pulse"
-                    style={{ "animation-delay": `${-i() * 0.9}s` }}
-                    opacity="0.68"
-                  />
-                </>
-              )}
-            </For>
-          </g>
-
-          {/* Recursive golden-ratio fractal tunnel converging into the core */}
-          <g class="portal-fractal-spin">
-            <For each={PORTAL_FRACTALS}>
-              {(sq) => (
-                <polygon
-                  points={sq.points}
-                  fill="none"
-                  stroke="var(--primary)"
-                  stroke-width="0.95"
-                  opacity={sq.opacity}
-                />
-              )}
-            </For>
-          </g>
+        {/* Tilted orbital ellipses */}
+        <g opacity="0.34">
+          <ellipse
+            cx={PORTAL_CX}
+            cy={PORTAL_CY}
+            rx="615"
+            ry="205"
+            transform={`rotate(-18 ${PORTAL_CX} ${PORTAL_CY})`}
+            fill="none"
+            stroke="var(--primary)"
+            stroke-width="1"
+            stroke-dasharray="5 9"
+          />
+          <ellipse
+            cx={PORTAL_CX}
+            cy={PORTAL_CY}
+            rx="615"
+            ry="205"
+            transform={`rotate(18 ${PORTAL_CX} ${PORTAL_CY})`}
+            fill="none"
+            stroke="var(--info, var(--primary))"
+            stroke-width="0.95"
+            stroke-dasharray="2 10"
+            opacity="0.78"
+          />
         </g>
 
-        {/* Outer constellation 4-point star beacons & nested hollow prism diamonds */}
-        <g>
+        {/* 6 sweeping logarithmic Vortex spiral arms & recursive fractal tunnel */}
+        <path
+          d={PORTAL_SPIRALS_PATH}
+          fill="none"
+          stroke="url(#pelen-portal-spiral)"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          opacity="0.46"
+        />
+        <For each={PORTAL_FRACTALS}>
+          {(sq) => (
+            <polygon
+              points={sq.points}
+              fill="none"
+              stroke="var(--primary)"
+              stroke-width="0.95"
+              opacity={sq.opacity}
+            />
+          )}
+        </For>
+
+        <g opacity="0.72">
           <For each={PORTAL_STARS}>
             {(star) => (
               <path
                 d={starPath(star.x, star.y, star.size, star.size * 0.22)}
                 fill={star.accent ? "var(--primary)" : "var(--foreground)"}
-                class="geo-twinkle-star"
-                style={{ "animation-delay": star.delay }}
               />
             )}
           </For>
           <For each={PORTAL_DIAMONDS}>
             {(dia) => (
-              <g class="geo-twinkle-star" style={{ "animation-delay": dia.delay }}>
+              <g>
                 <polygon
                   points={`${dia.x},${dia.y - dia.r} ${dia.x + dia.r * 0.78},${dia.y} ${dia.x},${dia.y + dia.r} ${dia.x - dia.r * 0.78},${dia.y}`}
                   fill="none"
@@ -1068,21 +976,84 @@ export function HeroPortalBackdrop() {
   );
 }
 
-function ringStroke(tone: "primary" | "info" | "fg"): string {
-  if (tone === "primary") return "var(--primary)";
-  if (tone === "info") return "var(--info, var(--primary))";
-  return "var(--foreground)";
-}
+const ARMILLARY_STYLES: readonly { readonly stroke: string; readonly dashed: boolean }[] = [
+  { stroke: "var(--primary)", dashed: false },
+  { stroke: "var(--info, var(--primary))", dashed: true },
+  { stroke: "var(--foreground)", dashed: false },
+];
 
 /**
  * Autonomous, living 3D Celestial Armillary Gyroscope nestled beneath the P-E-L-E-N star arch.
  * True perspective-projected tilted armillary rings wrap behind and in front of a dual-shell
  * crystal (outer icosahedron + counter-rotating inner octahedron diamond) around a pulsar core.
- * Purely sculptural: responds smoothly to pointer gravity and scroll depth with zero click gimmick.
+ * Mutates pre-allocated SVG refs directly inside rAF (zero SolidJS per-frame reconciliation and
+ * zero SVG blur filters) for locked high-refresh-rate smoothness.
  */
 export function HeroCelestialCore() {
-  const [frame, setFrame] = createSignal(projectCelestialCore(0.42, 0.58, 0.14, 0.8));
+  const initial = projectCelestialCore(0.42, 0.58, 0.14, 0.8);
   let hostEl: HTMLDivElement | undefined;
+  const ringBackRefs: (SVGPathElement | undefined)[] = [];
+  const ringFrontRefs: (SVGPathElement | undefined)[] = [];
+  const satBackRefs: (SVGCircleElement | undefined)[] = [];
+  const satFrontRefs: (SVGCircleElement | undefined)[] = [];
+  const satHaloRefs: (SVGCircleElement | undefined)[] = [];
+  const vertexRefs: (SVGCircleElement | undefined)[] = [];
+  let innerGlowRef: SVGPathElement | undefined;
+  let innerCoreRef: SVGPathElement | undefined;
+  let outerGlowRef: SVGPathElement | undefined;
+  let outerBackRef: SVGPathElement | undefined;
+  let outerFrontRef: SVGPathElement | undefined;
+
+  const paintFrame = (f: CelestialCoreFrame) => {
+    for (let i = 0; i < f.rings.length; i++) {
+      const ring = f.rings[i]!;
+      ringBackRefs[i]?.setAttribute("d", ring.backD);
+      ringFrontRefs[i]?.setAttribute("d", ring.frontD);
+
+      const cx = ring.nodeX.toFixed(1);
+      const cy = ring.nodeY.toFixed(1);
+      const r = String(ring.nodeR);
+
+      const backDot = satBackRefs[i];
+      if (backDot) {
+        backDot.setAttribute("cx", cx);
+        backDot.setAttribute("cy", cy);
+        backDot.setAttribute("r", r);
+        backDot.setAttribute("opacity", ring.nodeFront ? "0" : "0.38");
+      }
+      const frontDot = satFrontRefs[i];
+      if (frontDot) {
+        frontDot.setAttribute("cx", cx);
+        frontDot.setAttribute("cy", cy);
+        frontDot.setAttribute("r", r);
+        frontDot.setAttribute("opacity", ring.nodeFront ? "1" : "0");
+      }
+      const halo = satHaloRefs[i];
+      if (halo) {
+        halo.setAttribute("cx", cx);
+        halo.setAttribute("cy", cy);
+        halo.setAttribute("r", (ring.nodeR * 2.2).toFixed(2));
+        halo.setAttribute("opacity", ring.nodeFront ? "0.24" : "0");
+      }
+    }
+
+    innerGlowRef?.setAttribute("d", f.innerD);
+    innerCoreRef?.setAttribute("d", f.innerD);
+    outerGlowRef?.setAttribute("d", f.outerFrontD);
+    outerBackRef?.setAttribute("d", f.outerBackD);
+    outerFrontRef?.setAttribute("d", f.outerFrontD);
+
+    for (let i = 0; i < f.outerVertices.length; i++) {
+      const v = f.outerVertices[i]!;
+      const dot = vertexRefs[i];
+      if (dot) {
+        dot.setAttribute("cx", v.x.toFixed(1));
+        dot.setAttribute("cy", v.y.toFixed(1));
+        dot.setAttribute("r", v.r.toFixed(2));
+        dot.setAttribute("opacity", v.opacity.toFixed(2));
+      }
+    }
+  };
 
   onMount(() => {
     if (typeof window === "undefined") return;
@@ -1106,7 +1077,7 @@ export function HeroCelestialCore() {
     let lastTs = performance.now();
 
     const drawStatic = () => {
-      setFrame(projectCelestialCore(0.42, 0.58, 0.14, 0.8));
+      paintFrame(projectCelestialCore(0.42, 0.58, 0.14, 0.8));
     };
 
     const tick = (now: number) => {
@@ -1116,7 +1087,7 @@ export function HeroCelestialCore() {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
-      const scrollFactor = (window.scrollY || 0) * 0.0024;
+      const scrollFactor = (window.scrollY || 0) * 0.0022;
       rx += dt * 0.22;
       ry += dt * 0.34;
       rz += dt * 0.08;
@@ -1125,9 +1096,9 @@ export function HeroCelestialCore() {
       tiltX += (targetTiltX - tiltX) * Math.min(1, dt * 4.2);
       tiltY += (targetTiltY - tiltY) * Math.min(1, dt * 4.2);
 
-      setFrame(
+      paintFrame(
         projectCelestialCore(
-          rx + tiltY * 0.52 + scrollFactor * 0.6,
+          rx + tiltY * 0.52 + scrollFactor * 0.55,
           ry + tiltX * 0.62 + scrollFactor,
           rz,
           t,
@@ -1150,7 +1121,7 @@ export function HeroCelestialCore() {
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      if (reduced) return;
+      if (reduced || !inView) return;
       const w = window.innerWidth || 1;
       const h = window.innerHeight || 1;
       targetTiltX = (event.clientX / w - 0.5) * 2;
@@ -1209,182 +1180,150 @@ export function HeroCelestialCore() {
       >
         <defs>
           <radialGradient id="pelen-core-halo" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.3" />
-            <stop offset="48%" stop-color="var(--chart-3, var(--info))" stop-opacity="0.09" />
+            <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.34" />
+            <stop offset="46%" stop-color="var(--chart-3, var(--info))" stop-opacity="0.1" />
             <stop offset="100%" stop-color="var(--primary)" stop-opacity="0" />
           </radialGradient>
-
-          <filter id="pelen-core-glow" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="3" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
         </defs>
 
         <circle cx={CORE_C} cy={CORE_C} r="138" fill="url(#pelen-core-halo)" />
 
-        {/* Back hemispheres of the 3 tilted 3D armillary rings (passing behind the crystal) */}
+        {/* Back hemispheres of the 3 tilted 3D armillary rings */}
         <g class="geo-armillary-back">
-          <For each={frame().rings}>
-            {(ring) => (
-              <>
-                {ring.backD && (
+          <For each={ARMILLARY_STYLES}>
+            {(style, idx) => {
+              const r0 = initial.rings[idx()]!;
+              return (
+                <>
                   <path
-                    d={ring.backD}
+                    ref={(el) => { ringBackRefs[idx()] = el; }}
+                    d={r0.backD}
                     fill="none"
-                    stroke={ringStroke(ring.tone)}
+                    stroke={style.stroke}
                     stroke-width="0.95"
-                    stroke-dasharray={ring.dashed ? "3 6" : undefined}
+                    stroke-dasharray={style.dashed ? "3 6" : undefined}
                     opacity="0.22"
                   />
-                )}
-                {!ring.node.front && (
                   <circle
-                    cx={ring.node.x.toFixed(1)}
-                    cy={ring.node.y.toFixed(1)}
-                    r={ring.node.r}
-                    fill={ringStroke(ring.tone)}
-                    opacity="0.38"
+                    ref={(el) => { satBackRefs[idx()] = el; }}
+                    cx={r0.nodeX.toFixed(1)}
+                    cy={r0.nodeY.toFixed(1)}
+                    r={r0.nodeR}
+                    fill={style.stroke}
+                    opacity={r0.nodeFront ? "0" : "0.38"}
                   />
-                )}
-              </>
-            )}
+                </>
+              );
+            }}
           </For>
         </g>
 
         {/* Dual-shell 3D crystal: outer icosahedron + counter-rotating inner octahedron */}
         <g class="geo-polyhedron">
-          {/* Inner counter-rotating octahedron diamond */}
-          <g filter="url(#pelen-core-glow)" opacity="0.58">
-            <For each={frame().innerEdges}>
-              {(edge) => (
-                <line
-                  x1={edge.x1.toFixed(1)}
-                  y1={edge.y1.toFixed(1)}
-                  x2={edge.x2.toFixed(1)}
-                  y2={edge.y2.toFixed(1)}
-                  stroke="var(--primary)"
-                  stroke-width={(edge.strokeWidth * 1.9).toFixed(2)}
-                  stroke-linecap="round"
-                  opacity={(edge.opacity * 0.72).toFixed(2)}
-                />
-              )}
-            </For>
-          </g>
-          <g>
-            <For each={frame().innerEdges}>
-              {(edge) => (
-                <line
-                  x1={edge.x1.toFixed(1)}
-                  y1={edge.y1.toFixed(1)}
-                  x2={edge.x2.toFixed(1)}
-                  y2={edge.y2.toFixed(1)}
-                  stroke="var(--primary)"
-                  stroke-width={edge.strokeWidth.toFixed(2)}
-                  stroke-linecap="round"
-                  opacity={(edge.opacity * 0.9).toFixed(2)}
-                />
-              )}
-            </For>
-          </g>
-
-          {/* Outer icosahedron glow + crisp facets */}
-          <g filter="url(#pelen-core-glow)" opacity="0.46">
-            <For each={frame().outerEdges}>
-              {(edge) => (
-                <line
-                  x1={edge.x1.toFixed(1)}
-                  y1={edge.y1.toFixed(1)}
-                  x2={edge.x2.toFixed(1)}
-                  y2={edge.y2.toFixed(1)}
-                  stroke="var(--primary)"
-                  stroke-width={(edge.strokeWidth * 2).toFixed(2)}
-                  stroke-linecap="round"
-                  opacity={(edge.opacity * 0.42).toFixed(2)}
-                />
-              )}
-            </For>
-          </g>
-          <g>
-            <For each={frame().outerEdges}>
-              {(edge) => (
-                <line
-                  x1={edge.x1.toFixed(1)}
-                  y1={edge.y1.toFixed(1)}
-                  x2={edge.x2.toFixed(1)}
-                  y2={edge.y2.toFixed(1)}
-                  stroke="var(--foreground)"
-                  stroke-width={edge.strokeWidth.toFixed(2)}
-                  stroke-linecap="round"
-                  opacity={(edge.opacity * 0.82).toFixed(2)}
-                />
-              )}
-            </For>
-          </g>
-          <g>
-            <For each={frame().outerVertices}>
-              {(v) => (
-                <circle
-                  cx={v.x.toFixed(1)}
-                  cy={v.y.toFixed(1)}
-                  r={v.r.toFixed(2)}
-                  fill="var(--primary)"
-                  stroke="var(--foreground)"
-                  stroke-width="0.7"
-                  opacity={v.opacity.toFixed(2)}
-                />
-              )}
-            </For>
-          </g>
-
-          {/* Pulsar star singularity at the dead center */}
+          <path
+            ref={(el) => { innerGlowRef = el; }}
+            d={initial.innerD}
+            fill="none"
+            stroke="var(--primary)"
+            stroke-width="3.2"
+            stroke-linecap="round"
+            opacity="0.24"
+          />
+          <path
+            ref={(el) => { innerCoreRef = el; }}
+            d={initial.innerD}
+            fill="none"
+            stroke="var(--primary)"
+            stroke-width="1.2"
+            stroke-linecap="round"
+            opacity="0.86"
+          />
+          <path
+            ref={(el) => { outerBackRef = el; }}
+            d={initial.outerBackD}
+            fill="none"
+            stroke="var(--foreground)"
+            stroke-width="0.9"
+            stroke-linecap="round"
+            opacity="0.28"
+          />
+          <path
+            ref={(el) => { outerGlowRef = el; }}
+            d={initial.outerFrontD}
+            fill="none"
+            stroke="var(--primary)"
+            stroke-width="3.1"
+            stroke-linecap="round"
+            opacity="0.18"
+          />
+          <path
+            ref={(el) => { outerFrontRef = el; }}
+            d={initial.outerFrontD}
+            fill="none"
+            stroke="var(--foreground)"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            opacity="0.82"
+          />
+          <For each={initial.outerVertices}>
+            {(v, idx) => (
+              <circle
+                ref={(el) => { vertexRefs[idx()] = el; }}
+                cx={v.x.toFixed(1)}
+                cy={v.y.toFixed(1)}
+                r={v.r.toFixed(2)}
+                fill="var(--primary)"
+                stroke="var(--foreground)"
+                stroke-width="0.7"
+                opacity={v.opacity.toFixed(2)}
+              />
+            )}
+          </For>
           <path
             d={starPath(CORE_C, CORE_C, 10.5, 2.3)}
             fill="var(--foreground)"
-            filter="url(#pelen-core-glow)"
             class="geo-core-star"
           />
           <circle cx={CORE_C} cy={CORE_C} r="2.2" fill="var(--primary)" />
         </g>
 
-        {/* Front hemispheres of the 3 tilted 3D armillary rings (sweeping cleanly in front) */}
+        {/* Front hemispheres of the 3 tilted 3D armillary rings */}
         <g class="geo-armillary-front">
-          <For each={frame().rings}>
-            {(ring) => (
-              <>
-                {ring.frontD && (
+          <For each={ARMILLARY_STYLES}>
+            {(style, idx) => {
+              const r0 = initial.rings[idx()]!;
+              return (
+                <>
                   <path
-                    d={ring.frontD}
+                    ref={(el) => { ringFrontRefs[idx()] = el; }}
+                    d={r0.frontD}
                     fill="none"
-                    stroke={ringStroke(ring.tone)}
+                    stroke={style.stroke}
                     stroke-width="1.25"
-                    stroke-dasharray={ring.dashed ? "3 6" : undefined}
-                    opacity="0.72"
+                    stroke-dasharray={style.dashed ? "3 6" : undefined}
+                    opacity="0.74"
                   />
-                )}
-                {ring.node.front && (
-                  <>
-                    <circle
-                      cx={ring.node.x.toFixed(1)}
-                      cy={ring.node.y.toFixed(1)}
-                      r={(ring.node.r * 2.2).toFixed(2)}
-                      fill="var(--primary)"
-                      opacity="0.24"
-                    />
-                    <circle
-                      cx={ring.node.x.toFixed(1)}
-                      cy={ring.node.y.toFixed(1)}
-                      r={ring.node.r}
-                      fill="var(--foreground)"
-                      stroke={ringStroke(ring.tone)}
-                      stroke-width="0.9"
-                    />
-                  </>
-                )}
-              </>
-            )}
+                  <circle
+                    ref={(el) => { satHaloRefs[idx()] = el; }}
+                    cx={r0.nodeX.toFixed(1)}
+                    cy={r0.nodeY.toFixed(1)}
+                    r={(r0.nodeR * 2.2).toFixed(2)}
+                    fill="var(--primary)"
+                    opacity={r0.nodeFront ? "0.24" : "0"}
+                  />
+                  <circle
+                    ref={(el) => { satFrontRefs[idx()] = el; }}
+                    cx={r0.nodeX.toFixed(1)}
+                    cy={r0.nodeY.toFixed(1)}
+                    r={r0.nodeR}
+                    fill="var(--foreground)"
+                    stroke={style.stroke}
+                    stroke-width="0.9"
+                    opacity={r0.nodeFront ? "1" : "0"}
+                  />
+                </>
+              );
+            }}
           </For>
         </g>
       </svg>
