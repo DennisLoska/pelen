@@ -909,8 +909,15 @@ export function createAiSettingsService<Ctx = undefined>(
     const raw = await opts.getVoiceOverride?.(ctx);
     return raw === undefined || raw === null ? null : parseOverrideValue(raw);
   };
-  const readSttStatus = () =>
-    transcriptionSettings === undefined ? Promise.resolve(undefined) : transcriptionSettings.status();
+  const readSttStatus = async (signal?: AbortSignal): Promise<RouterTranscriptionStatus | undefined> => {
+    if (transcriptionSettings === undefined) return undefined;
+    try {
+      return await transcriptionSettings.status(signal === undefined ? undefined : { signal });
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
+    }
+  };
   const readLadder = (ctx: Ctx) =>
     ladderStore === undefined ? undefined : readStoredLadder(ladderStore, ctx);
 
@@ -1024,7 +1031,7 @@ export function createAiSettingsService<Ctx = undefined>(
       const [status, stored, sttStatus, voiceOverride] = await Promise.all([
         router.status(),
         readLadder(ctx),
-        readSttStatus(),
+        readSttStatus(signal),
         getVoiceOverride(ctx),
       ]);
       const updated = await snapshot(status, catalog, candidate, stored, disabled, sttStatus, voiceOverride);
@@ -1076,7 +1083,7 @@ export function createAiSettingsService<Ctx = undefined>(
           router.listModels(),
           getOverride(ctx),
           readDisabled(ctx),
-          readSttStatus(),
+          readSttStatus(signal),
           getVoiceOverride(ctx),
         ]);
         if (write.routes !== null) {
@@ -1193,7 +1200,7 @@ export function createAiSettingsService<Ctx = undefined>(
             getOverride(ctx),
             readLadder(ctx),
             readDisabled(ctx),
-            readSttStatus(),
+            readSttStatus(signal),
             getVoiceOverride(ctx),
           ]);
           const current = await snapshot(status, catalog, override, stored, disabled, sttStatus, voiceOverride);

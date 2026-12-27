@@ -106,13 +106,10 @@ function cleanTypeField(raw: unknown): string | undefined {
   return cleaned;
 }
 
-/**
- * Extracts explicit type, task, modality, capability, endpoint, and display-name fields
- * from an OpenAI or OpenAI-compatible `/v1/models` item without retaining secrets or raw payloads.
- *
- * @internal
- */
-export function extractOpenAIDiscoveryMetadata(item: Record<string, unknown>): DiscoveredModelMetadata | undefined {
+function extractCommonDiscoveryMetadata(
+  item: Record<string, unknown>,
+  allowNameAsDisplayName: boolean,
+): DiscoveredModelMetadata | undefined {
   const type =
     cleanTypeField(item.type) ??
     cleanTypeField(item.model_type) ??
@@ -147,7 +144,7 @@ export function extractOpenAIDiscoveryMetadata(item: Record<string, unknown>): D
   const displayName =
     cleanString(item.display_name, MAX_DISPLAY_NAME_LEN) ??
     cleanString(item.displayName, MAX_DISPLAY_NAME_LEN) ??
-    cleanString(item.name, MAX_DISPLAY_NAME_LEN);
+    (allowNameAsDisplayName ? cleanString(item.name, MAX_DISPLAY_NAME_LEN) : undefined);
 
   const meta: DiscoveredModelMetadata = {
     ...(type !== undefined ? { type } : {}),
@@ -164,13 +161,24 @@ export function extractOpenAIDiscoveryMetadata(item: Record<string, unknown>): D
 }
 
 /**
+ * Extracts explicit type, task, modality, capability, endpoint, and display-name fields
+ * from an OpenAI or OpenAI-compatible `/v1/models` item without retaining secrets or raw payloads.
+ *
+ * @internal
+ */
+export function extractOpenAIDiscoveryMetadata(item: Record<string, unknown>): DiscoveredModelMetadata | undefined {
+  return extractCommonDiscoveryMetadata(item, true);
+}
+
+/**
  * Extracts generation methods, display name, and any explicit modality/capability fields
- * from a Gemini `/v1beta/models` item.
+ * from a Gemini `/v1beta/models` item. Never treats Gemini's `models/<id>` resource `name`
+ * as a display label.
  *
  * @internal
  */
 export function extractGeminiDiscoveryMetadata(item: Record<string, unknown>): DiscoveredModelMetadata | undefined {
-  const base = extractOpenAIDiscoveryMetadata(item);
+  const base = extractCommonDiscoveryMetadata(item, false);
   const supportedGenerationMethods = cleanStringArray(item.supportedGenerationMethods);
   const meta: DiscoveredModelMetadata = {
     ...(base ?? {}),
@@ -290,7 +298,7 @@ const EXCLUDED_NON_STT_ID_PATTERNS: readonly RegExp[] = [
 ];
 
 const STT_ID_PATTERNS: readonly RegExp[] = [
-  /(?:^|[-_/.:])transcrib(?:e|er|ing|tion)(?:$|[-_/.:\d])/i,
+  /(?:^|[-_/.:])transcri(?:be|ber|bing|ption)(?:$|[-_/.:\d])/i,
   /(?:^|[-_/.:])whisper(?:$|[-_/.:\d]|large|medium|small|base|tiny|turbo|v\d)/i,
   /(?:^|[-_/.:])(?:fun)?asr(?:$|[-_/.:\d])/i,
   /(?:^|[-_/.:])(?:stt|speech[-_]?to[-_]?text|speech2text)(?:$|[-_/.:\d])/i,

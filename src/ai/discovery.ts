@@ -34,6 +34,7 @@ const DEADLINE_MS = 5_000;
 const FRESH_MS = 300_000;
 const STALE_MS = 900_000;
 const REFRESH_INTERVAL_MS = 5_000;
+const FAILURE_BACKOFF_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 60_000;
 const NON_CHAT_MODEL = /^(?:text-embedding|whisper|tts|dall-e|gpt-image|omni-moderation|text-moderation|babbage|davinci|sora)-/;
 const CAPABILITY_RECORD: Record<keyof ModelCapabilities, true> = {
@@ -304,6 +305,7 @@ interface Scope {
   inFlight: Map<boolean, InFlight>;
   refreshAfter: number;
   retryAfter: number;
+  failureBackoffUntil: number;
   latestCompleted: number;
   success?: Inventory;
   lastResult?: ProbeBundle;
@@ -394,6 +396,7 @@ function providerDiscovery(
             inFlight: new Map(),
             refreshAfter: -Infinity,
             retryAfter: -Infinity,
+            failureBackoffUntil: -Infinity,
             latestCompleted: 0,
           };
         }
@@ -410,7 +413,9 @@ function providerDiscovery(
       let pending = active?.inFlight.get(refresh);
       if (pending === undefined) {
         if (active !== undefined && active.lastResult !== undefined &&
-            (now < active.retryAfter || (refresh && now < active.refreshAfter))) {
+            (now < active.retryAfter ||
+              (!refresh && now < active.failureBackoffUntil) ||
+              (refresh && now < active.refreshAfter))) {
           if (active.lastResult.chat.checkedAt !== null && active.lastResult.chat !== fresh?.result &&
               (fresh === undefined || now - fresh.at >= STALE_MS)) {
             return fallback(active.lastResult.chat.issues);
@@ -474,7 +479,7 @@ function providerDiscovery(
           if (provider.config.kind === "custom") {
             if (inventories.length > 0) {
               customSttSuccess = { at, stt: outcome.stt };
-            } else if (unauthorized || issues.includes("unsupported")) {
+            } else {
               customSttSuccess = undefined;
             }
           } else if (active !== undefined && scope === active) {
@@ -488,6 +493,7 @@ function providerDiscovery(
               scope = {
                 ...active,
                 inFlight: new Map(),
+                failureBackoffUntil: -Infinity,
                 latestCompleted: attempt,
                 lastResult: fallback(issues),
               };
@@ -497,7 +503,12 @@ function providerDiscovery(
               active.latestCompleted = attempt;
               active.lastResult = outcome;
               if (inventories.length > 0) {
+                active.failureBackoffUntil = -Infinity;
                 active.success = { at, result: outcome.chat, stt: outcome.stt };
+              } else if (
+                issues.some((issue) => issue === "timeout" || issue === "unavailable" || issue === "unsupported")
+              ) {
+                active.failureBackoffUntil = Math.max(active.failureBackoffUntil, at + FAILURE_BACKOFF_MS);
               }
             }
           }

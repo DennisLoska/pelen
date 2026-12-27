@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   anthropic,
+  custom,
   gemini,
   lmstudio,
+  memoryCooldownStore,
   openai,
   openaiCompatible,
   pelen,
+  type Transport,
 } from "../../src/ai/index.js";
 import type { AiVoiceOverride } from "../../src/chat/protocol.js";
 import {
@@ -569,5 +572,264 @@ describe("automated API-backed STT model discovery", () => {
     );
     expect(response.status).toBe(499);
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("does not promote chat defaultModel when a bare openai-compatible provider is named in transcription.routes (F1)", async () => {
+    const localFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse([
+          { id: "qwen4-35b-a3b", type: "llm" },
+          { id: "whisper-large-v3", type: "asr" },
+        ]);
+      }
+      if (url.endsWith("/audio/transcriptions")) {
+        return jsonResponse({ text: "transcribed via whisper" });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    const router = pelen({
+      providers: [
+        openaiCompatible({
+          id: "local-ai",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "qwen4-35b-a3b",
+          fetch: localFetch,
+        }),
+      ],
+      transcription: { routes: ["local-ai"] },
+      env: {},
+    });
+
+    const status = await router.transcriptionSettings!.status();
+    expect(status.catalog.map((m) => m.id)).toEqual(["whisper-large-v3"]);
+    expect(status.routes).toEqual([{ provider: "local-ai", model: "whisper-large-v3" }]);
+    expect(router.transcriptionSettings!.allows({ provider: "local-ai", model: "qwen4-35b-a3b" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "local-ai", model: "whisper-large-v3" })).toBe(true);
+
+    // Unpinned transcribe() must send whisper-large-v3, never qwen4-35b-a3b.
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result.route).toEqual({ provider: "local-ai", model: "whisper-large-v3" });
+  });
+
+  it("evicts cached live STT inventory when a provider credential is removed (F2)", async () => {
+    let apiKey: string | undefined = "sk-key-active";
+    const openaiFetch = vi.fn<typeof fetch>(async () =>
+      openaiModelsResponse(["gpt-6-transcribe"]),
+    );
+
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6-luna",
+          credentialSource: async () => apiKey,
+          fetch: openaiFetch,
+        }),
+      ],
+      env: {},
+    });
+
+    const active = await router.transcriptionSettings!.status();
+    expect(active.catalog.map((m) => m.id)).toEqual(["gpt-6-transcribe"]);
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-transcribe" })).toBe(true);
+
+    // Remove the credential -> status() must evict the old live cache with zero extra network calls.
+    apiKey = undefined;
+    const unconfigured = await router.transcriptionSettings!.status();
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
+    expect(unconfigured.providers[0]?.configured).toBe(false);
+    expect(unconfigured.catalog.map((m) => m.id)).toContain("gpt-4o-mini-transcribe");
+    expect(unconfigured.catalog.map((m) => m.id)).not.toContain("gpt-6-transcribe");
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-transcribe" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-4o-mini-transcribe" })).toBe(true);
+  });
+
+  it("routes bare provider steps in transcription.routes to the live-discovered default and rejects zero-STT providers (F3, F4)", async () => {
+    const seenModels: string[] = [];
+    const openaiFetch = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse(["gpt-6-luna", "gpt-6-transcribe"]);
+      }
+      if (url.endsWith("/audio/transcriptions")) {
+        const form = init?.body as FormData;
+        seenModels.push(String(form.get("model") ?? ""));
+        return jsonResponse({ text: "novel transcript" });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    const router = pelen({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch })],
+      transcription: { routes: ["openai"] },
+      env: {},
+    });
+
+    const status = await router.transcriptionSettings!.status();
+    expect(status.routes).toEqual([{ provider: "openai", model: "gpt-6-transcribe" }]);
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result.route).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+    expect(seenModels).toEqual(["gpt-6-transcribe"]);
+
+    // When live discovery confirms zero STT models for a provider, unpinned transcribe() must not
+    // silently fall back to the static catalog model.
+    const chatOnlyFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse(["gpt-6-luna"]);
+      }
+      throw new Error(`must not call ${url}`);
+    });
+    const chatOnlyRouter = pelen({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: chatOnlyFetch })],
+      env: {},
+    });
+    const emptyStatus = await chatOnlyRouter.transcriptionSettings!.status();
+    expect(emptyStatus.routes).toEqual([]);
+    await expect(
+      chatOnlyRouter.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" }),
+    ).rejects.toMatchObject({ code: "unsupported_capability" });
+  });
+
+  it("classifies *-transcription* model IDs and avoids raw models/ labels on Gemini (F5, F6)", async () => {
+    const compatFetch = vi.fn<typeof fetch>(async () =>
+      openaiModelsResponse(["acme-transcription-v1", "audio-transcription-large", "qwen4-35b-a3b"]),
+    );
+    const geminiFetch = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        models: [
+          {
+            name: "models/gemini-4-hydrogen",
+            supportedGenerationMethods: ["generateContent"],
+          },
+        ],
+      }),
+    );
+
+    const router = pelen({
+      providers: [
+        openaiCompatible({
+          id: "asr-box",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "qwen4-35b-a3b",
+          fetch: compatFetch,
+        }),
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key", fetch: geminiFetch }),
+      ],
+      env: {},
+    });
+
+    const status = await router.transcriptionSettings!.status();
+    expect(status.catalog.filter((m) => m.provider === "asr-box").map((m) => m.id)).toEqual([
+      "acme-transcription-v1",
+      "audio-transcription-large",
+    ]);
+    const geminiEntry = status.catalog.find((m) => m.provider === "gemini");
+    expect(geminiEntry?.id).toBe("gemini-4-hydrogen");
+    expect(geminiEntry?.label).toBe("gemini-4-hydrogen");
+    expect(geminiEntry?.label).not.toContain("models/");
+  });
+
+  it("keeps custom provider status() and allows() aligned after a transient listModels failure (F7)", async () => {
+    let failListing = false;
+    const customTransport: Transport = {
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+      transcribe: async (req) => ({ text: "ok", route: req.route }),
+      listModels: async () => {
+        if (failListing) throw new Error("temporary listing outage");
+        return [{ id: "whisper-custom-1" }];
+      },
+    };
+
+    const router = pelen({
+      providers: [custom({ id: "my-custom", defaultModel: "fallback-stt", transport: customTransport })],
+    });
+
+    const live = await router.transcriptionSettings!.status();
+    expect(live.catalog.map((m) => m.id)).toEqual(["whisper-custom-1"]);
+    expect(router.transcriptionSettings!.allows({ provider: "my-custom", model: "whisper-custom-1" })).toBe(true);
+
+    failListing = true;
+    const degraded = await router.transcriptionSettings!.status();
+    expect(degraded.catalog.map((m) => m.id)).toEqual(["fallback-stt"]);
+    expect(router.transcriptionSettings!.allows({ provider: "my-custom", model: "fallback-stt" })).toBe(true);
+    expect(router.transcriptionSettings!.allows({ provider: "my-custom", model: "whisper-custom-1" })).toBe(false);
+  });
+
+  it("validates audio before discovery and falls back to cold compatible ASR when cloud fails or is cooled down (F8)", async () => {
+    const now = 1_700_000_000_000;
+    const clock = testClock({ start: now });
+    const cooldowns = memoryCooldownStore({ now: () => clock.now() });
+    const openaiFetch = vi.fn<typeof fetch>(async () => jsonResponse({ error: { message: "down" } }, 503));
+    const speachesFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse(["whisper-large-v3"]);
+      }
+      if (url.endsWith("/audio/transcriptions")) {
+        return jsonResponse({ text: "rescued by speaches" });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        openaiCompatible({
+          id: "speaches",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "unused",
+          fetch: speachesFetch,
+        }),
+      ],
+      cooldowns,
+      clock,
+      env: {},
+    });
+
+    // Invalid empty audio must fail before any discovery fetch.
+    await expect(
+      router.transcribe({ audio: new Uint8Array(0), mimeType: "audio/wav" }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    expect(openaiFetch).not.toHaveBeenCalled();
+    expect(speachesFetch).not.toHaveBeenCalled();
+
+    // Cold router where openai returns 503 -> discovers speaches and succeeds!
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result).toEqual({
+      text: "rescued by speaches",
+      route: { provider: "speaches", model: "whisper-large-v3" },
+    });
+  });
+
+  it("backs off repeated non-refresh discovery probes for unreachable servers and degrades cleanly under short timeoutMs (F9)", async () => {
+    const clock = testClock();
+    const offlineFetch = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("fetch failed: ECONNREFUSED");
+    });
+
+    const router = pelen({
+      providers: [
+        lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: offlineFetch }),
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: offlineFetch }),
+      ],
+      clock,
+      timeoutMs: 1_000,
+      env: {},
+    });
+
+    const first = await router.transcriptionSettings!.status();
+    expect(first.providers.map((p) => p.provider)).toEqual(["openai"]);
+    const callsAfterFirst = offlineFetch.mock.calls.length;
+
+    // Immediate second non-refresh status() hits the 30s failure backoff instead of re-probing.
+    await router.transcriptionSettings!.status();
+    expect(offlineFetch.mock.calls.length).toBe(callsAfterFirst);
+
+    // Explicit refresh: true bypasses the non-refresh failure backoff.
+    await router.transcriptionSettings!.status({ refresh: true });
+    expect(offlineFetch.mock.calls.length).toBeGreaterThan(callsAfterFirst);
   });
 });

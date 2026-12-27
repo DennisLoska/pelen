@@ -77,6 +77,7 @@ export interface NormalizedTranscriptionConfig {
   readonly routes: readonly TranscriptionRoute[];
   readonly explicitRouteSteps?: readonly NormalizedTranscriptionRouteStep[];
   readonly restrictedProviders?: ReadonlySet<ProviderId>;
+  readonly bareOptInProviders?: ReadonlySet<ProviderId>;
   readonly explicitModelsByProvider: ReadonlyMap<ProviderId, readonly TranscriptionModelDefinition[]>;
   readonly catalog: readonly TranscriptionModelDefinition[];
   readonly defaultsByProvider: ReadonlyMap<ProviderId, string>;
@@ -398,7 +399,12 @@ export function resolveProviderTranscriptionCatalog(
   } else {
     const builtIns = builtInModelsFor(provider);
     rawEntries = mergeUniqueCatalog(explicit, builtIns);
-    if (rawEntries.length === 0 && provider.kind === "custom") {
+    if (
+      rawEntries.length === 0 &&
+      (provider.kind === "custom" ||
+        (provider.kind === "openai-compatible" &&
+          transcription.bareOptInProviders?.has(provider.id) === true))
+    ) {
       rawEntries = [{
         provider: provider.id,
         id: provider.defaultModel,
@@ -528,6 +534,7 @@ export function normalizeTranscriptionConfig(
 
   let explicitRouteSteps: NormalizedTranscriptionRouteStep[] | undefined;
   let restrictedProviders: Set<ProviderId> | undefined;
+  let bareOptInProviders: Set<ProviderId> | undefined;
   let routes: TranscriptionRoute[];
 
   if (input?.routes !== undefined) {
@@ -535,10 +542,10 @@ export function normalizeTranscriptionConfig(
       throw new PelenError("configuration");
     }
     restrictedProviders = new Set<ProviderId>(explicitModelsByProvider.keys());
-    const seen = new Set<string>();
-    explicitRouteSteps = input.routes.map((step): NormalizedTranscriptionRouteStep => {
-      let route: TranscriptionRoute;
-      let bareProvider = false;
+
+    // Pass 1: validate every step and collect explicit { provider, model } entries first so
+    // any bare provider step referencing the same provider sees those explicit models.
+    for (const step of input.routes) {
       if (typeof step === "string") {
         const provider = providersById.get(step);
         if (provider === undefined) throw new PelenError("configuration");
@@ -548,6 +555,47 @@ export function normalizeTranscriptionConfig(
             hint: unsupportedTranscriptionHint(provider),
           });
         }
+        continue;
+      }
+      if (
+        typeof step !== "object" ||
+        step === null ||
+        Array.isArray(step) ||
+        !isRouteId(step.provider) ||
+        !isRouteId(step.model)
+      ) {
+        throw new PelenError("configuration");
+      }
+      const provider = providersById.get(step.provider);
+      if (provider === undefined) throw new PelenError("configuration");
+      if (!supportsTranscription(provider)) {
+        throw new PelenError("configuration", {
+          route: { provider: step.provider, model: step.model },
+          hint: unsupportedTranscriptionHint(provider),
+        });
+      }
+      validateProviderTranscriptionModel(provider, step.model);
+      const builtInMatch = builtInModelsFor(provider).find((entry) => entry.id === step.model);
+      addExplicitModel(
+        builtInMatch !== undefined
+          ? { ...builtInMatch }
+          : {
+              provider: step.provider,
+              id: step.model,
+              label: step.model,
+            },
+      );
+    }
+
+    // Pass 2: build ordered route steps without blindly promoting openai-compatible chat
+    // defaultModels into explicitModelsByProvider (track bare opt-ins separately so live
+    // discovery overrides them cleanly).
+    const seen = new Set<string>();
+    explicitRouteSteps = input.routes.map((step): NormalizedTranscriptionRouteStep => {
+      let route: TranscriptionRoute;
+      let bareProvider = false;
+      if (typeof step === "string") {
+        const provider = providersById.get(step)!;
         bareProvider = true;
         const explicit = explicitModelsByProvider.get(provider.id) ?? [];
         const builtIns = builtInModelsFor(provider);
@@ -557,45 +605,12 @@ export function normalizeTranscriptionConfig(
             ? pickDefaultSttModelId(provider, candidates, explicit)
             : provider.defaultModel;
         route = { provider: provider.id, model };
-        // Explicitly naming an openai-compatible provider in transcription.routes opts it in.
         if (provider.kind === "openai-compatible" && explicit.length === 0) {
-          addExplicitModel({
-            provider: provider.id,
-            id: model,
-            label: model,
-            default: true,
-          });
+          bareOptInProviders ??= new Set<ProviderId>();
+          bareOptInProviders.add(provider.id);
         }
       } else {
-        if (
-          typeof step !== "object" ||
-          step === null ||
-          Array.isArray(step) ||
-          !isRouteId(step.provider) ||
-          !isRouteId(step.model)
-        ) {
-          throw new PelenError("configuration");
-        }
-        const provider = providersById.get(step.provider);
-        if (provider === undefined) throw new PelenError("configuration");
-        if (!supportsTranscription(provider)) {
-          throw new PelenError("configuration", {
-            route: { provider: step.provider, model: step.model },
-            hint: unsupportedTranscriptionHint(provider),
-          });
-        }
-        validateProviderTranscriptionModel(provider, step.model);
         route = { provider: step.provider, model: step.model };
-        const builtInMatch = builtInModelsFor(provider).find((entry) => entry.id === route.model);
-        addExplicitModel(
-          builtInMatch !== undefined
-            ? { ...builtInMatch }
-            : {
-                provider: route.provider,
-                id: route.model,
-                label: route.model,
-              },
-        );
       }
       const key = routeKey(route);
       if (seen.has(key)) throw new PelenError("configuration");
@@ -614,6 +629,7 @@ export function normalizeTranscriptionConfig(
     routes,
     ...(explicitRouteSteps !== undefined ? { explicitRouteSteps } : {}),
     ...(restrictedProviders !== undefined ? { restrictedProviders } : {}),
+    ...(bareOptInProviders !== undefined ? { bareOptInProviders } : {}),
     explicitModelsByProvider,
     catalog,
     defaultsByProvider,
@@ -648,6 +664,7 @@ export function normalizeTranscriptionConfig(
     routes,
     ...(explicitRouteSteps !== undefined ? { explicitRouteSteps } : {}),
     ...(restrictedProviders !== undefined ? { restrictedProviders } : {}),
+    ...(bareOptInProviders !== undefined ? { bareOptInProviders } : {}),
     explicitModelsByProvider,
     catalog,
     defaultsByProvider,
@@ -714,9 +731,8 @@ export function selectTranscriptionRoutes(
   const providers = new Map(config.providers.map((provider) => [provider.id, provider]));
   const baseRoutes =
     request.routes ??
-    (extra?.routes !== undefined && extra.routes.length > 0
-      ? extra.routes
-      : config.transcription.routes);
+    extra?.routes ??
+    config.transcription.routes;
   const steps: TranscriptionRoute[] = baseRoutes.map(({ provider, model }) => ({ provider, model }));
   const catalogEntries = extra?.catalog ?? config.transcription.catalog;
 
@@ -892,15 +908,24 @@ export async function buildTranscriptionStatus(
         const configured = await cancellable(() => runtime.isConfigured(), deadline.signal);
 
         let discovered: ProviderTranscriptionDiscovery | undefined;
-        if (configured && discovery !== undefined) {
-          discovered = await cancellable(
-            () =>
-              discovery.listProviderTranscriptionModels(runtime.id, {
-                signal: deadline.signal,
-                ...(options.refresh === true ? { refresh: true } : {}),
-              }),
-            deadline.signal,
-          );
+        if (discovery !== undefined) {
+          // Always invoke discovery even when `!configured` so a removed credential evicts any
+          // cached live inventory in discovery.ts with zero network I/O, keeping status() and
+          // allows() strictly aligned.
+          try {
+            discovered = await cancellable(
+              () =>
+                discovery.listProviderTranscriptionModels(runtime.id, {
+                  signal: deadline.signal,
+                  ...(options.refresh === true ? { refresh: true } : {}),
+                }),
+              deadline.signal,
+            );
+          } catch (error) {
+            if (options.signal?.aborted) throw error;
+            // Per-provider discovery timeout under a tight status deadline degrades to fallback.
+            discovered = undefined;
+          }
         }
 
         const providerCatalog = resolveProviderTranscriptionCatalog(
@@ -966,7 +991,9 @@ export async function buildTranscriptionStatus(
       }),
     );
 
-    checkDeadline(deadline, options.signal);
+    if (options.signal?.aborted) {
+      checkDeadline(deadline, options.signal);
+    }
 
     const activeEntries = resolvedProviders.filter(
       (entry): entry is NonNullable<typeof entry> => entry !== undefined,
