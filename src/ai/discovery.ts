@@ -348,6 +348,7 @@ function providerDiscovery(
 ): ProviderDiscoveryEntry {
   let scope: Scope | undefined;
   let customSttSuccess: { at: number; stt: ProviderTranscriptionDiscovery } | undefined;
+  let customLatestCompleted = 0;
   let credentialLookup = 0;
   let appliedCredential = 0;
   let attemptNumber = 0;
@@ -376,7 +377,24 @@ function providerDiscovery(
     const expiresAt = performance.now() + timeoutMs;
     const deadline = createDeadline(timeoutMs, provider.config.kind === "custom" ? signal : undefined);
     const lookup = ++credentialLookup;
+    let currentAttempt = 0;
     let ownsDeadline = true;
+    const clearCustomCacheOnAbort =
+      provider.config.kind === "custom"
+        ? () => {
+            if (currentAttempt === 0 || currentAttempt > customLatestCompleted) {
+              if (currentAttempt > 0) customLatestCompleted = currentAttempt;
+              customSttSuccess = undefined;
+            }
+          }
+        : undefined;
+    if (clearCustomCacheOnAbort !== undefined) {
+      if (deadline.signal.aborted) {
+        clearCustomCacheOnAbort();
+      } else {
+        deadline.signal.addEventListener("abort", clearCustomCacheOnAbort, { once: true });
+      }
+    }
     try {
       const credential = await cancellable(async () => {
         const key = await provider.credential();
@@ -385,7 +403,10 @@ function providerDiscovery(
         return { key, hash };
       }, signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, signal]));
 
-      if (deadline.signal.aborted || signal?.aborted) return fallback(["timeout"]);
+      if (deadline.signal.aborted || signal?.aborted) {
+        if (provider.config.kind === "custom") customSttSuccess = undefined;
+        return fallback(["timeout"]);
+      }
       const { key, hash } = credential;
       // Earlier lookups can finish after a rotation. They cannot change the active scope.
       if (lookup >= appliedCredential) {
@@ -424,6 +445,7 @@ function providerDiscovery(
         }
 
         const attempt = ++attemptNumber;
+        currentAttempt = attempt;
         if (refresh && active !== undefined) active.refreshAfter = now + REFRESH_INTERVAL_MS;
         const result = (async (): Promise<ProbeBundle> => {
           const probes = await Promise.all(provider.discoveryAdapters(key)
@@ -477,10 +499,9 @@ function providerDiscovery(
           }
 
           if (provider.config.kind === "custom") {
-            if (inventories.length > 0) {
-              customSttSuccess = { at, stt: outcome.stt };
-            } else {
-              customSttSuccess = undefined;
+            if (attempt > customLatestCompleted) {
+              customLatestCompleted = attempt;
+              customSttSuccess = inventories.length > 0 ? { at, stt: outcome.stt } : undefined;
             }
           } else if (active !== undefined && scope === active) {
             for (const probe of probes) {
@@ -537,8 +558,14 @@ function providerDiscovery(
         ? pending.result
         : cancellable(() => pending.result, waiterSignal)));
     } catch {
+      if (clearCustomCacheOnAbort !== undefined) {
+        clearCustomCacheOnAbort();
+      }
       return fallback([signal?.aborted || deadline.signal.aborted ? "timeout" : "unavailable"]);
     } finally {
+      if (clearCustomCacheOnAbort !== undefined) {
+        deadline.signal.removeEventListener("abort", clearCustomCacheOnAbort);
+      }
       if (ownsDeadline) deadline.dispose();
     }
   };

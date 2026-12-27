@@ -267,7 +267,39 @@ class RequestRun {
       let route = queue[index++]!;
       this.check(route);
       if (this.count >= this.config.policy.maxAttempts) break;
+      const provider = this.config.providers.find(entry => entry.id === route.provider)!;
+      if (this.enforceChatAllowlist && !matchesModel(route.model, provider.allow)) {
+        throw new ModelNotAllowedError(route);
+      }
+      const runtime = this.runtimes.get(route.provider)!;
       if (this.resolveRoute !== undefined) {
+        // Check provider-level eligibility before resolveRoute so an unconfigured, provider-cooled,
+        // or budget-blocked server is skipped immediately without a discovery network probe.
+        if (!await this.bounded(() => runtime.isConfigured())) {
+          if (previous) this.fallback({ from: safeRoute(previous), to: safeRoute(route), reason: this.reason });
+          previous = route;
+          this.skip(route, "unconfigured");
+          if (this.selection.pinned) {
+            const env = this.config.env;
+            throw new PelenError("auth", {
+              route,
+              hint: describeMissingCredential(runtime.config, env !== undefined ? { env } : undefined),
+            });
+          }
+          continue;
+        }
+        if (provider.quotaScope === undefined && await this.bounded(() => this.cooldowns.get(route.provider))) {
+          if (previous) this.fallback({ from: safeRoute(previous), to: safeRoute(route), reason: this.reason });
+          previous = route;
+          this.skip(route, "cooldown");
+          continue;
+        }
+        if (await this.bounded(() => this.isBudgetBlocked(route.provider))) {
+          if (previous) this.fallback({ from: safeRoute(previous), to: safeRoute(route), reason: this.reason });
+          previous = route;
+          this.skip(route, "budget");
+          continue;
+        }
         const originalKey = routeKey(route);
         const resolved = await this.bounded(() => this.resolveRoute!(route));
         if (resolved === null) continue;
@@ -275,14 +307,18 @@ class RequestRun {
         if (resolvedKey !== originalKey && tried.has(resolvedKey)) continue;
         tried.add(resolvedKey);
         route = resolved;
-      }
-      const provider = this.config.providers.find(entry => entry.id === route.provider)!;
-      if (this.enforceChatAllowlist && !matchesModel(route.model, provider.allow)) {
-        throw new ModelNotAllowedError(route);
+        if (previous) this.fallback({ from: safeRoute(previous), to: safeRoute(route), reason: this.reason });
+        previous = route;
+        const key = provider.quotaScope?.(route) ?? route.provider;
+        if (provider.quotaScope !== undefined && await this.bounded(() => this.cooldowns.get(key))) {
+          this.skip(route, "cooldown");
+          continue;
+        }
+        yield { route, provider, runtime, key };
+        continue;
       }
       if (previous) this.fallback({ from: safeRoute(previous), to: safeRoute(route), reason: this.reason });
       previous = route;
-      const runtime = this.runtimes.get(route.provider)!;
       if (!await this.bounded(() => runtime.isConfigured())) {
         this.skip(route, "unconfigured");
         if (this.selection.pinned) {
@@ -778,10 +814,29 @@ export function createRouter(input: RouterConfig): Router {
         request.provider === undefined &&
         request.model === undefined;
 
-      // Probe ONLY unprobed openai-compatible candidate providers (never unrelated or failing
-      // cloud providers) within the shared request deadline.
+      const isProviderDiscoveryEligible = async (
+        provider: NormalizedProviderConfig,
+      ): Promise<boolean> => {
+        const runtime = runtimes.get(provider.id);
+        if (runtime === undefined) return false;
+        if (!(await cancellable(() => runtime.isConfigured(), sharedDeadline.signal))) return false;
+        if (
+          provider.quotaScope === undefined &&
+          (await cancellable(() => cooldowns.get(provider.id), sharedDeadline.signal)) !== undefined
+        ) {
+          return false;
+        }
+        if (await cancellable(() => isBudgetBlocked(provider.id), sharedDeadline.signal)) {
+          return false;
+        }
+        return true;
+      };
+
+      // Probe ONLY eligible, unprobed openai-compatible candidate providers (skipping unconfigured,
+      // provider-cooled, and budget-blocked servers, and bounding discovery to a sub-deadline when
+      // multiple peers exist so one hanging server cannot exhaust the full transcription budget).
       const probeCompatibleProviders = async (targetIds?: readonly ProviderId[]): Promise<void> => {
-        const candidates = config.providers.filter(
+        const rawCandidates = config.providers.filter(
           (provider) =>
             provider.kind === "openai-compatible" &&
             supportsTranscription(provider) &&
@@ -791,24 +846,47 @@ export function createRouter(input: RouterConfig): Router {
             discovery.getCachedTranscriptionModels(provider.id) === undefined &&
             (targetIds === undefined || targetIds.includes(provider.id)),
         );
-        if (candidates.length === 0) return;
-        for (const candidate of candidates) probedInRun.add(candidate.id);
-        await Promise.all(
-          candidates.map(async (provider) => {
-            try {
-              await cancellable(
-                () =>
-                  discovery.listProviderTranscriptionModels(provider.id, {
-                    signal: sharedDeadline.signal,
-                  }),
-                sharedDeadline.signal,
-              );
-            } catch (error) {
-              if (request.signal?.aborted) throw error;
-              // Individual compatible server timeouts degrade cleanly without blocking healthy peers.
-            }
-          }),
-        );
+        if (rawCandidates.length === 0) return;
+
+        const eligible: NormalizedProviderConfig[] = [];
+        for (const candidate of rawCandidates) {
+          if (await isProviderDiscoveryEligible(candidate)) {
+            eligible.push(candidate);
+          }
+        }
+        if (eligible.length === 0) return;
+        for (const candidate of eligible) probedInRun.add(candidate.id);
+
+        const remaining = sharedDeadline.remainingMs();
+        if (remaining <= 0) {
+          checkDeadline(sharedDeadline, request.signal);
+          return;
+        }
+        const probeBudgetMs =
+          eligible.length > 1
+            ? Math.max(1, Math.floor(remaining * 0.5))
+            : remaining;
+        const probeDeadline = requestDeadline(probeBudgetMs, sharedDeadline.signal);
+        try {
+          await Promise.all(
+            eligible.map(async (provider) => {
+              try {
+                await cancellable(
+                  () =>
+                    discovery.listProviderTranscriptionModels(provider.id, {
+                      signal: probeDeadline.signal,
+                    }),
+                  probeDeadline.signal,
+                );
+              } catch (error) {
+                if (request.signal?.aborted) throw error;
+                // Individual compatible server timeouts degrade cleanly without blocking healthy peers.
+              }
+            }),
+          );
+        } finally {
+          probeDeadline.dispose();
+        }
         checkDeadline(sharedDeadline, request.signal);
       };
 
@@ -833,27 +911,57 @@ export function createRouter(input: RouterConfig): Router {
         view = resolveCachedView();
       }
 
+      // When fallback is explicitly disabled on an unpinned ladder, resolve any leading unprobed
+      // bare compatible steps before selectTranscriptionRoutes slices to steps[0] so cold and warm
+      // calls pick the same primary route (skipping chat-only servers with 0 STT models).
+      if (isUnpinnedAuto && request.fallback === false) {
+        while (view.derivedRoutes.length > 0) {
+          const first = view.derivedRoutes[0]!;
+          if (
+            !bareCompatibleSteps.has(first.provider) ||
+            probedInRun.has(first.provider) ||
+            discovery.getCachedTranscriptionModels(first.provider) !== undefined
+          ) {
+            break;
+          }
+          const provider = config.providers.find((entry) => entry.id === first.provider);
+          if (provider === undefined || !(await isProviderDiscoveryEligible(provider))) {
+            break;
+          }
+          await probeCompatibleProviders([first.provider]);
+          view = resolveCachedView();
+        }
+      }
+
       const selection = selectTranscriptionRoutes(config, request, {
         routes: view.derivedRoutes,
         catalog: view.cachedCatalog,
         defaultsByProvider: view.cachedDefaults,
       });
 
-      // Lazily resolve any unprobed bare openai-compatible step immediately before attempting it,
-      // so chat defaultModels never receive audio when live discovery reveals real STT models (or
-      // confirms 0 STT models) while preserving exact route order and zero latency on earlier hits.
+      const explicitModelRouteKey =
+        request.model !== undefined && selection.routes.length > 0
+          ? routeKey(selection.routes[0]!)
+          : undefined;
+
+      // Lazily resolve any bare openai-compatible step immediately before attempting it so chat
+      // defaultModels never receive audio (on either cold or warm caches) when live discovery
+      // reveals real STT models or confirms 0 STT models, while always preserving explicit models.
       const resolveBareCompatibleStep =
         request.routes === undefined && bareCompatibleSteps.size > 0
           ? async (route: Route): Promise<Route | null> => {
               if (
-                (request.model !== undefined && route.provider === request.provider) ||
-                !bareCompatibleSteps.has(route.provider) ||
-                probedInRun.has(route.provider) ||
-                discovery.getCachedTranscriptionModels(route.provider) !== undefined
+                (explicitModelRouteKey !== undefined && routeKey(route) === explicitModelRouteKey) ||
+                !bareCompatibleSteps.has(route.provider)
               ) {
                 return route;
               }
-              await probeCompatibleProviders([route.provider]);
+              if (
+                !probedInRun.has(route.provider) &&
+                discovery.getCachedTranscriptionModels(route.provider) === undefined
+              ) {
+                await probeCompatibleProviders([route.provider]);
+              }
               const provider = config.providers.find((entry) => entry.id === route.provider);
               if (provider === undefined) return null;
               const catalog = resolveProviderTranscriptionCatalog(

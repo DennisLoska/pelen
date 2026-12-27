@@ -931,9 +931,11 @@ export async function buildTranscriptionStatus(
           }
           // Under a tight status deadline (timeoutMs < DEADLINE_MS), a per-provider timeout after
           // FRESH_MS can settle with source="catalog" while scope.success is still within STALE_MS.
-          // Reuse the valid cached inventory so status() and allows() never disagree.
+          // Reuse the valid cached inventory for keyed/compatible providers so status() and
+          // allows() never disagree. Custom providers do not retain a stale cache across timeouts.
           if (
             !options.signal?.aborted &&
+            normalizedProvider.kind !== "custom" &&
             (discovered === undefined ||
               (discovered.source === "catalog" && discovered.issues.includes("timeout")))
           ) {
