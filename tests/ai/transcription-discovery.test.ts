@@ -1,0 +1,573 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  anthropic,
+  gemini,
+  lmstudio,
+  openai,
+  openaiCompatible,
+  pelen,
+} from "../../src/ai/index.js";
+import type { AiVoiceOverride } from "../../src/chat/protocol.js";
+import {
+  buildAiSettingsSnapshot,
+  createAiSettingsService,
+  createAiSettingsVoiceHandler,
+} from "../../src/chat/server/index.js";
+import { testClock } from "../../src/testing/index.js";
+
+const SAMPLE_AUDIO = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]);
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function openaiModelsResponse(items: readonly (string | Record<string, unknown>)[]): Response {
+  return jsonResponse({
+    object: "list",
+    data: items.map((item) =>
+      typeof item === "string"
+        ? { id: item, object: "model", created: 1_700_000_000, owned_by: "organization_owner" }
+        : { object: "model", created: 1_700_000_000, ...item },
+    ),
+  });
+}
+
+describe("automated API-backed STT model discovery", () => {
+  it("excludes LM Studio chat/VLM models (qwen4-35b-a3b) from Voice Settings and rejects voice overrides", async () => {
+    const lmFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse([
+          { id: "qwen4-35b-a3b", owned_by: "organization_owner" },
+          { id: "qwen2.5-vl-72b-instruct", type: "vlm" },
+          { id: "text-embedding-qwen3-embedding-8b", type: "embeddings" },
+        ]);
+      }
+      throw new Error(`unexpected LM Studio request: ${url}`);
+    });
+    const openaiFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse(["gpt-6.2-sol", "gpt-4o-mini-transcribe"]);
+      }
+      throw new Error(`unexpected OpenAI request: ${url}`);
+    });
+
+    const router = pelen({
+      providers: [
+        lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: lmFetch }),
+        openai({ defaultModel: "gpt-6.2-sol", apiKey: "sk-openai-secret", fetch: openaiFetch }),
+      ],
+      env: {},
+    });
+
+    // Before discovery runs, lmstudio must NEVER blindly promote qwen4-35b-a3b.
+    expect(router.transcriptionSettings!.allows({ provider: "lmstudio", model: "qwen4-35b-a3b" })).toBe(false);
+
+    let saved: AiVoiceOverride | null = null;
+    const service = createAiSettingsService({
+      router,
+      getVoiceOverride: () => saved,
+      setVoiceOverride: (_ctx, next) => {
+        saved = next;
+      },
+    });
+    const handler = createAiSettingsVoiceHandler({ service });
+
+    const snapshot = await service.get(undefined);
+    expect(snapshot.voiceSettings?.providers.map((p) => p.id)).toEqual(["openai"]);
+    expect(snapshot.voiceSettings?.catalog.map((m) => `${m.provider}/${m.model}`)).toEqual([
+      "openai/gpt-4o-mini-transcribe",
+    ]);
+    expect(snapshot.voiceSettings?.routes).toEqual([
+      { provider: "openai", model: "gpt-4o-mini-transcribe" },
+    ]);
+    expect(snapshot.voiceSettings?.catalog.some((m) => m.model === "qwen4-35b-a3b")).toBe(false);
+    expect(JSON.stringify(snapshot)).not.toContain("sk-openai-secret");
+
+    // PUT /ai/settings/voice must reject selecting lmstudio / qwen4-35b-a3b.
+    const rejected = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "lmstudio", model: "qwen4-35b-a3b" }),
+      }),
+    );
+    expect(rejected.status).toBe(400);
+    expect(saved).toBeNull();
+
+    // A stale persisted override (e.g., upgraded from 0.10.1) resolves to null.
+    saved = { provider: "lmstudio", model: "qwen4-35b-a3b" };
+    expect(await service.voice!.resolveOverride(undefined)).toBeNull();
+  });
+
+  it("never auto-routes unpinned transcribe() to an LM Studio-only chat server", async () => {
+    const lmFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse(["qwen4-35b-a3b"]);
+      }
+      throw new Error(`must not call ${url}`);
+    });
+
+    const router = pelen({
+      providers: [lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: lmFetch })],
+      env: {},
+    });
+
+    await expect(
+      router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" }),
+    ).rejects.toMatchObject({ code: "unsupported_capability" });
+  });
+
+  it("excludes offline/unreachable openai-compatible providers with no explicit transcription config", async () => {
+    const offlineFetch = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("fetch failed: ECONNREFUSED");
+    });
+
+    const router = pelen({
+      providers: [
+        lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: offlineFetch }),
+        openaiCompatible({
+          id: "local-vllm",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "llama-3.3-70b",
+          fetch: offlineFetch,
+        }),
+      ],
+      env: {},
+    });
+
+    const status = await router.transcriptionSettings!.status();
+    expect(status.providers).toEqual([]);
+    expect(status.catalog).toEqual([]);
+    expect(status.routes).toEqual([]);
+    expect(router.transcriptionSettings!.allows({ provider: "lmstudio", model: "qwen4-35b-a3b" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "local-vllm", model: "llama-3.3-70b" })).toBe(false);
+  });
+
+  it("respects explicit transcription.routes provider restrictions so excluded providers do not leak", async () => {
+    const lmFetch = vi.fn<typeof fetch>(async () => {
+      throw new Error("lmstudio must not be queried when excluded by transcription.routes");
+    });
+    const geminiFetch = vi.fn<typeof fetch>(async () => {
+      throw new Error("gemini must not be queried when excluded by transcription.routes");
+    });
+    const openaiFetch = vi.fn<typeof fetch>(async () =>
+      openaiModelsResponse(["gpt-6-luna", "gpt-4o-mini-transcribe", "gpt-6-transcribe"]),
+    );
+
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key", fetch: geminiFetch }),
+        lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: lmFetch }),
+      ],
+      transcription: { routes: ["openai"] },
+      env: {},
+    });
+
+    const snapshot = await buildAiSettingsSnapshot(router, null);
+    expect(snapshot.voiceSettings?.providers.map((p) => p.id)).toEqual(["openai"]);
+    expect(snapshot.voiceSettings?.catalog.map((m) => `${m.provider}/${m.model}`)).toEqual([
+      "openai/gpt-4o-mini-transcribe",
+      "openai/gpt-6-transcribe",
+    ]);
+    expect(lmFetch).not.toHaveBeenCalled();
+    expect(geminiFetch).not.toHaveBeenCalled();
+    expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-2.5-flash" })).toBe(false);
+    expect(router.transcriptionSettings!.allows({ provider: "lmstudio", model: "qwen4-35b-a3b" })).toBe(false);
+  });
+
+  it("automatically discovers novel/future OpenAI STT models from live /v1/models and filters out non-STT models", async () => {
+    const openaiFetch = vi.fn<typeof fetch>(async () =>
+      openaiModelsResponse([
+        "gpt-6.2-sol",
+        "gpt-6-luna",
+        "gpt-4o",
+        "gpt-4o-mini",
+        "gpt-4o-audio-preview",
+        "gpt-4o-realtime-preview",
+        "gpt-4o-mini-tts",
+        "tts-1",
+        "tts-1-hd",
+        "text-embedding-3-large",
+        "omni-moderation-latest",
+        "dall-e-3",
+        "gpt-image-1",
+        "sora-2",
+        "gpt-4o-mini-transcribe",
+        "gpt-6-transcribe",
+        "whisper-v4",
+        "whisper-1",
+      ]),
+    );
+
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6.2-sol",
+          allow: ["gpt-6.2-sol"], // Chat allowlist must not hide discovered STT models
+          apiKey: "sk-openai-live",
+          fetch: openaiFetch,
+        }),
+      ],
+      env: {},
+    });
+
+    let saved: AiVoiceOverride | null = null;
+    const service = createAiSettingsService({
+      router,
+      getVoiceOverride: () => saved,
+      setVoiceOverride: (_ctx, next) => {
+        saved = next;
+      },
+    });
+    const handler = createAiSettingsVoiceHandler({ service });
+
+    // Cold PUT for a novel live-discovered model (gpt-6-transcribe) must succeed!
+    const putNovel = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", model: "gpt-6-transcribe" }),
+      }),
+    );
+    expect(putNovel.status).toBe(200);
+    expect(saved).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+
+    const body = (await putNovel.json()) as {
+      voiceSettings: NonNullable<Awaited<ReturnType<typeof service.get>>["voiceSettings"]>;
+    };
+    const modelIds = body.voiceSettings.catalog.map((m) => m.model);
+    expect(modelIds).toContain("gpt-4o-mini-transcribe");
+    expect(modelIds).toContain("gpt-6-transcribe");
+    expect(modelIds).toContain("whisper-v4");
+    expect(modelIds).toContain("whisper-1");
+    expect(modelIds).toHaveLength(4);
+    expect(body.voiceSettings.catalog.find((m) => m.model === "gpt-4o-mini-transcribe")?.default).toBe(true);
+    expect(body.voiceSettings.effective).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+
+    // Non-STT models returned by /v1/models must be rejected.
+    for (const badModel of ["gpt-4o", "gpt-6.2-sol", "tts-1", "gpt-4o-mini-tts", "text-embedding-3-large", "dall-e-3"]) {
+      const res = await handler(
+        new Request("https://app.example/api/ai/settings/voice", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ provider: "openai", model: badModel }),
+        }),
+      );
+      expect(res.status).toBe(400);
+    }
+
+    // Shared cache: only 1 GET /v1/models call across all requests.
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("discovers STT models on OpenAI-compatible ASR servers via metadata and family patterns", async () => {
+    const speachesFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse([
+          { id: "acme-speech-v1", type: "asr", display_name: "Acme Speech v1" },
+          { id: "acme-audio-v2", type: "audio" },
+          { id: "acme-transcriber", task: "automatic-speech-recognition" },
+          { id: "acme-cap-asr", capabilities: { transcription: true } },
+          { id: "acme-modal-audio", modalities: ["audio"] },
+          { id: "acme-endpoint-stt", supported_endpoints: ["/v1/audio/transcriptions"] },
+          { id: "Systran/faster-whisper-large-v3" },
+          { id: "nvidia/parakeet-tdt-0.6b-v2" },
+          { id: "mistral/voxtral-mini-2507" },
+          { id: "FunAudioLLM/SenseVoiceSmall" },
+          { id: "usefulsensors/moonshine-base" },
+          { id: "nvidia/canary-1b" },
+          { id: "facebook/wav2vec2-large-960h" },
+          // Must be excluded despite names or metadata:
+          { id: "whisper-chat-override", type: "llm" },
+          { id: "parakeet-vlm", type: "vlm" },
+          { id: "asr-embed-v1", type: "embeddings" },
+          { id: "whisper-disabled", capabilities: { transcription: false } },
+          { id: "kokoro-tts", type: "audio", task: "text-to-speech" },
+          { id: "chat-only-endpoint", supported_endpoints: ["/v1/chat/completions"] },
+          { id: "llama-3.3-70b-versatile" },
+          { id: "qwen4-35b-a3b" },
+        ]);
+      }
+      if (url.endsWith("/audio/transcriptions")) {
+        return jsonResponse({ text: "hello from speaches" });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    });
+
+    const router = pelen({
+      providers: [
+        openaiCompatible({
+          id: "speaches",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "unused-chat-model",
+          fetch: speachesFetch,
+        }),
+      ],
+      env: {},
+    });
+
+    const status = await router.transcriptionSettings!.status();
+    expect(status.providers.map((p) => p.provider)).toEqual(["speaches"]);
+    const ids = status.catalog.map((m) => m.id);
+    expect(ids).toEqual([
+      "acme-speech-v1",
+      "acme-audio-v2",
+      "acme-transcriber",
+      "acme-cap-asr",
+      "acme-modal-audio",
+      "acme-endpoint-stt",
+      "Systran/faster-whisper-large-v3",
+      "nvidia/parakeet-tdt-0.6b-v2",
+      "mistral/voxtral-mini-2507",
+      "FunAudioLLM/SenseVoiceSmall",
+      "usefulsensors/moonshine-base",
+      "nvidia/canary-1b",
+      "facebook/wav2vec2-large-960h",
+    ]);
+    expect(status.catalog.find((m) => m.id === "acme-speech-v1")?.label).toBe("Acme Speech v1");
+    expect(status.routes).toEqual([{ provider: "speaches", model: "acme-speech-v1" }]);
+
+    // Unpinned router.transcribe() auto-routes to discovered STT model.
+    const transcript = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(transcript).toEqual({
+      text: "hello from speaches",
+      route: { provider: "speaches", model: "acme-speech-v1" },
+    });
+  });
+
+  it("discovers audio-capable Gemini models from /v1beta/models and falls back gracefully when offline", async () => {
+    const liveGeminiFetch = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        models: [
+          {
+            name: "models/gemini-2.5-flash",
+            displayName: "Gemini 2.5 Flash",
+            supportedGenerationMethods: ["generateContent", "countTokens"],
+          },
+          {
+            name: "models/gemini-3.8-flash",
+            displayName: "Gemini 3.8 Flash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-4-hydrogen",
+            displayName: "Gemini 4 Hydrogen",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-2.5-flash-preview-tts",
+            displayName: "Gemini 2.5 Flash TTS",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-2.5-flash-image-preview",
+            displayName: "Gemini 2.5 Flash Image",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemma-3-27b-it",
+            displayName: "Gemma 3 27B",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-1.0-pro",
+            displayName: "Gemini 1.0 Pro",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/embedding-001",
+            displayName: "Embedding 001",
+            supportedGenerationMethods: ["embedContent"],
+          },
+        ],
+      }),
+    );
+
+    const liveRouter = pelen({
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-live", fetch: liveGeminiFetch })],
+      env: {},
+    });
+
+    const liveStatus = await liveRouter.transcriptionSettings!.status();
+    expect(liveStatus.providers.map((p) => [p.provider, p.defaultModel])).toEqual([
+      ["gemini", "gemini-2.5-flash"],
+    ]);
+    expect(liveStatus.catalog.map((m) => m.id)).toEqual([
+      "gemini-2.5-flash",
+      "gemini-3.8-flash",
+      "gemini-4-hydrogen",
+    ]);
+    expect(liveRouter.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-3.8-flash" })).toBe(true);
+    expect(liveRouter.transcriptionSettings!.allows({ provider: "gemini", model: "gemma-3-27b-it" })).toBe(false);
+    expect(liveRouter.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-2.5-flash-preview-tts" })).toBe(false);
+
+    // Offline fallback when /v1beta/models fails -> falls back to KNOWN_TRANSCRIPTION_MODELS.gemini
+    const offlineGeminiFetch = vi.fn<typeof fetch>(async () => jsonResponse({ error: { message: "down" } }, 503));
+    const offlineRouter = pelen({
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-offline", fetch: offlineGeminiFetch })],
+      env: {},
+    });
+    const offlineStatus = await offlineRouter.transcriptionSettings!.status();
+    expect(offlineStatus.catalog.map((m) => m.id)).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite"]);
+    expect(offlineStatus.routes).toEqual([{ provider: "gemini", model: "gemini-2.5-flash" }]);
+  });
+
+  it("keeps explicit transcription.models and transcription.routes working as an opt-in escape hatch", async () => {
+    const offlineFetch = vi.fn<typeof fetch>(async () => jsonResponse({ error: { message: "not found" } }, 404));
+
+    const router = pelen({
+      providers: [
+        anthropic({ defaultModel: "claude-sonnet-5-5", apiKey: "sk-ant" }),
+        openaiCompatible({
+          id: "custom-asr",
+          baseURL: "http://127.0.0.1:9000/v1",
+          defaultModel: "chat-default",
+          fetch: offlineFetch,
+        }),
+      ],
+      transcription: {
+        models: [
+          {
+            provider: "custom-asr",
+            id: "acme-proprietary-v9",
+            label: "Acme Proprietary v9",
+            default: true,
+          },
+        ],
+      },
+      env: {},
+    });
+
+    const status = await router.transcriptionSettings!.status();
+    expect(status.providers.map((p) => [p.provider, p.defaultModel])).toEqual([
+      ["custom-asr", "acme-proprietary-v9"],
+    ]);
+    expect(status.catalog.map((m) => m.id)).toEqual(["acme-proprietary-v9"]);
+    expect(status.routes).toEqual([{ provider: "custom-asr", model: "acme-proprietary-v9" }]);
+    expect(router.transcriptionSettings!.allows({ provider: "custom-asr", model: "acme-proprietary-v9" })).toBe(true);
+    expect(router.transcriptionSettings!.allows({ provider: "custom-asr", model: "chat-default" })).toBe(false);
+  });
+
+  it("shares the discovery cache and TTL between modelSettings and transcriptionSettings and invalidates on key rotation", async () => {
+    const clock = testClock();
+    let apiKey = "sk-key-v1";
+    let calls = 0;
+    const openaiFetch = vi.fn<typeof fetch>(async () => {
+      calls += 1;
+      return calls === 1
+        ? openaiModelsResponse(["gpt-6-luna", "gpt-6-transcribe"])
+        : openaiModelsResponse(["gpt-6-luna", "whisper-v5"]);
+    });
+
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6-luna",
+          credentialSource: async () => apiKey,
+          fetch: openaiFetch,
+        }),
+      ],
+      clock,
+      env: {},
+    });
+
+    // 1. modelSettings discovery populates the shared cache.
+    const chatModels = await router.modelSettings!.listProviderModels("openai");
+    expect(chatModels.models.map((m) => m.id)).toContain("gpt-6-luna");
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
+
+    // 2. transcriptionSettings.status() reuses the fresh cache without a second HTTP fetch.
+    const stt1 = await router.transcriptionSettings!.status();
+    expect(stt1.catalog.map((m) => m.id)).toEqual(["gpt-6-transcribe"]);
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
+
+    // 3. Rotating the credential immediately invalidates the shared cache.
+    apiKey = "sk-key-v2";
+    const stt2 = await router.transcriptionSettings!.status();
+    expect(stt2.catalog.map((m) => m.id)).toEqual(["whisper-v5"]);
+    expect(openaiFetch).toHaveBeenCalledTimes(2);
+
+    // 4. Advancing clock past FRESH_MS (300_000 ms) refreshes again; transient 500 falls back to stale cache.
+    clock.advance(301_000);
+    openaiFetch.mockResolvedValueOnce(jsonResponse({ error: { message: "boom" } }, 500));
+    const sttStale = await router.transcriptionSettings!.status();
+    expect(sttStale.catalog.map((m) => m.id)).toEqual(["whisper-v5"]);
+    expect(openaiFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("auto-discovers an openai-compatible ASR fallback when unconfigured cloud providers are present", async () => {
+    const speachesFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return openaiModelsResponse(["whisper-large-v3", "qwen4-35b-a3b"]);
+      }
+      if (url.endsWith("/audio/transcriptions")) {
+        return jsonResponse({ text: "fallback via speaches" });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    const router = pelen({
+      providers: [
+        openai({ defaultModel: "gpt-6-luna" }), // unconfigured
+        openaiCompatible({
+          id: "speaches",
+          baseURL: "http://127.0.0.1:8000/v1",
+          defaultModel: "qwen4-35b-a3b",
+          fetch: speachesFetch,
+        }),
+      ],
+      env: {},
+    });
+
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result).toEqual({
+      text: "fallback via speaches",
+      route: { provider: "speaches", model: "whisper-large-v3" },
+    });
+  });
+
+  it("returns 499 without invoking onError when PUT /ai/settings/voice is aborted mid-discovery", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const slowFetch: typeof fetch = (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+        controller.abort();
+      });
+
+    const router = pelen({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: slowFetch })],
+      env: {},
+    });
+    const service = createAiSettingsService({
+      router,
+      getVoiceOverride: () => null,
+      setVoiceOverride: () => {},
+    });
+    const handler = createAiSettingsVoiceHandler({ service, onError });
+
+    const response = await handler(
+      new Request("https://app.example/api/ai/settings/voice", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", model: "gpt-6-transcribe" }),
+        signal: controller.signal,
+      }),
+    );
+    expect(response.status).toBe(499);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});

@@ -1,4 +1,5 @@
 import { matchesModel } from "./config.js";
+import { classifyDiscoveredSttModel, getDiscoveredModelMetadata } from "./discovery-metadata.js";
 import { PelenError } from "./errors.js";
 import { listKnownModels } from "./models.js";
 import {
@@ -11,6 +12,10 @@ import {
 } from "./providers/index.js";
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, createDeadline } from "./router/deadline.js";
+import {
+  KNOWN_TRANSCRIPTION_MODELS,
+  type TranscriptionModelDefinition,
+} from "./transcription-models.js";
 import type {
   Clock,
   DiscoveredCatalogModel,
@@ -201,14 +206,97 @@ async function queryAdapter(adapter: () => Transport, signal: AbortSignal): Prom
   }
 }
 
+/** @internal Live-discovered speech-to-text model entry from provider discovery. */
+export interface DiscoveredTranscriptionModel {
+  readonly id: string;
+  readonly provider: ProviderId;
+  readonly label: string;
+  readonly description?: string;
+  readonly source: "live" | "stale" | "catalog";
+}
+
+/** @internal Live speech-to-text model discovery outcome for one provider. */
+export interface ProviderTranscriptionDiscovery {
+  readonly provider: ProviderId;
+  readonly models: readonly DiscoveredTranscriptionModel[];
+  readonly issues: readonly ProviderModelDiscoveryIssue[];
+  readonly checkedAt: string | null;
+  readonly source: "live" | "stale" | "catalog";
+}
+
+/** @internal Shared chat + STT model discovery controller for one Router. */
+export interface ProviderDiscoveryController {
+  readonly listProviderModels: RouterModelSettings["listProviderModels"];
+  listProviderTranscriptionModels(
+    provider: ProviderId,
+    options?: ProviderModelDiscoveryOptions,
+  ): Promise<ProviderTranscriptionDiscovery>;
+  getCachedTranscriptionModels(provider: ProviderId): ProviderTranscriptionDiscovery | undefined;
+}
+
+function knownTranscriptionMap(
+  kind: RuntimeProvider["config"]["kind"],
+): ReadonlyMap<string, TranscriptionModelDefinition> {
+  if (kind === "openai") {
+    return new Map(KNOWN_TRANSCRIPTION_MODELS.openai.map((entry) => [entry.id, entry]));
+  }
+  if (kind === "gemini") {
+    return new Map(KNOWN_TRANSCRIPTION_MODELS.gemini.map((entry) => [entry.id, entry]));
+  }
+  return new Map();
+}
+
+function eligibleTranscriptionModels(
+  provider: RuntimeProvider,
+  models: readonly ModelDefinition[],
+  source: "live" | "stale" | "catalog",
+): readonly DiscoveredTranscriptionModel[] {
+  const { config } = provider;
+  const known = knownTranscriptionMap(config.kind);
+  const declared = new Map(config.models?.map((model) => [model.id, model]));
+  const discovered = new Map<string, DiscoveredTranscriptionModel>();
+  for (const model of models) {
+    if (typeof model?.id !== "string" || model.id.length === 0 || model.id !== model.id.trim()) {
+      continue;
+    }
+    const metadata = getDiscoveredModelMetadata(model);
+    if (!classifyDiscoveredSttModel(config.kind, model, metadata)) {
+      continue;
+    }
+    if (discovered.has(model.id)) continue;
+    const knownEntry = known.get(model.id);
+    const configured = declared.get(model.id);
+    const label =
+      knownEntry?.label ??
+      configured?.name ??
+      metadata?.displayName ??
+      model.name ??
+      model.id;
+    discovered.set(model.id, {
+      id: model.id,
+      provider: provider.id,
+      label,
+      ...(knownEntry?.description !== undefined ? { description: knownEntry.description } : {}),
+      source,
+    });
+  }
+  return [...discovered.values()];
+}
+
+interface ProbeBundle {
+  readonly chat: ProviderModelDiscovery;
+  readonly stt: ProviderTranscriptionDiscovery;
+}
+
 interface Inventory {
   at: number;
   result: ProviderModelDiscovery;
+  stt: ProviderTranscriptionDiscovery;
 }
 
 interface InFlight {
   expiresAt: number;
-  result: Promise<ProviderModelDiscovery>;
+  result: Promise<ProbeBundle>;
 }
 
 interface Scope {
@@ -218,7 +306,7 @@ interface Scope {
   retryAfter: number;
   latestCompleted: number;
   success?: Inventory;
-  lastResult?: ProviderModelDiscovery;
+  lastResult?: ProbeBundle;
 }
 
 function copyResult(result: ProviderModelDiscovery): ProviderModelDiscovery {
@@ -232,27 +320,57 @@ function copyResult(result: ProviderModelDiscovery): ProviderModelDiscovery {
   };
 }
 
+function copySttResult(result: ProviderTranscriptionDiscovery): ProviderTranscriptionDiscovery {
+  return {
+    ...result,
+    issues: [...result.issues],
+    models: result.models.map((model) => ({ ...model })),
+  };
+}
+
+function copyBundle(bundle: ProbeBundle): ProbeBundle {
+  return {
+    chat: copyResult(bundle.chat),
+    stt: copySttResult(bundle.stt),
+  };
+}
+
+interface ProviderDiscoveryEntry {
+  probe(options?: ProviderModelDiscoveryOptions): Promise<ProbeBundle>;
+  cachedStt(): ProviderTranscriptionDiscovery | undefined;
+}
+
 function providerDiscovery(
   provider: RuntimeProvider,
   clock: Clock,
-): (options?: ProviderModelDiscoveryOptions) => Promise<ProviderModelDiscovery> {
+): ProviderDiscoveryEntry {
   let scope: Scope | undefined;
+  let customSttSuccess: { at: number; stt: ProviderTranscriptionDiscovery } | undefined;
   let credentialLookup = 0;
   let appliedCredential = 0;
   let attemptNumber = 0;
   const timeoutMs = Math.min(DEADLINE_MS, provider.config.timeoutMs ?? Infinity);
 
-  function fallback(issues: readonly ProviderModelDiscoveryIssue[]): ProviderModelDiscovery {
+  function fallback(issues: readonly ProviderModelDiscoveryIssue[]): ProbeBundle {
     const { defaultModel, models = [] } = provider.config;
     return {
-      provider: provider.id,
-      models: eligibleModels(provider, [{ id: defaultModel }, ...models, ...knownCatalog(provider)], "catalog"),
-      issues: [...issues],
-      checkedAt: null,
+      chat: {
+        provider: provider.id,
+        models: eligibleModels(provider, [{ id: defaultModel }, ...models, ...knownCatalog(provider)], "catalog"),
+        issues: [...issues],
+        checkedAt: null,
+      },
+      stt: {
+        provider: provider.id,
+        models: [],
+        issues: [...issues],
+        checkedAt: null,
+        source: "catalog",
+      },
     };
   }
 
-  return async ({ signal, refresh = false } = {}) => {
+  const probe = async ({ signal, refresh = false }: ProviderModelDiscoveryOptions = {}): Promise<ProbeBundle> => {
     const expiresAt = performance.now() + timeoutMs;
     const deadline = createDeadline(timeoutMs, provider.config.kind === "custom" ? signal : undefined);
     const lookup = ++credentialLookup;
@@ -286,23 +404,23 @@ function providerDiscovery(
       const now = clock.now();
       const fresh = active?.success;
       if (!refresh && fresh !== undefined && now - fresh.at < FRESH_MS) {
-        return copyResult(fresh.result);
+        return { chat: copyResult(fresh.result), stt: copySttResult(fresh.stt) };
       }
 
       let pending = active?.inFlight.get(refresh);
       if (pending === undefined) {
         if (active !== undefined && active.lastResult !== undefined &&
             (now < active.retryAfter || (refresh && now < active.refreshAfter))) {
-          if (active.lastResult.checkedAt !== null && active.lastResult !== fresh?.result &&
+          if (active.lastResult.chat.checkedAt !== null && active.lastResult.chat !== fresh?.result &&
               (fresh === undefined || now - fresh.at >= STALE_MS)) {
-            return fallback(active.lastResult.issues);
+            return fallback(active.lastResult.chat.issues);
           }
-          return copyResult(active.lastResult);
+          return copyBundle(active.lastResult);
         }
 
         const attempt = ++attemptNumber;
         if (refresh && active !== undefined) active.refreshAfter = now + REFRESH_INTERVAL_MS;
-        const result = (async (): Promise<ProviderModelDiscovery> => {
+        const result = (async (): Promise<ProbeBundle> => {
           const probes = await Promise.all(provider.discoveryAdapters(key)
             .map(adapter => queryAdapter(adapter, deadline.signal)));
           const inventories = probes.flatMap(probe => "models" in probe ? [probe.models] : []);
@@ -311,30 +429,55 @@ function providerDiscovery(
           const at = clock.now();
           const prior = active?.success;
 
-          let outcome: ProviderModelDiscovery;
+          let outcome: ProbeBundle;
           if (inventories.length > 0) {
+            const flattened = inventories.flat();
+            const checkedAt = new Date(at).toISOString();
             outcome = {
-              provider: provider.id,
-              models: eligibleModels(provider, inventories.flat(), "live"),
-              issues,
-              checkedAt: new Date(at).toISOString(),
+              chat: {
+                provider: provider.id,
+                models: eligibleModels(provider, flattened, "live"),
+                issues,
+                checkedAt,
+              },
+              stt: {
+                provider: provider.id,
+                models: eligibleTranscriptionModels(provider, flattened, "live"),
+                issues,
+                checkedAt,
+                source: "live",
+              },
             };
           } else if (prior !== undefined && at - prior.at < STALE_MS && !unauthorized &&
               issues.some(issue => issue === "rate_limited" || issue === "timeout" || issue === "unavailable")) {
             outcome = {
-              ...prior.result,
-              models: prior.result.models.map(model => ({
-                ...model,
-                ...(model.capabilities !== undefined ? { capabilities: { ...model.capabilities } } : {}),
+              chat: {
+                ...prior.result,
+                models: prior.result.models.map(model => ({
+                  ...model,
+                  ...(model.capabilities !== undefined ? { capabilities: { ...model.capabilities } } : {}),
+                  source: "stale",
+                })),
+                issues: [...issues],
+              },
+              stt: {
+                ...prior.stt,
+                models: prior.stt.models.map((model) => ({ ...model, source: "stale" })),
+                issues: [...issues],
                 source: "stale",
-              })),
-              issues: [...issues],
+              },
             };
           } else {
             outcome = fallback(issues);
           }
 
-          if (active !== undefined && scope === active) {
+          if (provider.config.kind === "custom") {
+            if (inventories.length > 0) {
+              customSttSuccess = { at, stt: outcome.stt };
+            } else if (unauthorized || issues.includes("unsupported")) {
+              customSttSuccess = undefined;
+            }
+          } else if (active !== undefined && scope === active) {
             for (const probe of probes) {
               if ("issue" in probe && probe.retryAfterMs !== undefined && Number.isFinite(probe.retryAfterMs)) {
                 active.retryAfter = Math.max(active.retryAfter, at + Math.min(MAX_RETRY_AFTER_MS, probe.retryAfterMs));
@@ -353,7 +496,9 @@ function providerDiscovery(
             } else if (attempt >= active.latestCompleted) {
               active.latestCompleted = attempt;
               active.lastResult = outcome;
-              if (inventories.length > 0) active.success = { at, result: outcome };
+              if (inventories.length > 0) {
+                active.success = { at, result: outcome.chat, stt: outcome.stt };
+              }
             }
           }
           return outcome;
@@ -372,7 +517,7 @@ function providerDiscovery(
       const waiterSignal = pending.expiresAt > expiresAt
         ? (signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, signal]))
         : signal;
-      return copyResult(await (waiterSignal === undefined
+      return copyBundle(await (waiterSignal === undefined
         ? pending.result
         : cancellable(() => pending.result, waiterSignal)));
     } catch {
@@ -380,6 +525,24 @@ function providerDiscovery(
     } finally {
       if (ownsDeadline) deadline.dispose();
     }
+  };
+
+  return {
+    probe,
+    cachedStt() {
+      const now = clock.now();
+      if (provider.config.kind === "custom") {
+        if (customSttSuccess !== undefined && now - customSttSuccess.at < STALE_MS) {
+          return copySttResult(customSttSuccess.stt);
+        }
+        return undefined;
+      }
+      const success = scope?.success;
+      if (success !== undefined && now - success.at < STALE_MS) {
+        return copySttResult(success.stt);
+      }
+      return undefined;
+    },
   };
 }
 
@@ -400,16 +563,33 @@ export function allowsRoute(
   }
 }
 
+export function createProviderDiscovery(
+  providers: ReadonlyMap<ProviderId, RuntimeProvider>,
+  clock: Clock,
+): ProviderDiscoveryController {
+  const lookups = new Map(
+    [...providers].map(([id, provider]) => [id, providerDiscovery(provider, clock)] as const),
+  );
+  return {
+    async listProviderModels(provider, options) {
+      const lookup = lookups.get(provider);
+      if (lookup === undefined) throw new PelenError("invalid_request");
+      return (await lookup.probe(options)).chat;
+    },
+    async listProviderTranscriptionModels(provider, options) {
+      const lookup = lookups.get(provider);
+      if (lookup === undefined) throw new PelenError("invalid_request");
+      return (await lookup.probe(options)).stt;
+    },
+    getCachedTranscriptionModels(provider) {
+      return lookups.get(provider)?.cachedStt();
+    },
+  };
+}
+
 export function createModelDiscovery(
   providers: ReadonlyMap<ProviderId, RuntimeProvider>,
   clock: Clock,
 ): RouterModelSettings["listProviderModels"] {
-  const lookups = new Map(
-    [...providers].map(([id, provider]) => [id, providerDiscovery(provider, clock)] as const),
-  );
-  return async (provider, options) => {
-    const lookup = lookups.get(provider);
-    if (lookup === undefined) throw new PelenError("invalid_request");
-    return lookup(options);
-  };
+  return createProviderDiscovery(providers, clock).listProviderModels;
 }

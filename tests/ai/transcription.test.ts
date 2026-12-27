@@ -281,7 +281,15 @@ describe("router.transcribe - Anthropic & unsupported providers", () => {
     const router = pelen({
       providers: [
         anthropic({ defaultModel: "claude-sonnet-5-5", apiKey: "sk-ant-test" }),
-        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai-test" }),
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai-test",
+          fetch: async () =>
+            jsonResponse({
+              object: "list",
+              data: [{ id: "gpt-4o-mini-transcribe", object: "model" }],
+            }),
+        }),
       ],
     });
 
@@ -389,20 +397,34 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
     const now = 1_700_000_000_000;
     const clock = { now: () => now };
     const cooldowns = memoryCooldownStore({ now: () => now });
-    const openaiSpy = vi.fn<typeof fetch>(async () =>
-      jsonResponse({ error: { message: "rate limited" } }, 429, { "retry-after": "30" }),
-    );
-    const geminiSpy = vi.fn<typeof fetch>(async () =>
-      jsonResponse({
+    const openaiTranscribeSpy = vi.fn();
+    const geminiTranscribeSpy = vi.fn();
+    const openaiFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return jsonResponse({ object: "list", data: [{ id: "gpt-4o-mini-transcribe", object: "model" }] });
+      }
+      openaiTranscribeSpy();
+      return jsonResponse({ error: { message: "rate limited" } }, 429, { "retry-after": "30" });
+    };
+    const geminiFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return jsonResponse({
+          models: [{ name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] }],
+        });
+      }
+      geminiTranscribeSpy();
+      return jsonResponse({
         candidates: [{ content: { role: "model", parts: [{ text: "fallback transcript" }] }, finishReason: "STOP" }],
-      }),
-    );
+      });
+    };
 
     const onFallback = vi.fn();
     const router = pelen({
       providers: [
-        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiSpy }),
-        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key", fetch: geminiSpy }),
+        openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: openaiFetch }),
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "gm-key", fetch: geminiFetch }),
       ],
       cooldowns,
       clock,
@@ -412,7 +434,7 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
     const first = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
     expect(first.route).toEqual({ provider: "gemini", model: "gemini-2.5-flash" });
     expect(first.text).toBe("fallback transcript");
-    expect(openaiSpy).toHaveBeenCalledTimes(1);
+    expect(openaiTranscribeSpy).toHaveBeenCalledTimes(1);
     expect(onFallback).toHaveBeenCalledTimes(1);
 
     // Cooldown recorded in shared store; second call skips openai without calling fetch.
@@ -432,8 +454,8 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
 
     const second = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
     expect(second.route.provider).toBe("gemini");
-    expect(openaiSpy).toHaveBeenCalledTimes(1);
-    expect(geminiSpy).toHaveBeenCalledTimes(2);
+    expect(openaiTranscribeSpy).toHaveBeenCalledTimes(1);
+    expect(geminiTranscribeSpy).toHaveBeenCalledTimes(2);
   });
 
   it("prioritizes native STT providers ahead of openai-compatible when transcription.routes is omitted", async () => {

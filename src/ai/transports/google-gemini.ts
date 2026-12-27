@@ -1,3 +1,7 @@
+import {
+  attachDiscoveredModelMetadata,
+  extractGeminiDiscoveryMetadata,
+} from "../discovery-metadata.js";
 import { PelenError } from "../errors.js";
 import type {
   Completion,
@@ -643,14 +647,15 @@ export class GoogleGeminiTransport implements Transport {
         const configured = this.findConfiguredModel(rawName, id);
         const name = configured?.name ?? nonEmptyString(item.displayName);
 
-        models.push({
+        const model: ModelDefinition = {
           id,
           ...(name !== undefined ? { name } : {}),
           protocol: "google-gemini",
           ...(configured?.capabilities !== undefined
             ? { capabilities: { ...configured.capabilities } }
             : {}),
-        });
+        };
+        models.push(attachDiscoveredModelMetadata(model, extractGeminiDiscoveryMetadata(item)));
       }
 
       const nextPageToken = payload.nextPageToken;

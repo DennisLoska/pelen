@@ -1227,20 +1227,33 @@ export function createAiSettingsService<Ctx = undefined>(
         if (candidate === null) {
           throw invalidRequest();
         }
-        if (!transcriptionSettings.allows(candidate)) {
+        signal?.throwIfAborted();
+        let sttStatus: RouterTranscriptionStatus;
+        try {
+          sttStatus = await transcriptionSettings.status(
+            signal === undefined ? undefined : { signal },
+          );
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw error;
+        }
+        signal?.throwIfAborted();
+        const inCatalog = sttStatus.catalog.some(
+          (entry) => entry.provider === candidate.provider && entry.id === candidate.model,
+        );
+        if (!inCatalog || !transcriptionSettings.allows(candidate)) {
           throw new AiSettingsError(
             "unknown_model",
             SERVICE_ERROR_MESSAGES.unsupportedVoiceProvider,
           );
         }
 
-        const [status, catalog, modelOverride, stored, disabled, sttStatus] = await Promise.all([
+        const [status, catalog, modelOverride, stored, disabled] = await Promise.all([
           router.status(),
           router.listModels(),
           getOverride(ctx),
           readLadder(ctx),
           readDisabled(ctx),
-          readSttStatus(),
         ]);
         const updated = await snapshot(
           status,
@@ -1284,7 +1297,12 @@ export function createAiSettingsService<Ctx = undefined>(
       async resolveOverride(ctx) {
         const current = await getVoiceOverride(ctx);
         if (current === null) return null;
-        return transcriptionSettings.allows(current) ? current : null;
+        if (transcriptionSettings.allows(current)) return current;
+        const sttStatus = await transcriptionSettings.status();
+        const inCatalog = sttStatus.catalog.some(
+          (entry) => entry.provider === current.provider && entry.id === current.model,
+        );
+        return inCatalog && transcriptionSettings.allows(current) ? current : null;
       },
     };
   }

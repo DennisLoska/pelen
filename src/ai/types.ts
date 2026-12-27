@@ -1572,13 +1572,22 @@ export interface RouterTranscriptionStatus {
  */
 export interface RouterTranscriptionSettings {
   /**
-   * Returns sanitized STT provider availability, catalog, and deployment transcription routes.
-   * @param options - Optional abort signal and deadline.
+   * Returns sanitized STT provider availability, catalog, and deployment transcription routes,
+   * automatically enriching STT catalogs from cached live provider model discovery when available.
+   * @param options - Optional abort signal, deadline, and cache refresh control.
    * @returns Resolves to the sanitized {@link RouterTranscriptionStatus}.
    */
-  status(options?: Pick<StatusOptions, "signal" | "timeoutMs">): Promise<RouterTranscriptionStatus>;
+  status(
+    options?: Pick<StatusOptions, "signal" | "timeoutMs"> & {
+      /**
+       * Whether to bypass a fresh live-discovery cache entry, subject to discovery throttling and backoff.
+       * @default false
+       */
+      refresh?: boolean;
+    },
+  ): Promise<RouterTranscriptionStatus>;
   /**
-   * Checks whether a transcription route targets a registered STT-capable provider with a valid model ID.
+   * Checks whether a transcription route targets a registered STT-capable provider with an allowed STT model ID.
    * @param route - Transcription route to validate.
    * @returns `true` when the route is valid for transcription.
    */

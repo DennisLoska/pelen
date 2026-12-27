@@ -12,7 +12,7 @@ import { describeMissingCredential } from "../providers/credentials.js";
 import { createRuntimeProvider } from "../providers/index.js";
 import type { RuntimeProvider } from "../providers/index.js";
 import { buildCatalog } from "../catalog.js";
-import { allowsRoute, createModelDiscovery } from "../discovery.js";
+import { allowsRoute, createProviderDiscovery } from "../discovery.js";
 import { buildStatus } from "../status.js";
 import { completeStructured } from "../structured/structured.js";
 import type { StructuredCapabilityMemo } from "../structured/structured.js";
@@ -20,7 +20,9 @@ import {
   allowsTranscriptionRoute,
   buildTranscriptionStatus,
   normalizeTranscriptionAudio,
+  resolveProviderTranscriptionCatalog,
   selectTranscriptionRoutes,
+  supportsTranscription,
   unsupportedTranscriptionHint,
   type NormalizedTranscriptionAudio,
   type TranscriptionRouteSelection,
@@ -520,7 +522,8 @@ export function createRouter(input: RouterConfig): Router {
     },
   }));
   const runtimes = new Map(providers.map(provider => [provider.id, provider]));
-  const listProviderModels = createModelDiscovery(runtimes, config.clock);
+  const discovery = createProviderDiscovery(runtimes, config.clock);
+  const listProviderModels = discovery.listProviderModels;
   const hooks = config.hooks;
   const emit = (event: RouterEvent): void => notify(hooks, (target, payload) => target.onEvent?.(payload), event);
   const fallback = (event: FallbackEvent): void => {
@@ -652,13 +655,86 @@ export function createRouter(input: RouterConfig): Router {
     if (request === null || typeof request !== "object") {
       throw new PelenError("invalid_request", { hint: "Transcription request must be an object." });
     }
-    const selection = selectTranscriptionRoutes(config, request);
+    const timeoutMs = request.timeoutMs ?? config.transcription.timeoutMs ?? config.timeoutMs;
     const control: RunControl = {
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-      timeoutMs: request.timeoutMs ?? config.transcription.timeoutMs ?? config.timeoutMs,
+      timeoutMs,
       ...(request.headers !== undefined ? { headers: request.headers } : {}),
       ...(request.attribution !== undefined ? { attribution: request.attribution } : {}),
     };
+
+    // Build cached discovered catalog/defaults so bare novel models and discovered compatible
+    // servers resolve seamlessly without extra network hops when already cached.
+    const cachedCatalog = config.providers.flatMap((provider) =>
+      resolveProviderTranscriptionCatalog(
+        provider,
+        config.transcription,
+        discovery.getCachedTranscriptionModels(provider.id),
+      ),
+    );
+    const cachedDefaults = new Map<ProviderId, string>();
+    const cachedActiveProviders = config.providers.filter((provider) => {
+      const entries = cachedCatalog.filter((entry) => entry.provider === provider.id);
+      if (entries.length === 0) return false;
+      const defaultEntry = entries.find((entry) => entry.default === true) ?? entries[0]!;
+      cachedDefaults.set(provider.id, defaultEntry.id);
+      return true;
+    });
+
+    let derivedRoutes: readonly { readonly provider: ProviderId; readonly model: string }[] | undefined;
+    if (
+      request.routes === undefined &&
+      request.provider === undefined &&
+      request.model === undefined &&
+      config.transcription.explicitRouteSteps === undefined
+    ) {
+      const nativeFirstCached = [
+        ...cachedActiveProviders.filter((p) => p.kind !== "openai-compatible"),
+        ...cachedActiveProviders.filter((p) => p.kind === "openai-compatible"),
+      ];
+      derivedRoutes = nativeFirstCached.map((provider) => ({
+        provider: provider.id,
+        model: cachedDefaults.get(provider.id)!,
+      }));
+
+      // If no static/cached route is configured (for example an openai-compatible ASR server
+      // alongside unconfigured cloud providers), run cached live discovery before giving up.
+      const unprobedCompatible = config.providers.some(
+        (provider) =>
+          provider.kind === "openai-compatible" &&
+          supportsTranscription(provider) &&
+          (config.transcription.restrictedProviders === undefined ||
+            config.transcription.restrictedProviders.has(provider.id)) &&
+          discovery.getCachedTranscriptionModels(provider.id) === undefined,
+      );
+      if (unprobedCompatible) {
+        let hasConfiguredRoute = false;
+        for (const step of derivedRoutes) {
+          const runtime = runtimes.get(step.provider);
+          if (runtime !== undefined && (await runtime.isConfigured())) {
+            hasConfiguredRoute = true;
+            break;
+          }
+        }
+        if (!hasConfiguredRoute) {
+          const status = await buildTranscriptionStatus(
+            providers,
+            config,
+            cooldowns,
+            config.clock,
+            { ...(request.signal !== undefined ? { signal: request.signal } : {}), timeoutMs },
+            discovery,
+          );
+          derivedRoutes = status.routes;
+        }
+      }
+    }
+
+    const selection = selectTranscriptionRoutes(config, request, {
+      ...(derivedRoutes !== undefined ? { routes: derivedRoutes } : {}),
+      catalog: cachedCatalog,
+      defaultsByProvider: cachedDefaults,
+    });
     const run = new RequestRun(
       config,
       runtimes,
@@ -760,10 +836,10 @@ export function createRouter(input: RouterConfig): Router {
     },
     transcriptionSettings: {
       status(options) {
-        return buildTranscriptionStatus(providers, config, cooldowns, config.clock, options);
+        return buildTranscriptionStatus(providers, config, cooldowns, config.clock, options, discovery);
       },
       allows(route) {
-        return allowsTranscriptionRoute(config, route);
+        return allowsTranscriptionRoute(config, route, discovery);
       },
     },
     usage: routerUsage,
