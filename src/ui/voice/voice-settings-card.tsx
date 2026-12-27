@@ -1262,7 +1262,8 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                     const progress = () => downloadProgress()[model.id];
                     const isInstalled = () => status()?.installed === true;
                     const hasStoredBytes = () => (status()?.bytesStored ?? 0) > 0;
-                    const isActive = () => activeLocalModelId() === model.id;
+                    const isSelected = () => activeLocalModelId() === model.id;
+                    const isActive = () => isSelected() && isInstalled();
                     const isDownloading = () => progress() !== undefined;
                     const isMultilingual = () => model.languages.includes("multilingual");
 

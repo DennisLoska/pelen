@@ -215,9 +215,15 @@ test("configures voice settings across all 3 modes and persists the server voice
 
   // Option 3: Local in Browser (WebGPU)
   await page.getByRole("tab", { name: "Local in Browser (WebGPU)" }).click();
-  await expect(page.getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")).toBeVisible();
-  await expect(page.getByText("Recommended", { exact: true })).toBeVisible();
-  await expect(page.getByText("CC-BY-4.0", { exact: true })).toBeVisible();
+  const parakeetItem = page.locator('[data-local-model-id="parakeet-tdt-0.6b-v2-int8"]');
+  await expect(parakeetItem.getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")).toBeVisible();
+  await expect(parakeetItem.getByText("Recommended", { exact: true })).toBeVisible();
+  await expect(parakeetItem.getByText("CC-BY-4.0", { exact: true })).toBeVisible();
+  await expect(parakeetItem.getByText("~616 MB download")).toBeVisible();
+  await expect(parakeetItem.getByText("616.2 MB", { exact: true })).toBeVisible();
+  await expect(parakeetItem.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+  await expect(parakeetItem.getByText("Active", { exact: true })).toHaveCount(0);
+  await expect(parakeetItem).not.toHaveClass(/border-primary/);
   await checkA11y("settings");
 
   // Restore demo default provider mode so subsequent tests start cleanly

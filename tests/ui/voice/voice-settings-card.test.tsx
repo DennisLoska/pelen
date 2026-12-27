@@ -839,4 +839,119 @@ describe("VoiceSettingsCard", () => {
     expect(ctrl.localModelId()).toBe("custom-whisper-org");
     expect(ctrl.localEngine.getModel().id).toBe("custom-whisper-org");
   });
+
+  it("does not show Active badge or active card highlight on undownloaded default model until downloaded", async () => {
+    const user = userEvent.setup();
+    const store = createMemoryModelStore();
+    const downloadModel = vi.fn(async (model: LocalVoiceModel) => {
+      for (const file of model.files) {
+        await store.put(file.url, new Uint8Array([1, 2, 3]), file.contentType);
+      }
+      return {};
+    });
+
+    render(() => (
+      <VoiceSettingsCard
+        defaultMode="local"
+        persistMode={false}
+        modelStore={store}
+        downloadModel={downloadModel}
+        detectLocalRuntime={async () => ({
+          webgpuSupported: true,
+          webgpuAdapterAvailable: true,
+          wasmSupported: true,
+          executionProvider: "webgpu",
+          statusMessage: "WebGPU acceleration available.",
+        })}
+      />
+    ));
+
+    expect(await screen.findByText("WebGPU ready")).toBeInTheDocument();
+
+    const parakeetCard = screen
+      .getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")
+      .closest("[data-local-model-id]") as HTMLElement;
+    expect(parakeetCard).not.toBeNull();
+
+    // Undownloaded default model must NOT display Active badge or active card border highlight.
+    expect(within(parakeetCard).getByText("Recommended")).toBeInTheDocument();
+    expect(within(parakeetCard).getByRole("button", { name: /^Download$/i })).toBeInTheDocument();
+    expect(within(parakeetCard).queryByText("Active")).toBeNull();
+    expect(within(parakeetCard).queryByText("Installed")).toBeNull();
+    expect(parakeetCard.className).not.toContain("border-primary");
+    expect(parakeetCard.className).toContain("border-border");
+
+    // Once downloaded, the already-selected default model immediately becomes Active.
+    await user.click(within(parakeetCard).getByRole("button", { name: /^Download$/i }));
+    expect(await within(parakeetCard).findByText("Installed")).toBeInTheDocument();
+    expect(within(parakeetCard).getByText("Active")).toBeInTheDocument();
+    expect(parakeetCard.className).toContain("border-primary/60");
+    expect(within(parakeetCard).getByRole("button", { name: /Delete cache/i })).toBeInTheDocument();
+    expect(within(parakeetCard).queryByRole("button", { name: /^Use$/i })).toBeNull();
+
+    // Deleting cache removes Active badge and active border highlight again.
+    await user.click(within(parakeetCard).getByRole("button", { name: /Delete cache/i }));
+    await waitFor(() => {
+      expect(within(parakeetCard).getByRole("button", { name: /^Download$/i })).toBeInTheDocument();
+    });
+    expect(within(parakeetCard).queryByText("Active")).toBeNull();
+    expect(within(parakeetCard).queryByText("Installed")).toBeNull();
+    expect(parakeetCard.className).not.toContain("border-primary");
+    expect(parakeetCard.className).toContain("border-border");
+  });
+
+  it("only marks a controlled localModelId as Active when its cache is installed", async () => {
+    const store = createMemoryModelStore();
+    const { unmount } = render(() => (
+      <VoiceSettingsCard
+        defaultMode="local"
+        persistMode={false}
+        localModelId="whisper-base-int8"
+        modelStore={store}
+        detectLocalRuntime={async () => ({
+          webgpuSupported: true,
+          webgpuAdapterAvailable: true,
+          wasmSupported: true,
+          executionProvider: "webgpu",
+          statusMessage: "WebGPU ready.",
+        })}
+      />
+    ));
+
+    expect(await screen.findByText("WebGPU ready")).toBeInTheDocument();
+    const whisperCard = screen
+      .getByText("Whisper Base (INT8)")
+      .closest("[data-local-model-id]") as HTMLElement;
+    expect(within(whisperCard).queryByText("Active")).toBeNull();
+    expect(whisperCard.className).not.toContain("border-primary");
+    unmount();
+
+    // Pre-install whisper-base-int8 and remount -> now Active badge & highlight render.
+    const whisper = LOCAL_VOICE_MODELS.find((m) => m.id === "whisper-base-int8")!;
+    for (const file of whisper.files) {
+      await store.put(file.url, new Uint8Array([1, 2]), file.contentType);
+    }
+
+    render(() => (
+      <VoiceSettingsCard
+        defaultMode="local"
+        persistMode={false}
+        localModelId="whisper-base-int8"
+        modelStore={store}
+        detectLocalRuntime={async () => ({
+          webgpuSupported: true,
+          webgpuAdapterAvailable: true,
+          wasmSupported: true,
+          executionProvider: "webgpu",
+          statusMessage: "WebGPU ready.",
+        })}
+      />
+    ));
+
+    const installedCard = screen
+      .getByText("Whisper Base (INT8)")
+      .closest("[data-local-model-id]") as HTMLElement;
+    expect(await within(installedCard).findByText("Active")).toBeInTheDocument();
+    expect(installedCard.className).toContain("border-primary/60");
+  });
 });
