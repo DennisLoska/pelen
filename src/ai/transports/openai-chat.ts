@@ -1046,6 +1046,8 @@ export class OpenAIChatTransport implements Transport {
         throw new PelenError("invalid_output", { route: routeCopy });
       }
 
+      completed = true;
+
       for (const event of reasoningFilter.finish()) {
         yield* emit(event);
       }
@@ -1061,7 +1063,6 @@ export class OpenAIChatTransport implements Transport {
         reason: finishReason,
         ...(usage !== undefined ? { usage } : {}),
       });
-      completed = true;
     } catch (error) {
       throw mapTransportError(error, routeCopy, signal, this.providerKind);
     } finally {

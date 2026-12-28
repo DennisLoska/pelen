@@ -1334,6 +1334,32 @@ describe("OpenAIChatTransport edge cases and abort paths", () => {
     expect(received.some((e) => e.type === "reasoning-activity" && e.active === false)).toBe(true);
   });
 
+  it("does not abort the upstream request signal when the consumer stops immediately on finish", async () => {
+    const { transport, recording } = setup([
+      sseResponse(streamChunk({ content: "hello" }), streamChunk({}, "stop"), usageChunk()),
+    ]);
+
+    const stream = transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] }));
+    const iterator = stream[Symbol.asyncIterator]();
+    const received: StreamEvent[] = [];
+    while (true) {
+      const next = await iterator.next();
+      if (next.done) {
+        break;
+      }
+      received.push(next.value);
+      if (next.value.type === "finish") {
+        await iterator.return?.();
+        break;
+      }
+    }
+
+    expect(received.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+    expect(recording.requests).toHaveLength(1);
+    expect(requestAt(recording.requests, 0).signal?.aborted).toBe(false);
+    recording.assertExhausted();
+  });
+
   it("retries stream without prompt_cache_key on unsupported_parameter and maps listModels errors", async () => {
     const { transport, recording } = setup([
       {

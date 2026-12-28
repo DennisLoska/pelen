@@ -335,14 +335,20 @@ function mapTransportError(
 }
 
 function classifyAnthropicSseError(
-  errorType: string | undefined,
+  fields: {
+    providerCode?: string;
+    providerType?: string;
+    parameter?: string;
+  },
   route: Route,
   payload: unknown,
   providerKind: TransportProviderKind | undefined,
 ): PelenError {
   return classifyHttpFailure({
     route,
-    providerCode: errorType,
+    providerCode: fields.providerCode,
+    providerType: fields.providerType,
+    parameter: fields.parameter,
     ...(providerKind !== undefined ? { providerKind } : {}),
     errorPayload: payload,
     streamEvent: true,
@@ -1011,9 +1017,16 @@ export class AnthropicMessagesTransport implements Transport {
 
         if (eventType === "error" || sseEvent.event === "error") {
           const errorRecord = isRecord(payload.error) ? payload.error : undefined;
-          const errorType =
-            nonEmptyString(errorRecord?.type) ?? nonEmptyString(errorRecord?.code);
-          throw classifyAnthropicSseError(errorType, routeCopy, payload, this.providerKind);
+          throw classifyAnthropicSseError(
+            {
+              providerCode: nonEmptyString(errorRecord?.code),
+              providerType: nonEmptyString(errorRecord?.type),
+              parameter: nonEmptyString(errorRecord?.param),
+            },
+            routeCopy,
+            payload,
+            this.providerKind,
+          );
         }
 
         if (eventType === "ping") {
