@@ -577,7 +577,8 @@ describe("createAudioLevelMeter", () => {
         onElapsedMs: () => {},
       });
       await meter.start();
-      expect(levelsSeen[levelsSeen.length - 1]).toEqual([1, 1, 1, 1]);
+      // Left-to-right time-series shifts the first live peak into index 0.
+      expect(levelsSeen[levelsSeen.length - 1]).toEqual([1, 0, 0, 0]);
       meter.stop();
       expect(trackStop).toHaveBeenCalledTimes(1);
       expect(closeCtx).toHaveBeenCalledTimes(1);

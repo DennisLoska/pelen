@@ -1,4 +1,13 @@
 import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
+import {
+  WAVEFORM_STEP_MS,
+  createAnalyserBuffer,
+  createWaveformHistory,
+  getAudioContextConstructor,
+  prefersReducedMotion,
+  sampleAnalyserAmplitude,
+  sampleSimulatedLevels,
+} from "../voice/audio-levels.js";
 
 /** Lifecycle state of {@link VoiceRecorder}. */
 export type VoiceRecorderState = "idle" | "recording" | "transcribing";
@@ -37,49 +46,6 @@ export interface VoiceRecorder {
 }
 
 const DEFAULT_BAR_COUNT = 16;
-const TICK_INTERVAL_MS = 100;
-
-function sampleSimulatedLevels(barCount: number, tick: number): number[] {
-  const phase = tick * 0.45;
-  return Array.from({ length: barCount }, (_, i) => {
-    const envelope = 0.4 + 0.6 * Math.sin(((i + 0.5) / barCount) * Math.PI);
-    const wave = 0.5 + 0.5 * Math.sin(i * 0.75 + phase);
-    return Number(Math.min(1, Math.max(0.08, (0.15 + 0.85 * wave) * envelope)).toFixed(3));
-  });
-}
-
-function sampleAnalyserLevels(analyser: AnalyserNode, buffer: Uint8Array, barCount: number): number[] {
-  analyser.getByteFrequencyData(buffer as Uint8Array<ArrayBuffer>);
-  const binCount = buffer.length;
-  if (binCount === 0) {
-    return Array.from({ length: barCount }, () => 0);
-  }
-  const stride = Math.max(1, Math.floor(binCount / barCount));
-  const out: number[] = [];
-  for (let i = 0; i < barCount; i += 1) {
-    const start = Math.min(binCount - 1, i * stride);
-    const end = Math.min(binCount, start + stride);
-    let sum = 0;
-    for (let j = start; j < end; j += 1) {
-      sum += buffer[j] ?? 0;
-    }
-    const avg = end > start ? sum / ((end - start) * 255) : 0;
-    out.push(Number(Math.min(1, Math.max(0, avg)).toFixed(3)));
-  }
-  return out;
-}
-
-function getAudioContextConstructor(): (typeof AudioContext) | undefined {
-  const g = globalThis as {
-    AudioContext?: typeof AudioContext;
-    webkitAudioContext?: typeof AudioContext;
-  };
-  return typeof g.AudioContext === "function"
-    ? g.AudioContext
-    : typeof g.webkitAudioContext === "function"
-      ? g.webkitAudioContext
-      : undefined;
-}
 
 /**
  * Creates a reactive voice recorder wrapping `MediaRecorder` + `AudioContext`/`AnalyserNode`
@@ -109,7 +75,6 @@ function getAudioContextConstructor(): (typeof AudioContext) | undefined {
  *         elapsedMs: recorder.elapsedMs(),
  *         levels: recorder.levels(),
  *         onToggle: () => void recorder.toggle(),
- *         onCancel: recorder.cancel,
  *       }}
  *     />
  *   );
@@ -227,7 +192,7 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
     startedAt = Date.now();
     simulatedTick = 0;
     setElapsedMs(0);
-    setLevels(sampleSimulatedLevels(barCount, simulatedTick));
+    setLevels(sampleSimulatedLevels(barCount, simulatedTick, prefersReducedMotion()));
     setState("recording");
 
     elapsedTimer = setInterval(() => {
@@ -236,12 +201,12 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
       }
       simulatedTick += 1;
       setElapsedMs(Math.max(0, Date.now() - startedAt));
-      setLevels(sampleSimulatedLevels(barCount, simulatedTick));
-    }, TICK_INTERVAL_MS);
+      setLevels(sampleSimulatedLevels(barCount, simulatedTick, prefersReducedMotion()));
+    }, WAVEFORM_STEP_MS);
   };
 
   const start = async (): Promise<void> => {
-    if (disposed || starting || state() !== "idle") {
+    if (disposed || starting || pendingStop !== null || state() !== "idle") {
       return;
     }
     starting = true;
@@ -298,7 +263,7 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
 
       const AudioCtxCtor = getAudioContextConstructor();
       let analyser: AnalyserNode | undefined;
-      let freqBuffer: Uint8Array | undefined;
+      let sampleBuffer: Uint8Array | undefined;
       if (AudioCtxCtor) {
         try {
           audioCtx = new AudioCtxCtor();
@@ -312,21 +277,27 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 256;
           sourceNode.connect(analyser);
-          freqBuffer = new Uint8Array(analyser.frequencyBinCount);
+          sampleBuffer = createAnalyserBuffer(analyser);
         } catch {
           analyser = undefined;
-          freqBuffer = undefined;
+          sampleBuffer = undefined;
         }
       }
 
+      const history = createWaveformHistory(barCount);
       startedAt = Date.now();
       simulatedTick = 0;
       setElapsedMs(0);
-      setLevels(
-        analyser && freqBuffer
-          ? sampleAnalyserLevels(analyser, freqBuffer, barCount)
-          : sampleSimulatedLevels(barCount, 0),
-      );
+      if (analyser && sampleBuffer) {
+        const first = history.push(
+          sampleAnalyserAmplitude(analyser, sampleBuffer),
+          startedAt,
+          prefersReducedMotion(),
+        );
+        setLevels(first ?? history.current());
+      } else {
+        setLevels(sampleSimulatedLevels(barCount, 0, prefersReducedMotion()));
+      }
       recorder.start();
       setState("recording");
 
@@ -334,21 +305,38 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
         if (disposed || token !== sessionToken) {
           return;
         }
-        setElapsedMs(Math.max(0, Date.now() - startedAt));
-        if (!analyser || !freqBuffer) {
+        const now = Date.now();
+        setElapsedMs(Math.max(0, now - startedAt));
+        if (!analyser || !sampleBuffer) {
           simulatedTick += 1;
-          setLevels(sampleSimulatedLevels(barCount, simulatedTick));
+          setLevels(sampleSimulatedLevels(barCount, simulatedTick, prefersReducedMotion()));
+        } else if (typeof requestAnimationFrame !== "function") {
+          const next = history.push(
+            sampleAnalyserAmplitude(analyser, sampleBuffer),
+            now,
+            prefersReducedMotion(),
+          );
+          if (next) {
+            setLevels(next);
+          }
         }
-      }, TICK_INTERVAL_MS);
+      }, WAVEFORM_STEP_MS);
 
-      if (analyser && freqBuffer && typeof requestAnimationFrame === "function") {
+      if (analyser && sampleBuffer && typeof requestAnimationFrame === "function") {
         const activeAnalyser = analyser;
-        const activeBuffer = freqBuffer;
+        const activeBuffer = sampleBuffer;
         const sampleFrame = (): void => {
           if (disposed || token !== sessionToken) {
             return;
           }
-          setLevels(sampleAnalyserLevels(activeAnalyser, activeBuffer, barCount));
+          const next = history.push(
+            sampleAnalyserAmplitude(activeAnalyser, activeBuffer),
+            Date.now(),
+            prefersReducedMotion(),
+          );
+          if (next) {
+            setLevels(next);
+          }
           rafId = requestAnimationFrame(sampleFrame);
         };
         rafId = requestAnimationFrame(sampleFrame);
@@ -376,6 +364,21 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
 
     const token = sessionToken;
     const activeRecorder = mediaRecorder;
+
+    if (elapsedTimer !== undefined) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = undefined;
+    }
+    if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+      rafId = undefined;
+    }
+    // Transition out of "recording" synchronously so the floating audio-waves card disappears
+    // immediately and the inline transcribing spinner appears right away when a real recorder
+    // and `onAudio` handler are wired.
+    if (!disposed) {
+      setState(activeRecorder && opts.onAudio ? "transcribing" : "idle");
+    }
 
     let run: Promise<Blob | null> | null = null;
     let settled = false;

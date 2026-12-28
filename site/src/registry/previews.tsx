@@ -902,18 +902,46 @@ function SettingsHeader() {
 
 function Composer() {
   const showToast = usePreviewToast();
-  const [recording, setRecording] = createSignal(false);
+  const [voiceState, setVoiceState] = createSignal<"idle" | "recording" | "transcribing">("idle");
+  const [elapsedMs, setElapsedMs] = createSignal(0);
   const [files, setFiles] = createSignal<ComposerAttachment[]>([]);
+  let intervalId: ReturnType<typeof setInterval> | undefined;
+  let transcribeTimerId: ReturnType<typeof setTimeout> | undefined;
+  const clearTimers = () => {
+    if (intervalId !== undefined) {
+      clearInterval(intervalId);
+      intervalId = undefined;
+    }
+    if (transcribeTimerId !== undefined) {
+      clearTimeout(transcribeTimerId);
+      transcribeTimerId = undefined;
+    }
+  };
+  onCleanup(clearTimers);
+  const toggleVoice = () => {
+    if (voiceState() === "idle") {
+      clearTimers();
+      setElapsedMs(0);
+      setVoiceState("recording");
+      const startedAt = Date.now();
+      intervalId = setInterval(() => setElapsedMs(Date.now() - startedAt), 65);
+    } else if (voiceState() === "recording") {
+      clearTimers();
+      setVoiceState("transcribing");
+      transcribeTimerId = setTimeout(() => {
+        setVoiceState("idle");
+        setElapsedMs(0);
+      }, 600);
+    }
+  };
   return (
     <ChatComposer class="w-full" onSend={(text) => showToast({ title: "Message sent", description: text })}
       attachments={files()} onRemoveAttachment={(id) => setFiles(all => all.filter(file => file.id !== id))}
       onAttach={(attached) => setFiles(all => [...all, ...Array.from(attached, file => ({ id: crypto.randomUUID(), name: file.name, size: file.size, mimeType: file.type, status: "ready" as const }))])}
       voice={{
-        state: recording() ? "recording" : "idle",
-        elapsedMs: recording() ? 4_000 : 0,
-        modeLabel: "Browser",
-        onToggle: () => setRecording(r => !r),
-        onCancel: () => setRecording(false),
+        state: voiceState(),
+        elapsedMs: elapsedMs(),
+        onToggle: toggleVoice,
       }} />
   );
 }

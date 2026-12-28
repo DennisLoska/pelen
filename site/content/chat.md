@@ -307,7 +307,7 @@ New models start enabled. Active overrides and ladder steps cannot be disabled (
 Mount `chatFeature({ voice: true })` and `aiSettingsFeature({ voice: true })` (or standalone `createChatTranscribeHandler` and `createAiSettingsVoiceHandler`) to serve `POST {basePath}/chat/transcribe` and `PUT`/`DELETE {basePath}/ai/settings/voice`:
 
 - **Client helpers (`@pelen/kit/chat`):** `transcribeChatAudio(audio, options)` uploads audio (`multipart/form-data` or raw bytes), `createVoiceSettingsClient(options)` saves/resets server voice overrides, and `chatTranscribeEndpoint` / `aiSettingsVoiceEndpoint` derive endpoint URLs from `apiBase` or `settingsEndpoint`.
-- **UI integration (`@pelen/kit/ui`):** `createVoiceController()` automatically reads `<PelenApiProvider>` to wire Provider API mode to `transcribeChatAudio`, drives the floating audio-waves recording card above `<ChatComposer>`, and pairs with `<VoiceSettingsCard>` (embedded automatically inside `<AiSettingsPanel>` when `voiceSettings` is present).
+- **UI integration (`@pelen/kit/ui`):** `createVoiceController()` automatically reads `<PelenApiProvider>` to wire Provider API mode to `transcribeChatAudio`, drives the inline mic/stop/transcribing control and compact flowing waveform pill in `<ChatComposer>`, and pairs with `<VoiceSettingsCard>` (embedded automatically inside `<AiSettingsPanel>` when `voiceSettings` is present).
 
 ```ts
 import {

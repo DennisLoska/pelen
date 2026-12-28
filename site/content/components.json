@@ -463,7 +463,7 @@
     "name": "ChatComposer",
     "export": "ChatComposer",
     "category": "chat",
-    "description": "Single-row chat input with an auto-growing textarea, file attachments with retry support, a floating audio-waves recording card above the input box, and a send/stop button.",
+    "description": "Single-row chat input with an auto-growing textarea, file attachments with retry support, an inline mic/stop/transcribing voice control paired with a compact flowing waveform recording pill, and a send/stop button.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { ChatComposer } from \"@pelen/kit/ui\";\n\nexport function Composer() {\n  const [recording, setRecording] = createSignal(false);\n  return (\n    <ChatComposer\n      onSend={(text) => console.log(\"send\", text)}\n      allowAttachments\n      onAttach={(files) => console.log(\"attach\", files)}\n      voice={{ state: recording() ? \"recording\" : \"idle\", elapsedMs: 0, onToggle: () => setRecording((r) => !r) }}\n    />\n  );\n}",
     "propsInterface": "ChatComposerProps"
   },

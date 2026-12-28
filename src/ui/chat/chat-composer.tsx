@@ -1,26 +1,27 @@
-import { children, createEffect, createSignal, Index, Show, type JSX } from "solid-js";
+import { children, createEffect, createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconArrowUp, IconMic, IconPaperclip, IconSquare, IconX } from "../icons.js";
+import { IconArrowUp, IconMic, IconPaperclip, IconSquare } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Spinner } from "../primitives/spinner.js";
+import { prefersReducedMotion, sampleSimulatedLevels } from "../voice/audio-levels.js";
 import { AttachmentStrip, type ComposerAttachment } from "./attachment-strip.js";
 
 /** Built-in microphone control state for {@link ChatComposer}. */
 export interface ComposerVoice {
-  /** Microphone state: `"recording"` displays a floating audio-waves card above the input box, `"transcribing"` shows a spinner status. */
+  /** Microphone state: `"recording"` displays a compact floating audio-waves pill above the input box and turns the mic button into a stop button; `"transcribing"` hides the pill immediately and shows an inline spinner button. */
   state: "idle" | "recording" | "transcribing";
   /** Recording duration shown in the elapsed clock while recording. */
   elapsedMs?: number;
-  /** Optional normalized live amplitude bars (`0..1`) rendered as a waveform while recording. */
+  /** Optional normalized live amplitude bars (`0..1`) rendered as a left-to-right flowing waveform while recording. */
   levels?: readonly number[];
   /** Optional live partial transcript preview shown inside the floating recording card (for example in Browser Web Speech mode). */
   interimTranscript?: string;
-  /** Optional short label identifying the active voice mode (for example `"Browser"`, `"Provider"`, or `"Local"`). */
+  /** Optional short label identifying the active voice mode (retained for caller compatibility; not rendered in the compact recording pill). */
   modeLabel?: string;
   /** Starts or stops recording. */
   onToggle: () => void;
-  /** Cancels and discards the current recording or in-flight transcription without submitting. */
+  /** Optional host cancellation callback (retained for caller compatibility; the composer stops recording via `onToggle`). */
   onCancel?: () => void;
 }
 
@@ -85,16 +86,13 @@ export function formatElapsed(ms: number): string {
 function resolveVoiceLevels(
   levels: readonly number[] | undefined,
   elapsedMs: number,
+  reducedMotion: boolean,
 ): readonly number[] {
   if (levels && levels.length > 0) {
     return levels.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
   }
-  const phase = Math.floor(Math.max(0, elapsedMs) / 150) * 0.55;
-  return Array.from({ length: DEFAULT_VOICE_BARS }, (_, i) => {
-    const envelope = 0.45 + 0.55 * Math.sin(((i + 0.5) / DEFAULT_VOICE_BARS) * Math.PI);
-    const wave = 0.5 + 0.5 * Math.sin(i * 0.85 + phase);
-    return Number((0.18 + 0.82 * envelope * wave).toFixed(3));
-  });
+  const tick = Math.floor(Math.max(0, elapsedMs) / 65);
+  return sampleSimulatedLevels(DEFAULT_VOICE_BARS, tick, reducedMotion);
 }
 
 /**
@@ -121,7 +119,6 @@ function resolveVoiceLevels(
  *         elapsedMs: voice.elapsedMs(),
  *         levels: voice.levels(),
  *         onToggle: () => void voice.toggle(),
- *         onCancel: voice.cancel,
  *       }}
  *     />
  *   );
@@ -132,6 +129,29 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().chat;
   const [internal, setInternal] = createSignal("");
+  const [reducedMotion, setReducedMotion] = createSignal(prefersReducedMotion());
+
+  onMount(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    try {
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+      if (!mq) {
+        return;
+      }
+      setReducedMotion(Boolean(mq.matches));
+      const onChange = (event: MediaQueryListEvent): void => {
+        setReducedMotion(event.matches);
+      };
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", onChange);
+        onCleanup(() => mq.removeEventListener("change", onChange));
+      }
+    } catch {
+      // Ignore matchMedia errors in restricted or synthetic DOM environments.
+    }
+  });
   const text = (): string => (props.value !== undefined ? props.value : internal());
   const allAttachmentsReady = (): boolean =>
     (props.attachments ?? []).every((attachment) => attachment.status === "ready");
@@ -236,30 +256,27 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             role="group"
             aria-label={t().voiceRecording}
             data-voice-recording-card=""
-            class="mx-auto mb-2 flex w-full max-w-md flex-col gap-1.5 rounded-2xl border border-destructive/35 bg-card/95 px-3 py-2 shadow-md backdrop-blur-sm animate-[pelen-slide-in-bottom_180ms_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
+            class={cn(
+              "mx-auto mb-2 flex w-fit max-w-full flex-col items-center gap-1 border border-destructive/35 bg-card/95 px-3 py-1.5 shadow-md backdrop-blur-sm animate-[pelen-slide-in-bottom_180ms_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none",
+              voice().interimTranscript?.trim() ? "max-w-[min(100%,20rem)] rounded-2xl" : "rounded-full",
+            )}
           >
-            <div class="flex min-h-8 items-center gap-2.5">
-              <span class="relative flex size-2.5 shrink-0" aria-hidden="true">
+            <div class="flex h-6 items-center gap-2">
+              <span class="relative flex size-2 shrink-0" aria-hidden="true">
                 <span class="absolute inline-flex h-full w-full rounded-full bg-destructive/60 animate-[pelen-pulse-ring_1.4s_cubic-bezier(0,0,0.2,1)_infinite] motion-reduce:animate-none" />
-                <span class="relative inline-flex size-2.5 animate-pulse motion-reduce:animate-none rounded-full bg-destructive" />
+                <span class="relative inline-flex size-2 animate-pulse motion-reduce:animate-none rounded-full bg-destructive" />
               </span>
-              <Show when={voice().modeLabel?.trim()}>
-                {(label) => (
-                  <span class="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {label()}
-                  </span>
-                )}
-              </Show>
               <div
-                class="flex h-6 min-w-0 flex-1 items-center justify-center gap-[3px] overflow-hidden"
+                data-voice-waveform=""
+                class="flex h-5 w-[100px] max-w-[100px] items-center justify-start gap-[3px] overflow-hidden [mask-image:linear-gradient(to_right,black_0%,black_72%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_right,black_0%,black_72%,transparent_100%)] motion-reduce:[mask-image:none] motion-reduce:[-webkit-mask-image:none]"
                 aria-hidden="true"
               >
-                <Index each={resolveVoiceLevels(voice().levels, voice().elapsedMs ?? 0)}>
+                <Index each={resolveVoiceLevels(voice().levels, voice().elapsedMs ?? 0, reducedMotion())}>
                   {(level) => (
                     <span
                       data-voice-bar=""
-                      class="w-[3px] shrink-0 rounded-full bg-destructive/80 transition-[height] duration-75 motion-reduce:transition-none"
-                      style={{ height: `${Math.round(16 + level() * 84)}%` }}
+                      class="min-w-[2px] max-w-[3px] flex-1 rounded-full bg-destructive/85 transition-[height] duration-75 ease-out motion-reduce:transition-none"
+                      style={{ height: `${Math.round(18 + level() * 82)}%` }}
                     />
                   )}
                 </Index>
@@ -267,37 +284,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               <span class="shrink-0 font-mono text-xs font-medium text-destructive tabular-nums">
                 {formatElapsed(voice().elapsedMs ?? 0)}
               </span>
-              <Show when={voice().onCancel}>
-                {(onCancel) => (
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    touchTarget="compact"
-                    label={t().cancelRecording}
-                    disabled={props.disabled}
-                    onClick={() => onCancel()()}
-                    class="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                  >
-                    <IconX size={14} />
-                  </IconButton>
-                )}
-              </Show>
-              <IconButton
-                variant="destructive"
-                size="sm"
-                touchTarget="compact"
-                label={t().stopRecording}
-                aria-pressed="true"
-                disabled={props.disabled}
-                onClick={() => voice().onToggle()}
-                class="shrink-0 rounded-full"
-              >
-                <IconSquare size={14} />
-              </IconButton>
             </div>
             <Show when={voice().interimTranscript?.trim()}>
               {(preview) => (
-                <p class="truncate text-xs text-muted-foreground" aria-live="polite">
+                <p class="max-w-full truncate text-xs text-muted-foreground" aria-live="polite">
                   {preview()}
                 </p>
               )}
@@ -306,41 +296,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         )}
       </Show>
       <Show when={activeTranscribingVoice()}>
-        {(voice) => (
-          <div
-            role="status"
-            aria-live="polite"
-            data-voice-transcribing-card=""
-            class="mx-auto mb-2 flex w-full max-w-md items-center justify-between gap-2 rounded-2xl border border-border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm animate-[pelen-fade-in_140ms_ease-out] motion-reduce:animate-none"
-          >
-            <span class="inline-flex min-w-0 items-center gap-2">
-              <Spinner size={12} label="" aria-hidden="true" />
-              <span class="truncate">{t().transcribing}</span>
-              <Show when={voice().modeLabel?.trim()}>
-                {(label) => (
-                  <span class="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {label()}
-                  </span>
-                )}
-              </Show>
-            </span>
-            <Show when={voice().onCancel}>
-              {(onCancel) => (
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  touchTarget="compact"
-                  label={t().cancelTranscription}
-                  disabled={props.disabled}
-                  onClick={() => onCancel()()}
-                  class="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <IconX size={14} />
-                </IconButton>
-              )}
-            </Show>
-          </div>
-        )}
+        <span role="status" aria-live="polite" class="sr-only">
+          {t().transcribing}
+        </span>
       </Show>
       <Show when={(props.attachments?.length ?? 0) > 0}>
         <AttachmentStrip
@@ -404,28 +362,23 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               <Show
                 when={voice().state === "transcribing"}
                 fallback={
-                  <Show
-                    when={voice().state === "recording"}
-                    fallback={
-                      <button
-                        type="button"
-                        aria-label={t().startVoiceInput}
-                        aria-pressed="false"
-                        disabled={props.disabled}
-                        onClick={() => voice().onToggle()}
-                        class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                      >
-                        <IconMic />
-                      </button>
-                    }
+                  <button
+                    type="button"
+                    aria-label={voice().state === "recording" ? t().stopRecording : t().startVoiceInput}
+                    aria-pressed={voice().state === "recording" ? "true" : "false"}
+                    disabled={props.disabled}
+                    onClick={() => voice().onToggle()}
+                    class={cn(
+                      "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                      voice().state === "recording"
+                        ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                    )}
                   >
-                    <span
-                      aria-hidden="true"
-                      class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive"
-                    >
-                      <IconMic />
-                    </span>
-                  </Show>
+                    <Show when={voice().state === "recording"} fallback={<IconMic />}>
+                      <IconSquare size={14} />
+                    </Show>
+                  </button>
                 }
               >
                 <button

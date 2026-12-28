@@ -337,6 +337,14 @@ export const PATH_RULES = Object.freeze([
     ["settings"],
     ["settings"],
   ),
+  // Shared by ChatComposer (including Eval Copilot) and voice level meters.
+  rule(
+    "voice audio levels",
+    ["src/ui/voice/audio-levels.ts"],
+    UI,
+    ["eval"],
+    [],
+  ),
   rule("src/ui/voice/", ["src/ui/voice/"], UI, ["tasks", "chat", "settings"], ["chat", "settings"], {
     except: ["src/ui/voice/voice-settings-card.tsx"],
   }),
