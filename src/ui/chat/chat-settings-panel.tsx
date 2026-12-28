@@ -2,10 +2,8 @@ import {
   createEffect,
   createMemo,
   createUniqueId,
-  Match,
   on,
   Show,
-  Switch as SolidSwitch,
   untrack,
   type JSX,
 } from "solid-js";
@@ -230,7 +228,7 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
 
   const isAutoLoading = (): boolean => {
     const ctrl = aiController();
-    return ctrl !== undefined && ctrl.snapshot() === undefined && ctrl.loading();
+    return ctrl !== undefined && ctrl.snapshot() === undefined && !ctrl.error();
   };
 
   const autoLoadErrorController = (): AiSettingsController | undefined => {
@@ -269,8 +267,8 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
       return (next) => {
         if (aiController() === ctrl) {
           ctrl.applySnapshot(next);
+          props.onVoiceSettingsSaved?.(next);
         }
-        props.onVoiceSettingsSaved?.(next);
       };
     }
     return props.onVoiceSettingsSaved;
@@ -342,55 +340,56 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
       </Show>
 
       <Show when={showVoiceCard()}>
-        <SolidSwitch
+        <Show
+          when={isAutoLoading()}
           fallback={
-            <VoiceSettingsCard
-              {...(props.voiceCardProps ?? {})}
-              {...(isFullVoiceController(props.voiceController)
-                ? { controller: props.voiceController }
-                : {})}
-              {...(resolvedVoiceSettings() !== undefined
-                ? { voiceSettings: resolvedVoiceSettings() }
-                : {})}
-              {...(resolvedAllProviders() !== undefined
-                ? { allProviders: resolvedAllProviders() }
-                : {})}
-              {...(resolvedVoiceClient() !== undefined
-                ? { voiceClient: resolvedVoiceClient()! }
-                : {})}
-              {...(resolvedOnVoiceSettingsSaved() !== undefined
-                ? { onVoiceSettingsSaved: resolvedOnVoiceSettingsSaved()! }
-                : {})}
-            />
+            <>
+              <Show when={autoLoadErrorController()}>
+                {(ctrl) => (
+                  <Alert variant="destructive">
+                    <IconAlert size={16} />
+                    <AlertTitle>{aiT().loadErrorTitle}</AlertTitle>
+                    <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+                      <span>{aiT().loadErrorDescription}</span>
+                      <Button variant="outline" size="sm" onClick={() => void ctrl().refresh()}>
+                        {aiT().tryAgain}
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </Show>
+              <VoiceSettingsCard
+                {...(props.voiceCardProps ?? {})}
+                {...(isFullVoiceController(props.voiceController)
+                  ? { controller: props.voiceController }
+                  : {})}
+                {...(resolvedVoiceSettings() !== undefined
+                  ? { voiceSettings: resolvedVoiceSettings() }
+                  : {})}
+                {...(resolvedAllProviders() !== undefined
+                  ? { allProviders: resolvedAllProviders() }
+                  : {})}
+                {...(resolvedVoiceClient() !== undefined
+                  ? { voiceClient: resolvedVoiceClient()! }
+                  : {})}
+                {...(resolvedOnVoiceSettingsSaved() !== undefined
+                  ? { onVoiceSettingsSaved: resolvedOnVoiceSettingsSaved()! }
+                  : {})}
+              />
+            </>
           }
         >
-          <Match when={isAutoLoading()}>
-            <Card>
-              <CardHeader>
-                <Skeleton data-slot="skeleton" class="h-5 w-40" />
-                <Skeleton data-slot="skeleton" class="h-4 w-64" />
-              </CardHeader>
-              <CardContent class="flex flex-col gap-3">
-                <Skeleton data-slot="skeleton" class="h-9 w-full" />
-                <Skeleton data-slot="skeleton" class="h-20 w-full" />
-              </CardContent>
-            </Card>
-          </Match>
-          <Match when={autoLoadErrorController()}>
-            {(ctrl) => (
-              <Alert variant="destructive">
-                <IconAlert size={16} />
-                <AlertTitle>{aiT().loadErrorTitle}</AlertTitle>
-                <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
-                  <span>{aiT().loadErrorDescription}</span>
-                  <Button variant="outline" size="sm" onClick={() => void ctrl().refresh()}>
-                    {aiT().tryAgain}
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            )}
-          </Match>
-        </SolidSwitch>
+          <Card>
+            <CardHeader>
+              <Skeleton data-slot="skeleton" class="h-5 w-40" />
+              <Skeleton data-slot="skeleton" class="h-4 w-64" />
+            </CardHeader>
+            <CardContent class="flex flex-col gap-3">
+              <Skeleton data-slot="skeleton" class="h-9 w-full" />
+              <Skeleton data-slot="skeleton" class="h-20 w-full" />
+            </CardContent>
+          </Card>
+        </Show>
       </Show>
     </div>
   );

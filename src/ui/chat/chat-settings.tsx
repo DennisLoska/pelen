@@ -4,6 +4,7 @@ import {
   createMemo,
   createSignal,
   getOwner,
+  runWithOwner,
   untrack,
   useContext,
   type Accessor,
@@ -282,16 +283,36 @@ const ChatSettingsContext = createContext<ChatSettingsController | undefined>(un
  * ```
  */
 export function ChatSettingsProvider(props: ChatSettingsProviderProps): JSX.Element {
+  const owner = getOwner();
   const explicitSettings = createMemo(() => props.settings);
-  const controller =
-    explicitSettings() ??
-    untrack(() =>
-      createChatSettings({
-        ...(props.defaults !== undefined ? { defaults: props.defaults } : {}),
-        ...(props.storageKey !== undefined ? { storageKey: props.storageKey } : {}),
-        ...(props.persist !== undefined ? { persist: props.persist } : {}),
-      }),
-    );
+  let fallback: ChatSettingsController | undefined;
+  const getFallback = (): ChatSettingsController => {
+    if (fallback === undefined) {
+      const create = (): ChatSettingsController =>
+        untrack(() =>
+          createChatSettings({
+            ...(props.defaults !== undefined ? { defaults: props.defaults } : {}),
+            ...(props.storageKey !== undefined ? { storageKey: props.storageKey } : {}),
+            ...(props.persist !== undefined ? { persist: props.persist } : {}),
+          }),
+        );
+      fallback = (owner ? runWithOwner(owner, create) : undefined) ?? create();
+    }
+    return fallback;
+  };
+  const activeSettings = (): ChatSettingsController => explicitSettings() ?? getFallback();
+
+  const controller: ChatSettingsController = {
+    showFloatingButton: () => activeSettings().showFloatingButton(),
+    allowAttachments: () => activeSettings().allowAttachments(),
+    sttEnabled: () => activeSettings().sttEnabled(),
+    settings: () => activeSettings().settings(),
+    setShowFloatingButton: (enabled) => untrack(activeSettings).setShowFloatingButton(enabled),
+    setAllowAttachments: (enabled) => untrack(activeSettings).setAllowAttachments(enabled),
+    setSttEnabled: (enabled) => untrack(activeSettings).setSttEnabled(enabled),
+    update: (patch) => untrack(activeSettings).update(patch),
+    reset: () => untrack(activeSettings).reset(),
+  };
 
   return (
     <ChatSettingsContext.Provider value={controller}>

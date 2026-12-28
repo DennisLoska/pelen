@@ -222,7 +222,123 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     render(() => <ChatSettingsProvider settings={settings}>
       <SettingsCapture onRead={(value) => { observed = value; }} />
     </ChatSettingsProvider>);
-    expect(observed!).toBe(settings);
+    expect(observed).toBeDefined();
+    expect(observed!.settings()).toEqual(settings.settings());
+    settings.setShowFloatingButton(false);
+    expect(observed!.showFloatingButton()).toBe(false);
+    observed!.setSttEnabled(false);
+    expect(settings.sttEnabled()).toBe(false);
+  });
+
+  it("reactively propagates dynamic props.settings swaps to descendants", () => {
+    const first = createChatSettings({
+      persist: false,
+      defaults: { showFloatingButton: true, allowAttachments: true, sttEnabled: true },
+    });
+    const second = createChatSettings({
+      persist: false,
+      defaults: { showFloatingButton: false, allowAttachments: false, sttEnabled: false },
+    });
+    const [active, setActive] = createSignal<ReturnType<typeof createChatSettings> | undefined>(
+      first,
+    );
+
+    const observedFloating: boolean[] = [];
+    const observedAttachments: boolean[] = [];
+    const observedStt: boolean[] = [];
+    const observedSnapshots: Array<{
+      showFloatingButton: boolean;
+      allowAttachments: boolean;
+      sttEnabled: boolean;
+    }> = [];
+    let ctx!: ReturnType<typeof useChatSettings>;
+
+    function ReactiveConsumer() {
+      ctx = useChatSettings();
+      createEffect(() => {
+        observedFloating.push(ctx!.showFloatingButton());
+      });
+      createEffect(() => {
+        observedAttachments.push(ctx!.allowAttachments());
+      });
+      createEffect(() => {
+        observedStt.push(ctx!.sttEnabled());
+      });
+      createEffect(() => {
+        observedSnapshots.push(ctx!.settings());
+      });
+      return <span>{String(ctx!.showFloatingButton())}</span>;
+    }
+
+    render(() => (
+      <ChatSettingsProvider settings={active()} persist={false} defaults={{ sttEnabled: false }}>
+        <ReactiveConsumer />
+      </ChatSettingsProvider>
+    ));
+
+    expect(ctx!.settings()).toEqual({
+      showFloatingButton: true,
+      allowAttachments: true,
+      sttEnabled: true,
+    });
+
+    // Swap to second explicit controller.
+    setActive(second);
+    expect(ctx!.showFloatingButton()).toBe(false);
+    expect(ctx!.allowAttachments()).toBe(false);
+    expect(ctx!.sttEnabled()).toBe(false);
+    expect(ctx!.settings()).toEqual({
+      showFloatingButton: false,
+      allowAttachments: false,
+      sttEnabled: false,
+    });
+
+    // Mutating through context delegates to the newly active controller, not the old one.
+    ctx!.setAllowAttachments(true);
+    expect(second.allowAttachments()).toBe(true);
+    expect(first.allowAttachments()).toBe(true);
+    ctx!.setShowFloatingButton(true);
+    expect(second.showFloatingButton()).toBe(true);
+    expect(first.showFloatingButton()).toBe(true);
+    ctx!.update({ sttEnabled: true });
+    expect(second.sttEnabled()).toBe(true);
+    ctx!.reset();
+    expect(second.settings()).toEqual({
+      showFloatingButton: false,
+      allowAttachments: false,
+      sttEnabled: false,
+    });
+
+    // Swapping to undefined lazily creates and delegates to the internal fallback controller.
+    setActive(undefined);
+    expect(ctx!.settings()).toEqual({
+      showFloatingButton: true,
+      allowAttachments: true,
+      sttEnabled: false,
+    });
+    ctx!.setSttEnabled(true);
+    expect(ctx!.sttEnabled()).toBe(true);
+    expect(second.sttEnabled()).toBe(false);
+
+    // Every accessor tracked the swaps reactively.
+    expect(observedFloating).toEqual([true, false, true, false, true]);
+    expect(observedAttachments).toEqual([true, false, true, false, true]);
+    expect(observedStt).toEqual([true, false, true, false, false, true]);
+    expect(observedSnapshots[0]).toEqual({
+      showFloatingButton: true,
+      allowAttachments: true,
+      sttEnabled: true,
+    });
+    expect(observedSnapshots[1]).toEqual({
+      showFloatingButton: false,
+      allowAttachments: false,
+      sttEnabled: false,
+    });
+    expect(observedSnapshots.at(-1)).toEqual({
+      showFloatingButton: true,
+      allowAttachments: true,
+      sttEnabled: true,
+    });
   });
 
   it("creates its controller from defaults, storageKey, and persist options", () => {
@@ -556,6 +672,23 @@ describe("ChatSettingsPanel", () => {
     expect(screen.queryByRole("button", { name: /save voice override/i })).not.toBeInTheDocument();
   });
 
+  it("renders the loading skeleton immediately without mounting VoiceSettingsCard before fetch starts", () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+
+    const { container } = render(() => (
+      <ChatSettingsPanel
+        persist={false}
+        endpoint="/api/ai/settings"
+        fetch={fetchMock}
+        voiceCardProps={{ storageKey: "voice-mode-probe", persistMode: true }}
+      />
+    ));
+
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(getItem).not.toHaveBeenCalledWith("voice-mode-probe");
+  });
+
   it("shows loading skeletons and retryable error alert when auto-fetching server voice settings", async () => {
     const user = userEvent.setup();
     let resolveFirst!: (res: Response) => void;
@@ -583,14 +716,24 @@ describe("ChatSettingsPanel", () => {
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
     expect(screen.queryByText(/server transcription unavailable/i)).not.toBeInTheDocument();
 
-    // Failing the initial fetch shows the destructive error alert with a Retry button.
+    // Failing the initial fetch shows the destructive error alert above VoiceSettingsCard
+    // so Browser and Local voice settings remain configurable while the server is offline.
     resolveFirst(new Response("error", { status: 500 }));
-    expect(await screen.findByText("Could not load AI settings.")).toBeInTheDocument();
+    const alertTitle = await screen.findByText("Could not load AI settings.");
+    expect(alertTitle).toBeInTheDocument();
     expect(screen.getByText("Check your connection and try again.")).toBeInTheDocument();
+    const browserTab = screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i });
+    const localTab = screen.getByRole("tab", { name: /Local in Browser/i });
+    expect(browserTab).toBeInTheDocument();
+    expect(localTab).toBeInTheDocument();
+    expect(
+      alertTitle.compareDocumentPosition(browserTab) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
-    // Clicking Try again retries the fetch and mounts VoiceSettingsCard once loaded.
+    // Clicking Try again retries the fetch and loads server voice settings once resolved.
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText(/GPT-4o Mini Transcribe/i)).toBeInTheDocument();
+    expect(screen.queryByText("Could not load AI settings.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -681,6 +824,7 @@ describe("ChatSettingsPanel", () => {
       return Response.json(url === "/api/b" ? snapshotB : snapshotA);
     });
 
+    const onVoiceSettingsSaved = vi.fn();
     const [endpoint, setEndpoint] = createSignal("/api/a");
     render(() => (
       <ChatSettingsPanel
@@ -688,6 +832,7 @@ describe("ChatSettingsPanel", () => {
         endpoint={endpoint()}
         fetch={fetchMock}
         voiceClient={customVoiceClient}
+        onVoiceSettingsSaved={onVoiceSettingsSaved}
         voiceCardProps={{ defaultMode: "provider", persistMode: false }}
       />
     ));
@@ -706,9 +851,10 @@ describe("ChatSettingsPanel", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    // Endpoint B's snapshot must remain intact.
+    // Endpoint B's snapshot must remain intact and parent callback must not receive stale data.
     expect(screen.getByText(/Endpoint B Default/i)).toBeInTheDocument();
     expect(screen.queryByText(/Endpoint A Alt/i)).not.toBeInTheDocument();
+    expect(onVoiceSettingsSaved).not.toHaveBeenCalled();
   });
 
   it("auto-loads server voice settings via PelenApiProvider and passes axe accessibility", async () => {
