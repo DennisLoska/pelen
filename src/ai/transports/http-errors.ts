@@ -57,13 +57,18 @@ export function isOpenCodeGoMissingSession(payload: unknown): boolean {
   return hasExactIdentifier((payload as { error?: unknown }).error, OPENCODE_GO_MISSING_SESSION);
 }
 
+/** True only when this object itself carries the exact identifier as `type`, `code`, or `name`; never recurses. */
+export function hasOpenCodeGoUsageLimitIdentifier(value: unknown): boolean {
+  return hasExactNamedIdentifier(value, OPENCODE_GO_USAGE_LIMIT);
+}
+
 /**
  * True only when a parsed error payload carries the exact OpenCode Go
  * GoUsageLimitError identifier as `type`, `code`, or `name`, either at the top
  * level or in the nested `error` object. Message text is never inspected.
  */
 export function isOpenCodeGoUsageLimit(payload: unknown): boolean {
-  if (hasExactNamedIdentifier(payload, OPENCODE_GO_USAGE_LIMIT)) {
+  if (hasOpenCodeGoUsageLimitIdentifier(payload)) {
     return true;
   }
   if (typeof payload !== "object" || payload === null) {
@@ -190,6 +195,9 @@ function classifySseToken(
     return new PelenError("policy", errorOptions(route));
   }
   if (UNSUPPORTED_CAPABILITY_CODES.has(token)) {
+    if (parameter !== undefined && !UNSUPPORTED_CAPABILITY_PARAMETERS.has(parameter)) {
+      return new PelenError("invalid_request", errorOptions(route));
+    }
     const error = new PelenError("unsupported_capability", errorOptions(route));
     return parameter !== undefined && parameter !== "response_format"
       ? markNonResponseFormatCapabilityError(error)

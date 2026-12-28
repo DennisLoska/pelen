@@ -1899,6 +1899,20 @@ describe("AnthropicMessagesTransport OpenCode Go SSE usage limits", () => {
           },
         },
       ]),
+      sseResponse([
+        {
+          event: "error",
+          data: {
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              code: "unsupported_value",
+              param: "temperature",
+              message: "unsupported temperature",
+            },
+          },
+        },
+      ]),
     ]);
 
     const codeRecognized = await drain(
@@ -1919,5 +1933,11 @@ describe("AnthropicMessagesTransport OpenCode Go SSE usage limits", () => {
     expect(paramForwarded.error).toBeInstanceOf(PelenError);
     expect((paramForwarded.error as PelenError).code).toBe("unsupported_capability");
     expect(isNonResponseFormatCapabilityError(paramForwarded.error)).toBe(true);
+
+    const unrelatedParam = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(unrelatedParam.error).toBeInstanceOf(PelenError);
+    expect((unrelatedParam.error as PelenError).code).toBe("invalid_request");
   });
 });
