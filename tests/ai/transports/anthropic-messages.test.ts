@@ -5,11 +5,13 @@ import { AnthropicMessagesTransport } from "../../../src/ai/transports/anthropic
 import type {
   CompletionRequest,
   ContentPart,
+  ModelDefinition,
   Route,
   StreamEvent,
   ToolChoice,
   TransportRequest,
 } from "../../../src/ai/types.js";
+import type { TransportProviderKind } from "../../../src/ai/transports/http-errors.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
 import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
 
@@ -27,7 +29,11 @@ interface Frame {
 
 function setup(
   responses: readonly SyntheticResponse[],
-  options: { anthropicVersion?: string } = {},
+  options: {
+    anthropicVersion?: string;
+    models?: readonly ModelDefinition[];
+    providerKind?: TransportProviderKind;
+  } = {},
 ): { transport: AnthropicMessagesTransport; recording: RecordingFetch } {
   const recording = createRecordingFetch(responses);
   const transport = new AnthropicMessagesTransport({
@@ -37,6 +43,8 @@ function setup(
     ...(options.anthropicVersion !== undefined
       ? { anthropicVersion: options.anthropicVersion }
       : {}),
+    ...(options.models !== undefined ? { models: options.models } : {}),
+    ...(options.providerKind !== undefined ? { providerKind: options.providerKind } : {}),
   });
   return { transport, recording };
 }
@@ -357,6 +365,7 @@ describe("AnthropicMessagesTransport.complete", () => {
     expect(body.model).toBe(ANTHROPIC_MODEL);
     expect(body.max_tokens).toBe(64);
     expect(body.stream).toBeUndefined();
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
 
     expect(result.route).toEqual(route);
     expect(result.text).toBe("Hello");
@@ -972,6 +981,7 @@ describe("AnthropicMessagesTransport.stream", () => {
     const body = bodyOf(requestAt(recording.requests, 0));
     expect(body.stream).toBe(true);
     expect(body.max_tokens).toBe(4096);
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
     recording.assertExhausted();
   });
 
@@ -1822,6 +1832,728 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
     expect(error).toBeInstanceOf(PelenError);
     expect((error as PelenError).code).toBe("invalid_output");
     expect(recording.requests).toHaveLength(2);
+    recording.assertExhausted();
+  });
+});
+
+describe("AnthropicMessagesTransport prompt caching", () => {
+  const weatherTool = {
+    name: "get_weather",
+    description: "Get the weather",
+    inputSchema: {
+      type: "object",
+      properties: { city: { type: "string" } },
+      required: ["city"],
+    },
+  } as const;
+
+  const lookupTool = {
+    name: "lookup_doc",
+    description: "Lookup a document",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+    },
+  } as const;
+
+  it("enables top-level ephemeral cache_control by default for complete and stream without mutating system, tools, or messages", async () => {
+    const { transport, recording } = setup([
+      messageResponse(),
+      sseResponse(textStreamFrames(["Hi"])),
+    ]);
+
+    const req: CompletionRequest = {
+      messages: [
+        { role: "system", content: "You are helpful." },
+        { role: "user", content: "Hello" },
+      ],
+      tools: [weatherTool],
+    };
+
+    await transport.complete(requestFor(req));
+    await collect(transport.stream(requestFor(req)));
+
+    expect(recording.requests).toHaveLength(2);
+
+    for (const index of [0, 1]) {
+      const body = bodyOf(requestAt(recording.requests, index));
+      expect(body.cache_control).toEqual({ type: "ephemeral" });
+      expect(body.system).toBe("You are helpful.");
+      expect(body.tools).toEqual([
+        {
+          name: "get_weather",
+          description: "Get the weather",
+          input_schema: weatherTool.inputSchema,
+        },
+      ]);
+      expect(body.messages).toEqual([{ role: "user", content: "Hello" }]);
+    }
+
+    recording.assertExhausted();
+  });
+
+  it("sends top-level cache_control with ttl 1h for extended retention", async () => {
+    const { transport, recording } = setup([
+      messageResponse(),
+      sseResponse(textStreamFrames(["Hi"])),
+    ]);
+
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "Hello" }],
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    await transport.complete(requestFor(req));
+    await collect(transport.stream(requestFor(req)));
+
+    expect(recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(recording.requests, 0)).cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "1h",
+    });
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "1h",
+    });
+    recording.assertExhausted();
+  });
+
+  it.each([
+    { label: "promptCache: false", promptCache: false as const },
+    { label: 'promptCache: "off"', promptCache: "off" as const },
+    { label: 'promptCache: { mode: "off" }', promptCache: { mode: "off" as const } },
+  ])("emits no cache_control anywhere when opted out via $label", async ({ promptCache }) => {
+    const { transport, recording } = setup([
+      messageResponse(),
+      sseResponse(textStreamFrames(["Hi"])),
+    ]);
+
+    const req: CompletionRequest = {
+      messages: [
+        { role: "system", content: "You are helpful." },
+        { role: "user", content: "Hello" },
+      ],
+      tools: [weatherTool],
+      promptCache,
+    };
+
+    await transport.complete(requestFor(req));
+    await collect(transport.stream(requestFor(req)));
+
+    expect(recording.requests).toHaveLength(2);
+    for (const index of [0, 1]) {
+      const body = bodyOf(requestAt(recording.requests, index));
+      expect(body.cache_control).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain("cache_control");
+    }
+    recording.assertExhausted();
+  });
+
+  it("emits no cache_control anywhere when model capabilities.promptCache is false", async () => {
+    const { transport, recording } = setup(
+      [messageResponse(), sseResponse(textStreamFrames(["Hi"]))],
+      {
+        models: [
+          {
+            id: ANTHROPIC_MODEL,
+            capabilities: { promptCache: false },
+          },
+        ],
+      },
+    );
+
+    const req: CompletionRequest = {
+      messages: [
+        { role: "system", content: "You are helpful." },
+        { role: "user", content: "Hello" },
+      ],
+      tools: [weatherTool],
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    await transport.complete(requestFor(req));
+    await collect(transport.stream(requestFor(req)));
+
+    expect(recording.requests).toHaveLength(2);
+    for (const index of [0, 1]) {
+      const body = bodyOf(requestAt(recording.requests, index));
+      expect(body.cache_control).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain("cache_control");
+    }
+    recording.assertExhausted();
+  });
+
+  it.each([
+    {
+      label: "HTTP 400 with error.param ttl",
+      rejection: {
+        status: 400,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            param: "ttl",
+            message: "Unsupported parameter",
+          },
+        },
+      } satisfies SyntheticResponse,
+    },
+    {
+      label: "HTTP 422 with error.message mentioning ttl without param",
+      rejection: {
+        status: 422,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message: "Invalid field ttl in cache_control",
+          },
+        },
+      } satisfies SyntheticResponse,
+    },
+  ])("downgrades extended ttl and memoizes per model on $label", async ({ rejection }) => {
+    const { transport, recording } = setup([rejection, messageResponse(), messageResponse()]);
+
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "Hello" }],
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    const first = await transport.complete(requestFor(req));
+    expect(first.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(recording.requests, 0)).cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "1h",
+    });
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+
+    const second = await transport.complete(requestFor(req));
+    expect(second.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+    recording.assertExhausted();
+  });
+
+  it("falls back from top-level to block-level with up to 3 breakpoints and memoizes", async () => {
+    const { transport, recording } = setup([
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            param: "cache_control",
+            message: "Top-level cache_control is not supported",
+          },
+        },
+      },
+      messageResponse(),
+      messageResponse(),
+    ]);
+
+    const req: CompletionRequest = {
+      messages: [
+        { role: "system", content: "You are helpful." },
+        { role: "user", content: "First question" },
+        { role: "assistant", content: "First answer" },
+        { role: "user", content: "Follow up" },
+      ],
+      tools: [weatherTool, lookupTool],
+    };
+
+    const messagesSnapshot = structuredClone(req.messages);
+    const toolsSnapshot = structuredClone(req.tools);
+
+    const first = await transport.complete(requestFor(req));
+    expect(first.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(2);
+
+    const firstBody = bodyOf(requestAt(recording.requests, 0));
+    expect(firstBody.cache_control).toEqual({ type: "ephemeral" });
+
+    const retryBody = bodyOf(requestAt(recording.requests, 1));
+    expect(retryBody.cache_control).toBeUndefined();
+    expect(retryBody.system).toEqual([
+      { type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } },
+    ]);
+    expect(retryBody.tools).toEqual([
+      {
+        name: "get_weather",
+        description: "Get the weather",
+        input_schema: weatherTool.inputSchema,
+      },
+      {
+        name: "lookup_doc",
+        description: "Lookup a document",
+        input_schema: lookupTool.inputSchema,
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    const retryMessages = messagesOf(retryBody);
+    expect(retryMessages[0]).toEqual({ role: "user", content: "First question" });
+    expect(retryMessages[1]).toEqual({
+      role: "assistant",
+      content: [{ type: "text", text: "First answer" }],
+    });
+    expect(retryMessages[2]).toEqual({
+      role: "user",
+      content: [{ type: "text", text: "Follow up", cache_control: { type: "ephemeral" } }],
+    });
+
+    // Caller objects must never be mutated across retries.
+    expect(req.messages).toEqual(messagesSnapshot);
+    expect(req.tools).toEqual(toolsSnapshot);
+
+    // Subsequent call goes straight to block-level in 1 request.
+    const second = await transport.complete(requestFor(req));
+    expect(second.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(3);
+    const thirdBody = bodyOf(requestAt(recording.requests, 2));
+    expect(thirdBody.cache_control).toBeUndefined();
+    expect(thirdBody.system).toEqual([
+      { type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } },
+    ]);
+    recording.assertExhausted();
+  });
+
+  it("walks messages backward in block-level mode skipping empty text and tool_use blocks", async () => {
+    const { transport, recording } = setup([
+      {
+        status: 422,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message: "Unknown top-level field cache_control",
+          },
+        },
+      },
+      messageResponse(),
+      messageResponse(),
+      messageResponse(),
+    ]);
+
+    // Case A: trailing assistant message has empty text and tool_use; breakpoint must land on prior tool_result.
+    await transport.complete(
+      requestFor({
+        messages: [
+          { role: "user", content: "Check Paris" },
+          {
+            role: "assistant",
+            content: "Checking",
+            toolCalls: [{ id: "call_1", name: "get_weather", arguments: '{"city":"Paris"}' }],
+          },
+          { role: "tool", toolCallId: "call_1", content: "sunny" },
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "" }],
+            toolCalls: [{ id: "call_2", name: "lookup_doc", arguments: '{"id":"1"}' }],
+          },
+        ],
+      }),
+    );
+
+    const bodyA = bodyOf(requestAt(recording.requests, 1));
+    expect(bodyA.cache_control).toBeUndefined();
+    const msgsA = messagesOf(bodyA);
+    expect(msgsA[2]).toEqual({
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "call_1",
+          content: "sunny",
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+    });
+    expect(msgsA[3]).toEqual({
+      role: "assistant",
+      content: [
+        { type: "text", text: "" },
+        { type: "tool_use", id: "call_2", name: "lookup_doc", input: { id: "1" } },
+      ],
+    });
+
+    // Case B: image followed by empty text -> breakpoint lands on image.
+    await transport.complete(
+      requestFor({
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", source: { type: "url", url: "https://img.invalid/a.png" } },
+              { type: "text", text: "" },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const bodyB = bodyOf(requestAt(recording.requests, 2));
+    expect(messagesOf(bodyB)[0]).toEqual({
+      role: "user",
+      content: [
+        {
+          type: "image",
+          source: { type: "url", url: "https://img.invalid/a.png" },
+          cache_control: { type: "ephemeral" },
+        },
+        { type: "text", text: "" },
+      ],
+    });
+
+    // Case C: PDF document followed by empty text -> breakpoint lands on document.
+    await transport.complete(
+      requestFor({
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "file",
+                source: { type: "url", url: "https://files.invalid/doc.pdf" },
+                mediaType: "application/pdf",
+              },
+              { type: "text", text: "" },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const bodyC = bodyOf(requestAt(recording.requests, 3));
+    expect(messagesOf(bodyC)[0]).toEqual({
+      role: "user",
+      content: [
+        {
+          type: "document",
+          source: { type: "url", url: "https://files.invalid/doc.pdf" },
+          cache_control: { type: "ephemeral" },
+        },
+        { type: "text", text: "" },
+      ],
+    });
+
+    recording.assertExhausted();
+  });
+
+  it("falls back from block-level to none and caps worst-case extended chain at 4 HTTP requests", async () => {
+    const { transport, recording } = setup([
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: { type: "invalid_request_error", param: "ttl", message: "ttl not supported" },
+        },
+      },
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            param: "cache_control",
+            message: "top-level cache_control not supported",
+          },
+        },
+      },
+      {
+        status: 422,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message: "block-level cache_control not supported",
+          },
+        },
+      },
+      messageResponse(),
+      messageResponse(),
+    ]);
+
+    const req: CompletionRequest = {
+      messages: [
+        { role: "system", content: "You are helpful." },
+        { role: "user", content: "Hello" },
+      ],
+      tools: [weatherTool],
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    const first = await transport.complete(requestFor(req));
+    expect(first.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(4);
+
+    // Attempt 0: top-level with ttl
+    expect(bodyOf(requestAt(recording.requests, 0)).cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "1h",
+    });
+    // Attempt 1: top-level without ttl
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+    // Attempt 2: block-level without ttl
+    const blockBody = bodyOf(requestAt(recording.requests, 2));
+    expect(blockBody.cache_control).toBeUndefined();
+    expect(JSON.stringify(blockBody)).toContain('"cache_control":{"type":"ephemeral"}');
+    // Attempt 3: none (no cache_control anywhere)
+    const noneBody = bodyOf(requestAt(recording.requests, 3));
+    expect(noneBody.cache_control).toBeUndefined();
+    expect(JSON.stringify(noneBody)).not.toContain("cache_control");
+
+    // Subsequent call goes straight to none in 1 request.
+    const second = await transport.complete(requestFor(req));
+    expect(second.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(5);
+    const futureBody = bodyOf(requestAt(recording.requests, 4));
+    expect(futureBody.cache_control).toBeUndefined();
+    expect(JSON.stringify(futureBody)).not.toContain("cache_control");
+
+    recording.assertExhausted();
+  });
+
+  it("fast-fails on a generic non-cache HTTP 400 without retrying or mutating the memo", async () => {
+    const { transport, recording } = setup([
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            param: "max_tokens",
+            message: "max_tokens must be positive",
+          },
+        },
+      },
+      messageResponse(),
+    ]);
+
+    const error = await transport
+      .complete(requestFor({ messages: [{ role: "user", content: "Hello" }], maxTokens: 0 }))
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_request");
+    expect(recording.requests).toHaveLength(1);
+
+    // Next valid call still uses top-level cache_control.
+    const next = await transport.complete(
+      requestFor({ messages: [{ role: "user", content: "Hello" }] }),
+    );
+    expect(next.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+    recording.assertExhausted();
+  });
+
+  it("preserves OpenCode Go MissingSessionID precedence over cache_control rejection in complete and stream", async () => {
+    const missingSessionResponse: SyntheticResponse = {
+      status: 400,
+      json: {
+        type: "MissingSessionID",
+        error: {
+          type: "invalid_request_error",
+          param: "cache_control",
+          message: "cache_control unsupported",
+        },
+      },
+    };
+
+    const { transport, recording } = setup(
+      [missingSessionResponse, missingSessionResponse, messageResponse()],
+      { providerKind: "opencode-go" },
+    );
+
+    const completeError = await transport
+      .complete(requestFor({ messages: [{ role: "user", content: "Hello" }] }))
+      .catch((caught: unknown) => caught);
+
+    expect(completeError).toBeInstanceOf(PelenError);
+    expect((completeError as PelenError).code).toBe("configuration");
+    expect(recording.requests).toHaveLength(1);
+
+    const streamResult = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
+    );
+    expect(streamResult.collected).toEqual([]);
+    expect(streamResult.error).toBeInstanceOf(PelenError);
+    expect((streamResult.error as PelenError).code).toBe("configuration");
+    expect(recording.requests).toHaveLength(2);
+
+    // Neither call wrote to the memo: a subsequent call still uses top-level cache_control.
+    const ok = await transport.complete(
+      requestFor({ messages: [{ role: "user", content: "Hello" }] }),
+    );
+    expect(ok.text).toBe("Hello");
+    expect(recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+    recording.assertExhausted();
+  });
+
+  it("aborts without retrying when AbortSignal is aborted before fallback retry", async () => {
+    const controller = new AbortController();
+    let fetchCalls = 0;
+
+    const transport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: async () => {
+        fetchCalls += 1;
+        controller.abort();
+        return new Response(
+          JSON.stringify({
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              param: "cache_control",
+              message: "cache_control unsupported",
+            },
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    const error = await transport
+      .complete(
+        requestFor({ messages: [{ role: "user", content: "Hello" }] }, { signal: controller.signal }),
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("aborted");
+    expect(fetchCalls).toBe(1);
+  });
+
+  it("supports streaming fallback before any SSE frame is read and never retries after HTTP 200 SSE error", async () => {
+    const fallbackSetup = setup([
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            param: "cache_control",
+            message: "top-level cache_control unsupported",
+          },
+        },
+      },
+      sseResponse(textStreamFrames(["Hi"])),
+    ]);
+
+    const events = await collect(
+      fallbackSetup.transport.stream(
+        requestFor({
+          messages: [
+            { role: "system", content: "Be concise." },
+            { role: "user", content: "Hello" },
+          ],
+        }),
+      ),
+    );
+
+    expect(events[0]).toEqual({ type: "start", route });
+    expect(textOf(events)).toBe("Hi");
+    expect(fallbackSetup.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(fallbackSetup.recording.requests, 0)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+    expect(bodyOf(requestAt(fallbackSetup.recording.requests, 1)).cache_control).toBeUndefined();
+    expect(bodyOf(requestAt(fallbackSetup.recording.requests, 1)).system).toEqual([
+      { type: "text", text: "Be concise.", cache_control: { type: "ephemeral" } },
+    ]);
+    fallbackSetup.recording.assertExhausted();
+
+    // SSE error after HTTP 200 never triggers a cache retry or memo downgrade.
+    const sseErrSetup = setup([
+      sseResponse([
+        {
+          event: "error",
+          data: {
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              message: "cache_control rejected mid-stream",
+            },
+          },
+        },
+      ]),
+      sseResponse(textStreamFrames(["Recovered"])),
+    ]);
+
+    const failed = await drain(
+      sseErrSetup.transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
+    );
+    expect(failed.error).toBeInstanceOf(PelenError);
+    expect((failed.error as PelenError).code).toBe("invalid_request");
+    expect(sseErrSetup.recording.requests).toHaveLength(1);
+
+    const next = await collect(
+      sseErrSetup.transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
+    );
+    expect(textOf(next)).toBe("Recovered");
+    expect(sseErrSetup.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(sseErrSetup.recording.requests, 1)).cache_control).toEqual({
+      type: "ephemeral",
+    });
+    sseErrSetup.recording.assertExhausted();
+  });
+
+  it("isolates capability memoization per model on the same transport instance", async () => {
+    const modelARoute: Route = { provider: "anthropic", model: "claude-sonnet-5-5" };
+    const modelBRoute: Route = { provider: "anthropic", model: "claude-haiku-5-5" };
+
+    const { transport, recording } = setup([
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: { type: "invalid_request_error", param: "ttl", message: "ttl unsupported" },
+        },
+      },
+      {
+        status: 400,
+        json: {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            param: "cache_control",
+            message: "top-level cache_control unsupported",
+          },
+        },
+      },
+      messageResponse(),
+      messageResponse(),
+    ]);
+
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "Hello" }],
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    await transport.complete(requestFor(req, { route: modelARoute }));
+    expect(recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toBeUndefined();
+
+    // Model B is unaffected by model A's downgrades.
+    await transport.complete(requestFor(req, { route: modelBRoute }));
+    expect(recording.requests).toHaveLength(4);
+    expect(bodyOf(requestAt(recording.requests, 3)).cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "1h",
+    });
     recording.assertExhausted();
   });
 });
