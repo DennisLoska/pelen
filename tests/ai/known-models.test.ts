@@ -42,8 +42,18 @@ describe("Known Models", () => {
       "claude-3-5-haiku-latest", "claude-3-haiku",
     ]);
     expect(ids("opencode-go", "current")).toEqual([
-      "glm-5.4", "glm-5.3", "glm-5.3-flash", "deepseek-v4-pro", "deepseek-v4.1-flash", "kimi-k3.1-pro", "kimi-k3",
-      "minimax-m3", "qwen3.8-max", "qwen3.8-flash", "mimo-v2.6-pro", "hy4-flash", "gpt-6-luna", "claude-haiku-5-5",
+      "glm-5.4", "glm-5.3", "glm-5.3-fast", "glm-5.3-flash",
+      "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-fast",
+      "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3.1-pro-fast", "kimi-k3",
+      "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
+      "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus",
+      "mimo-v2.6-pro", "mimo-v2.6-flash",
+      "hy4", "hy4-flash",
+      "muse-ember-1.1",
+      "grok-4.7", "longcat-2.5", "step-5",
+      "subq-savant-1.5", "subq-savant-1.4",
+      "beam-contributor", "iceman-contributor-free",
+      "gpt-6-luna", "gpt-5.6-luna", "claude-haiku-5-5",
     ]);
     expect(ids("opencode-go", "deprecated")).toEqual(["glm-5", "glm-5.2"]);
     expect(ids("gemini", "current")).toEqual([
@@ -54,7 +64,7 @@ describe("Known Models", () => {
     ]);
     expect(Object.keys(KNOWN_MODELS.openai)).toHaveLength(15);
     expect(Object.keys(KNOWN_MODELS.anthropic)).toHaveLength(28);
-    expect(Object.keys(KNOWN_MODELS["opencode-go"])).toHaveLength(16);
+    expect(Object.keys(KNOWN_MODELS["opencode-go"])).toHaveLength(35);
     expect(Object.keys(KNOWN_MODELS.gemini)).toHaveLength(9);
   });
 
@@ -219,6 +229,7 @@ describe("Known Models", () => {
     expectTypeOf<"gpt-4o-mini">().not.toMatchTypeOf<CurrentModelId<"openai">>();
     expectTypeOf<"claude-sonnet-4-5">().not.toMatchTypeOf<CurrentModelId<"anthropic">>();
     expectTypeOf<"gpt-6-luna">().toMatchTypeOf<CurrentModelId<"opencode-go">>();
+    expectTypeOf<"muse-ember-1.1">().toMatchTypeOf<CurrentModelId<"opencode-go">>();
     expectTypeOf<"my-finetune">().toMatchTypeOf<ModelId<"openai">>();
     expectTypeOf<CurrentModelId<"gemini">>().toEqualTypeOf<
       "gemini-4-carbon" | "gemini-4-hydrogen" | "gemini-3.8-flash" | "gemini-3.5-flash"

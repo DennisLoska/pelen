@@ -202,28 +202,66 @@ export interface OpenCodeGoKnownModels {
   readonly "glm-5.4": KnownModelEntry<"current">;
   /** GLM 5.3. */
   readonly "glm-5.3": KnownModelEntry<"current">;
+  /** GLM 5.3 Fast. */
+  readonly "glm-5.3-fast": KnownModelEntry<"current">;
   /** GLM 5.3 Flash. */
   readonly "glm-5.3-flash": KnownModelEntry<"current">;
   /** DeepSeek V4 Pro. */
   readonly "deepseek-v4-pro": KnownModelEntry<"current">;
   /** DeepSeek V4.1 Flash. */
   readonly "deepseek-v4.1-flash": KnownModelEntry<"current">;
+  /** DeepSeek V4.1 Flash Fast. */
+  readonly "deepseek-v4.1-flash-fast": KnownModelEntry<"current">;
+  /** Kimi K3.2 Flash. */
+  readonly "kimi-k3.2-flash": KnownModelEntry<"current">;
   /** Kimi K3.1 Pro. */
   readonly "kimi-k3.1-pro": KnownModelEntry<"current">;
+  /** Kimi K3.1 Pro Fast. */
+  readonly "kimi-k3.1-pro-fast": KnownModelEntry<"current">;
   /** Kimi K3. */
   readonly "kimi-k3": KnownModelEntry<"current">;
+  /** MiniMax M4. */
+  readonly "minimax-m4": KnownModelEntry<"current">;
+  /** MiniMax M3.1 Flash. */
+  readonly "minimax-m3.1-flash": KnownModelEntry<"current">;
   /** MiniMax M3. */
   readonly "minimax-m3": KnownModelEntry<"current">;
+  /** Qwen 4 Max. */
+  readonly "qwen4-max": KnownModelEntry<"current">;
   /** Qwen 3.8 Max. */
   readonly "qwen3.8-max": KnownModelEntry<"current">;
   /** Qwen 3.8 Flash. */
   readonly "qwen3.8-flash": KnownModelEntry<"current">;
+  /** Qwen 3.7 Plus. */
+  readonly "qwen3.7-plus": KnownModelEntry<"current">;
   /** MiMo V2.6 Pro. */
   readonly "mimo-v2.6-pro": KnownModelEntry<"current">;
+  /** MiMo V2.6 Flash. */
+  readonly "mimo-v2.6-flash": KnownModelEntry<"current">;
+  /** Hunyuan 4. */
+  readonly "hy4": KnownModelEntry<"current">;
   /** Hunyuan 4 Flash. */
   readonly "hy4-flash": KnownModelEntry<"current">;
+  /** Muse Ember 1.1. */
+  readonly "muse-ember-1.1": KnownModelEntry<"current">;
+  /** Grok 4.7. */
+  readonly "grok-4.7": KnownModelEntry<"current">;
+  /** LongCat 2.5. */
+  readonly "longcat-2.5": KnownModelEntry<"current">;
+  /** Step 5. */
+  readonly "step-5": KnownModelEntry<"current">;
+  /** SubQ Savant 1.5. */
+  readonly "subq-savant-1.5": KnownModelEntry<"current">;
+  /** SubQ Savant 1.4. */
+  readonly "subq-savant-1.4": KnownModelEntry<"current">;
+  /** Beam Contributor. */
+  readonly "beam-contributor": KnownModelEntry<"current">;
+  /** Iceman Contributor Free. */
+  readonly "iceman-contributor-free": KnownModelEntry<"current">;
   /** GPT-6 Luna proxied through OpenCode Go. */
   readonly "gpt-6-luna": KnownModelEntry<"current">;
+  /** GPT-5.6 Luna proxied through OpenCode Go. */
+  readonly "gpt-5.6-luna": KnownModelEntry<"current">;
   /** Claude Haiku 5.5 proxied through OpenCode Go. */
   readonly "claude-haiku-5-5": KnownModelEntry<"current">;
   /**
@@ -372,17 +410,36 @@ const ANTHROPIC: AnthropicKnownModels = {
 const OPENCODE_GO: OpenCodeGoKnownModels = {
   "glm-5.4": { lifecycle: "current", label: "GLM 5.4", family: "glm" },
   "glm-5.3": { lifecycle: "current", label: "GLM 5.3", family: "glm" },
+  "glm-5.3-fast": { lifecycle: "current", label: "GLM 5.3 Fast", family: "glm" },
   "glm-5.3-flash": { lifecycle: "current", label: "GLM 5.3 Flash", family: "glm" },
   "deepseek-v4-pro": { lifecycle: "current", label: "DeepSeek V4 Pro", family: "deepseek" },
   "deepseek-v4.1-flash": { lifecycle: "current", label: "DeepSeek V4.1 Flash", family: "deepseek" },
+  "deepseek-v4.1-flash-fast": { lifecycle: "current", label: "DeepSeek V4.1 Flash Fast", family: "deepseek" },
+  "kimi-k3.2-flash": { lifecycle: "current", label: "Kimi K3.2 Flash", family: "kimi" },
   "kimi-k3.1-pro": { lifecycle: "current", label: "Kimi K3.1 Pro", family: "kimi" },
+  "kimi-k3.1-pro-fast": { lifecycle: "current", label: "Kimi K3.1 Pro Fast", family: "kimi" },
   "kimi-k3": { lifecycle: "current", label: "Kimi K3", family: "kimi" },
+  "minimax-m4": { lifecycle: "current", label: "MiniMax M4", family: "minimax" },
+  "minimax-m3.1-flash": { lifecycle: "current", label: "MiniMax M3.1 Flash", family: "minimax" },
   "minimax-m3": { lifecycle: "current", label: "MiniMax M3", family: "minimax" },
+  "qwen4-max": { lifecycle: "current", label: "Qwen 4 Max", family: "qwen" },
   "qwen3.8-max": { lifecycle: "current", label: "Qwen 3.8 Max", family: "qwen" },
   "qwen3.8-flash": { lifecycle: "current", label: "Qwen 3.8 Flash", family: "qwen" },
+  "qwen3.7-plus": { lifecycle: "current", label: "Qwen 3.7 Plus", family: "qwen" },
   "mimo-v2.6-pro": { lifecycle: "current", label: "MiMo V2.6 Pro", family: "mimo" },
+  "mimo-v2.6-flash": { lifecycle: "current", label: "MiMo V2.6 Flash", family: "mimo" },
+  "hy4": { lifecycle: "current", label: "Hunyuan 4", family: "hy" },
   "hy4-flash": { lifecycle: "current", label: "Hunyuan 4 Flash", family: "hy" },
+  "muse-ember-1.1": { lifecycle: "current", label: "Muse Ember 1.1", family: "muse" },
+  "grok-4.7": { lifecycle: "current", label: "Grok 4.7", family: "grok" },
+  "longcat-2.5": { lifecycle: "current", label: "LongCat 2.5", family: "longcat" },
+  "step-5": { lifecycle: "current", label: "Step 5", family: "step" },
+  "subq-savant-1.5": { lifecycle: "current", label: "SubQ Savant 1.5", family: "subq" },
+  "subq-savant-1.4": { lifecycle: "current", label: "SubQ Savant 1.4", family: "subq" },
+  "beam-contributor": { lifecycle: "current", label: "Beam Contributor", family: "beam" },
+  "iceman-contributor-free": { lifecycle: "current", label: "Iceman Contributor Free", family: "iceman" },
   "gpt-6-luna": { lifecycle: "current", label: "GPT-6 Luna (via OpenCode Go)", family: "luna" },
+  "gpt-5.6-luna": { lifecycle: "current", label: "GPT-5.6 Luna (via OpenCode Go)", family: "luna" },
   "claude-haiku-5-5": { lifecycle: "current", label: "Claude Haiku 5.5 (via OpenCode Go)", family: "haiku" },
   "glm-5": { lifecycle: "deprecated", label: "GLM 5", family: "glm", replacement: "glm-5.4" },
   "glm-5.2": { lifecycle: "deprecated", label: "GLM 5.2", family: "glm", replacement: "glm-5.4" },
@@ -442,8 +499,11 @@ export const KNOWN_MODEL_PATTERNS: Readonly<Record<KnownModelProvider, readonly 
   openai: Object.freeze([/\bgpt-\d(?:[\w.-]*\w)?/, /\bo[134](?:-mini|-pro)?\b/]),
   anthropic: Object.freeze([/\bclaude-(?:opus|sonnet|haiku|fable|mythos|\d)(?:[\w.-]*\w)?/]),
   "opencode-go": Object.freeze([
-    /\bglm-\d(?:[\w.-]*\w)?/, /\bdeepseek-[\w.-]*\w/, /\bkimi-[\w.-]*\w/, /\bhy\d+-[\w.-]*\w/,
+    /\bglm-\d(?:[\w.-]*\w)?/, /\bdeepseek-[\w.-]*\w/, /\bkimi-[\w.-]*\w/, /\bhy\d+(?:-[\w.-]*\w)?\b/,
     /\bqwen\d(?:[\w.-]*\w)?/, /\bminimax-m\d(?:[\w.-]*\w)?/, /\bmimo-v\d(?:[\w.-]*\w)?/,
+    /\bmuse-ember-[\w.-]*\w/, /\bgrok-\d(?:[\w.-]*\w)?/, /\blongcat-\d(?:[\w.-]*\w)?/,
+    /\bstep-[5-9]\d*(?:[\w.-]*\w)?/, /\bsubq-savant-[\w.-]*\w/,
+    /\bbeam-contributor\b/, /\biceman-contributor(?:-[\w.-]*\w)?\b/,
   ]),
   gemini: Object.freeze([/\bgemini-\d(?:[\w.-]*\w)?/]),
 });
