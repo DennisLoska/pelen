@@ -339,6 +339,7 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
                 {(id) => {
                   const summary = () => providerSummaryById().get(id);
                   const isSearching = () => query().trim() !== "";
+                  const isSelected = () => activeProvider() === id;
                   const countText = () => {
                     const item = summary();
                     if (!item) return "0/0";
@@ -350,9 +351,12 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
                       <span>{nameOf(id)}</span>
                       <span
                         aria-hidden="true"
+                        data-tab-count=""
                         class={cn(
-                          "rounded-full bg-background/70 px-1.5 py-0.5 text-[11px] leading-none font-normal tabular-nums text-muted-foreground",
-                          "[[data-selected]_&]:bg-muted [[data-selected]_&]:text-foreground",
+                          "rounded-full px-1.5 py-0.5 text-[11px] leading-none font-normal tabular-nums",
+                          isSelected()
+                            ? "bg-muted text-foreground"
+                            : "bg-background/70 text-muted-foreground",
                           dimmed() && "opacity-50",
                         )}
                       >

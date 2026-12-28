@@ -1632,8 +1632,8 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     expect(list).toHaveClass(
       "grid",
       "grid-cols-[minmax(0,1fr)_auto]",
-      "@xl:grid-cols-[minmax(12rem,16.5rem)_minmax(10rem,1fr)_auto_auto]",
-      "@3xl:grid-cols-[minmax(15rem,18.5rem)_minmax(12rem,1fr)_auto_auto]",
+      "@2xl:grid-cols-[minmax(10.5rem,14.5rem)_minmax(11rem,1fr)_auto_auto]",
+      "@3xl:grid-cols-[minmax(13.5rem,17.5rem)_minmax(12rem,1fr)_auto_auto]",
     );
     expect(firstRow).toHaveClass("col-span-full", "grid", "grid-cols-subgrid");
 
@@ -1641,32 +1641,32 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     const stepBadges = rows().map((row) => row.querySelector('[data-step-index]')?.textContent);
     expect(stepBadges).toEqual(["1", "2", "3"]);
 
-    // Model select sits in its own full-width subgrid column (col 1 row 2 on mobile, col 2 row 1 on @xl)
+    // Model select sits in its own full-width subgrid column (col 1 row 2 on mobile, col 2 row 1 on @2xl)
     const selectCell = select.closest('[data-no-drag]') as HTMLElement;
     expect(selectCell).not.toBeNull();
-    expect(selectCell).toHaveClass("col-start-1", "row-start-2", "@xl:col-start-2", "@xl:row-start-1");
+    expect(selectCell).toHaveClass("col-start-1", "row-start-2", "@2xl:col-start-2", "@2xl:row-start-1");
     expect(selectCell).not.toContainElement(refresh);
 
-    // Source badge and refresh sit in their own right-aligned subgrid column (col 2 row 2 on mobile, col 3 row 1 on @xl)
+    // Source badge and refresh sit in their own right-aligned subgrid column (col 2 row 2 on mobile, col 3 row 1 on @2xl)
     const sourceCell = refresh.closest('[data-no-drag]') as HTMLElement;
     expect(sourceCell).not.toBeNull();
     expect(sourceCell).toContainElement(refresh);
-    expect(sourceCell).toHaveClass("col-start-2", "row-start-2", "@xl:col-start-3", "@xl:row-start-1");
+    expect(sourceCell).toHaveClass("col-start-2", "row-start-2", "@2xl:col-start-3", "@2xl:row-start-1");
 
-    // Reorder and remove actions sit in col 2 row 1 on mobile and col 4 row 1 on @xl
+    // Reorder and remove actions sit in col 2 row 1 on mobile and col 4 row 1 on @2xl
     const headerActions = up.parentElement as HTMLElement;
     expect(headerActions).toContainElement(down);
     expect(headerActions).toContainElement(remove);
     expect(headerActions).not.toContainElement(refresh);
-    expect(headerActions).toHaveClass("col-start-2", "row-start-1", "@xl:col-start-4", "@xl:row-start-1");
+    expect(headerActions).toHaveClass("col-start-2", "row-start-1", "@2xl:col-start-4", "@2xl:row-start-1");
 
     // Dense ladder controls avoid 44px mobile min-height bloat
     for (const control of [select, refresh, up, down, remove, handle]) {
       expect(control).not.toHaveClass("max-md:min-h-11");
     }
 
-    // Status message spans full width and aligns under provider name on @xl
-    expect(statusRegion).toHaveClass("col-span-full", "@xl:pl-7");
+    // Status message spans full width and aligns under provider name on @2xl
+    expect(statusRegion).toHaveClass("col-span-full", "@2xl:pl-7");
     expect(statusRegion).not.toHaveClass("pl-6");
   });
 

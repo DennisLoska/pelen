@@ -128,6 +128,25 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   expect(Math.abs(firstSelectBox!.x - secondSelectBox!.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(firstSelectBox!.width - secondSelectBox!.width)).toBeLessThanOrEqual(1);
 
+  // Verify no horizontal overflow at narrow split/sidebar container widths (e.g. ~600px container)
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 920, height: originalViewport?.height ?? 800 });
+  const narrowOverflow = await page.getByRole("list", { name: "Fallback routes" }).evaluate((ol) => {
+    const olRect = ol.getBoundingClientRect();
+    return Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
+      const rect = li.getBoundingClientRect();
+      return {
+        rightOverflow: Math.round(rect.right - olRect.right),
+        scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
+      };
+    });
+  });
+  for (const row of narrowOverflow) {
+    expect(row.rightOverflow).toBeLessThanOrEqual(1);
+    expect(row.scrollOverflow).toBeLessThanOrEqual(1);
+  }
+  if (originalViewport) await page.setViewportSize(originalViewport);
+
   await page.getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 up" }).click();
   await page.getByRole("button", { name: "Save ladder" }).click();
   await expect(summary).toBeVisible();

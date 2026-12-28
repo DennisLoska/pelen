@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AiModelSettings, AiProviderModels } from "../../src/chat/index.js";
 import type { AiModelsController, AiProviderDiscoveryState } from "../../src/ui/ai/create-models-controller.js";
 import { ModelManager } from "../../src/ui/ai/model-manager.js";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../src/ui/primitives/tabs.js";
 
 const CHECKED_AT = "2026-12-23T10:00:00.000Z";
 const providers = [
@@ -182,6 +183,44 @@ describe("ModelManager", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByRole("list", { name: "OpenAI model list" })).toHaveAttribute("tabindex", "0");
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("keeps unselected tab count pill styling distinct when nested inside an outer selected TabsContent", async () => {
+    const user = userEvent.setup();
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna", "gpt-6.2-sol"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+    render(() => (
+      <Tabs defaultValue="providers">
+        <TabsList>
+          <TabsTrigger value="providers">Providers</TabsTrigger>
+        </TabsList>
+        <TabsContent value="providers">
+          <ModelManager providers={providers} catalog={[]} modelSettings={settings} models={models} />
+        </TabsContent>
+      </Tabs>
+    ));
+
+    const openAiCount = screen.getByRole("tab", { name: "OpenAI" }).querySelector("[data-tab-count]")!;
+    const anthropicCount = screen.getByRole("tab", { name: "Anthropic" }).querySelector("[data-tab-count]")!;
+    expect(openAiCount).toHaveClass("bg-muted", "text-foreground");
+    expect(openAiCount).not.toHaveClass("bg-background/70");
+    expect(anthropicCount).toHaveClass("bg-background/70", "text-muted-foreground");
+    expect(anthropicCount).not.toHaveClass("bg-muted");
+
+    await user.click(screen.getByRole("tab", { name: "Anthropic" }));
+    expect(anthropicCount).toHaveClass("bg-muted", "text-foreground");
+    expect(openAiCount).toHaveClass("bg-background/70", "text-muted-foreground");
   });
 
   it("keeps focus and row order when discovery finishes", () => {
