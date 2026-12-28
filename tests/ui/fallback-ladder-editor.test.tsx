@@ -1669,4 +1669,36 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     expect(trailingGroup).toHaveClass("@xl:ml-auto");
     expect(trailingGroup).toContainElement(refresh);
   });
+
+  it("does not capture pointer or start a row drag when pressing a portaled Select option", async () => {
+    const user = userEvent.setup();
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const firstRow = initialRows[0]!;
+    const setPointerCapture = vi.fn();
+    Object.defineProperty(firstRow, "setPointerCapture", {
+      value: setPointerCapture,
+      configurable: true,
+    });
+
+    await openModelSelect(user, "anthropic");
+    const option = await screen.findByRole("option", { name: /claude-opus-5-5/i });
+
+    option.dispatchEvent(pointerEvent("pointerdown", { clientY: 26, pointerId: 7 }));
+    expect(setPointerCapture).not.toHaveBeenCalled();
+
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150, pointerId: 7 }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150, pointerId: 7 }));
+
+    await user.click(option);
+    await waitFor(() =>
+      expect(within(firstRow).getByRole("combobox", { name: /model for/i })).toHaveAttribute(
+        "data-value",
+        "claude-opus-5-5",
+      ),
+    );
+  });
 });

@@ -130,6 +130,27 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 down" })).toBeVisible();
   await checkA11y("settings");
 
+  // Select a different model from an existing draggable ladder row's dropdown and persist it
+  const firstRowModelSelect = steps.first().getByRole("combobox");
+  await firstRowModelSelect.click();
+  await page.getByRole("option", { name: /Pelenloth Reasoning/ }).click();
+  await expect(firstRowModelSelect).toContainText("Pelenloth Reasoning");
+  await expect(firstRowModelSelect).toHaveAttribute("data-value", "pelenloth-reasoning-v1");
+  await expect(firstRowModelSelect).toHaveAttribute("aria-expanded", "false");
+  const reasoningSummary = page.getByText("pelenloth-local/pelenloth-reasoning-v1 → pelenloth-local/pelenloth-smart-v1");
+  await page.getByRole("button", { name: "Save ladder" }).click();
+  await expect(reasoningSummary).toBeVisible();
+  await restart("settings");
+  await expect(reasoningSummary).toBeVisible();
+
+  // Switch back to Pelenloth Local Fast via the same dropdown before drag-and-drop check
+  const restoredRowSelect = steps.first().getByRole("combobox");
+  await restoredRowSelect.click();
+  await page.getByRole("option", { name: /Pelenloth Local Fast/ }).click();
+  await expect(restoredRowSelect).toHaveAttribute("data-value", "pelenloth-fast-v1");
+  await page.getByRole("button", { name: "Save ladder" }).click();
+  await expect(summary).toBeVisible();
+
   // Reorder back via pointer drag-and-drop on the drag handle and verify persistence
   const firstHandle = steps.first().locator('[data-drag-handle="true"]');
   const firstBox = await firstHandle.boundingBox();
