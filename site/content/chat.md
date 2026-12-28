@@ -65,6 +65,30 @@ export function Assistant() {
 - **Routing:** Pass `route: (ctx) => ...` for a Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` for Model and Ladder Overrides.
 - **Non-HTTP engine:** Use `createChatEngine(options)` directly in `@pelen/kit/rpc/server`, WebSockets, or workers to access `streamTurn`, session CRUD, optional `agent?: AgentDefinition<Ctx>`, and `ChatEngineError`.
 
+### Prompt caching
+
+Prompt caching works out of the box across multi-turn chats and Tool Loops:
+
+- **Privacy-safe session keys:** `createChatEngine` automatically derives an opaque SHA-256 `pelen-chat-<32-hex>` `promptCacheKey` per `(principal, sessionId)` and forwards it identically on every turn and Tool Loop step. Raw user or session IDs are never sent to LLM providers, and the derived key never overrides Router or Provider `promptCache: false` settings.
+- **Engine and handler overrides:** pass `CreateChatEngineOptions.promptCache` (also accepted by `createChatHandler` and `chatFeature`) as a static `PromptCacheOption` or a per-request `(ctx, { sessionId }) => ...` callback to override `agent.promptCache` or opt out (`false` / `"off"`).
+- **Prefix stability:** keep the system prompt, tool list and order, and static context stable across turns; place volatile timestamps, turn counters, or per-turn state in the latest user message so provider caches stay warm.
+- **Usage reporting:** `ChatUsage.cacheWriteInputTokens` is surfaced alongside `cachedInputTokens` in `done` events, persisted on `StoredChatMessage.usage`, rolled into `ChatState.sessionUsage`, and validated by `isChatUsage` and `ChatUsageSchema`.
+
+```ts
+import type { Router } from "@pelen/kit/ai";
+import { createChatEngine, memorySessionStore } from "@pelen/kit/chat/server";
+
+type Principal = { userId: string; plan: "free" | "pro" };
+declare const router: Router;
+
+export const cachedChatEngine = createChatEngine<Principal>({
+  router,
+  store: memorySessionStore<Principal>({ principal: (ctx) => ctx.userId }),
+  // Overrides agent.promptCache; omit to inherit Router/Provider defaults with the auto-derived session key.
+  promptCache: (ctx) => (ctx.plan === "pro" ? { mode: "auto", retention: "extended" } : "auto"),
+});
+```
+
 ## Chat Protocol v1
 
 `POST` JSON (`{ sessionId?, message: { content, attachments? }, regenerate?, clientMessageId? }`) with header `x-pelen-chat: 1` (`CHAT_PROTOCOL_HEADER`, `CHAT_PROTOCOL_VERSION`). Responses stream `text/event-stream`, one JSON Chat Event per `data:` frame:
@@ -334,7 +358,7 @@ export async function runVoiceDemo(): Promise<string> {
 
 Stream per-turn token and cost totals to the UI, attribute multi-step tool loops to sessions, and expose a read-only usage endpoint for dashboards:
 
-- **Turn and session usage:** `done.usage` (`ChatUsage`, validated by `isChatUsage`) carries optional `cachedInputTokens`, `estimatedCostUsd`, and `costIncomplete`. `reduceChat` rolls them into `ChatState.sessionUsage`, persisted on `StoredChatMessage.usage` and `ChatSessionSummary.usage`.
+- **Turn and session usage:** `done.usage` (`ChatUsage`, validated by `isChatUsage` and `ChatUsageSchema`) carries optional `cachedInputTokens`, `cacheWriteInputTokens`, `estimatedCostUsd`, and `costIncomplete`. `reduceChat` rolls them into `ChatState.sessionUsage`, persisted on `StoredChatMessage.usage` and `ChatSessionSummary.usage`.
 - **Tool-loop attribution:** `createChatEngine` and `runToolLoop` attach `UsageAttribution` (`scope: "chat"`, `sessionId`) to each call so the router's `UsageLedger` tracks multi-step turns.
 - **Usage service:** `createUsageService({ router, resolveQuery?, includeBudget? })` returns validated `UsageSnapshot` payloads and sanitized `UsageServiceError`s. Passing `resolveQuery(ctx, query)` scopes queries by tenant and defaults `includeBudget` to `false` so deployment-wide `BudgetPolicy` caps stay private.
 - **HTTP endpoint:** Mount `GET /api/ai/usage` (`cache-control: no-store`, `405` + `Allow: GET` for other methods) via `createUsageHandler` or `usageFeature`.

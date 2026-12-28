@@ -232,6 +232,66 @@ const router = pelen()
 
 Missing keys on pinned requests throw an `auth` `PelenError` whose `hint` lists checked sources, never values. See [Runtimes](runtimes.md) for per-runtime setup and Deno permissions.
 
+## Prompt caching
+
+`@pelen/kit/ai` enables cost-efficient prompt caching by default (`mode: "auto"`, `retention: "default"`) across all built-in providers:
+
+- **Anthropic (`anthropic-messages`):** sends top-level `cache_control: { type: "ephemeral" }` by default (adding `ttl: "1h"` when `retention: "extended"`). On HTTP 400 or 422 cache rejections, automatically downgrades `ttl` and placement (`top-level` -> `block-level` with up to 3 breakpoints on `system`, the last tool, and the last cacheable message block -> `none`) with bounded 256-entry FIFO per-model memoization so future calls skip rejected features immediately.
+- **OpenAI and OpenAI-compatible (`openai-chat`):** forwards `prompt_cache_key` (when configured or supplied by the Chat Engine) and `prompt_cache_retention: "24h"` (only when `retention: "extended"`). Memoizes HTTP 400 or 422 rejections per model (matched by `param` or error message) so incompatible endpoints do not pay repeated failed round-trips.
+- **Google Gemini (`google-gemini`):** relies on automatic implicit prefix caching via deterministic request serialization (no explicit `/cachedContents` lifecycle needed).
+- **OpenCode Go:** inherits OpenAI and Anthropic caching while keeping `MissingSessionID` diagnostics strictly ahead of cache fallback retries.
+
+Configure caching with the unified `PromptCacheOption` (`boolean | PromptCacheMode | PromptCacheConfig`, where `PromptCacheMode` is `"auto" | "off"` and `PromptCacheConfig` accepts optional `mode`, `key`, and `retention: PromptCacheRetention`, either `"default"` or `"extended"`):
+
+- **Layers:** set at the Router (`pelen().promptCache(...)` or `RouterConfig.promptCache`), Provider (`promptCache`), Model (`capabilities: { promptCache: false }` or `capabilities: { promptCacheKey: false }`), or Request (`promptCache` or `promptCacheKey`) layer.
+- **Precedence:** default -> router -> provider -> request for `mode` and `retention`; `request.promptCache.key` -> `request.promptCacheKey` -> provider `promptCache.key` -> router `promptCache.key` for cache keys.
+- **Opt-out:** pass `promptCache: false` or `promptCache: "off"` at any layer to suppress all provider cache directives and `prompt_cache_key`.
+- **Key safety:** never place secrets, credentials, or raw prompt text in custom cache keys.
+
+**Usage and pricing:** `ModelPricing.cacheWritePerMillionUsd` bills cache-creation tokens separately from regular and cached input tokens (defaulting to `inputPerMillionUsd` when omitted). Built-in `DEFAULT_MODEL_PRICING` ships Anthropic 5-minute 1.25x cache-write defaults and Gemini 2.5 cached input defaults; override `cacheWritePerMillionUsd` in `RouterConfig.pricing` when running 1-hour Anthropic writes. `cacheWriteInputTokens` is surfaced on `Usage`, `UsageRecord`, `UsageTotals`, `resolveUsageCostUsd`, `estimateUsageCostUsd`, and `router.usage.estimate`.
+
+```ts
+import {
+  anthropic,
+  memoryUsageLedger,
+  openai,
+  pelen,
+  type ModelPricing,
+  type PromptCacheOption,
+} from "@pelen/kit/ai";
+
+const extendedCache: PromptCacheOption = { mode: "auto", retention: "extended" };
+const claudePricing: ModelPricing = {
+  inputPerMillionUsd: 3,
+  outputPerMillionUsd: 15,
+  cachedInputPerMillionUsd: 0.3,
+  cacheWritePerMillionUsd: 6, // custom 1-hour write rate override
+};
+
+const cachedRouter = pelen()
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6-luna", promptCache: { mode: "auto", key: "docs-v1" } }))
+  .fallback("anthropic", "openai")
+  .promptCache(extendedCache)
+  .usage(memoryUsageLedger())
+  .pricing({ "claude-sonnet-5-5": claudePricing })
+  .build();
+
+const reply = await cachedRouter.complete({
+  messages: [{ role: "user", content: "Summarize this release." }],
+  // Opt out for a single request when needed:
+  promptCache: "off",
+});
+
+const estimatedUsd = cachedRouter.usage?.estimate("claude-sonnet-5-5", {
+  inputTokens: 10_000,
+  outputTokens: 400,
+  cachedInputTokens: 6_000,
+  cacheWriteInputTokens: 2_000,
+});
+console.log(reply.usage?.cacheWriteInputTokens, estimatedUsd);
+```
+
 ## Usage attribution and cost tracking
 
 Attach `UsageAttribution` (`scope`, optional `sessionId`, bounded string `tags`) to `complete`, `stream`, or `completeObject` to group usage by feature (`"chat"`, `"eval"`, or custom `UsageScope`) or tenant:

@@ -84,7 +84,7 @@ Run guardrails standalone via `runInputGuardrails`, `runOutputGuardrails`, and `
 
 ## Composing an agent
 
-`defineAgent` bundles `systemPrompt` (string, `PromptTemplate`, or async resolver), tools, guardrails, optional route pin, and `maxToolSteps` into an `AgentDefinition`:
+`defineAgent` bundles `systemPrompt` (string, `PromptTemplate`, or async resolver), tools, guardrails, optional route pin, `maxToolSteps`, and optional `promptCache` (`AgentDefinitionOptions.promptCache`, exposed as `AgentDefinition.promptCache` and overridable per chat engine via `CreateChatEngineOptions.promptCache`) into an `AgentDefinition`:
 
 ```ts continue
 import {
@@ -108,6 +108,7 @@ export const supportAgent = defineAgent({
   systemPrompt: prompt,
   tools: [renderChart],
   maxToolSteps: 4,
+  promptCache: { mode: "auto", retention: "default" },
   guardrails: {
     input: [
       maxLengthGuardrail(8000),
@@ -131,7 +132,7 @@ export const handleChat = createChatHandler({
 
 ## Usage ledger and budgets
 
-Track spend behind `UsageLedger`, enforce caps with `BudgetPolicy`, and normalize rate-limit headers with `parseRateLimitHeaders` (see [Usage attribution and cost tracking](ai.md#usage-attribution-and-cost-tracking) for scoped queries and attribution tags). `ModelPricing` uses USD per million tokens (`inputPerMillionUsd`, `outputPerMillionUsd`, optional `cachedInputPerMillionUsd`); supply your contracted rates instead of relying on built-in legacy defaults.
+Track spend behind `UsageLedger`, enforce caps with `BudgetPolicy`, and normalize rate-limit headers with `parseRateLimitHeaders` (see [Usage attribution and cost tracking](ai.md#usage-attribution-and-cost-tracking) for scoped queries and attribution tags). `ModelPricing` uses USD per million tokens (`inputPerMillionUsd`, `outputPerMillionUsd`, optional `cachedInputPerMillionUsd`, and optional `cacheWritePerMillionUsd` defaulting to `inputPerMillionUsd`); `UsageRecord` and `UsageTotals` track `cacheWriteInputTokens` alongside `cachedInputTokens`. Supply your contracted rates instead of relying on built-in legacy defaults.
 
 ```ts
 import {
