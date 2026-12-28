@@ -5,7 +5,6 @@ import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AiProviderStatus,
-  AiSettingsClient,
   AiSettingsSnapshot,
   AiVoiceSettingsClient,
   AiVoiceSettingsSnapshot,
@@ -13,6 +12,7 @@ import type {
 import { AiSettingsPanel } from "../../../src/ui/ai/ai-settings-panel.js";
 import { createAiSettings } from "../../../src/ui/ai/create-ai-settings.js";
 import { PelenApiProvider } from "../../../src/ui/api/pelen-api.js";
+import { ChatSettingsPanel } from "../../../src/ui/chat/chat-settings-panel.js";
 import { PelenUiProvider } from "../../../src/ui/i18n/index.js";
 import type { BrowserSpeechEnv } from "../../../src/ui/voice/browser-speech.js";
 import {
@@ -383,7 +383,7 @@ describe("VoiceSettingsCard", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("integrates into AiSettingsPanel when voiceSettings is present and respects sections.voice=false", async () => {
+  it("integrates into ChatSettingsPanel with PelenApiProvider auto-fetch and is no longer embedded in AiSettingsPanel", async () => {
     const user = userEvent.setup();
     let currentSnapshot: AiSettingsSnapshot = {
       ...defaultsSnapshot,
@@ -415,7 +415,8 @@ describe("VoiceSettingsCard", () => {
 
     const { unmount } = render(() => (
       <PelenApiProvider apiBase="/api">
-        <AiSettingsPanel
+        <ChatSettingsPanel
+          persist={false}
           fetch={fetchMock}
           voiceCardProps={{
             defaultMode: "provider",
@@ -434,7 +435,7 @@ describe("VoiceSettingsCard", () => {
     ));
 
     expect(await screen.findByText("Voice & Speech-to-Text")).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: /GPT-4o Transcribe/i }));
+    await user.click(await screen.findByRole("radio", { name: /GPT-4o Transcribe/i }));
     await user.click(screen.getByRole("button", { name: /Save Voice Override/i }));
 
     await waitFor(() => {
@@ -446,13 +447,19 @@ describe("VoiceSettingsCard", () => {
     expect(await screen.findByText("Voice Override")).toBeInTheDocument();
     unmount();
 
-    // sections.voice = false hides the VoiceSettingsCard
-    render(() => (
-      <AiSettingsPanel
-        snapshot={currentSnapshot}
-        sections={{ voice: false }}
+    // sections.stt = false hides the STT toggle and embedded VoiceSettingsCard
+    const { unmount: unmountHidden } = render(() => (
+      <ChatSettingsPanel
+        persist={false}
+        voiceSettings={sampleVoiceSettings}
+        sections={{ stt: false }}
       />
     ));
+    expect(screen.queryByText("Voice & Speech-to-Text")).toBeNull();
+    unmountHidden();
+
+    // AiSettingsPanel no longer embeds VoiceSettingsCard even when voiceSettings is on the snapshot
+    render(() => <AiSettingsPanel snapshot={currentSnapshot} />);
     expect(screen.queryByText("Voice & Speech-to-Text")).toBeNull();
   });
 
@@ -627,42 +634,20 @@ describe("VoiceSettingsCard", () => {
     });
   });
 
-  it("suppresses PelenApiProvider fallback in AiSettingsPanel controlled snapshot and client-without-voice modes (F2)", async () => {
+  it("suppresses PelenApiProvider fallback in ChatSettingsPanel controlled voiceSettings mode (F2)", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const snapWithVoice: AiSettingsSnapshot = {
-      ...defaultsSnapshot,
-      voiceSettings: sampleVoiceSettings,
-    };
 
-    const { unmount } = render(() => (
+    render(() => (
       <PelenApiProvider apiBase="/api">
-        <AiSettingsPanel
-          snapshot={snapWithVoice}
+        <ChatSettingsPanel
+          persist={false}
+          voiceSettings={sampleVoiceSettings}
           voiceCardProps={{ defaultMode: "provider", persistMode: false }}
         />
       </PelenApiProvider>
     ));
 
     expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    unmount();
-
-    const clientWithoutVoice: AiSettingsClient = {
-      get: vi.fn(async () => snapWithVoice),
-      save: vi.fn(async () => snapWithVoice),
-      reset: vi.fn(async () => snapWithVoice),
-    };
-    render(() => (
-      <PelenApiProvider apiBase="/api">
-        <AiSettingsPanel
-          client={clientWithoutVoice}
-          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-        />
-      </PelenApiProvider>
-    ));
-
-    expect(await screen.findByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   });

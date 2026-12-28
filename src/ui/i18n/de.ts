@@ -131,6 +131,19 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     cancelBulkDelete: "Mehrfachlöschen abbrechen",
     cancel: "Abbrechen",
   },
+  chatSettings: {
+    title: "Chat",
+    description: "Schwebenden Assistenten-Button, Datei-Uploads und Spracheingabe steuern.",
+    floatingButtonLabel: "Schwebender Chat-Button",
+    floatingButtonDescription:
+      "Schwebenden Button anzeigen, um die Chat-Seitenleiste von jeder Seite zu öffnen.",
+    attachmentsLabel: "Datei-Uploads",
+    attachmentsDescription:
+      "Anhängen von Bildern, Audio und Dokumenten an Chat-Nachrichten erlauben.",
+    sttLabel: "Spracherkennung",
+    sttDescription:
+      "Mikrofon-Diktat im Chat-Eingabefeld und Spracherkennungs-Einstellungen aktivieren.",
+  },
   aiSettings: {
     updateErrorTitle: "KI-Einstellungen konnten nicht aktualisiert werden.",
     updateErrorDescription: "Bitte erneut versuchen.",

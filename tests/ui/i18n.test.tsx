@@ -25,6 +25,7 @@ import {
   ChatMessage,
   ChatPanel,
   ChatSessionList,
+  ChatSettingsPanel,
   ChatSidebar,
   ChatThread,
   CodeBlock,
@@ -833,6 +834,34 @@ describe("Chat components live localization", () => {
       expect(screen.getByRole("complementary", { name: "Assistant" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Close assistant" })).toBeInTheDocument();
       expect(screen.getByText("1 message")).toBeInTheDocument();
+    });
+  });
+
+  it("localizes ChatSettingsPanel live across en -> de -> en", async () => {
+    const [locale, setLocale] = createSignal<PelenUiLocale>("en");
+    render(() => (
+      <PelenUiProvider locale={locale()}>
+        <ChatSettingsPanel persist={false} />
+      </PelenUiProvider>
+    ));
+
+    expect(screen.getByRole("heading", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Floating chat button" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "File uploads" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Speech-to-text" })).toBeInTheDocument();
+
+    setLocale("de");
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "Schwebender Chat-Button" })).toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "Datei-Uploads" })).toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "Spracherkennung" })).toBeInTheDocument();
+    });
+
+    setLocale("en");
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "Floating chat button" })).toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "File uploads" })).toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "Speech-to-text" })).toBeInTheDocument();
     });
   });
 });

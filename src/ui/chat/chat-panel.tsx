@@ -1,4 +1,4 @@
-import { children, createMemo, For, Show, type JSX } from "solid-js";
+import { children, createEffect, createMemo, For, Show, type JSX } from "solid-js";
 import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { CostBadge } from "../ai/cost-badge.js";
 import { cn } from "../cn.js";
@@ -11,6 +11,7 @@ import {
   useShowUsage,
   type ChatRendererProps,
 } from "./chat-renderers.js";
+import { useChatSettings } from "./chat-settings.js";
 import { ChatThread } from "./chat-thread.js";
 import type { PelenChat } from "./create-pelen-chat.js";
 
@@ -99,10 +100,25 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
  */
 export function ChatPanel(props: ChatPanelProps): JSX.Element {
   const ui = usePelenUi();
+  const chatSettings = useChatSettings();
   // Read `chat` once per change: an inline `chat={createPelenChat(...)}` compiles to a
   // getter that would otherwise build a fresh chat on every access.
   const chat = createMemo(() => props.chat);
   const showUsage = useShowUsage(props);
+  const attachmentsDisabledBySettings = (): boolean =>
+    chatSettings !== undefined && !chatSettings.allowAttachments();
+  const sttDisabledBySettings = (): boolean =>
+    chatSettings !== undefined && !chatSettings.sttEnabled();
+
+  createEffect(() => {
+    if (!sttDisabledBySettings()) {
+      return;
+    }
+    const voice = props.composer?.voice;
+    if (voice !== undefined && (voice.state === "recording" || voice.state === "transcribing")) {
+      voice.onCancel?.();
+    }
+  });
   const streaming = (): boolean => chat().status() === "streaming";
   const sessionUsageDisplay = createMemo(() =>
     showUsage() ? resolveChatUsageDisplay(chat().sessionUsage?.()) : undefined,
@@ -157,6 +173,22 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
       onRemoveAttachment: uploads.remove,
       onRetryAttachment: uploads.retry,
     };
+  });
+
+  const effectiveComposerProps = createMemo(() => {
+    const merged: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming"> = {
+      ...(props.composer ?? {}),
+      ...managedComposerProps(),
+    };
+    if (attachmentsDisabledBySettings()) {
+      merged.allowAttachments = false;
+      delete merged.onAttach;
+    }
+    if (sttDisabledBySettings()) {
+      delete merged.voice;
+      delete merged.micSlot;
+    }
+    return merged;
   });
 
   const header = children(() => props.header);
@@ -319,8 +351,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
         </Show>
         <div class="shrink-0 p-3">
           <ChatComposer
-            {...(props.composer ?? {})}
-            {...managedComposerProps()}
+            {...effectiveComposerProps()}
             streaming={streaming()}
             onSend={handleSend}
             onStop={() => chat().stop()}

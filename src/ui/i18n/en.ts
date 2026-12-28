@@ -131,6 +131,17 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
     cancelBulkDelete: "Cancel bulk delete",
     cancel: "Cancel",
   },
+  chatSettings: {
+    title: "Chat",
+    description: "Control the floating assistant button, file uploads, and voice input.",
+    floatingButtonLabel: "Floating chat button",
+    floatingButtonDescription: "Show the floating button to open the chat sidebar from any page.",
+    attachmentsLabel: "File uploads",
+    attachmentsDescription: "Allow attaching images, audio, and documents to chat messages.",
+    sttLabel: "Speech-to-text",
+    sttDescription:
+      "Enable microphone dictation in the chat composer and voice transcription settings.",
+  },
   aiSettings: {
     updateErrorTitle: "Could not update AI settings.",
     updateErrorDescription: "Please try again.",

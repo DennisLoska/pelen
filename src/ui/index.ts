@@ -18,6 +18,7 @@ export {
   type PelenUiAiSettingsMessages,
   type PelenUiBuiltInLocale,
   type PelenUiChatMessages,
+  type PelenUiChatSettingsMessages,
   type PelenUiCodeMessages,
   type PelenUiContextValue,
   type PelenUiDataMessages,
@@ -447,6 +448,21 @@ export {
   type ChatSessionListProps,
 } from "./chat/chat-session-list.js";
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";
+export {
+  ChatSettingsProvider,
+  DEFAULT_CHAT_SETTINGS_STORAGE_KEY,
+  createChatSettings,
+  useChatSettings,
+  type ChatSettingsController,
+  type ChatSettingsProviderProps,
+  type ChatSettingsState,
+  type CreateChatSettingsOptions,
+} from "./chat/chat-settings.js";
+export {
+  ChatSettingsPanel,
+  type ChatSettingsPanelProps,
+  type ChatSettingsPanelSections,
+} from "./chat/chat-settings-panel.js";
 export {
   ChatLauncher,
   type ChatLauncherPosition,

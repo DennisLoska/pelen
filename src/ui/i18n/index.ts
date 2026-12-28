@@ -6,6 +6,7 @@ export type {
   PelenUiAiSettingsMessages,
   PelenUiBuiltInLocale,
   PelenUiChatMessages,
+  PelenUiChatSettingsMessages,
   PelenUiCodeMessages,
   PelenUiContextValue,
   PelenUiDataMessages,
