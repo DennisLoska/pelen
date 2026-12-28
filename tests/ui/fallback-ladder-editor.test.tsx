@@ -1652,4 +1652,21 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     expect(statusRegion).not.toHaveClass("pl-6");
     expect(statusRegion).toHaveClass("@xl:pl-6");
   });
+
+  it("keeps the model dropdown anchored left beside the provider and pushes source badge and refresh right on wide containers", () => {
+    renderEditor({ client: createClient().client });
+    const firstRow = rowFor("anthropic");
+
+    const select = within(firstRow).getByRole("combobox", { name: "Model for Anthropic" });
+    const refresh = within(firstRow).getByRole("button", { name: "Refresh models for Anthropic" });
+    const modelGroup = select.closest('[data-no-drag]') as HTMLElement;
+    const rowGrid = modelGroup.parentElement as HTMLElement;
+    const selectWrapper = modelGroup.firstElementChild as HTMLElement;
+    const trailingGroup = refresh.parentElement as HTMLElement;
+
+    expect(rowGrid).toHaveClass("@xl:grid-cols-[minmax(11rem,14.5rem)_minmax(12rem,1fr)_auto]");
+    expect(selectWrapper).toHaveClass("@xl:max-w-sm");
+    expect(trailingGroup).toHaveClass("@xl:ml-auto");
+    expect(trailingGroup).toContainElement(refresh);
+  });
 });

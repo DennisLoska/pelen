@@ -875,7 +875,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   <div
                     class={cn(
                       props.client
-                        ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 @xl:grid-cols-[minmax(9.5rem,1fr)_minmax(12rem,1.25fr)_auto] @xl:gap-x-3"
+                        ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 @xl:grid-cols-[minmax(11rem,14.5rem)_minmax(12rem,1fr)_auto] @xl:gap-x-3"
                         : "flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 @xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_auto] @xl:items-center @xl:gap-x-3",
                     )}
                   >
@@ -959,7 +959,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         data-no-drag=""
                         class="col-span-2 row-start-2 flex min-w-0 items-center gap-1.5 @xl:col-span-1 @xl:row-start-auto"
                       >
-                        <div class="min-w-0 flex-1" onFocusIn={() => void loadModels(provider())}>
+                        <div class="min-w-0 flex-1 @xl:max-w-sm" onFocusIn={() => void loadModels(provider())}>
                           <Select
                             ariaLabel={t().modelForStep(stepLabel())}
                             size="sm"
@@ -978,28 +978,30 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                             }}
                           />
                         </div>
-                        <Show when={selectedSource()}>
-                          {(source) => (
-                            <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
-                              {discoverySourceLabel(source(), t())}
-                            </Badge>
-                          )}
-                        </Show>
-                        <IconButton
-                          variant="ghost"
-                          size="sm"
-                          touchTarget="compact"
-                          class="max-md:size-7"
-                          label={t().refreshModelsForStep(stepLabel())}
-                          title={t().refreshModels}
-                          loading={info().refreshing}
-                          disabled={saving()}
-                          onClick={() => void loadModels(provider(), true)}
-                        >
-                          <Show when={!info().refreshing}>
-                            <IconRefresh size={14} />
+                        <div class="flex shrink-0 items-center gap-1.5 @xl:ml-auto">
+                          <Show when={selectedSource()}>
+                            {(source) => (
+                              <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
+                                {discoverySourceLabel(source(), t())}
+                              </Badge>
+                            )}
                           </Show>
-                        </IconButton>
+                          <IconButton
+                            variant="ghost"
+                            size="sm"
+                            touchTarget="compact"
+                            class="max-md:size-7"
+                            label={t().refreshModelsForStep(stepLabel())}
+                            title={t().refreshModels}
+                            loading={info().refreshing}
+                            disabled={saving()}
+                            onClick={() => void loadModels(provider(), true)}
+                          >
+                            <Show when={!info().refreshing}>
+                              <IconRefresh size={14} />
+                            </Show>
+                          </IconButton>
+                        </div>
                       </div>
 
                       <div
