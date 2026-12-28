@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  anthropic,
   createRouter,
   custom,
   defineAgent,
+  openai,
+  openaiCompatible,
+  opencodeGo,
   pelen,
   PelenError,
 } from "../../src/ai/index.js";
@@ -25,6 +29,7 @@ import type {
   StreamEvent,
 } from "../../src/ai/types.js";
 import { fakeTransport } from "./helpers/fake-transport.js";
+import { sseData } from "./helpers/fetch.js";
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -483,5 +488,542 @@ describe("router per-candidate promptCache resolution and request immutability",
       key: "stream-key",
     });
     expect(streamTransport.streamRequests[0]?.request.promptCacheKey).toBe("stream-key");
+  });
+});
+
+interface RecordedWireRequest {
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Record<string, unknown>;
+}
+
+function recordWireRequest(input: RequestInfo | URL, init?: RequestInit): RecordedWireRequest {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const headers = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined),
+  );
+  const rawBody = typeof init?.body === "string" ? init.body : undefined;
+  const parsed: unknown = rawBody !== undefined ? JSON.parse(rawBody) : undefined;
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error(`expected JSON object request body, got: ${rawBody ?? "<empty>"}`);
+  }
+  return {
+    url,
+    headers: Object.fromEntries(headers.entries()),
+    body: parsed as Record<string, unknown>,
+  };
+}
+
+function wireRequestAt(
+  requests: readonly RecordedWireRequest[],
+  index: number,
+): RecordedWireRequest {
+  const recorded = requests[index];
+  if (recorded === undefined) {
+    throw new Error(`missing recorded wire request at index ${index}`);
+  }
+  return recorded;
+}
+
+function anthropicSuccessResponse(model: string, streaming: boolean): Response {
+  if (streaming) {
+    const frames = [
+      {
+        event: "message_start",
+        data: {
+          type: "message_start",
+          message: {
+            id: "msg_stream",
+            type: "message",
+            role: "assistant",
+            model,
+            content: [],
+            stop_reason: null,
+            usage: { input_tokens: 10, cache_read_input_tokens: 3 },
+          },
+        },
+      },
+      {
+        event: "content_block_start",
+        data: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        },
+      },
+      {
+        event: "content_block_delta",
+        data: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Hello" },
+        },
+      },
+      {
+        event: "content_block_stop",
+        data: { type: "content_block_stop", index: 0 },
+      },
+      {
+        event: "message_delta",
+        data: {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn" },
+          usage: { output_tokens: 2 },
+        },
+      },
+      { event: "message_stop", data: { type: "message_stop" } },
+    ];
+    return new Response(
+      frames.map((frame) => `event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`).join(""),
+      {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      },
+    );
+  }
+
+  return new Response(
+    JSON.stringify({
+      id: "msg_test",
+      type: "message",
+      role: "assistant",
+      model,
+      content: [{ type: "text", text: "Hello" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 3, output_tokens: 2 },
+    }),
+    {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    },
+  );
+}
+
+function anthropicTopLevelRejectResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        param: "cache_control",
+        message: "Top-level cache_control is not supported",
+      },
+    }),
+    {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    },
+  );
+}
+
+function openaiSuccessResponse(model: string, streaming: boolean): Response {
+  if (streaming) {
+    const chunks = [
+      sseData({
+        id: "chatcmpl-stream",
+        object: "chat.completion.chunk",
+        created: 1,
+        model,
+        choices: [{ index: 0, delta: { role: "assistant", content: "Hello" }, finish_reason: "stop" }],
+      }),
+      sseData({
+        id: "chatcmpl-stream",
+        object: "chat.completion.chunk",
+        created: 1,
+        model,
+        choices: [],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }),
+      sseData("[DONE]"),
+    ];
+    return new Response(chunks.join(""), {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+
+  return new Response(
+    JSON.stringify({
+      id: "chatcmpl-test",
+      object: "chat.completion",
+      created: 1,
+      model,
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Hello" },
+          finish_reason: "stop",
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+    }),
+    {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    },
+  );
+}
+
+function openaiRetentionRejectResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        message: "Unsupported parameter: prompt_cache_retention",
+        type: "invalid_request_error",
+        param: "prompt_cache_retention",
+        code: "unsupported_parameter",
+      },
+    }),
+    {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    },
+  );
+}
+
+function createAnthropicCacheStub(options: { rejectTopLevel: boolean }): {
+  readonly fetch: typeof globalThis.fetch;
+  readonly requests: RecordedWireRequest[];
+  readonly getRejections: () => number;
+} {
+  const requests: RecordedWireRequest[] = [];
+  let rejections = 0;
+
+  const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+    const recorded = recordWireRequest(input, init);
+    requests.push(recorded);
+
+    if (options.rejectTopLevel && recorded.body.cache_control !== undefined) {
+      rejections += 1;
+      return anthropicTopLevelRejectResponse();
+    }
+
+    const model = typeof recorded.body.model === "string" ? recorded.body.model : "claude-sonnet-5-5";
+    return anthropicSuccessResponse(model, recorded.body.stream === true);
+  };
+
+  return {
+    fetch: fetchImpl,
+    requests,
+    getRejections: () => rejections,
+  };
+}
+
+function createOpenAICacheStub(): {
+  readonly fetch: typeof globalThis.fetch;
+  readonly requests: RecordedWireRequest[];
+  readonly getRejections: () => number;
+} {
+  const requests: RecordedWireRequest[] = [];
+  let rejections = 0;
+
+  const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+    const recorded = recordWireRequest(input, init);
+    requests.push(recorded);
+
+    if (recorded.body.prompt_cache_retention !== undefined) {
+      rejections += 1;
+      return openaiRetentionRejectResponse();
+    }
+
+    const model = typeof recorded.body.model === "string" ? recorded.body.model : "gpt-6-luna";
+    return openaiSuccessResponse(model, recorded.body.stream === true);
+  };
+
+  return {
+    fetch: fetchImpl,
+    requests,
+    getRejections: () => rejections,
+  };
+}
+
+async function collectStreamText(stream: AsyncIterable<StreamEvent>): Promise<{
+  readonly text: string;
+  readonly finished: boolean;
+}> {
+  let text = "";
+  let finished = false;
+  for await (const event of stream) {
+    if (event.type === "text-delta") {
+      text += event.text;
+    }
+    if (event.type === "finish") {
+      finished = true;
+    }
+  }
+  return { text, finished };
+}
+
+describe("router provider prompt-cache CapabilityMemo persistence", () => {
+  it("persists Anthropic block-level fallback across consecutive complete and stream calls via built-in anthropic()", async () => {
+    const stub = createAnthropicCacheStub({ rejectTopLevel: true });
+    const router = createRouter({
+      providers: [
+        anthropic({
+          apiKey: "test-key",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: stub.fetch,
+        }),
+      ],
+    });
+
+    const baseMessages = [
+      { role: "system" as const, content: "You are helpful." },
+      { role: "user" as const, content: "Hello" },
+    ];
+
+    const first = await router.complete({ messages: baseMessages });
+    expect(first.text).toBe("Hello");
+    expect(stub.requests).toHaveLength(2);
+    expect(stub.getRejections()).toBe(1);
+    expect(wireRequestAt(stub.requests, 0).body.cache_control).toStrictEqual({
+      type: "ephemeral",
+    });
+    expect(wireRequestAt(stub.requests, 1).body.cache_control).toBeUndefined();
+    expect(wireRequestAt(stub.requests, 1).body.system).toStrictEqual([
+      { type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } },
+    ]);
+
+    const second = await router.complete({
+      messages: [
+        { role: "system", content: "You are helpful." },
+        { role: "user", content: "Follow up" },
+      ],
+    });
+    expect(second.text).toBe("Hello");
+    expect(stub.requests).toHaveLength(3);
+    expect(stub.getRejections()).toBe(1);
+    expect(wireRequestAt(stub.requests, 2).body.cache_control).toBeUndefined();
+    expect(wireRequestAt(stub.requests, 2).body.system).toStrictEqual([
+      { type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } },
+    ]);
+
+    const streamed = await collectStreamText(
+      router.stream({
+        messages: [
+          { role: "system", content: "You are helpful." },
+          { role: "user", content: "Stream this" },
+        ],
+      }),
+    );
+    expect(streamed).toStrictEqual({ text: "Hello", finished: true });
+    expect(stub.requests).toHaveLength(4);
+    expect(stub.getRejections()).toBe(1);
+    expect(wireRequestAt(stub.requests, 3).body.cache_control).toBeUndefined();
+    expect(wireRequestAt(stub.requests, 3).body.system).toStrictEqual([
+      { type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } },
+    ]);
+  });
+
+  it.each([
+    {
+      label: "openaiCompatible()",
+      makeProvider: (fetch: typeof globalThis.fetch) =>
+        openaiCompatible({
+          id: "local",
+          baseURL: "https://example.test/v1",
+          apiKey: "test-key",
+          defaultModel: "local-model",
+          fetch,
+        }),
+    },
+    {
+      label: "openai()",
+      makeProvider: (fetch: typeof globalThis.fetch) =>
+        openai({
+          apiKey: "test-key",
+          defaultModel: "gpt-6-luna",
+          fetch,
+        }),
+    },
+  ] as const)(
+    "persists OpenAI prompt_cache_retention fallback across consecutive complete and stream calls via built-in $label",
+    async ({ makeProvider }) => {
+      const stub = createOpenAICacheStub();
+      const router = createRouter({
+        providers: [makeProvider(stub.fetch)],
+      });
+
+      const request: CompletionRequest = {
+        messages: [{ role: "user", content: "Hello" }],
+        promptCache: { mode: "auto", key: "sess-k", retention: "extended" },
+      };
+
+      const first = await router.complete(request);
+      expect(first.text).toBe("Hello");
+      expect(stub.requests).toHaveLength(2);
+      expect(stub.getRejections()).toBe(1);
+      expect(wireRequestAt(stub.requests, 0).body).toMatchObject({
+        prompt_cache_key: "sess-k",
+        prompt_cache_retention: "24h",
+      });
+      expect(wireRequestAt(stub.requests, 1).body.prompt_cache_key).toBe("sess-k");
+      expect(wireRequestAt(stub.requests, 1).body.prompt_cache_retention).toBeUndefined();
+
+      const second = await router.complete(request);
+      expect(second.text).toBe("Hello");
+      expect(stub.requests).toHaveLength(3);
+      expect(stub.getRejections()).toBe(1);
+      expect(wireRequestAt(stub.requests, 2).body.prompt_cache_key).toBe("sess-k");
+      expect(wireRequestAt(stub.requests, 2).body.prompt_cache_retention).toBeUndefined();
+
+      const streamed = await collectStreamText(router.stream(request));
+      expect(streamed).toStrictEqual({ text: "Hello", finished: true });
+      expect(stub.requests).toHaveLength(4);
+      expect(stub.getRejections()).toBe(1);
+      expect(wireRequestAt(stub.requests, 3).body.prompt_cache_key).toBe("sess-k");
+      expect(wireRequestAt(stub.requests, 3).body.prompt_cache_retention).toBeUndefined();
+    },
+  );
+
+  it("persists separate per-protocol memos across consecutive calls on built-in opencodeGo()", async () => {
+    const anthropicRequests: RecordedWireRequest[] = [];
+    const openaiRequests: RecordedWireRequest[] = [];
+    let anthropicRejections = 0;
+    let openaiRejections = 0;
+
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const recorded = recordWireRequest(input, init);
+      const pathname = new URL(recorded.url).pathname;
+
+      if (pathname.endsWith("/messages")) {
+        anthropicRequests.push(recorded);
+        if (recorded.body.cache_control !== undefined) {
+          anthropicRejections += 1;
+          return anthropicTopLevelRejectResponse();
+        }
+        return anthropicSuccessResponse("claude-sonnet-5-5", recorded.body.stream === true);
+      }
+
+      if (pathname.endsWith("/chat/completions")) {
+        openaiRequests.push(recorded);
+        if (recorded.body.prompt_cache_retention !== undefined) {
+          openaiRejections += 1;
+          return openaiRetentionRejectResponse();
+        }
+        return openaiSuccessResponse("deepseek-v4.1-flash", recorded.body.stream === true);
+      }
+
+      throw new Error(`unexpected OpenCode Go request path: ${pathname}`);
+    };
+
+    const router = createRouter({
+      providers: [
+        opencodeGo({
+          apiKey: "test-key",
+          session: "oc-sess",
+          defaultModel: "claude-sonnet-5-5",
+          models: [
+            { id: "claude-sonnet-5-5", protocol: "anthropic-messages" },
+            { id: "deepseek-v4.1-flash", protocol: "openai-chat" },
+          ],
+          fetch: fetchImpl,
+        }),
+      ],
+    });
+
+    // Call 1 (Anthropic protocol): learns block-level fallback in 2 HTTP requests.
+    const claudeFirst = await router.complete({
+      model: "claude-sonnet-5-5",
+      messages: [
+        { role: "system", content: "Be concise." },
+        { role: "user", content: "Hi Claude" },
+      ],
+    });
+    expect(claudeFirst.text).toBe("Hello");
+    expect(anthropicRequests).toHaveLength(2);
+    expect(anthropicRejections).toBe(1);
+    expect(wireRequestAt(anthropicRequests, 0).headers["x-opencode-session"]).toBe("oc-sess");
+    expect(wireRequestAt(anthropicRequests, 1).body.cache_control).toBeUndefined();
+
+    // Call 2 (OpenAI protocol): learns retention fallback in 2 HTTP requests.
+    const deepseekFirst = await router.complete({
+      model: "deepseek-v4.1-flash",
+      messages: [{ role: "user", content: "Hi DeepSeek" }],
+      promptCache: { mode: "auto", key: "oc-cache-key", retention: "extended" },
+    });
+    expect(deepseekFirst.text).toBe("Hello");
+    expect(openaiRequests).toHaveLength(2);
+    expect(openaiRejections).toBe(1);
+    expect(wireRequestAt(openaiRequests, 0).headers["x-opencode-session"]).toBe("oc-sess");
+    expect(wireRequestAt(openaiRequests, 1).body.prompt_cache_key).toBe("oc-cache-key");
+    expect(wireRequestAt(openaiRequests, 1).body.prompt_cache_retention).toBeUndefined();
+
+    // Call 3 (Anthropic protocol, stream): reuses Anthropic memo directly (1 request, 0 new 400s).
+    const claudeSecond = await collectStreamText(
+      router.stream({
+        model: "claude-sonnet-5-5",
+        messages: [
+          { role: "system", content: "Be concise." },
+          { role: "user", content: "Stream Claude" },
+        ],
+      }),
+    );
+    expect(claudeSecond).toStrictEqual({ text: "Hello", finished: true });
+    expect(anthropicRequests).toHaveLength(3);
+    expect(anthropicRejections).toBe(1);
+    expect(wireRequestAt(anthropicRequests, 2).body.cache_control).toBeUndefined();
+    expect(wireRequestAt(anthropicRequests, 2).body.system).toStrictEqual([
+      { type: "text", text: "Be concise.", cache_control: { type: "ephemeral" } },
+    ]);
+
+    // Call 4 (OpenAI protocol, stream): reuses OpenAI memo directly (1 request, 0 new 400s).
+    const deepseekSecond = await collectStreamText(
+      router.stream({
+        model: "deepseek-v4.1-flash",
+        messages: [{ role: "user", content: "Stream DeepSeek" }],
+        promptCache: { mode: "auto", key: "oc-cache-key", retention: "extended" },
+      }),
+    );
+    expect(deepseekSecond).toStrictEqual({ text: "Hello", finished: true });
+    expect(openaiRequests).toHaveLength(3);
+    expect(openaiRejections).toBe(1);
+    expect(wireRequestAt(openaiRequests, 2).body.prompt_cache_key).toBe("oc-cache-key");
+    expect(wireRequestAt(openaiRequests, 2).body.prompt_cache_retention).toBeUndefined();
+  });
+
+  it("isolates CapabilityMemo state across independent createRouter() instances", async () => {
+    const stubA = createAnthropicCacheStub({ rejectTopLevel: true });
+    const stubB = createAnthropicCacheStub({ rejectTopLevel: false });
+
+    const routerA = createRouter({
+      providers: [
+        anthropic({
+          apiKey: "test-key",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: stubA.fetch,
+        }),
+      ],
+    });
+    const routerB = createRouter({
+      providers: [
+        anthropic({
+          apiKey: "test-key",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: stubB.fetch,
+        }),
+      ],
+    });
+
+    const messages = [
+      { role: "system" as const, content: "You are helpful." },
+      { role: "user" as const, content: "Hello" },
+    ];
+
+    // Router A downgrades to block-level and remembers it on its next call.
+    await routerA.complete({ messages });
+    await routerA.complete({ messages });
+    expect(stubA.requests).toHaveLength(3);
+    expect(stubA.getRejections()).toBe(1);
+    expect(wireRequestAt(stubA.requests, 2).body.cache_control).toBeUndefined();
+
+    // Router B starts fresh with top-level cache_control and does not inherit Router A's memo.
+    const resultB = await routerB.complete({ messages });
+    expect(resultB.text).toBe("Hello");
+    expect(stubB.requests).toHaveLength(1);
+    expect(stubB.getRejections()).toBe(0);
+    expect(wireRequestAt(stubB.requests, 0).body.cache_control).toStrictEqual({
+      type: "ephemeral",
+    });
   });
 });
