@@ -732,10 +732,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             role="list"
             aria-label={t().fallbackRoutesList}
             class={cn(
-              "grid gap-y-2 gap-x-2 @xl:gap-x-3",
+              "grid gap-y-2 gap-x-1.5 @xl:gap-x-3",
               props.client
-                ? "grid-cols-[minmax(0,1fr)_auto] @xl:grid-cols-[minmax(8.5rem,14.5rem)_minmax(9.5rem,1fr)_auto_auto] @3xl:grid-cols-[minmax(11rem,16rem)_minmax(12rem,1fr)_auto_auto]"
-                : "grid-cols-1 @xl:grid-cols-[minmax(10rem,16rem)_minmax(0,1fr)]",
+                ? "grid-cols-[minmax(0,1fr)_auto] @xl:grid-cols-[minmax(12rem,16.5rem)_minmax(10rem,1fr)_auto_auto] @3xl:grid-cols-[minmax(15rem,18.5rem)_minmax(12rem,1fr)_auto_auto]"
+                : "grid-cols-1 @xl:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)]",
               isDraggingAny() && "select-none",
             )}
           >
@@ -877,7 +877,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                     on:pointerdown={(event) => handleRowPointerDown(stepId, index(), event)}
                     style={rowStyle(stepId, index())}
                     class={cn(
-                      "col-span-full relative grid min-w-0 grid-cols-subgrid items-center gap-y-1.5 rounded-lg border border-border bg-background px-3 py-2.5 transition-colors motion-reduce:transition-none",
+                      "col-span-full relative grid min-w-0 grid-cols-subgrid items-center gap-y-1.5 rounded-lg border border-border bg-background px-2.5 py-2 transition-colors motion-reduce:transition-none @xl:px-3 @xl:py-2.5",
                       props.client && !isDraggingRow() && !isSettlingRow() && "hover:border-ring/40 hover:bg-accent/20",
                       isUnsavedRoute() && !isDraggingRow() && !isSettlingRow() && "border-dashed border-primary/50 bg-muted/20",
                       canDrag() && !isDraggingAny() && "cursor-grab",
@@ -885,7 +885,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
                     )}
                   >
-                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
+                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1 @xl:gap-1.5">
                       <Show when={props.client}>
                         <span
                           data-drag-handle="true"
@@ -905,7 +905,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         data-step-index=""
                         aria-hidden="true"
                         class={cn(
-                          "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] leading-none tabular-nums",
+                          "hidden size-5 shrink-0 items-center justify-center rounded-full text-[11px] leading-none tabular-nums @xl:inline-flex",
                           index() === 0
                             ? "bg-primary/15 font-semibold text-primary"
                             : "bg-muted font-medium text-muted-foreground",
@@ -913,7 +913,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       >
                         {index() + 1}
                       </span>
-                      <div class="flex min-w-0 items-center gap-1.5">
+                      <div class="flex min-w-0 items-center gap-1 @xl:gap-1.5">
                         <span
                           title={providerName(provider())}
                           class="min-w-0 truncate text-sm font-medium text-foreground"

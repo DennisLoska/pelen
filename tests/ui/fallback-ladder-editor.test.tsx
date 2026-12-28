@@ -1632,8 +1632,8 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     expect(list).toHaveClass(
       "grid",
       "grid-cols-[minmax(0,1fr)_auto]",
-      "@xl:grid-cols-[minmax(8.5rem,14.5rem)_minmax(9.5rem,1fr)_auto_auto]",
-      "@3xl:grid-cols-[minmax(11rem,16rem)_minmax(12rem,1fr)_auto_auto]",
+      "@xl:grid-cols-[minmax(12rem,16.5rem)_minmax(10rem,1fr)_auto_auto]",
+      "@3xl:grid-cols-[minmax(15rem,18.5rem)_minmax(12rem,1fr)_auto_auto]",
     );
     expect(firstRow).toHaveClass("col-span-full", "grid", "grid-cols-subgrid");
 

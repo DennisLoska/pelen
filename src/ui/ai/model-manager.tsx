@@ -76,22 +76,18 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
 
   return (
     <section aria-label={t().providerModelsSection(props.name)} class="grid min-w-0 gap-2">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <span class="text-sm font-medium text-foreground">{props.name}</span>
-        <span class="text-xs text-muted-foreground">
-          {t().enabledCount(enabledCount(), rows().length)}
-          <Show when={entry().result?.checkedAt}>
-            {(checkedAt) => (
-              <>
-                {" · "}
-                {t().lastChecked}{" "}
-                <time datetime={checkedAt()}>
-                  {formatCooldownTime(checkedAt(), ui.formatLocale())}
-                </time>
-              </>
-            )}
-          </Show>
-        </span>
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span>{t().enabledCount(enabledCount(), rows().length)}</span>
+        <Show when={entry().result?.checkedAt}>
+          {(checkedAt) => (
+            <span>
+              {t().lastChecked}{" "}
+              <time datetime={checkedAt()}>
+                {formatCooldownTime(checkedAt(), ui.formatLocale())}
+              </time>
+            </span>
+          )}
+        </Show>
       </div>
       <Show when={entry().loading}>
         <p class="text-xs text-muted-foreground">{t().loadingModels}</p>
