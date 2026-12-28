@@ -3,6 +3,7 @@ import type { ModelCapabilities } from "../types.js";
 export interface ChatCapabilities {
   tokenField: "max_tokens" | "max_completion_tokens";
   temperature: boolean;
+  promptCache: boolean;
   promptCacheKey: boolean;
 }
 
@@ -24,6 +25,7 @@ export function chatCapabilities(
   return {
     tokenField: reasoning ? "max_completion_tokens" : "max_tokens",
     temperature: configured?.temperature ?? !reasoning,
+    promptCache: configured?.promptCache ?? true,
     promptCacheKey: configured?.promptCacheKey ?? true,
   };
 }

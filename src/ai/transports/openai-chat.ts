@@ -37,6 +37,7 @@ import {
   markNonResponseFormatCapabilityError,
 } from "../errors.js";
 import { withProcessEnvMasked } from "../env.js";
+import { resolvePromptCache } from "../prompt-cache.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
 import { createReasoningFilter } from "../streams/reasoning.js";
 import { OPENCODE_GO_STT_UNSUPPORTED_HINT, toIso639Language } from "../transcription.js";
@@ -59,6 +60,7 @@ import type {
   TransportRequest,
   Usage,
 } from "../types.js";
+import { CapabilityMemo } from "./cache-memo.js";
 import { chatCapabilities } from "./capabilities.js";
 import { classifyHttpFailure, hasOpenCodeGoMissingSessionIdentifier } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
@@ -529,31 +531,86 @@ function openCodeGoMissingSessionPayload(
     : undefined;
 }
 
-function isPromptCacheKeyRejection(
+const MAX_CACHE_FALLBACK_ATTEMPTS = 3;
+const PROMPT_CACHE_KEY_RE = /\bprompt_cache_key\b/i;
+const PROMPT_CACHE_RETENTION_RE = /\bprompt_cache_retention\b/i;
+
+interface OpenAICacheMemoEntry {
+  readonly keyUnsupported?: boolean;
+  readonly retentionUnsupported?: boolean;
+}
+
+interface PromptCacheRejection {
+  readonly keyRejected: boolean;
+  readonly retentionRejected: boolean;
+}
+
+function extractExplicitApiErrorCode(error: APIError): string | undefined {
+  return nonEmptyString(error.code) ?? nonEmptyString(readStringProperty(error.error, "code"));
+}
+
+function detectPromptCacheRejection(
   error: unknown,
   signal: AbortSignal,
   providerKind: TransportProviderKind | undefined,
-): boolean {
+  sent: { readonly sentKey: boolean; readonly sentRetention: boolean },
+): PromptCacheRejection | undefined {
   if (signal.aborted || !(error instanceof APIError)) {
-    return false;
+    return undefined;
   }
   if (error.status !== 400 && error.status !== 422) {
-    return false;
+    return undefined;
   }
-  const param = extractApiErrorParam(error)?.trim().toLowerCase();
-  if (param !== "prompt_cache_key") {
-    return false;
+  if (!sent.sentKey && !sent.sentRetention) {
+    return undefined;
   }
-  // The exact Go diagnostic takes precedence, so it is reported without a retry.
-  const classified = classifyHttpFailure({
+  // Exact Go MissingSessionID takes precedence, so it is reported without a retry or memo write.
+  if (openCodeGoMissingSessionPayload(error, providerKind) !== undefined) {
+    return undefined;
+  }
+
+  const providerCode = extractApiErrorCode(error);
+  const classifiedWithoutParam = classifyHttpFailure({
     status: error.status,
-    providerCode: extractApiErrorCode(error),
-    parameter: param,
+    providerCode,
     signal,
     ...(providerKind !== undefined ? { providerKind } : {}),
-    errorPayload: openCodeGoMissingSessionPayload(error, providerKind),
   });
-  return classified.code === "unsupported_capability";
+  if (classifiedWithoutParam.code === "policy") {
+    return undefined;
+  }
+
+  const explicitCode = extractExplicitApiErrorCode(error);
+  if (explicitCode !== undefined) {
+    const classifiedExplicit = classifyHttpFailure({
+      status: error.status,
+      providerCode: explicitCode,
+      parameter: "prompt_cache_key",
+      signal,
+      ...(providerKind !== undefined ? { providerKind } : {}),
+    });
+    if (classifiedExplicit.code !== "unsupported_capability") {
+      return undefined;
+    }
+  }
+
+  const param = extractApiErrorParam(error)?.toLowerCase();
+  const message =
+    param === undefined ? (readStringProperty(error.error, "message") ?? error.message) : "";
+  const matchedKey =
+    param !== undefined ? param === "prompt_cache_key" : PROMPT_CACHE_KEY_RE.test(message);
+  const matchedRetention =
+    param !== undefined
+      ? param === "prompt_cache_retention"
+      : PROMPT_CACHE_RETENTION_RE.test(message);
+
+  const keyRejected = sent.sentKey && matchedKey;
+  const retentionRejected = sent.sentRetention && matchedRetention;
+  if (!keyRejected && !retentionRejected) {
+    return undefined;
+  }
+
+  return { keyRejected, retentionRejected };
 }
 
 function mapTransportError(
@@ -670,6 +727,7 @@ export class OpenAIChatTransport implements Transport {
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
   private readonly providerKind: TransportProviderKind | undefined;
   private readonly onRateLimits: ((rateLimits: ProviderRateLimits) => void) | undefined;
+  private readonly cacheMemo = new CapabilityMemo<OpenAICacheMemoEntry>();
 
   constructor(options: OpenAIChatTransportOptions) {
     this.providerKind = options.providerKind;
@@ -703,10 +761,10 @@ export class OpenAIChatTransport implements Transport {
   private buildBaseParams(
     route: Route,
     request: Readonly<CompletionRequest>,
-    includePromptCacheKey: boolean,
   ): {
     params: Omit<ChatCompletionCreateParamsBase, "stream" | "stream_options">;
-    sentPromptCacheKey: boolean;
+    sentKey: boolean;
+    sentRetention: boolean;
   } {
     const configured = this.modelsById.get(route.model)?.capabilities;
     const capabilities = chatCapabilities(route.model, configured);
@@ -728,14 +786,27 @@ export class OpenAIChatTransport implements Transport {
       params.temperature = request.temperature;
     }
 
-    let sentPromptCacheKey = false;
-    if (
-      includePromptCacheKey &&
-      request.promptCacheKey !== undefined &&
-      capabilities.promptCacheKey
-    ) {
-      params.prompt_cache_key = request.promptCacheKey;
-      sentPromptCacheKey = true;
+    let sentKey = false;
+    let sentRetention = false;
+    const effectiveCache = resolvePromptCache({
+      ...(request.promptCache !== undefined ? { request: request.promptCache } : {}),
+      ...(request.promptCacheKey !== undefined ? { requestKey: request.promptCacheKey } : {}),
+    });
+
+    if (effectiveCache.mode === "auto" && capabilities.promptCache) {
+      const memo = this.cacheMemo.get(route.model);
+      if (
+        effectiveCache.key !== undefined &&
+        capabilities.promptCacheKey &&
+        memo?.keyUnsupported !== true
+      ) {
+        params.prompt_cache_key = effectiveCache.key;
+        sentKey = true;
+      }
+      if (effectiveCache.retention === "extended" && memo?.retentionUnsupported !== true) {
+        params.prompt_cache_retention = "24h";
+        sentRetention = true;
+      }
     }
 
     if (request.tools !== undefined && request.tools.length > 0) {
@@ -750,7 +821,7 @@ export class OpenAIChatTransport implements Transport {
       params.response_format = toWireResponseFormat(request.responseFormat);
     }
 
-    return { params, sentPromptCacheKey };
+    return { params, sentKey, sentRetention };
   }
 
   private requestOptions(transportRequest: TransportRequest): {
@@ -846,6 +917,50 @@ export class OpenAIChatTransport implements Transport {
     }
   }
 
+  private async executeWithCacheFallback<T>(
+    route: Route,
+    request: Readonly<CompletionRequest>,
+    signal: AbortSignal,
+    execute: (
+      params: Omit<ChatCompletionCreateParamsBase, "stream" | "stream_options">,
+    ) => Promise<{ data: T; response: Response }>,
+  ): Promise<T> {
+    for (let attempt = 0; attempt < MAX_CACHE_FALLBACK_ATTEMPTS; attempt += 1) {
+      if (signal.aborted) {
+        throw new PelenError("aborted", { route });
+      }
+
+      const { params, sentKey, sentRetention } = this.buildBaseParams(route, request);
+
+      try {
+        const { data, response: httpResponse } = await execute(params);
+        this.reportRateLimits(httpResponse.headers);
+        return data;
+      } catch (error) {
+        this.reportErrorRateLimits(error);
+        const rejected =
+          attempt + 1 < MAX_CACHE_FALLBACK_ATTEMPTS
+            ? detectPromptCacheRejection(error, signal, this.providerKind, {
+                sentKey,
+                sentRetention,
+              })
+            : undefined;
+        if (rejected !== undefined) {
+          const previous = this.cacheMemo.get(route.model);
+          this.cacheMemo.set(route.model, {
+            ...(previous ?? {}),
+            ...(rejected.keyRejected ? { keyUnsupported: true } : {}),
+            ...(rejected.retentionRejected ? { retentionUnsupported: true } : {}),
+          });
+          continue;
+        }
+        throw mapTransportError(error, route, signal, this.providerKind);
+      }
+    }
+
+    throw new PelenError("internal", { route });
+  }
+
   async complete(transportRequest: TransportRequest): Promise<Completion> {
     const { route, request, signal } = transportRequest;
     if (signal.aborted) {
@@ -853,33 +968,11 @@ export class OpenAIChatTransport implements Transport {
     }
 
     const options = this.requestOptions(transportRequest);
-    const { params, sentPromptCacheKey } = this.buildBaseParams(route, request, true);
-    const nonStreamingParams: ChatCompletionCreateParamsNonStreaming = params;
-
-    try {
-      const { data: response, response: httpResponse } = await this.client.chat.completions
-        .create(nonStreamingParams, options)
-        .withResponse();
-      this.reportRateLimits(httpResponse.headers);
-      return this.normalizeCompletion(response, route, request.reasoning ?? "preserve");
-    } catch (error) {
-      this.reportErrorRateLimits(error);
-      if (sentPromptCacheKey && isPromptCacheKeyRejection(error, signal, this.providerKind)) {
-        const retryBuild = this.buildBaseParams(route, request, false);
-        const retryParams: ChatCompletionCreateParamsNonStreaming = retryBuild.params;
-        try {
-          const { data: retryResponse, response: retryHttpResponse } =
-            await this.client.chat.completions.create(retryParams, options).withResponse();
-          this.reportRateLimits(retryHttpResponse.headers);
-          return this.normalizeCompletion(retryResponse, route, request.reasoning ?? "preserve");
-        } catch (retryError) {
-          this.reportErrorRateLimits(retryError);
-          throw mapTransportError(retryError, route, signal, this.providerKind);
-        }
-      }
-
-      throw mapTransportError(error, route, signal, this.providerKind);
-    }
+    const response = await this.executeWithCacheFallback(route, request, signal, (params) => {
+      const nonStreamingParams: ChatCompletionCreateParamsNonStreaming = params;
+      return this.client.chat.completions.create(nonStreamingParams, options).withResponse();
+    });
+    return this.normalizeCompletion(response, route, request.reasoning ?? "preserve");
   }
 
   async *stream(transportRequest: TransportRequest): AsyncIterable<StreamEvent> {
@@ -889,42 +982,19 @@ export class OpenAIChatTransport implements Transport {
     }
 
     const options = this.requestOptions(transportRequest);
-    const { params, sentPromptCacheKey } = this.buildBaseParams(route, request, true);
-    const streamingParams: ChatCompletionCreateParamsStreaming = {
-      ...params,
-      stream: true,
-      stream_options: { include_usage: true },
-    };
-
-    let sdkStream: Stream<ChatCompletionChunk>;
-    try {
-      const { data, response: httpResponse } = await this.client.chat.completions
-        .create(streamingParams, options)
-        .withResponse();
-      this.reportRateLimits(httpResponse.headers);
-      sdkStream = data;
-    } catch (error) {
-      this.reportErrorRateLimits(error);
-      if (sentPromptCacheKey && isPromptCacheKeyRejection(error, signal, this.providerKind)) {
-        const retryBuild = this.buildBaseParams(route, request, false);
-        const retryParams: ChatCompletionCreateParamsStreaming = {
-          ...retryBuild.params,
+    const sdkStream: Stream<ChatCompletionChunk> = await this.executeWithCacheFallback(
+      route,
+      request,
+      signal,
+      (params) => {
+        const streamingParams: ChatCompletionCreateParamsStreaming = {
+          ...params,
           stream: true,
           stream_options: { include_usage: true },
         };
-        try {
-          const { data: retryData, response: retryHttpResponse } =
-            await this.client.chat.completions.create(retryParams, options).withResponse();
-          this.reportRateLimits(retryHttpResponse.headers);
-          sdkStream = retryData;
-        } catch (retryError) {
-          this.reportErrorRateLimits(retryError);
-          throw mapTransportError(retryError, route, signal, this.providerKind);
-        }
-      } else {
-        throw mapTransportError(error, route, signal, this.providerKind);
-      }
-    }
+        return this.client.chat.completions.create(streamingParams, options).withResponse();
+      },
+    );
 
     const routeCopy: Route = { provider: route.provider, model: route.model };
     const reasoningFilter = createReasoningFilter(request.reasoning ?? "preserve");

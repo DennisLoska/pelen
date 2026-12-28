@@ -39,10 +39,18 @@ describe("chatCapabilities", () => {
   it("lets explicit capabilities override inferred temperature and cache support", () => {
     const capabilities = chatCapabilities("gpt-4.1", {
       temperature: false,
+      promptCache: false,
       promptCacheKey: false,
     });
     expect(capabilities.tokenField).toBe("max_tokens");
     expect(capabilities.temperature).toBe(false);
+    expect(capabilities.promptCache).toBe(false);
     expect(capabilities.promptCacheKey).toBe(false);
+  });
+
+  it("defaults promptCache and promptCacheKey to true", () => {
+    const capabilities = chatCapabilities("gpt-4.1");
+    expect(capabilities.promptCache).toBe(true);
+    expect(capabilities.promptCacheKey).toBe(true);
   });
 });
