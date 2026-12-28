@@ -185,9 +185,13 @@ test("aligns the Providers refresh button with the card header and refreshes", a
   await checkA11y("settings");
 });
 
-test("configures voice settings across all 3 modes and persists the server voice override across a restart", async ({ page, open, restart, checkA11y }) => {
+test("configures voice settings in the Chat tab across all 3 modes and persists the server voice override across a restart", async ({ page, open, restart, checkA11y }) => {
   await open("settings");
 
+  // Voice settings no longer live inside AI Providers & Ladder
+  await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toBeVisible();
 
   // Option 2: Provider API (Server) is default in demo; save an override and prove SQLite persistence
@@ -199,6 +203,7 @@ test("configures voice settings across all 3 modes and persists the server voice
   await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
 
   await restart("settings");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await expect(page.getByText("Voice Override", { exact: true })).toBeVisible();
   await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
   await checkA11y("settings");
@@ -228,4 +233,66 @@ test("configures voice settings across all 3 modes and persists the server voice
 
   // Restore demo default provider mode so subsequent tests start cleanly
   await providerTab.click();
+});
+
+test("toggles Chat settings and propagates them to the floating launcher, voice card, and chat composer", async ({ page, open, checkA11y }) => {
+  await open("settings");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+
+  const floatingSwitch = page.getByRole("switch", { name: "Floating chat button" });
+  const attachmentsSwitch = page.getByRole("switch", { name: "File uploads" });
+  const sttSwitch = page.getByRole("switch", { name: "Speech-to-text" });
+  const voiceHeading = page.getByRole("heading", { name: "Voice & Speech-to-Text" });
+  const launcher = page.getByRole("button", { name: "Open assistant" });
+
+  await expect(floatingSwitch).toHaveAttribute("aria-checked", "true");
+  await expect(attachmentsSwitch).toHaveAttribute("aria-checked", "true");
+  await expect(sttSwitch).toHaveAttribute("aria-checked", "true");
+  await expect(voiceHeading).toBeVisible();
+  await expect(launcher).toBeVisible();
+  await checkA11y("settings");
+
+  // Toggling Speech-to-text OFF hides VoiceSettingsCard; toggling back ON reveals it
+  await sttSwitch.click();
+  await expect(sttSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(voiceHeading).toHaveCount(0);
+  await checkA11y("settings");
+
+  await sttSwitch.click();
+  await expect(sttSwitch).toHaveAttribute("aria-checked", "true");
+  await expect(voiceHeading).toBeVisible();
+
+  // Toggling Floating chat button OFF hides the floating launcher immediately
+  await floatingSwitch.click();
+  await expect(floatingSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(launcher).toHaveCount(0);
+
+  // Toggling File uploads and Speech-to-text OFF hides upload and mic controls in /chat
+  await attachmentsSwitch.click();
+  await expect(attachmentsSwitch).toHaveAttribute("aria-checked", "false");
+  await sttSwitch.click();
+  await expect(sttSwitch).toHaveAttribute("aria-checked", "false");
+
+  await page.getByRole("link", { name: "AI Copilot" }).click();
+  await expect(page.getByRole("heading", { name: "Pelenloth AI" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start voice input" })).toHaveCount(0);
+
+  // Settings persist across reload
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start voice input" })).toHaveCount(0);
+
+  // Restore all toggles ON and verify launcher + composer controls return
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await floatingSwitch.click();
+  await attachmentsSwitch.click();
+  await sttSwitch.click();
+  await expect(launcher).toBeVisible();
+  await expect(voiceHeading).toBeVisible();
+
+  await page.getByRole("link", { name: "AI Copilot" }).click();
+  await expect(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
 });
