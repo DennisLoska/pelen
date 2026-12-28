@@ -52,36 +52,43 @@ export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
     inputPerMillionUsd: 3,
     outputPerMillionUsd: 15,
     cachedInputPerMillionUsd: 0.3,
+    cacheWritePerMillionUsd: 3.75,
   }),
   "claude-sonnet-4-0": Object.freeze({
     inputPerMillionUsd: 3,
     outputPerMillionUsd: 15,
     cachedInputPerMillionUsd: 0.3,
+    cacheWritePerMillionUsd: 3.75,
   }),
   "claude-3-5-sonnet-latest": Object.freeze({
     inputPerMillionUsd: 3,
     outputPerMillionUsd: 15,
     cachedInputPerMillionUsd: 0.3,
+    cacheWritePerMillionUsd: 3.75,
   }),
   "claude-3-5-haiku-latest": Object.freeze({
     inputPerMillionUsd: 0.8,
     outputPerMillionUsd: 4,
     cachedInputPerMillionUsd: 0.08,
+    cacheWritePerMillionUsd: 1,
   }),
   "claude-haiku-4-5": Object.freeze({
     inputPerMillionUsd: 1,
     outputPerMillionUsd: 5,
     cachedInputPerMillionUsd: 0.1,
+    cacheWritePerMillionUsd: 1.25,
   }),
   "claude-opus-4-1": Object.freeze({
     inputPerMillionUsd: 15,
     outputPerMillionUsd: 75,
     cachedInputPerMillionUsd: 1.5,
+    cacheWritePerMillionUsd: 18.75,
   }),
   "claude-opus-4-0": Object.freeze({
     inputPerMillionUsd: 15,
     outputPerMillionUsd: 75,
     cachedInputPerMillionUsd: 1.5,
+    cacheWritePerMillionUsd: 18.75,
   }),
   // Google Gemini
   "gemini-4-hydrogen": Object.freeze({
@@ -107,10 +114,12 @@ export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
   "gemini-2.5-pro": Object.freeze({
     inputPerMillionUsd: 1.25,
     outputPerMillionUsd: 10,
+    cachedInputPerMillionUsd: 0.125,
   }),
   "gemini-2.5-flash": Object.freeze({
     inputPerMillionUsd: 0.3,
     outputPerMillionUsd: 2.5,
+    cachedInputPerMillionUsd: 0.03,
   }),
   "gemini-2.5-flash-lite": Object.freeze({
     inputPerMillionUsd: 0.1,
@@ -143,14 +152,16 @@ function lookupPricing(
  * Resolves USD cost and pricing coverage for a completion given token counts and a pricing table.
  *
  * Distinguishes a known `$0` rate (`pricingKnown: true`) from an unlisted Model
- * (`pricingKnown: false`). When `cachedInputTokens` is provided, it is treated as the cached
- * subset of `inputTokens` billed at `cachedInputPerMillionUsd`.
+ * (`pricingKnown: false`). When `cachedInputTokens` or `cacheWriteInputTokens` are provided,
+ * they are treated as disjoint subsets of `inputTokens` billed at `cachedInputPerMillionUsd`
+ * and `cacheWritePerMillionUsd` respectively (falling back to `inputPerMillionUsd` when omitted).
  *
  * @param model - Exact Model ID to look up in `pricing`.
- * @param inputTokens - Input tokens, including cached ones.
+ * @param inputTokens - Input tokens, including cached and cache-write ones.
  * @param outputTokens - Output tokens.
  * @param pricing - Price table; defaults to {@link DEFAULT_MODEL_PRICING}.
  * @param cachedInputTokens - Cached subset of `inputTokens`, capped at `inputTokens`.
+ * @param cacheWriteInputTokens - Prompt Cache write subset of `inputTokens`, capped at remaining `inputTokens` after `cachedInputTokens`.
  * @returns The non-negative USD cost and whether `model` was present in `pricing`.
  * @example
  * ```ts
@@ -169,6 +180,7 @@ export function resolveUsageCostUsd(
   outputTokens: number,
   pricing: ProviderPricingTable = DEFAULT_MODEL_PRICING,
   cachedInputTokens?: number,
+  cacheWriteInputTokens?: number,
 ): { costUsd: number; pricingKnown: boolean } {
   const entry = lookupPricing(model, pricing);
   if (entry === undefined) {
@@ -178,7 +190,8 @@ export function resolveUsageCostUsd(
   const safeInput = nonNegativeFinite(inputTokens);
   const safeOutput = nonNegativeFinite(outputTokens);
   const safeCached = Math.min(nonNegativeFinite(cachedInputTokens), safeInput);
-  const uncachedInput = safeInput - safeCached;
+  const safeCacheWrite = Math.min(nonNegativeFinite(cacheWriteInputTokens), safeInput - safeCached);
+  const uncachedInput = safeInput - safeCached - safeCacheWrite;
 
   const inputRate = nonNegativeFinite(entry.inputPerMillionUsd);
   const outputRate = nonNegativeFinite(entry.outputPerMillionUsd);
@@ -186,10 +199,15 @@ export function resolveUsageCostUsd(
     entry.cachedInputPerMillionUsd !== undefined
       ? nonNegativeFinite(entry.cachedInputPerMillionUsd)
       : inputRate;
+  const cacheWriteRate =
+    entry.cacheWritePerMillionUsd !== undefined
+      ? nonNegativeFinite(entry.cacheWritePerMillionUsd)
+      : inputRate;
 
   const cost =
     (uncachedInput / ONE_MILLION) * inputRate +
     (safeCached / ONE_MILLION) * cachedRate +
+    (safeCacheWrite / ONE_MILLION) * cacheWriteRate +
     (safeOutput / ONE_MILLION) * outputRate;
 
   return {
@@ -201,14 +219,16 @@ export function resolveUsageCostUsd(
 /**
  * Estimates USD cost for a completion given token counts and a pricing table.
  *
- * Unknown Models return `0`. When `cachedInputTokens` is provided, it is treated
- * as the cached subset of `inputTokens` billed at `cachedInputPerMillionUsd`.
+ * Unknown Models return `0`. When `cachedInputTokens` or `cacheWriteInputTokens` are provided,
+ * they are treated as disjoint subsets of `inputTokens` billed at `cachedInputPerMillionUsd`
+ * and `cacheWritePerMillionUsd` respectively (falling back to `inputPerMillionUsd` when omitted).
  *
  * @param model - Model ID to look up in `pricing` (exact key first, then bare ID for a single `models/` prefix).
- * @param inputTokens - Input tokens, including cached ones.
+ * @param inputTokens - Input tokens, including cached and cache-write ones.
  * @param outputTokens - Output tokens.
  * @param pricing - Price table; defaults to {@link DEFAULT_MODEL_PRICING}.
  * @param cachedInputTokens - Cached subset of `inputTokens`, capped at `inputTokens`.
+ * @param cacheWriteInputTokens - Prompt Cache write subset of `inputTokens`, capped at remaining `inputTokens` after `cachedInputTokens`.
  * @returns Estimated cost in US dollars, never negative.
  * @remarks Exact keys in `pricing` take precedence; if absent and `model` has a single `models/` prefix (as used by Google Gemini resource names), the bare Model ID is checked as a fallback.
  * @example
@@ -228,6 +248,14 @@ export function estimateUsageCostUsd(
   outputTokens: number,
   pricing: ProviderPricingTable = DEFAULT_MODEL_PRICING,
   cachedInputTokens?: number,
+  cacheWriteInputTokens?: number,
 ): number {
-  return resolveUsageCostUsd(model, inputTokens, outputTokens, pricing, cachedInputTokens).costUsd;
+  return resolveUsageCostUsd(
+    model,
+    inputTokens,
+    outputTokens,
+    pricing,
+    cachedInputTokens,
+    cacheWriteInputTokens,
+  ).costUsd;
 }

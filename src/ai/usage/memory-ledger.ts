@@ -27,6 +27,8 @@ interface MutableAccumulator {
   outputTokens: number;
   cachedInputTokens: number;
   hasCachedInputTokens: boolean;
+  cacheWriteInputTokens: number;
+  hasCacheWriteInputTokens: boolean;
   estimatedCostUsd: number;
   unpricedRequests: number;
   unreportedRequests: number;
@@ -43,6 +45,8 @@ function createAccumulator(): MutableAccumulator {
     outputTokens: 0,
     cachedInputTokens: 0,
     hasCachedInputTokens: false,
+    cacheWriteInputTokens: 0,
+    hasCacheWriteInputTokens: false,
     estimatedCostUsd: 0,
     unpricedRequests: 0,
     unreportedRequests: 0,
@@ -56,6 +60,10 @@ function addToAccumulator(acc: MutableAccumulator, entry: UsageRecord): void {
   if (entry.cachedInputTokens !== undefined) {
     acc.hasCachedInputTokens = true;
     acc.cachedInputTokens += entry.cachedInputTokens;
+  }
+  if (entry.cacheWriteInputTokens !== undefined) {
+    acc.hasCacheWriteInputTokens = true;
+    acc.cacheWriteInputTokens += entry.cacheWriteInputTokens;
   }
   acc.estimatedCostUsd += entry.estimatedCostUsd;
   if (entry.pricingKnown === false) {
@@ -84,6 +92,9 @@ function toTotals(acc: MutableAccumulator): UsageTotals {
     inputTokens: acc.inputTokens,
     outputTokens: acc.outputTokens,
     ...(acc.hasCachedInputTokens ? { cachedInputTokens: acc.cachedInputTokens } : {}),
+    ...(acc.hasCacheWriteInputTokens
+      ? { cacheWriteInputTokens: acc.cacheWriteInputTokens }
+      : {}),
     totalTokens: acc.inputTokens + acc.outputTokens,
     estimatedCostUsd: acc.estimatedCostUsd,
     unpricedRequests: acc.unpricedRequests,
@@ -169,6 +180,9 @@ export function memoryUsageLedger(options?: MemoryUsageLedgerOptions): Queryable
         outputTokens: nonNegativeFinite(entry.outputTokens),
         ...(entry.cachedInputTokens !== undefined
           ? { cachedInputTokens: nonNegativeFinite(entry.cachedInputTokens) }
+          : {}),
+        ...(entry.cacheWriteInputTokens !== undefined
+          ? { cacheWriteInputTokens: nonNegativeFinite(entry.cacheWriteInputTokens) }
           : {}),
         estimatedCostUsd: nonNegativeFinite(entry.estimatedCostUsd),
         timestamp: Number.isFinite(entry.timestamp) ? entry.timestamp : Date.now(),

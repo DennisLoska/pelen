@@ -704,12 +704,19 @@ export function createRouter(input: RouterConfig): Router {
       usage.cachedInputTokens >= 0
         ? usage.cachedInputTokens
         : undefined;
+    const cacheWriteInputTokens =
+      typeof usage?.cacheWriteInputTokens === "number" &&
+      Number.isFinite(usage.cacheWriteInputTokens) &&
+      usage.cacheWriteInputTokens >= 0
+        ? usage.cacheWriteInputTokens
+        : undefined;
     const { costUsd: estimatedCostUsd, pricingKnown } = resolveUsageCostUsd(
       route.model,
       inputTokens,
       outputTokens,
       effectivePricing,
       cachedInputTokens,
+      cacheWriteInputTokens,
     );
     try {
       await usageLedger.record({
@@ -718,6 +725,7 @@ export function createRouter(input: RouterConfig): Router {
         inputTokens,
         outputTokens,
         ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
         estimatedCostUsd,
         timestamp: config.clock.now(),
         ...(attribution !== undefined ? { attribution } : {}),

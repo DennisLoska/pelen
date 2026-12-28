@@ -555,6 +555,9 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
       if (entry.cachedInputPerMillionUsd !== undefined) {
         assertNonNegativeFinite(entry.cachedInputPerMillionUsd);
       }
+      if (entry.cacheWritePerMillionUsd !== undefined) {
+        assertNonNegativeFinite(entry.cacheWritePerMillionUsd);
+      }
     }
   }
 

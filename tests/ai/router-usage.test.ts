@@ -147,6 +147,31 @@ describe("router.usage.estimate", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("accounts for cacheWriteInputTokens on claude-sonnet-4-5 and rejects invalid cacheWriteInputTokens", () => {
+    const router = routerWith(memoryUsageLedger());
+
+    // 0.4M * $3 + 0.2M * $0.3 + 0.4M * $3.75 = 1.2 + 0.06 + 1.5 = 2.76
+    expect(
+      router.usage!.estimate("claude-sonnet-4-5", {
+        inputTokens: 1_000_000,
+        outputTokens: 0,
+        cachedInputTokens: 200_000,
+        cacheWriteInputTokens: 400_000,
+      }),
+    ).toBeCloseTo(2.76, 6);
+
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(
+        router.usage!.estimate("claude-sonnet-4-5", {
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cachedInputTokens: 200_000,
+          cacheWriteInputTokens: invalid,
+        }),
+      ).toBeUndefined();
+    }
+  });
 });
 
 describe("router.usage.query with a queryable ledger", () => {
@@ -196,6 +221,87 @@ describe("router.usage.query with a queryable ledger", () => {
     expect(filtered.totals.unpricedRequests).toBe(0);
     expect(filtered.totals.unreportedRequests).toBe(0);
     expect(filtered.totals.estimatedCostUsd).toBeGreaterThan(0);
+  });
+
+  it("records cacheWriteInputTokens and bills default cache write rates for complete() and stream()", async () => {
+    const cacheUsage = {
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cachedInputTokens: 200_000,
+      cacheWriteInputTokens: 400_000,
+    };
+
+    const completeLedger = memoryUsageLedger();
+    const completeTransport = fakeTransport({
+      completions: [{ text: "cached-complete", usage: cacheUsage }],
+    });
+    const completeRouter = createRouter({
+      providers: [
+        custom({
+          id: "anthropic",
+          defaultModel: "claude-sonnet-4-5",
+          transport: completeTransport,
+        }),
+      ],
+      usage: completeLedger,
+      clock: { now: () => NOW },
+    });
+
+    await completeRouter.complete(REQUEST);
+
+    const completeSummary = await completeLedger.summary();
+    expect(completeSummary.estimatedCostUsd).toBeCloseTo(2.76, 6);
+
+    const completeLedgerReport = await completeLedger.query();
+    expect(completeLedgerReport.totals.cacheWriteInputTokens).toBe(400_000);
+    expect(completeLedgerReport.totals.cachedInputTokens).toBe(200_000);
+    expect(completeLedgerReport.totals.estimatedCostUsd).toBeCloseTo(2.76, 6);
+
+    const completeRouterReport = await completeRouter.usage!.query();
+    expect(completeRouterReport.totals.cacheWriteInputTokens).toBe(400_000);
+    expect(completeRouterReport.totals.estimatedCostUsd).toBeCloseTo(2.76, 6);
+    expect(completeRouterReport.byModel?.[0]?.cacheWriteInputTokens).toBe(400_000);
+
+    const streamLedger = memoryUsageLedger();
+    const streamTransport = fakeTransport({
+      streamScripts: [
+        [
+          { type: "start" },
+          { type: "text-delta", text: "cached-stream" },
+          { type: "finish", reason: "stop", usage: cacheUsage },
+        ],
+      ],
+    });
+    const streamRouter = createRouter({
+      providers: [
+        custom({
+          id: "anthropic",
+          defaultModel: "claude-sonnet-4-5",
+          transport: streamTransport,
+        }),
+      ],
+      usage: streamLedger,
+      clock: { now: () => NOW },
+    });
+
+    const streamedEvents = [];
+    for await (const event of streamRouter.stream(REQUEST)) {
+      streamedEvents.push(event);
+    }
+    expect(streamedEvents.some((event) => event.type === "finish")).toBe(true);
+
+    const streamSummary = await streamLedger.summary();
+    expect(streamSummary.estimatedCostUsd).toBeCloseTo(2.76, 6);
+
+    const streamLedgerReport = await streamLedger.query();
+    expect(streamLedgerReport.totals.cacheWriteInputTokens).toBe(400_000);
+    expect(streamLedgerReport.totals.cachedInputTokens).toBe(200_000);
+    expect(streamLedgerReport.totals.estimatedCostUsd).toBeCloseTo(2.76, 6);
+
+    const streamRouterReport = await streamRouter.usage!.query();
+    expect(streamRouterReport.totals.cacheWriteInputTokens).toBe(400_000);
+    expect(streamRouterReport.totals.estimatedCostUsd).toBeCloseTo(2.76, 6);
+    expect(streamRouterReport.byModel?.[0]?.cacheWriteInputTokens).toBe(400_000);
   });
 });
 
