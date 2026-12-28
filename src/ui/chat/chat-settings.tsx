@@ -1,7 +1,10 @@
 import {
   batch,
   createContext,
+  createMemo,
   createSignal,
+  getOwner,
+  untrack,
   useContext,
   type Accessor,
   type JSX,
@@ -48,8 +51,8 @@ export interface ChatSettingsController {
   readonly allowAttachments: Accessor<boolean>;
   /** Reactive getter indicating whether speech-to-text is enabled in chat. */
   readonly sttEnabled: Accessor<boolean>;
-  /** Reactive snapshot of all three {@link ChatSettingsState} flags. */
-  readonly settings: ChatSettingsState;
+  /** Reactive getter returning a snapshot of all three {@link ChatSettingsState} flags. */
+  readonly settings: Accessor<ChatSettingsState>;
   /** Updates whether the floating {@link ChatLauncher} button is visible. */
   readonly setShowFloatingButton: (enabled: boolean) => void;
   /** Updates whether file attachment uploads are enabled in chat. */
@@ -66,15 +69,15 @@ export interface ChatSettingsController {
 export interface ChatSettingsProviderProps {
   /** Explicit shared {@link ChatSettingsController}; when omitted, one is created internally. */
   settings?: ChatSettingsController;
-  /** Default toggle values used when `settings` is omitted. */
+  /** Default toggle values read once on mount when `settings` is omitted. */
   defaults?: Partial<ChatSettingsState>;
   /**
-   * `localStorage` key used when `settings` is omitted and `persist` is enabled.
+   * `localStorage` key read once on mount when `settings` is omitted and `persist` is enabled.
    * @default "pelen-chat-settings"
    */
   storageKey?: string;
   /**
-   * Whether to read and persist settings in `localStorage` when `settings` is omitted.
+   * Whether to read and persist settings in `localStorage` when `settings` is omitted; read once on mount.
    * @default true
    */
   persist?: boolean;
@@ -152,6 +155,7 @@ function writeStoredSettings(storageKey: string, state: ChatSettingsState): void
  *   defaults: { showFloatingButton: true, allowAttachments: true, sttEnabled: true },
  * });
  * settings.setSttEnabled(false);
+ * const current = settings.settings();
  * ```
  */
 export function createChatSettings(options?: CreateChatSettingsOptions): ChatSettingsController {
@@ -173,70 +177,79 @@ export function createChatSettings(options?: CreateChatSettingsOptions): ChatSet
   const [allowAttachments, setAllowAttachmentsSignal] = createSignal(initial.allowAttachments);
   const [sttEnabled, setSttEnabledSignal] = createSignal(initial.sttEnabled);
 
+  const readSettings = (): ChatSettingsState => ({
+    showFloatingButton: showFloatingButton(),
+    allowAttachments: allowAttachments(),
+    sttEnabled: sttEnabled(),
+  });
+  const settings: Accessor<ChatSettingsState> = getOwner()
+    ? createMemo<ChatSettingsState>(readSettings)
+    : readSettings;
+
   const commit = (next: ChatSettingsState): void => {
     batch(() => {
       setShowFloatingButtonSignal(next.showFloatingButton);
       setAllowAttachmentsSignal(next.allowAttachments);
       setSttEnabledSignal(next.sttEnabled);
+      if (persist) {
+        writeStoredSettings(storageKey, next);
+      }
     });
-    if (persist) {
-      writeStoredSettings(storageKey, next);
-    }
   };
 
-  const currentSnapshot = (): ChatSettingsState => ({
-    showFloatingButton: showFloatingButton(),
-    allowAttachments: allowAttachments(),
-    sttEnabled: sttEnabled(),
-  });
-
   const setShowFloatingButton = (enabled: boolean): void => {
-    commit({
-      showFloatingButton: Boolean(enabled),
-      allowAttachments: allowAttachments(),
-      sttEnabled: sttEnabled(),
-    });
+    commit(
+      untrack(() => ({
+        showFloatingButton: Boolean(enabled),
+        allowAttachments: allowAttachments(),
+        sttEnabled: sttEnabled(),
+      })),
+    );
   };
 
   const setAllowAttachments = (enabled: boolean): void => {
-    commit({
-      showFloatingButton: showFloatingButton(),
-      allowAttachments: Boolean(enabled),
-      sttEnabled: sttEnabled(),
-    });
+    commit(
+      untrack(() => ({
+        showFloatingButton: showFloatingButton(),
+        allowAttachments: Boolean(enabled),
+        sttEnabled: sttEnabled(),
+      })),
+    );
   };
 
   const setSttEnabled = (enabled: boolean): void => {
-    commit({
-      showFloatingButton: showFloatingButton(),
-      allowAttachments: allowAttachments(),
-      sttEnabled: Boolean(enabled),
-    });
+    commit(
+      untrack(() => ({
+        showFloatingButton: showFloatingButton(),
+        allowAttachments: allowAttachments(),
+        sttEnabled: Boolean(enabled),
+      })),
+    );
   };
 
   const update = (patch: Partial<ChatSettingsState>): void => {
-    commit({
-      showFloatingButton:
-        typeof patch.showFloatingButton === "boolean"
-          ? patch.showFloatingButton
-          : showFloatingButton(),
-      allowAttachments:
-        typeof patch.allowAttachments === "boolean" ? patch.allowAttachments : allowAttachments(),
-      sttEnabled: typeof patch.sttEnabled === "boolean" ? patch.sttEnabled : sttEnabled(),
-    });
+    commit(
+      untrack(() => ({
+        showFloatingButton:
+          typeof patch.showFloatingButton === "boolean"
+            ? patch.showFloatingButton
+            : showFloatingButton(),
+        allowAttachments:
+          typeof patch.allowAttachments === "boolean" ? patch.allowAttachments : allowAttachments(),
+        sttEnabled: typeof patch.sttEnabled === "boolean" ? patch.sttEnabled : sttEnabled(),
+      })),
+    );
   };
 
   const reset = (): void => {
-    commit({ ...resolvedDefaults });
+    commit(untrack(() => ({ ...resolvedDefaults })));
   };
 
   return {
     showFloatingButton,
     allowAttachments,
     sttEnabled,
-    get settings(): ChatSettingsState {
-      return currentSnapshot();
-    },
+    settings,
     setShowFloatingButton,
     setAllowAttachments,
     setSttEnabled,
@@ -254,6 +267,7 @@ const ChatSettingsContext = createContext<ChatSettingsController | undefined>(un
  * Pass an explicit `settings` controller or let the provider create and own one from
  * `defaults`, `storageKey`, and `persist`.
  *
+ * @remarks `defaults`, `storageKey`, and `persist` are read once on mount when `settings` is omitted.
  * @example
  * ```tsx
  * import { ChatSettingsPanel, ChatSettingsProvider } from "@pelen/kit/ui";
@@ -268,13 +282,16 @@ const ChatSettingsContext = createContext<ChatSettingsController | undefined>(un
  * ```
  */
 export function ChatSettingsProvider(props: ChatSettingsProviderProps): JSX.Element {
+  const explicitSettings = createMemo(() => props.settings);
   const controller =
-    props.settings ??
-    createChatSettings({
-      ...(props.defaults !== undefined ? { defaults: props.defaults } : {}),
-      ...(props.storageKey !== undefined ? { storageKey: props.storageKey } : {}),
-      ...(props.persist !== undefined ? { persist: props.persist } : {}),
-    });
+    explicitSettings() ??
+    untrack(() =>
+      createChatSettings({
+        ...(props.defaults !== undefined ? { defaults: props.defaults } : {}),
+        ...(props.storageKey !== undefined ? { storageKey: props.storageKey } : {}),
+        ...(props.persist !== undefined ? { persist: props.persist } : {}),
+      }),
+    );
 
   return (
     <ChatSettingsContext.Provider value={controller}>

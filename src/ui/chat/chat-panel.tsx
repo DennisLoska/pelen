@@ -183,6 +183,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     if (attachmentsDisabledBySettings()) {
       merged.allowAttachments = false;
       delete merged.onAttach;
+      delete merged.onRetryAttachment;
     }
     if (sttDisabledBySettings()) {
       delete merged.voice;

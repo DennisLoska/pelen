@@ -2,8 +2,10 @@ import {
   createEffect,
   createMemo,
   createUniqueId,
+  Match,
   on,
   Show,
+  Switch as SolidSwitch,
   untrack,
   type JSX,
 } from "solid-js";
@@ -17,6 +19,9 @@ import { createAiSettings, type AiSettingsController } from "../ai/create-ai-set
 import { usePelenApi } from "../api/pelen-api.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
+import { IconAlert } from "../icons.js";
+import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
+import { Button } from "../primitives/button.js";
 import {
   Card,
   CardContent,
@@ -24,6 +29,7 @@ import {
   CardHeader,
   CardTitle,
 } from "../primitives/card.js";
+import { Skeleton } from "../primitives/skeleton.js";
 import { Switch } from "../primitives/switch.js";
 import type { VoiceController } from "../voice/create-voice-controller.js";
 import {
@@ -146,21 +152,25 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   const ui = usePelenUi();
   const contextSettings = useChatSettings();
   const t = () => ui.messages().chatSettings;
+  const aiT = () => ui.messages().aiSettings;
 
+  const explicitSettings = createMemo(() => props.settings);
   let standaloneSettings: ChatSettingsController | undefined;
   const getStandaloneSettings = (): ChatSettingsController => {
     if (standaloneSettings === undefined) {
-      standaloneSettings = createChatSettings({
-        ...(props.defaults !== undefined ? { defaults: props.defaults } : {}),
-        ...(props.storageKey !== undefined ? { storageKey: props.storageKey } : {}),
-        ...(props.persist !== undefined ? { persist: props.persist } : {}),
-      });
+      standaloneSettings = untrack(() =>
+        createChatSettings({
+          ...(props.defaults !== undefined ? { defaults: props.defaults } : {}),
+          ...(props.storageKey !== undefined ? { storageKey: props.storageKey } : {}),
+          ...(props.persist !== undefined ? { persist: props.persist } : {}),
+        }),
+      );
     }
     return standaloneSettings;
   };
 
   const activeSettings = (): ChatSettingsController =>
-    props.settings ?? contextSettings ?? getStandaloneSettings();
+    explicitSettings() ?? contextSettings ?? getStandaloneSettings();
 
   const showFloatingButton = (): boolean => props.sections?.floatingButton !== false;
   const showAttachments = (): boolean => props.sections?.attachments !== false;
@@ -184,7 +194,7 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   );
 
   const aiController = createMemo<AiSettingsController | undefined>(() => {
-    if (props.voiceSettings !== undefined || !showVoiceCard()) {
+    if (props.voiceSettings !== undefined) {
       return undefined;
     }
     const fetchFn = props.fetch;
@@ -200,12 +210,33 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
     if (target === undefined) {
       return undefined;
     }
-    return untrack(() => {
-      const ctrl = createAiSettings(target);
+    return untrack(() => createAiSettings(target));
+  });
+
+  const refreshedControllers = new WeakSet<AiSettingsController>();
+  createEffect(() => {
+    if (!showVoiceCard()) {
+      return;
+    }
+    const ctrl = aiController();
+    if (ctrl === undefined || refreshedControllers.has(ctrl)) {
+      return;
+    }
+    refreshedControllers.add(ctrl);
+    untrack(() => {
       void ctrl.refresh();
-      return ctrl;
     });
   });
+
+  const isAutoLoading = (): boolean => {
+    const ctrl = aiController();
+    return ctrl !== undefined && ctrl.snapshot() === undefined && ctrl.loading();
+  };
+
+  const autoLoadErrorController = (): AiSettingsController | undefined => {
+    const ctrl = aiController();
+    return ctrl !== undefined && ctrl.snapshot() === undefined && ctrl.error() ? ctrl : undefined;
+  };
 
   const resolvedVoiceSettings = (): AiVoiceSettingsSnapshot | undefined =>
     props.voiceSettings ?? aiController()?.snapshot()?.voiceSettings;
@@ -213,7 +244,7 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   const resolvedAllProviders = (): readonly AiProviderStatus[] | undefined =>
     props.allProviders ?? aiController()?.snapshot()?.providers;
 
-  const resolvedVoiceClient = (): AiVoiceSettingsClient | null => {
+  const resolvedVoiceClient = (): AiVoiceSettingsClient | null | undefined => {
     if (props.voiceClient !== undefined) {
       return props.voiceClient;
     }
@@ -221,13 +252,29 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
     if (ctrl !== undefined) {
       return ctrl.voice ?? null;
     }
+    if (
+      props.voiceCardProps?.voiceEndpoint !== undefined ||
+      props.voiceCardProps?.apiBase !== undefined
+    ) {
+      return undefined;
+    }
     return null;
   };
 
-  const handleVoiceSettingsSaved = (snapshot: AiSettingsSnapshot): void => {
-    aiController()?.applySnapshot(snapshot);
-    props.onVoiceSettingsSaved?.(snapshot);
-  };
+  const resolvedOnVoiceSettingsSaved = createMemo<
+    ((snapshot: AiSettingsSnapshot) => void) | undefined
+  >(() => {
+    const ctrl = aiController();
+    if (ctrl !== undefined) {
+      return (next) => {
+        if (aiController() === ctrl) {
+          ctrl.applySnapshot(next);
+        }
+        props.onVoiceSettingsSaved?.(next);
+      };
+    }
+    return props.onVoiceSettingsSaved;
+  });
 
   return (
     <div class={cn("grid gap-6", props.class)}>
@@ -295,23 +342,55 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
       </Show>
 
       <Show when={showVoiceCard()}>
-        <VoiceSettingsCard
-          {...(props.fetch !== undefined ? { fetch: props.fetch } : {})}
-          {...(props.voiceCardProps ?? {})}
-          {...(isFullVoiceController(props.voiceController)
-            ? { controller: props.voiceController }
-            : {})}
-          {...(resolvedVoiceSettings() !== undefined
-            ? { voiceSettings: resolvedVoiceSettings() }
-            : {})}
-          {...(resolvedAllProviders() !== undefined
-            ? { allProviders: resolvedAllProviders() }
-            : {})}
-          voiceClient={resolvedVoiceClient()}
-          {...(aiController() !== undefined || props.onVoiceSettingsSaved !== undefined
-            ? { onVoiceSettingsSaved: handleVoiceSettingsSaved }
-            : {})}
-        />
+        <SolidSwitch
+          fallback={
+            <VoiceSettingsCard
+              {...(props.voiceCardProps ?? {})}
+              {...(isFullVoiceController(props.voiceController)
+                ? { controller: props.voiceController }
+                : {})}
+              {...(resolvedVoiceSettings() !== undefined
+                ? { voiceSettings: resolvedVoiceSettings() }
+                : {})}
+              {...(resolvedAllProviders() !== undefined
+                ? { allProviders: resolvedAllProviders() }
+                : {})}
+              {...(resolvedVoiceClient() !== undefined
+                ? { voiceClient: resolvedVoiceClient()! }
+                : {})}
+              {...(resolvedOnVoiceSettingsSaved() !== undefined
+                ? { onVoiceSettingsSaved: resolvedOnVoiceSettingsSaved()! }
+                : {})}
+            />
+          }
+        >
+          <Match when={isAutoLoading()}>
+            <Card>
+              <CardHeader>
+                <Skeleton data-slot="skeleton" class="h-5 w-40" />
+                <Skeleton data-slot="skeleton" class="h-4 w-64" />
+              </CardHeader>
+              <CardContent class="flex flex-col gap-3">
+                <Skeleton data-slot="skeleton" class="h-9 w-full" />
+                <Skeleton data-slot="skeleton" class="h-20 w-full" />
+              </CardContent>
+            </Card>
+          </Match>
+          <Match when={autoLoadErrorController()}>
+            {(ctrl) => (
+              <Alert variant="destructive">
+                <IconAlert size={16} />
+                <AlertTitle>{aiT().loadErrorTitle}</AlertTitle>
+                <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+                  <span>{aiT().loadErrorDescription}</span>
+                  <Button variant="outline" size="sm" onClick={() => void ctrl().refresh()}>
+                    {aiT().tryAgain}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+          </Match>
+        </SolidSwitch>
       </Show>
     </div>
   );
