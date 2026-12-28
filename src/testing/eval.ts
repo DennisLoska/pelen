@@ -255,6 +255,11 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
         if (call.outcome === "pending") call.outcome = "error";
         // Caller abort wins over timeout; both carry the route, like the Router's `failure()`.
         checkDeadline(deadline, signal, route);
+        const isPinned =
+          (request.provider !== undefined ||
+            request.model !== undefined ||
+            request.fallback === false) &&
+          request.fallback !== true;
         if (
           scriptedFailure &&
           error instanceof PelenError &&
@@ -262,6 +267,7 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
           error.code !== "invalid_output" &&
           error.code !== "model_not_allowed" &&
           error.code !== "routes_exhausted" &&
+          !(error.code === "auth" && isPinned) &&
           DEFAULT_ROUTING_POLICY.fallbackOn.includes(error.code)
         ) {
           throw new RoutesExhaustedError([{ route, outcome: "failed", code: error.code }]);

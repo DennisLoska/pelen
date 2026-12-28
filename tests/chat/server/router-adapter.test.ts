@@ -5,6 +5,14 @@ import {
   defaultRouterStreamAdapter,
   streamRouterTurnInternal,
 } from "../../../src/chat/server/router-adapter.js";
+import {
+  createTestRouter,
+  fail,
+  reply,
+  runChatTurn,
+  scriptedProvider,
+  testSessionStore,
+} from "../../../src/testing/index.js";
 
 describe("defaultRouterStreamAdapter", () => {
   it("maps streamed text, reasoning, tool calls, route, usage and forwards options", async () => {
@@ -192,5 +200,31 @@ describe("defaultRouterStreamAdapter ladder forwarding", () => {
 
     expect(requests).toHaveLength(1);
     expect(Object.prototype.hasOwnProperty.call(requests[0], "ladder")).toBe(false);
+  });
+});
+
+describe("chat engine auth fallback with default Router policy", () => {
+  it("falls back to the second Route when the first Route fails with auth", async () => {
+    const rig = createTestRouter({
+      providers: [
+        scriptedProvider("opencode-go", [fail.auth({ status: 403 })], {
+          defaultModel: "deepseek-v4.1-flash",
+        }),
+        scriptedProvider("anthropic", [reply.text("Fallback answer")], {
+          defaultModel: "claude-haiku-5-5",
+        }),
+      ],
+    });
+
+    const turn = await runChatTurn(
+      { router: rig.router, store: testSessionStore() },
+      { message: { content: "hello" } },
+    );
+
+    expect(turn.error).toBeUndefined();
+    expect(turn.text).toBe("Fallback answer");
+    expect(rig.provider("opencode-go").calls).toHaveLength(1);
+    expect(rig.provider("anthropic").calls).toHaveLength(1);
+    rig.verify();
   });
 });

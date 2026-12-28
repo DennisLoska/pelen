@@ -324,7 +324,6 @@ describe("router.complete", () => {
   });
 
   it.each([
-    "auth",
     "policy",
     "invalid_request",
     "aborted",
@@ -342,6 +341,148 @@ describe("router.complete", () => {
     expect((error as PelenError).code).toBe(code);
     expect(primary.completionRequests).toHaveLength(1);
     expect(secondary.completionRequests).toHaveLength(0);
+  });
+
+  it("falls back on auth for unpinned ladders without writing a cooldown or retrying", async () => {
+    const primary = fakeTransport({
+      completions: [{ error: new PelenError("auth", { status: 403 }) }],
+    });
+    const secondary = fakeTransport({ completions: [{ text: "fallback-ok" }] });
+    const cooldowns = memoryCooldownStore();
+    const events: RouterEvent[] = [];
+    const fallbacks: unknown[] = [];
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+      cooldowns,
+      policy: { retry: { maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 } },
+      hooks: {
+        onEvent: (event) => events.push(event),
+        onFallback: (event) => fallbacks.push(event),
+      },
+    });
+
+    const completion = await router.complete(REQUEST);
+
+    expect(completion.text).toBe("fallback-ok");
+    expect(completion.route.provider).toBe("secondary");
+    expect(primary.completionRequests).toHaveLength(1);
+    expect(secondary.completionRequests).toHaveLength(1);
+    expect(await cooldowns.list()).toEqual([]);
+    expect(events).toContainEqual({
+      type: "attempt-failed",
+      route: { provider: "primary", model: "primary-default" },
+      code: "auth",
+    });
+    expect(fallbacks).toContainEqual({
+      from: { provider: "primary", model: "primary-default" },
+      to: { provider: "secondary", model: "secondary-default" },
+      reason: "auth",
+    });
+  });
+
+  it("keeps auth terminal on Pinned Routes and preserves status and hint", async () => {
+    const primary = fakeTransport({
+      completions: [
+        { error: new PelenError("auth", { status: 403, hint: "Set PRIMARY_API_KEY." }) },
+        { error: new PelenError("auth", { status: 401, hint: "Set PRIMARY_API_KEY." }) },
+      ],
+    });
+    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const pinnedProvider = await capture(router.complete({ ...REQUEST, provider: "primary" }));
+    expect(pinnedProvider).toBeInstanceOf(PelenError);
+    expect(pinnedProvider).toMatchObject({
+      code: "auth",
+      status: 403,
+      hint: "Set PRIMARY_API_KEY.",
+      route: { provider: "primary", model: "primary-default" },
+    });
+
+    const pinnedFlag = await capture(router.complete({ ...REQUEST, fallback: false }));
+    expect(pinnedFlag).toBeInstanceOf(PelenError);
+    expect(pinnedFlag).toMatchObject({
+      code: "auth",
+      status: 401,
+      hint: "Set PRIMARY_API_KEY.",
+      route: { provider: "primary", model: "primary-default" },
+    });
+    expect(secondary.completionRequests).toHaveLength(0);
+  });
+
+  it("falls back on auth when fallback: true unpins a provider choice", async () => {
+    const primary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 403 }) }] });
+    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const completion = await router.complete({ ...REQUEST, provider: "primary", fallback: true });
+
+    expect(completion.text).toBe("secondary-ok");
+    expect(completion.route.provider).toBe("secondary");
+  });
+
+  it("honors explicit policy.fallbackOn omitting auth on unpinned ladders", async () => {
+    const primary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 403 }) }] });
+    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+      policy: { fallbackOn: ["rate_limited", "provider_unavailable", "timeout"] },
+    });
+
+    const error = await capture(router.complete(REQUEST));
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("auth");
+    expect(secondary.completionRequests).toHaveLength(0);
+  });
+
+  it("throws RoutesExhaustedError when all unpinned routes fail with auth", async () => {
+    const primary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 403 }) }] });
+    const secondary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 401 }) }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const error = await capture(router.complete(REQUEST));
+
+    expect(error).toBeInstanceOf(RoutesExhaustedError);
+    expect((error as RoutesExhaustedError).attempts).toEqual([
+      { route: { provider: "primary", model: "primary-default" }, outcome: "failed", code: "auth" },
+      { route: { provider: "secondary", model: "secondary-default" }, outcome: "failed", code: "auth" },
+    ]);
+  });
+
+  it("falls back on auth for unpinned completeObject requests", async () => {
+    const primary = fakeTransport({
+      completions: [{ error: new PelenError("auth", { status: 403 }) }],
+    });
+    const secondary = fakeTransport({ completions: [{ text: '{"ok":true}' }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const result = await router.completeObject({
+      ...REQUEST,
+      schema: {
+        name: "status",
+        jsonSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+        validate(value) {
+          if (typeof value === "object" && value !== null && (value as { ok?: unknown }).ok === true) {
+            return { ok: true };
+          }
+          throw new Error("expected { ok: true }");
+        },
+      },
+    });
+
+    expect(result.value).toEqual({ ok: true });
+    expect(result.completion.route.provider).toBe("secondary");
+    expect(primary.completionRequests).toHaveLength(1);
+    expect(secondary.completionRequests).toHaveLength(1);
   });
 
   it("throws RoutesExhaustedError with ordered sanitized attempts", async () => {
