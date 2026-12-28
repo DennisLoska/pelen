@@ -84,12 +84,16 @@ export function sampleAnalyserAmplitude(analyser: AnalyserNode, buffer: Uint8Arr
   }
   if (typeof analyser.getByteTimeDomainData === "function") {
     analyser.getByteTimeDomainData(buffer as Uint8Array<ArrayBuffer>);
+    const sampleCount = Math.min(
+      buffer.length,
+      analyser.fftSize > 0 ? analyser.fftSize : buffer.length,
+    );
     let sumSq = 0;
-    for (let i = 0; i < buffer.length; i += 1) {
+    for (let i = 0; i < sampleCount; i += 1) {
       const centered = ((buffer[i] ?? 128) - 128) / 128;
       sumSq += centered * centered;
     }
-    const rms = Math.sqrt(sumSq / buffer.length);
+    const rms = Math.sqrt(sumSq / sampleCount);
     const gated = Math.max(0, rms - 0.012);
     if (gated <= 0) {
       return 0;

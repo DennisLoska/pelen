@@ -99,7 +99,7 @@ function Workspace() {
           chat={chat}
           variant="drawer"
           composer={{
-            voice: { state: voice.state(), elapsedMs: voice.elapsedMs(), levels: voice.levels(), onToggle: () => void voice.toggle(), onCancel: () => voice.cancel() },
+            voice: { state: voice.state(), elapsedMs: voice.elapsedMs(), levels: voice.levels(), onToggle: () => void voice.toggle() },
             placeholder: "Ask anything...",
           }}
         />

@@ -75,7 +75,6 @@ const DEFAULT_BAR_COUNT = 16;
  *         elapsedMs: recorder.elapsedMs(),
  *         levels: recorder.levels(),
  *         onToggle: () => void recorder.toggle(),
- *         onCancel: recorder.cancel,
  *       }}
  *     />
  *   );
@@ -375,9 +374,10 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
       rafId = undefined;
     }
     // Transition out of "recording" synchronously so the floating audio-waves card disappears
-    // immediately and the inline transcribing spinner appears right away when `onAudio` is wired.
+    // immediately and the inline transcribing spinner appears right away when a real recorder
+    // and `onAudio` handler are wired.
     if (!disposed) {
-      setState(opts.onAudio ? "transcribing" : "idle");
+      setState(activeRecorder && opts.onAudio ? "transcribing" : "idle");
     }
 
     let run: Promise<Blob | null> | null = null;

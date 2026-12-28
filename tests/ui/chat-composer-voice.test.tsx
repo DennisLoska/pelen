@@ -163,7 +163,10 @@ describe("ChatComposer live voice recording waveform", () => {
     const inputRow = before.parentElement!;
     expect(before.style.height).toBe("120px");
     expect(container.querySelector("[data-voice-recording-card]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Start voice input" })).toBeInTheDocument();
+    const startBtn = screen.getByRole("button", { name: "Start voice input" });
+    expect(startBtn).toBeInTheDocument();
+    startBtn.focus();
+    expect(document.activeElement).toBe(startBtn);
 
     setVoiceState("recording");
     const recordingCard = container.querySelector<HTMLElement>("[data-voice-recording-card]");
@@ -173,8 +176,10 @@ describe("ChatComposer live voice recording waveform", () => {
     expect(screen.getByText("draft spoken words")).toBeInTheDocument();
     expect(recordingCard!.querySelectorAll("button")).toHaveLength(0);
 
-    // Inline stop button appears in the composer row; start mic button is replaced
+    // Inline stop button preserves the exact button DOM node and keyboard focus across idle <-> recording
     const stopBtn = screen.getByRole("button", { name: "Stop recording" });
+    expect(stopBtn).toBe(startBtn);
+    expect(document.activeElement).toBe(stopBtn);
     expect(inputRow.contains(stopBtn)).toBe(true);
     expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
 
@@ -267,8 +272,18 @@ describe("time-series left-to-right waveform sampling", () => {
     } as unknown as AnalyserNode;
 
     const buf = new Uint8Array(256);
+    const oversizedSilentBuf = new Uint8Array(512);
+    oversizedSilentBuf.fill(0);
+    const clampedSilentAnalyser = {
+      fftSize: 256,
+      frequencyBinCount: 128,
+      getByteTimeDomainData(arr: Uint8Array) {
+        arr.fill(128, 0, 256);
+      },
+    } as unknown as AnalyserNode;
     const freqBuf = new Uint8Array(128);
     expect(sampleAnalyserAmplitude(silentTimeAnalyser, buf)).toBe(0);
+    expect(sampleAnalyserAmplitude(clampedSilentAnalyser, oversizedSilentBuf)).toBe(0);
     expect(sampleAnalyserAmplitude(loudTimeAnalyser, buf)).toBeGreaterThan(0.7);
     expect(sampleAnalyserAmplitude(freqOnlyAnalyser, freqBuf)).toBeGreaterThan(0.5);
   });
@@ -313,7 +328,7 @@ describe("createVoiceRecorder", () => {
       createRoot((dispose) => {
         void (async () => {
           try {
-            const recorder = createVoiceRecorder();
+            const recorder = createVoiceRecorder({ onAudio: vi.fn() });
             expect(recorder.state()).toBe("idle");
             expect(recorder.elapsedMs()).toBe(0);
 
@@ -335,8 +350,11 @@ describe("createVoiceRecorder", () => {
 
             await recorder.start();
             expect(recorder.state()).toBe("recording");
-            await recorder.stop();
-            expect(recorder.state()).not.toBe("recording");
+            const stopping = recorder.stop();
+            // Simulated mode has no audio to transcribe, so stop() transitions straight to idle.
+            expect(recorder.state()).toBe("idle");
+            await stopping;
+            expect(recorder.state()).toBe("idle");
 
             dispose();
             resolve();

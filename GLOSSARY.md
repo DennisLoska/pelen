@@ -600,7 +600,7 @@ _Considered_: Chat drawer, assistant pane.
 
 ### Chat Composer
 
-The single-row message input (`<ChatComposer>`) combining attachment upload, auto-growing text, a floating audio-waves recording card above the input box for uniform voice and text input, and send/stop controls.
+The single-row message input (`<ChatComposer>`) combining attachment upload, auto-growing text, an inline mic/stop/transcribing voice control paired with a compact flowing waveform recording pill above the input box, and send/stop controls.
 
 _Considered_: Input bar, prompt box.
 
