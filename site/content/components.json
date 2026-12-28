@@ -522,11 +522,29 @@
     "propsInterface": "ChatSidebarProps"
   },
   {
+    "slug": "chat-settings-panel",
+    "name": "ChatSettingsPanel",
+    "export": "ChatSettingsPanel",
+    "category": "chat",
+    "description": "Dedicated chat preferences panel with toggles for the floating chat button, file uploads, and speech-to-text, plus an embedded VoiceSettingsCard while speech-to-text is enabled; connects to ChatSettingsProvider or runs standalone.",
+    "usage": "import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider } from \"@pelen/kit/ui\";\n\nexport function ChatSettingsPage() {\n  return (\n    <PelenApiProvider apiBase=\"/api\">\n      <ChatSettingsProvider>\n        <ChatSettingsPanel />\n      </ChatSettingsProvider>\n    </PelenApiProvider>\n  );\n}",
+    "propsInterface": "ChatSettingsPanelProps"
+  },
+  {
+    "slug": "chat-settings-provider",
+    "name": "ChatSettingsProvider",
+    "export": "ChatSettingsProvider",
+    "category": "chat",
+    "description": "Provides a shared reactive ChatSettingsController (created via createChatSettings, persisted in localStorage by default, and read with useChatSettings) to descendant ChatLauncher, ChatPanel, and ChatSettingsPanel components.",
+    "usage": "import { ChatSettingsPanel, ChatSettingsProvider, useChatSettings } from \"@pelen/kit/ui\";\n\nfunction UploadStatus() {\n  const settings = useChatSettings();\n  return <span>{settings?.allowAttachments() === false ? \"Uploads disabled\" : \"Uploads enabled\"}</span>;\n}\n\nexport function App() {\n  return (\n    <ChatSettingsProvider>\n      <UploadStatus />\n      <ChatSettingsPanel />\n    </ChatSettingsProvider>\n  );\n}",
+    "propsInterface": "ChatSettingsProviderProps"
+  },
+  {
     "slug": "ai-settings-panel",
     "name": "AiSettingsPanel",
     "export": "AiSettingsPanel",
     "category": "ai",
-    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, a ModelManager when model settings are present, and a VoiceSettingsCard when voice settings or voice props are present; controlled via a snapshot or self-managed via an endpoint or client.",
+    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; controlled via a snapshot or self-managed via an endpoint or client.",
     "usage": "import { AiSettingsPanel } from \"@pelen/kit/ui\";\n\n// Talks to createAiSettingsHandler() from \"@pelen/kit/chat/server\" (GET / PUT / DELETE).\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
     "propsInterface": "AiSettingsPanelProps"
   },
@@ -535,7 +553,7 @@
     "name": "VoiceSettingsCard",
     "export": "VoiceSettingsCard",
     "category": "ai",
-    "description": "Unified 3-mode Voice & Speech-to-Text settings card with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (Server STT overrides), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended).",
+    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (Server STT overrides), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended).",
     "usage": "import { VoiceSettingsCard, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <VoiceSettingsCard controller={voice} />;\n}",
     "propsInterface": "VoiceSettingsCardProps"
   },

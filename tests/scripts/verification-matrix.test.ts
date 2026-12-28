@@ -21,6 +21,8 @@ describe("planFor path map", () => {
     ["site/content/index.md", "V0 V6", "", ""],
     ["skills/pelen/SKILL.md", "V0 V6", "", ""],
     ["src/ui/chat/chat-panel.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval", "chat"],
+    ["src/ui/chat/chat-settings.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval,settings", "chat,settings"],
+    ["src/ui/chat/chat-settings-panel.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
     ["src/ui/chat/chat-session-list.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
     ["src/ui/chat/chat-media.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
     ["src/ui/chat/attachment-strip.tsx", "V0 V1 V2 V3 V9", "chat,settings,system", "chat,settings,system"],

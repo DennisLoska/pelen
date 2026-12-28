@@ -616,9 +616,21 @@ The unified SolidJS reactive voice controller (`VoiceController`, created by `cr
 
 _Considered_: Dictation manager, STT controller.
 
+### Chat Settings Panel
+
+A dedicated SolidJS preferences panel (`<ChatSettingsPanel>` in `@pelen/kit/ui`) exposing toggles for the floating chat button (`showFloatingButton`), file attachment uploads (`allowAttachments`), and speech-to-text (`sttEnabled`), and conditionally embedding `<VoiceSettingsCard>` while speech-to-text is enabled. Connects automatically to the nearest `<ChatSettingsProvider>` or operates standalone via `createChatSettings`, and auto-loads server-side voice settings through `<PelenApiProvider>` when `voiceSettings` is omitted.
+
+_Considered_: Chat preferences card, assistant settings panel.
+
+### Chat Settings Provider
+
+A SolidJS context provider (`<ChatSettingsProvider>` in `@pelen/kit/ui`) sharing a reactive `ChatSettingsController` (created by `createChatSettings`, persisted under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY` in `localStorage` by default, and read via `useChatSettings`) across descendant `<ChatLauncher>`, `<ChatPanel>`, and `<ChatSettingsPanel>` components.
+
+_Considered_: Chat preferences context, chat config provider.
+
 ### Voice Settings Card
 
-The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<AiSettingsPanel>` via `sections.voice`) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (Server STT providers and Voice Overrides), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management).
+The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone; `<AiSettingsPanel>` manages AI providers, model overrides, fallback ladders, and model discovery separately) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (Server STT providers and Voice Overrides), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management).
 
 _Considered_: Speech settings panel, STT configuration card.
 

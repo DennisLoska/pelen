@@ -34,7 +34,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **Primitives** | `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Select`, `Combobox`, `Dialog`, `Sheet`, `Tabs`, `DataTable`, `CodeBlock`, `DiffView`, `Toaster` |
 | **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
 | **Layout** | `AppShell`, `AppHeader`, `TopNav`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
-| **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createVoiceController` |
+| **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatSettingsPanel`, `ChatSettingsProvider`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
 | **AI Settings** | `AiSettingsPanel`, `VoiceSettingsCard`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
@@ -113,6 +113,29 @@ export function ReaderView() {
         <ChatPanel chat={chat} variant="drawer" />
       </ChatSidebar>
     </div>
+  );
+}
+```
+
+## Chat Settings & Voice Controls
+
+Wrap your workspace in `<ChatSettingsProvider>` (or pass a shared `createChatSettings()` controller) so `<ChatSettingsPanel>`, `<ChatLauncher>`, and every `<ChatPanel>` stay synchronized on three user-facing toggles persisted in `localStorage` under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY`:
+
+- **Floating chat button (`showFloatingButton`):** hides or shows `<ChatLauncher>` across pages.
+- **File uploads (`allowAttachments`):** enables or disables file attachment controls in `<ChatPanel>` and `<ChatComposer>`.
+- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled.
+
+```tsx
+import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider, createVoiceController } from "@pelen/kit/ui";
+
+export function ChatPreferences() {
+  const voice = createVoiceController({ apiBase: "/api" });
+  return (
+    <PelenApiProvider apiBase="/api">
+      <ChatSettingsProvider>
+        <ChatSettingsPanel voiceController={voice} />
+      </ChatSettingsProvider>
+    </PelenApiProvider>
   );
 }
 ```

@@ -24,6 +24,8 @@ import {
   ChatMessage,
   ChatPanel,
   ChatSessionList,
+  ChatSettingsPanel,
+  ChatSettingsProvider,
   ChatSidebar,
   ChatThread,
   Checkbox,
@@ -139,6 +141,7 @@ import {
   createMemoryModelStore,
   pelenEndpoints,
   toast,
+  useChatSettings,
   usePelenApi,
   usePelenUi,
   type PelenUiLocale,
@@ -2058,6 +2061,76 @@ function VoiceSettingsCardPreview() {
   );
 }
 
+function ChatSettingsPanelPreview() {
+  const [voiceSettings, setVoiceSettings] = createSignal<AiVoiceSettingsSnapshot>(DEMO_VOICE_SETTINGS);
+  const store = createMemoryModelStore();
+  return (
+    <ChatSettingsPanel
+      class="w-full"
+      persist={false}
+      voiceSettings={voiceSettings()}
+      allProviders={demoSnapshot.providers}
+      voiceClient={null}
+      voiceCardProps={{
+        defaultMode: "provider",
+        persistMode: false,
+        onSaveVoiceOverride: (override) => {
+          setVoiceSettings((prev) => ({
+            ...prev,
+            source: "override",
+            override,
+            effective: override,
+          }));
+        },
+        onResetVoiceOverride: () => {
+          setVoiceSettings(DEMO_VOICE_SETTINGS);
+        },
+        modelStore: store,
+        detectLocalRuntime: async () => ({
+          webgpuSupported: true,
+          webgpuAdapterAvailable: true,
+          wasmSupported: true,
+          executionProvider: "webgpu",
+          statusMessage: "WebGPU acceleration available.",
+        }),
+      }}
+    />
+  );
+}
+
+function ChatSettingsSummary() {
+  const settings = useChatSettings();
+  return (
+    <div class="flex flex-wrap items-center gap-2">
+      <Badge variant={settings?.showFloatingButton() ? "default" : "outline"}>
+        Launcher: {settings?.showFloatingButton() ? "On" : "Off"}
+      </Badge>
+      <Badge variant={settings?.allowAttachments() ? "default" : "outline"}>
+        Uploads: {settings?.allowAttachments() ? "On" : "Off"}
+      </Badge>
+      <Badge variant={settings?.sttEnabled() ? "default" : "outline"}>
+        STT: {settings?.sttEnabled() ? "On" : "Off"}
+      </Badge>
+    </div>
+  );
+}
+
+function ChatSettingsProviderPreview() {
+  return (
+    <ChatSettingsProvider persist={false}>
+      <div class="grid w-full gap-4">
+        <ChatSettingsSummary />
+        <ChatSettingsPanel
+          voiceClient={null}
+          voiceSettings={DEMO_VOICE_SETTINGS}
+          allProviders={demoSnapshot.providers}
+          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
+        />
+      </div>
+    </ChatSettingsProvider>
+  );
+}
+
 export const previews: Record<string, Component> = {
   "button": Actions,
   "badge": Statuses,
@@ -2117,6 +2190,8 @@ export const previews: Record<string, Component> = {
   "chat-panel": DemoChatPanel,
   "chat-launcher": () => <SidebarExample launcher />,
   "chat-sidebar": () => <SidebarExample />,
+  "chat-settings-panel": ChatSettingsPanelPreview,
+  "chat-settings-provider": ChatSettingsProviderPreview,
   "ai-settings-panel": DemoAiSettings,
   "voice-settings-card": VoiceSettingsCardPreview,
   "cost-badge": CostBadgePreview,
