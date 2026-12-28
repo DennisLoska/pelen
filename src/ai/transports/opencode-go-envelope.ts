@@ -1,19 +1,36 @@
-import { isOpenCodeGoMissingSession } from "./http-errors.js";
+import { isOpenCodeGoMissingSession, isOpenCodeGoUsageLimit } from "./http-errors.js";
 
 /**
  * The OpenAI SDK keeps only `body.error` when an error body (HTTP or SSE event)
  * carries one, discarding outer fields. OpenCode Go may place its exact
- * `MissingSessionID` identifier beside nested error details, so the OpenAI Chat
- * transport inspects the parsed envelope at its own fetch boundary and marks the
- * Response it hands to the SDK. The SDK passes that same `response.headers` object
- * to every `APIError` it builds for the response, which lets the transport recover
- * the exact identifier without retaining or exposing any body content.
+ * `MissingSessionID` or SSE `GoUsageLimitError` identifier beside nested error
+ * details, so the OpenAI Chat transport inspects the parsed envelope at its own
+ * fetch boundary and marks the Response it hands to the SDK. The SDK passes that
+ * same `response.headers` object to every `APIError` it builds for the response,
+ * which lets the transport recover the exact identifier without retaining or
+ * exposing any body content.
  */
 const missingSessionEnvelopes = new WeakSet<Headers>();
+const usageLimitEnvelopes = new WeakSet<Headers>();
+
+type EnvelopeMark = "missing-session" | "usage-limit";
+
+function markEnvelope(headers: Headers, mark: EnvelopeMark): void {
+  if (mark === "missing-session") {
+    missingSessionEnvelopes.add(headers);
+  } else {
+    usageLimitEnvelopes.add(headers);
+  }
+}
 
 /** True only for an error built from a Go response whose envelope carried the exact identifier. */
 export function hasOpenCodeGoMissingSessionEnvelope(headers: unknown): boolean {
   return headers instanceof Headers && missingSessionEnvelopes.has(headers);
+}
+
+/** True only for an error built from a Go SSE response whose envelope carried the exact GoUsageLimitError identifier. */
+export function hasOpenCodeGoUsageLimitEnvelope(headers: unknown): boolean {
+  return headers instanceof Headers && usageLimitEnvelopes.has(headers);
 }
 
 function parseJson(text: string): unknown {
@@ -28,7 +45,7 @@ function parseJson(text: string): unknown {
  * Accumulates an HTTP 400 body only as the SDK itself reads it, then checks the
  * whole envelope once at its end, before the SDK's own read resolves.
  */
-function createHttpScanner(onMissingSession: () => void): {
+function createHttpScanner(onMatch: (mark: EnvelopeMark) => void): {
   push(chunk: Uint8Array): void;
   end(): void;
 } {
@@ -40,7 +57,7 @@ function createHttpScanner(onMissingSession: () => void): {
     },
     end() {
       text += decoder.decode();
-      if (isOpenCodeGoMissingSession(parseJson(text))) onMissingSession();
+      if (isOpenCodeGoMissingSession(parseJson(text))) onMatch("missing-session");
     },
   };
 }
@@ -50,7 +67,7 @@ function createHttpScanner(onMissingSession: () => void): {
  * only the first event the SDK would throw on (`event: error`, or a data payload
  * with a truthy `error`) and stops scanning after it, `[DONE]`, or malformed JSON.
  */
-function createSseScanner(onMissingSession: () => void): {
+function createSseScanner(onMatch: (mark: EnvelopeMark) => void): {
   push(chunk: Uint8Array): void;
   end(): void;
 } {
@@ -96,7 +113,9 @@ function createSseScanner(onMissingSession: () => void): {
     }
     done = true;
     if (isOpenCodeGoMissingSession(parsed)) {
-      onMissingSession();
+      onMatch("missing-session");
+    } else if (isOpenCodeGoUsageLimit(parsed)) {
+      onMatch("usage-limit");
     }
   }
 
@@ -162,14 +181,17 @@ function inspectBody(
   response: Response,
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal | null | undefined,
-  createScanner: (onMissingSession: () => void) => { push(chunk: Uint8Array): void; end(): void },
+  createScanner: (onMatch: (mark: EnvelopeMark) => void) => { push(chunk: Uint8Array): void; end(): void },
 ): Response {
   // Piping starts asynchronously, but record a match that might precede the
   // wrapped Response so no ordering assumption is needed.
-  const state: { headers: Headers | undefined; matched: boolean } = { headers: undefined, matched: false };
-  const scanner = createScanner(() => {
-    state.matched = true;
-    if (state.headers !== undefined) missingSessionEnvelopes.add(state.headers);
+  const state: { headers: Headers | undefined; matched: EnvelopeMark | undefined } = {
+    headers: undefined,
+    matched: undefined,
+  };
+  const scanner = createScanner((mark) => {
+    state.matched = mark;
+    if (state.headers !== undefined) markEnvelope(state.headers, mark);
   });
   // A pull-based passthrough rather than `pipeThrough(..., { signal })`: Bun
   // (1.3.9) ignores a pipe signal that aborts after the pipe loop has started,
@@ -266,7 +288,7 @@ function inspectBody(
     headers: response.headers,
   });
   state.headers = wrapped.headers;
-  if (state.matched) missingSessionEnvelopes.add(wrapped.headers);
+  if (state.matched !== undefined) markEnvelope(wrapped.headers, state.matched);
   return wrapped;
 }
 

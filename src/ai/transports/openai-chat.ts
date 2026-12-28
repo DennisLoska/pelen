@@ -63,11 +63,12 @@ import { chatCapabilities } from "./capabilities.js";
 import {
   classifyHttpFailure,
   hasOpenCodeGoMissingSessionIdentifier,
-  isOpenCodeGoUsageLimit,
+  hasOpenCodeGoUsageLimitIdentifier,
 } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
 import {
   hasOpenCodeGoMissingSessionEnvelope,
+  hasOpenCodeGoUsageLimitEnvelope,
   withOpenCodeGoEnvelopeInspection,
 } from "./opencode-go-envelope.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
@@ -547,7 +548,12 @@ function openCodeGoErrorPayload(
   if (missingSession !== undefined) {
     return missingSession;
   }
-  if (streamEvent && providerKind === "opencode-go" && isOpenCodeGoUsageLimit(error.error)) {
+  if (
+    streamEvent &&
+    providerKind === "opencode-go" &&
+    (hasOpenCodeGoUsageLimitEnvelope(error.headers) ||
+      hasOpenCodeGoUsageLimitIdentifier(error.error))
+  ) {
     return OPENCODE_GO_USAGE_LIMIT_PAYLOAD;
   }
   return undefined;

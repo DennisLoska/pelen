@@ -1722,4 +1722,142 @@ describe("OpenAIChatTransport lazy start and in-stream SSE error classification"
     expect(caught).toBeInstanceOf(PelenError);
     expect((caught as PelenError).code).toBe("rate_limited");
   });
+
+  it.each(["name", "type", "code"] as const)(
+    "classifies OpenCode Go outer-envelope %s GoUsageLimitError SSE chunks as rate_limited without emitting start",
+    async (field) => {
+      const goRoute: Route = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
+      const recording = createRecordingFetch([
+        {
+          sse: [
+            sseData(streamChunk({ role: "assistant" })),
+            sseData({ [field]: "GoUsageLimitError", error: { message: "quota" } }),
+          ],
+        },
+      ]);
+      const transport = new OpenAIChatTransport({
+        apiKey: API_KEY,
+        baseURL: BASE_URL,
+        fetch: recording.fetch,
+        providerKind: "opencode-go",
+      });
+
+      const emitted: StreamEvent[] = [];
+      let caught: unknown;
+      try {
+        for await (const event of transport.stream(
+          requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: goRoute }),
+        )) {
+          emitted.push(event);
+        }
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(emitted).toEqual([]);
+      expect(caught).toBeInstanceOf(PelenError);
+      expect((caught as PelenError).code).toBe("rate_limited");
+    },
+  );
+
+  it("keeps two-deep GoUsageLimitError SSE payloads on OpenCode Go as internal", async () => {
+    const goRoute: Route = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
+    for (const frame of [
+      sseData({ error: { error: { name: "GoUsageLimitError" } } }),
+      `event: error\n${sseData({ error: { error: { name: "GoUsageLimitError" } } })}`,
+    ]) {
+      const recording = createRecordingFetch([{ sse: [frame] }]);
+      const transport = new OpenAIChatTransport({
+        apiKey: API_KEY,
+        baseURL: BASE_URL,
+        fetch: recording.fetch,
+        providerKind: "opencode-go",
+      });
+
+      const emitted: StreamEvent[] = [];
+      let caught: unknown;
+      try {
+        for await (const event of transport.stream(
+          requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: goRoute }),
+        )) {
+          emitted.push(event);
+        }
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(emitted).toEqual([]);
+      expect(caught).toBeInstanceOf(PelenError);
+      expect((caught as PelenError).code).toBe("internal");
+    }
+  });
+
+  it("gives MissingSessionID precedence over GoUsageLimitError in the same OpenCode Go SSE error event", async () => {
+    const goRoute: Route = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
+    const recording = createRecordingFetch([
+      {
+        sse: [
+          sseData({
+            type: "MissingSessionID",
+            error: { name: "GoUsageLimitError", message: "missing session" },
+          }),
+        ],
+      },
+    ]);
+    const transport = new OpenAIChatTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: recording.fetch,
+      providerKind: "opencode-go",
+    });
+
+    const emitted: StreamEvent[] = [];
+    let caught: unknown;
+    try {
+      for await (const event of transport.stream(
+        requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: goRoute }),
+      )) {
+        emitted.push(event);
+      }
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(emitted).toEqual([]);
+    expect(caught).toBeInstanceOf(PelenError);
+    expect((caught as PelenError).code).toBe("configuration");
+  });
+
+  it.each(["openai", "openai-compatible"] as const)(
+    "keeps outer-envelope GoUsageLimitError SSE chunks as internal for non-opencode-go providerKind %s",
+    async (providerKind) => {
+      const recording = createRecordingFetch([
+        {
+          sse: [sseData({ name: "GoUsageLimitError", error: { message: "quota" } })],
+        },
+      ]);
+      const transport = new OpenAIChatTransport({
+        apiKey: API_KEY,
+        baseURL: BASE_URL,
+        fetch: recording.fetch,
+        providerKind,
+      });
+
+      const emitted: StreamEvent[] = [];
+      let caught: unknown;
+      try {
+        for await (const event of transport.stream(
+          requestFor({ messages: [{ role: "user", content: "hi" }] }),
+        )) {
+          emitted.push(event);
+        }
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(emitted).toEqual([]);
+      expect(caught).toBeInstanceOf(PelenError);
+      expect((caught as PelenError).code).toBe("internal");
+    },
+  );
 });
