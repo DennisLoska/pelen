@@ -241,7 +241,7 @@ function isSameOverride(
  *
  * A single mode selector at the top switches the card body across all three transcription modes
  * without duplicating settings cards. Pairs seamlessly with {@link createVoiceController} and
- * embeds automatically inside {@link AiSettingsPanel} when `voiceSettings` is present.
+ * embeds automatically inside {@link ChatSettingsPanel} while speech-to-text is enabled.
  *
  * @example
  * ```tsx

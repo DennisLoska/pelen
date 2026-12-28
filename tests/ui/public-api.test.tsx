@@ -14,11 +14,18 @@ import type {
   ChatRendererProps,
   ChatSessionAction,
   ChatSessionListProps,
+  ChatSettingsController,
+  ChatSettingsPanelProps,
+  ChatSettingsPanelSections,
+  ChatSettingsProviderProps,
+  ChatSettingsState,
   ChatSidebarMode,
   ChatSidebarProps,
   ChatThreadProps,
+  CreateChatSettingsOptions,
   DropdownMenuContentProps,
   FallbackLadderEditorProps,
+  PelenUiChatSettingsMessages,
   PelenUiMessagesOverrides,
   PelenUiProviderProps,
   PelenUiVoiceMessages,
@@ -37,7 +44,7 @@ describe("UI public API", () => {
     expect(Object.keys(ui).sort()).toMatchSnapshot();
     expect(Object.keys(ui)).toEqual(expect.arrayContaining([
       "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Combobox", "ColorInput", "RadioGroup", "RadioGroupItem", "RadioInput", "Slider", "RangeInput", "FileInput", "FileDropzone", "ScrollArea", "ScrollBar", "LanguagePicker", "DEFAULT_LANGUAGES", "Switch", "Checkbox", "Collapsible", "CollapsibleTrigger", "CollapsibleContent", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Divider", "HStack", "VStack", "Grid", "Table", "Kbd",
-      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
+      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatSettingsPanel", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
       "PelenUiProvider", "usePelenUi", "getPelenUiMessages", "PELEN_UI_MESSAGES_EN", "PELEN_UI_MESSAGES_DE",
@@ -51,11 +58,23 @@ describe("UI public API", () => {
     expectTypeOf<PelenUiProviderProps>().toHaveProperty("locale");
     expectTypeOf<PelenUiProviderProps>().toHaveProperty("messages");
     expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("aiSettings");
+    expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("chatSettings");
     expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("voice");
+    expectTypeOf<PelenUiChatSettingsMessages>().toHaveProperty("floatingButtonLabel");
     expectTypeOf<PelenUiVoiceMessages>().toHaveProperty("modeBrowserLabel");
     expectTypeOf<AiSettingsPanelSections>().toHaveProperty("activeModel");
     expectTypeOf<AiSettingsPanelSections>().toHaveProperty("modelOverride");
-    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("voice");
+    expect(typeof ui.ChatSettingsProvider).toBe("function");
+    expect(typeof ui.ChatSettingsPanel).toBe("function");
+    expect(typeof ui.createChatSettings).toBe("function");
+    expect(typeof ui.useChatSettings).toBe("function");
+    expect(ui.DEFAULT_CHAT_SETTINGS_STORAGE_KEY).toBe("pelen-chat-settings");
+    expectTypeOf<ChatSettingsState>().toHaveProperty("showFloatingButton");
+    expectTypeOf<CreateChatSettingsOptions>().toHaveProperty("storageKey");
+    expectTypeOf<ChatSettingsController>().toHaveProperty("sttEnabled");
+    expectTypeOf<ChatSettingsProviderProps>().toHaveProperty("settings");
+    expectTypeOf<ChatSettingsPanelSections>().toHaveProperty("stt");
+    expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("voiceController");
     expect(typeof ui.VoiceSettingsCard).toBe("function");
     expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("controller");
     expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("voiceSettings");

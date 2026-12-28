@@ -1000,6 +1000,26 @@ export interface PelenUiVoiceMessages {
   readonly localActionErrorTitle: string;
 }
 
+/** Localized copy for {@link ChatSettingsPanel}. */
+export interface PelenUiChatSettingsMessages {
+  /** Card title for {@link ChatSettingsPanel}. */
+  readonly title: string;
+  /** Card description for {@link ChatSettingsPanel}. */
+  readonly description: string;
+  /** Switch label for showing the floating chat launcher button. */
+  readonly floatingButtonLabel: string;
+  /** Helper description for the floating chat button toggle. */
+  readonly floatingButtonDescription: string;
+  /** Switch label for enabling file attachment uploads in chat. */
+  readonly attachmentsLabel: string;
+  /** Helper description for the file uploads toggle. */
+  readonly attachmentsDescription: string;
+  /** Switch label for enabling speech-to-text input in chat. */
+  readonly sttLabel: string;
+  /** Helper description for the speech-to-text toggle. */
+  readonly sttDescription: string;
+}
+
 /** Complete `@pelen/kit/ui` localization message catalog grouped by UI domain. */
 export interface PelenUiMessages {
   /** Copy for UI Primitives. */
@@ -1010,6 +1030,8 @@ export interface PelenUiMessages {
   readonly shell: PelenUiShellMessages;
   /** Copy for chat components. */
   readonly chat: PelenUiChatMessages;
+  /** Copy for {@link ChatSettingsPanel}. */
+  readonly chatSettings: PelenUiChatSettingsMessages;
   /** Copy for AI Settings components. */
   readonly aiSettings: PelenUiAiSettingsMessages;
   /** Copy for {@link VoiceSettingsCard}. */

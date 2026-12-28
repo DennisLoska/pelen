@@ -3,6 +3,7 @@ import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconMessage } from "../icons.js";
 import { isPropOmitted, useIsDesktop } from "../shell/nav-utils.js";
+import { useChatSettings } from "./chat-settings.js";
 
 /** Viewport-relative top-left coordinates in pixels for {@link ChatLauncher}. */
 export interface ChatLauncherPosition {
@@ -411,13 +412,16 @@ function clampLauncherPosition(
 export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
   const ui = usePelenUi();
   const isDesktop = useIsDesktop();
+  const chatSettings = useChatSettings();
   let disposed = false;
   let buttonEl: HTMLButtonElement | undefined;
   let stopDrag: (() => void) | undefined;
   let suppressNextClick = false;
   let suppressClickTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const isVisible = (): boolean => !props.open && !props.hidden;
+  const isHidden = (): boolean =>
+    Boolean(props.hidden) || (chatSettings !== undefined && !chatSettings.showFloatingButton());
+  const isVisible = (): boolean => !props.open && !isHidden();
   const isDraggable = (): boolean => props.draggable !== false;
   const isControlled = (): boolean => !isPropOmitted(props, "position");
   const resolvedOffset = createMemo(() => normalizeBottomOffset(props.bottomOffset));
@@ -806,9 +810,9 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     on(
       () => props.open,
       (open, prev) => {
-        if (prev === true && !open && !props.hidden) {
+        if (prev === true && !open && !isHidden()) {
           queueMicrotask(() => {
-            if (!disposed && !props.open) {
+            if (!disposed && !props.open && !isHidden()) {
               buttonEl?.focus();
             }
           });

@@ -317,8 +317,11 @@ export const PATH_RULES = Object.freeze([
   rule("site and public skills", ["site/", "skills/"], ["V6"]),
   // The tasks journey opens the app's sidebar, the eval journey the Eval Copilot. Screenshots show both closed.
   rule("src/ui/chat/", ["src/ui/chat/"], UI, ["tasks", "chat", "eval"], ["chat"], {
-    except: [...SIDEBAR, ...CHAT_PAGE],
+    except: [...SIDEBAR, ...CHAT_PAGE, "src/ui/chat/chat-settings-panel.tsx"],
   }),
+  rule("chat settings panel", ["src/ui/chat/chat-settings-panel.tsx"], UI, ["settings"], ["settings"]),
+  // Shared chat settings context consumed by ChatSettingsPanel (settings) and chat surfaces.
+  rule("chat settings", ["src/ui/chat/chat-settings.tsx"], UI, ["settings"], ["settings"]),
   rule("assistant sidebar", SIDEBAR, UI, ["tasks", "eval"], ["tasks", "eval"]),
   rule("chat page", CHAT_PAGE, UI, ["chat"], ["chat"]),
   // Home of `formatBytes`, used by the system view (database size) and VoiceSettingsCard (model sizes).

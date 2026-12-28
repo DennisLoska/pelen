@@ -1,7 +1,7 @@
 import { createEffect, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch } from "solid-js";
 import type { ChatAttachmentRef } from "@pelen/kit/chat";
 import {
-  AppShell, Badge, Button, ChatLauncher, ChatPanel, ChatSidebar, createPelenChat, createSystemTelemetry,
+  AppShell, Badge, Button, ChatLauncher, ChatPanel, ChatSettingsProvider, ChatSidebar, createPelenChat, createSystemTelemetry,
   createVoiceController, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
   IconSparkles, PelenApiProvider, SystemStatusStrip, ThemeSwitcher, toast, Toaster,
   type ChatRenderAction, type NavSection, type ShellLink,
@@ -223,7 +223,9 @@ function Workspace() {
 export function App() {
   return (
     <PelenApiProvider apiBase="/api">
-      <Workspace />
+      <ChatSettingsProvider>
+        <Workspace />
+      </ChatSettingsProvider>
       <Toaster />
     </PelenApiProvider>
   );
