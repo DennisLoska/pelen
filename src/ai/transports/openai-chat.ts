@@ -60,7 +60,11 @@ import type {
   Usage,
 } from "../types.js";
 import { chatCapabilities } from "./capabilities.js";
-import { classifyHttpFailure, hasOpenCodeGoMissingSessionIdentifier } from "./http-errors.js";
+import {
+  classifyHttpFailure,
+  hasOpenCodeGoMissingSessionIdentifier,
+  isOpenCodeGoUsageLimit,
+} from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
 import {
   hasOpenCodeGoMissingSessionEnvelope,
@@ -410,6 +414,10 @@ function extractApiErrorCode(error: APIError): string | undefined {
   );
 }
 
+function extractApiErrorType(error: APIError): string | undefined {
+  return nonEmptyString(error.type) ?? nonEmptyString(readStringProperty(error.error, "type"));
+}
+
 const NETWORK_ERROR_CODES = new Set([
   "ECONNREFUSED",
   "ECONNRESET",
@@ -508,6 +516,7 @@ function isAbortLikeError(error: unknown): boolean {
 }
 
 const OPENCODE_GO_MISSING_SESSION_PAYLOAD = Object.freeze({ type: "MissingSessionID" });
+const OPENCODE_GO_USAGE_LIMIT_PAYLOAD = Object.freeze({ name: "GoUsageLimitError" });
 
 /**
  * Exact Go MissingSessionID payload for an SDK error, else undefined. The SDK
@@ -527,6 +536,21 @@ function openCodeGoMissingSessionPayload(
     hasOpenCodeGoMissingSessionIdentifier(error.error)
     ? OPENCODE_GO_MISSING_SESSION_PAYLOAD
     : undefined;
+}
+
+function openCodeGoErrorPayload(
+  error: APIError,
+  providerKind: TransportProviderKind | undefined,
+  streamEvent: boolean,
+): unknown {
+  const missingSession = openCodeGoMissingSessionPayload(error, providerKind);
+  if (missingSession !== undefined) {
+    return missingSession;
+  }
+  if (streamEvent && providerKind === "opencode-go" && isOpenCodeGoUsageLimit(error.error)) {
+    return OPENCODE_GO_USAGE_LIMIT_PAYLOAD;
+  }
+  return undefined;
 }
 
 function isPromptCacheKeyRejection(
@@ -596,21 +620,24 @@ function mapTransportError(
 
   if (error instanceof APIError) {
     const status = typeof error.status === "number" ? error.status : undefined;
+    const streamEvent = status === undefined;
     const providerCode = extractApiErrorCode(error);
+    const providerType = extractApiErrorType(error);
     const parameter = extractApiErrorParam(error);
     const retryAfter = error.headers?.get("retry-after") ?? undefined;
     return classifyHttpFailure({
       route,
       status,
       providerCode,
+      providerType,
       parameter,
       retryAfter,
       signal,
       ...(providerKind !== undefined ? { providerKind } : {}),
-      // Only the exact Go identifier is passed on; status is absent only for
+      // Only exact Go identifiers are passed on; status is absent only for
       // in-stream error events.
-      errorPayload: openCodeGoMissingSessionPayload(error, providerKind),
-      streamEvent: status === undefined,
+      errorPayload: openCodeGoErrorPayload(error, providerKind, streamEvent),
+      streamEvent,
     });
   }
 
@@ -936,6 +963,20 @@ export class OpenAIChatTransport implements Transport {
     let usage: Usage | undefined;
     let completed = false;
 
+    function* emit(event: StreamEvent): Generator<StreamEvent> {
+      if (!started) {
+        if (signal.aborted) {
+          throw new PelenError("aborted", { route: routeCopy });
+        }
+        started = true;
+        yield { type: "start", route: routeCopy };
+      }
+      if (signal.aborted) {
+        throw new PelenError("aborted", { route: routeCopy });
+      }
+      yield event;
+    }
+
     try {
       for await (const chunk of sdkStream) {
         if (signal.aborted) {
@@ -948,10 +989,6 @@ export class OpenAIChatTransport implements Transport {
         }
 
         const choice = chunk.choices[0];
-        if (!started) {
-          started = true;
-          yield { type: "start", route: routeCopy };
-        }
         if (choice === undefined) {
           continue;
         }
@@ -960,22 +997,22 @@ export class OpenAIChatTransport implements Transport {
         const reasoningChunk = readReasoningField(delta);
         if (reasoningChunk !== undefined && reasoningChunk.length > 0) {
           for (const event of reasoningFilter.pushReasoning(reasoningChunk)) {
-            yield event;
+            yield* emit(event);
           }
         }
 
         if (typeof delta.content === "string" && delta.content.length > 0) {
           for (const event of reasoningFilter.endReasoning()) {
-            yield event;
+            yield* emit(event);
           }
           for (const event of reasoningFilter.pushText(delta.content)) {
-            yield event;
+            yield* emit(event);
           }
         }
 
         if (delta.tool_calls !== undefined && delta.tool_calls.length > 0) {
           for (const event of reasoningFilter.endReasoning()) {
-            yield event;
+            yield* emit(event);
           }
           for (const toolCall of delta.tool_calls) {
             const deltaEvent: Extract<StreamEvent, { type: "tool-call-delta" }> = {
@@ -991,7 +1028,7 @@ export class OpenAIChatTransport implements Transport {
                 : {}),
             };
             toolAssembler.push(deltaEvent);
-            yield deltaEvent;
+            yield* emit(deltaEvent);
           }
         }
 
@@ -1010,21 +1047,21 @@ export class OpenAIChatTransport implements Transport {
       }
 
       for (const event of reasoningFilter.finish()) {
-        yield event;
+        yield* emit(event);
       }
 
       const assembledTools = toolAssembler.finish();
       for (const toolCall of assembledTools) {
-        yield { type: "tool-call", toolCall };
+        yield* emit({ type: "tool-call", toolCall });
       }
 
-      completed = true;
-      yield {
+      yield* emit({
         type: "finish",
         route: routeCopy,
         reason: finishReason,
         ...(usage !== undefined ? { usage } : {}),
-      };
+      });
+      completed = true;
     } catch (error) {
       throw mapTransportError(error, routeCopy, signal, this.providerKind);
     } finally {

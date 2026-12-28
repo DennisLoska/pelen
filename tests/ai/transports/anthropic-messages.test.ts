@@ -1825,3 +1825,43 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
     recording.assertExhausted();
   });
 });
+
+describe("AnthropicMessagesTransport OpenCode Go SSE usage limits", () => {
+  it("classifies OpenCode Go GoUsageLimitError SSE events as rate_limited only for opencode-go", async () => {
+    const goRoute: Route = { provider: "opencode-go", model: "claude-haiku-5-5" };
+    const errorFrame: Frame = {
+      event: "error",
+      data: { type: "error", error: { name: "GoUsageLimitError", message: "quota reached" } },
+    };
+
+    const goRecording = createRecordingFetch([sseResponse([errorFrame])]);
+    const goTransport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: goRecording.fetch,
+      providerKind: "opencode-go",
+    });
+    const goResult = await drain(
+      goTransport.stream(
+        requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: goRoute }),
+      ),
+    );
+    expect(goResult.collected).toEqual([]);
+    expect(goResult.error).toBeInstanceOf(PelenError);
+    expect((goResult.error as PelenError).code).toBe("rate_limited");
+
+    const anthropicRecording = createRecordingFetch([sseResponse([errorFrame])]);
+    const anthropicTransport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: anthropicRecording.fetch,
+      providerKind: "anthropic",
+    });
+    const anthropicResult = await drain(
+      anthropicTransport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(anthropicResult.collected).toEqual([]);
+    expect(anthropicResult.error).toBeInstanceOf(PelenError);
+    expect((anthropicResult.error as PelenError).code).toBe("internal");
+  });
+});

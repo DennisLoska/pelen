@@ -122,6 +122,68 @@ describe("public Router provider contracts", () => {
     await expect(router.complete(REQUEST)).rejects.toMatchObject({ code: "invalid_request" });
     expect(backup.completionRequests).toHaveLength(0);
   });
+
+  it("falls back when Go emits a role prelude then an in-stream GoUsageLimitError", async () => {
+    const fetch = createRecordingFetch([
+      {
+        sse: [
+          sseData({
+            id: "c",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: CHAT_MODEL,
+            choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+          }),
+          sseData({ error: { name: "GoUsageLimitError", message: "quota reached" } }),
+        ],
+      },
+    ]);
+    const backup = fakeTransport({
+      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "from backup" }, { type: "finish" }]],
+    });
+    const cooldowns = memoryCooldownStore();
+    const router = createRouter({
+      providers: [
+        opencodeGo({ apiKey: "synthetic", defaultModel: CHAT_MODEL, fetch: fetch.fetch }),
+        customTransport("backup", backup),
+      ],
+      cooldowns,
+    });
+
+    const events = await collect(router.stream(REQUEST));
+    expect(events.map((event) => event.type)).toEqual(["start", "text-delta", "finish"]);
+    expect(events[0]).toMatchObject({ type: "start", route: { provider: "backup" } });
+    expect(backup.streamRequests).toHaveLength(1);
+    const activeCooldowns = await cooldowns.list();
+    expect(activeCooldowns).toHaveLength(1);
+    expect(activeCooldowns[0]?.reason).toBe("rate_limited");
+  });
+
+  it("falls back when Go rejects a workspace-disabled model with HTTP 403 permission_error", async () => {
+    const fetch = createRecordingFetch([
+      {
+        status: 403,
+        json: { error: { type: "permission_error", message: "Model access is disabled" } },
+      },
+    ]);
+    const backup = fakeTransport({
+      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "from backup" }, { type: "finish" }]],
+    });
+    const cooldowns = memoryCooldownStore();
+    const router = createRouter({
+      providers: [
+        opencodeGo({ apiKey: "synthetic", defaultModel: CHAT_MODEL, fetch: fetch.fetch }),
+        customTransport("backup", backup),
+      ],
+      cooldowns,
+    });
+
+    const events = await collect(router.stream(REQUEST));
+    expect(events.map((event) => event.type)).toEqual(["start", "text-delta", "finish"]);
+    expect(events[0]).toMatchObject({ type: "start", route: { provider: "backup" } });
+    expect(backup.streamRequests).toHaveLength(1);
+    expect(await cooldowns.list()).toEqual([]);
+  });
 });
 
 describe("OpenCode Go client identification metadata", () => {
@@ -613,7 +675,10 @@ describe("OpenCode Go MissingSessionID outer envelope beside nested error detail
       sseData({ error: { type: "server_error", message: "x" } }),
       sseData(envelopes[0][1]),
     ] }]);
-    await expect(collect(goRouter(CHAT_MODEL, fetch.fetch).stream(REQUEST))).rejects.toMatchObject({ code: "internal" });
+    await expect(collect(goRouter(CHAT_MODEL, fetch.fetch).stream(REQUEST))).rejects.toMatchObject({
+      code: "routes_exhausted",
+      attempts: [{ outcome: "failed", code: "provider_unavailable" }],
+    });
   });
 
   it("passes Chat SSE content mentioning error through unchanged", async () => {

@@ -711,4 +711,158 @@ describe("router.stream", () => {
     });
     expect(secondary.streamRequests).toHaveLength(0);
   });
+
+  it("falls over from OpenAI role-prelude SSE error to Anthropic before any output is emitted", async () => {
+    const openaiFetch = createRecordingFetch([
+      {
+        sse: [
+          sseData({
+            id: "chatcmpl-prelude",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "gpt-4.1",
+            choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+          }),
+          sseData({
+            error: {
+              type: "permission_error",
+              message: "Model access is disabled",
+            },
+          }),
+        ],
+      },
+    ]);
+    const anthropicFetch = createRecordingFetch([
+      {
+        sse: [
+          `event: message_start\ndata: ${JSON.stringify({
+            type: "message_start",
+            message: {
+              id: "msg_backup",
+              type: "message",
+              role: "assistant",
+              model: "claude-haiku-5-5",
+              content: [],
+              stop_reason: null,
+              usage: { input_tokens: 5 },
+            },
+          })}\n\n`,
+          `event: content_block_start\ndata: ${JSON.stringify({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "Hello from Anthropic" },
+          })}\n\n`,
+          `event: content_block_stop\ndata: ${JSON.stringify({
+            type: "content_block_stop",
+            index: 0,
+          })}\n\n`,
+          `event: message_delta\ndata: ${JSON.stringify({
+            type: "message_delta",
+            delta: { stop_reason: "end_turn" },
+            usage: { output_tokens: 3 },
+          })}\n\n`,
+          `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+        ],
+      },
+    ]);
+
+    const router = createRouter({
+      providers: [
+        openai({
+          apiKey: "oai-key",
+          defaultModel: "gpt-4.1",
+          fetch: openaiFetch.fetch,
+        }),
+        anthropic({
+          apiKey: "ant-key",
+          defaultModel: "claude-haiku-5-5",
+          fetch: anthropicFetch.fetch,
+        }),
+      ],
+    });
+
+    const events = await collect(router.stream(REQUEST));
+    expect(events.filter((event) => event.type === "start")).toEqual([
+      { type: "start", route: { provider: "anthropic", model: "claude-haiku-5-5" } },
+    ]);
+    expect(
+      events
+        .flatMap((event) => (event.type === "text-delta" ? [event.text] : []))
+        .join(""),
+    ).toBe("Hello from Anthropic");
+    expect(openaiFetch.requests).toHaveLength(1);
+    expect(anthropicFetch.requests).toHaveLength(1);
+    openaiFetch.assertExhausted();
+    anthropicFetch.assertExhausted();
+  });
+
+  it("does not fall back when OpenAI emits text-delta before an in-stream SSE error", async () => {
+    const openaiFetch = createRecordingFetch([
+      {
+        sse: [
+          sseData({
+            id: "chatcmpl-partial",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "gpt-4.1",
+            choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+          }),
+          sseData({
+            id: "chatcmpl-partial",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "gpt-4.1",
+            choices: [{ index: 0, delta: { content: "partial" }, finish_reason: null }],
+          }),
+          sseData({
+            error: {
+              type: "server_error",
+              message: "boom",
+            },
+          }),
+        ],
+      },
+    ]);
+    const anthropicFetch = createRecordingFetch([]);
+
+    const router = createRouter({
+      providers: [
+        openai({
+          apiKey: "oai-key",
+          defaultModel: "gpt-4.1",
+          fetch: openaiFetch.fetch,
+        }),
+        anthropic({
+          apiKey: "ant-key",
+          defaultModel: "claude-haiku-5-5",
+          fetch: anthropicFetch.fetch,
+        }),
+      ],
+    });
+
+    const emitted: StreamEvent[] = [];
+    const error = await capture(
+      (async () => {
+        for await (const event of router.stream(REQUEST)) {
+          emitted.push(event);
+        }
+      })(),
+    );
+
+    expect(emitted).toEqual([
+      { type: "start", route: { provider: "openai", model: "gpt-4.1" } },
+      { type: "text-delta", text: "partial" },
+    ]);
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("provider_unavailable");
+    expect(openaiFetch.requests).toHaveLength(1);
+    expect(anthropicFetch.requests).toHaveLength(0);
+    openaiFetch.assertExhausted();
+    anthropicFetch.assertExhausted();
+  });
 });
