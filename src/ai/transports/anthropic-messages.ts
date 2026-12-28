@@ -42,6 +42,8 @@ export interface AnthropicMessagesTransportOptions {
   /** Actual provider kind, enabling exact provider-specific error codes. */
   providerKind?: TransportProviderKind;
   onRateLimits?: (rateLimits: ProviderRateLimits) => void;
+  /** Shared per-model prompt-cache capability memo reused across transport instances. */
+  cacheMemo?: CapabilityMemo<AnthropicCacheMemoEntry>;
 }
 
 const DEFAULT_ANTHROPIC_VERSION = "2023-06-01";
@@ -112,7 +114,7 @@ interface AnthropicSystemTextBlock {
 
 type AnthropicCachePlacement = "top-level" | "block-level" | "none";
 
-interface AnthropicCacheMemoEntry {
+export interface AnthropicCacheMemoEntry {
   readonly placement: AnthropicCachePlacement;
   readonly ttlUnsupported?: boolean;
 }
@@ -959,7 +961,7 @@ export class AnthropicMessagesTransport implements Transport {
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
   private readonly providerKind: TransportProviderKind | undefined;
   private readonly onRateLimits: ((rateLimits: ProviderRateLimits) => void) | undefined;
-  private readonly cacheMemo = new CapabilityMemo<AnthropicCacheMemoEntry>();
+  private readonly cacheMemo: CapabilityMemo<AnthropicCacheMemoEntry>;
 
   constructor(options: AnthropicMessagesTransportOptions) {
     this.apiKey = options.apiKey;
@@ -972,6 +974,7 @@ export class AnthropicMessagesTransport implements Transport {
     this.modelsById = new Map(
       (options.models ?? []).map((model) => [model.id, snapshotModel(model)]),
     );
+    this.cacheMemo = options.cacheMemo ?? new CapabilityMemo<AnthropicCacheMemoEntry>();
   }
 
   private buildHeaders(

@@ -80,6 +80,8 @@ export interface OpenAIChatTransportOptions {
   /** Actual provider kind, enabling exact provider-specific error codes. */
   providerKind?: TransportProviderKind;
   onRateLimits?: (rateLimits: ProviderRateLimits) => void;
+  /** Shared per-model prompt-cache capability memo reused across transport instances. */
+  cacheMemo?: CapabilityMemo<OpenAICacheMemoEntry>;
 }
 
 const TRANSPORT_BLOCKED_HEADERS = new Set([
@@ -535,7 +537,7 @@ const MAX_CACHE_FALLBACK_ATTEMPTS = 3;
 const PROMPT_CACHE_KEY_RE = /\bprompt_cache_key\b/i;
 const PROMPT_CACHE_RETENTION_RE = /\bprompt_cache_retention\b/i;
 
-interface OpenAICacheMemoEntry {
+export interface OpenAICacheMemoEntry {
   readonly keyUnsupported?: boolean;
   readonly retentionUnsupported?: boolean;
 }
@@ -727,7 +729,7 @@ export class OpenAIChatTransport implements Transport {
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
   private readonly providerKind: TransportProviderKind | undefined;
   private readonly onRateLimits: ((rateLimits: ProviderRateLimits) => void) | undefined;
-  private readonly cacheMemo = new CapabilityMemo<OpenAICacheMemoEntry>();
+  private readonly cacheMemo: CapabilityMemo<OpenAICacheMemoEntry>;
 
   constructor(options: OpenAIChatTransportOptions) {
     this.providerKind = options.providerKind;
@@ -736,6 +738,7 @@ export class OpenAIChatTransport implements Transport {
     this.modelsById = new Map(
       (options.models ?? []).map((model) => [model.id, snapshotModel(model)]),
     );
+    this.cacheMemo = options.cacheMemo ?? new CapabilityMemo<OpenAICacheMemoEntry>();
 
     this.client = createIsolatedOpenAIClient(
       {
