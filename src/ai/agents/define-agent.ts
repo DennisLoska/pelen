@@ -1,6 +1,7 @@
+import { isValidPromptCacheOption, snapshotPromptCacheOption } from "../prompt-cache.js";
 import type { PromptTemplate } from "../prompts/frontmatter.js";
 import type { DefinedTool } from "../tools/define-tool.js";
-import type { Route } from "../types.js";
+import type { PromptCacheOption, Route } from "../types.js";
 import { normalizeUsageAttribution } from "../usage/attribution.js";
 import type { UsageAttribution } from "../usage/types.js";
 import type { InputGuardrail, OutputGuardrail, ToolGuardrail } from "./guardrails.js";
@@ -82,6 +83,12 @@ export interface AgentDefinitionOptions<Ctx = unknown> {
    * @default undefined — no default Usage Attribution.
    */
   usageAttribution?: UsageAttribution;
+  /**
+   * Default Prompt Cache setting applied when running this agent.
+   * @default undefined
+   * Inherits the Router and Provider Prompt Cache settings.
+   */
+  promptCache?: PromptCacheOption;
 }
 
 /** Declarative, reusable Agent Definition consumed by `createChatEngine` and `createChatHandler`. */
@@ -109,6 +116,8 @@ export interface AgentDefinition<Ctx = unknown> {
   readonly maxToolSteps?: number;
   /** Normalized default Usage Attribution attached to this agent. */
   readonly usageAttribution?: UsageAttribution;
+  /** Snapshotted default Prompt Cache setting attached to this agent. */
+  readonly promptCache?: PromptCacheOption;
 }
 
 /**
@@ -119,9 +128,9 @@ export interface AgentDefinition<Ctx = unknown> {
  * @param opts - Name, system prompt, tools, Guardrails, Route and tool-step limit.
  * @returns An Agent Definition for the `agent` option of `createChatEngine` or `createChatHandler`;
  * the tool and Guardrail lists are copied.
- * @remarks Throws a `TypeError` when `name` is empty and a `RangeError` when `maxToolSteps` is not
- * a non-negative integer. Explicit `system`, `tools`, `route` and `maxToolSteps` options on the
- * Chat Engine take precedence over the agent's.
+ * @remarks Throws a `TypeError` when `name` is empty or `promptCache` is invalid, and a
+ * `RangeError` when `maxToolSteps` is not a non-negative integer. Explicit `system`, `tools`,
+ * `route` and `maxToolSteps` options on the Chat Engine take precedence over the agent's.
  * @example
  * ```ts
  * import { defineAgent, defineTool, piiRedactGuardrail, stripThinkTagsGuardrail } from "@pelen/kit/ai";
@@ -155,8 +164,12 @@ export function defineAgent<Ctx = unknown>(
   ) {
     throw new RangeError("maxToolSteps must be a non-negative integer.");
   }
+  if (opts.promptCache !== undefined && !isValidPromptCacheOption(opts.promptCache)) {
+    throw new TypeError("promptCache must be a boolean, 'auto', 'off', or a valid PromptCacheConfig object.");
+  }
 
   const usageAttribution = normalizeUsageAttribution(opts.usageAttribution);
+  const promptCache = snapshotPromptCacheOption(opts.promptCache);
 
   return {
     name: opts.name,
@@ -171,5 +184,6 @@ export function defineAgent<Ctx = unknown>(
     ...(opts.route !== undefined ? { route: opts.route } : {}),
     ...(opts.maxToolSteps !== undefined ? { maxToolSteps: opts.maxToolSteps } : {}),
     ...(usageAttribution !== undefined ? { usageAttribution } : {}),
+    ...(promptCache !== undefined ? { promptCache } : {}),
   };
 }

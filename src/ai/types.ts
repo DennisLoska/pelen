@@ -98,10 +98,56 @@ export interface Route {
 export type RouteLadder = readonly Route[];
 
 /**
+ * Prompt Cache activation mode: `"auto"` applies provider-appropriate prompt caching directives;
+ * `"off"` disables all prompt cache directives for the scope.
+ */
+export type PromptCacheMode = "auto" | "off";
+
+/**
+ * Prompt Cache retention tier requested from Providers that support extended cache lifetimes:
+ * `"default"` uses the Provider's standard cache TTL; `"extended"` requests a longer TTL where
+ * supported.
+ */
+export type PromptCacheRetention = "default" | "extended";
+
+/**
+ * Structured Prompt Cache settings configurable on a Router, Provider, Agent Definition, or request.
+ */
+export interface PromptCacheConfig {
+  /**
+   * Prompt Cache activation mode (`"auto"` or `"off"`).
+   * @default undefined
+   * Inherits the enclosing scope, defaulting to `"auto"`.
+   */
+  readonly mode?: PromptCacheMode;
+  /**
+   * Opaque Prompt Cache routing key forwarded to Providers that accept a cache key.
+   * Never place secrets, credentials, or raw prompt text in a cache key.
+   * @default undefined
+   * Inherits the enclosing scope, else omits the cache key.
+   */
+  readonly key?: string;
+  /**
+   * Prompt Cache retention policy (`"default"` or `"extended"`).
+   * @default undefined
+   * Inherits the enclosing scope, defaulting to `"default"`.
+   */
+  readonly retention?: PromptCacheRetention;
+}
+
+/**
+ * Prompt Cache setting accepted on Router, Provider, Agent Definition, and request options:
+ * `true` or `"auto"` enables automatic caching, `false` or `"off"` disables it, or pass a
+ * {@link PromptCacheConfig} object for fine-grained control.
+ */
+export type PromptCacheOption = boolean | PromptCacheMode | PromptCacheConfig;
+
+/**
  * Capabilities a Model is known to support, as listed in the Catalog.
  *
- * @remarks Only `temperature` and `promptCacheKey` change what the OpenAI Chat Transport sends;
- * the other flags are informational.
+ * @remarks `temperature`, `promptCache` and `promptCacheKey` control Transport request shaping;
+ * when `promptCache` is `false`, all Prompt Cache wire directives are suppressed for that Model.
+ * The other flags are informational.
  */
 export interface ModelCapabilities {
   /** Whether the Model enforces a native JSON Schema response format. */
@@ -131,6 +177,11 @@ export interface ModelCapabilities {
    * ignores this flag and always sends `temperature` when set.
    */
   temperature?: boolean;
+  /**
+   * Whether Prompt Cache wire directives may be sent for this Model; when `false`, all Prompt
+   * Cache wire directives are suppressed.
+   */
+  promptCache?: boolean;
   /** Whether {@link RequestOptions.promptCacheKey} is forwarded; when unset, it is forwarded. */
   promptCacheKey?: boolean;
 }
@@ -623,6 +674,12 @@ export interface SharedProviderConfig {
    * ```
    */
   credentialSource?: CredentialSource;
+  /**
+   * Provider-level Prompt Cache setting overriding `RouterConfig.promptCache` for this Provider.
+   * @default undefined
+   * Inherits `RouterConfig.promptCache`, defaulting to automatic caching with default retention.
+   */
+  promptCache?: PromptCacheOption;
 }
 
 /**
@@ -864,6 +921,13 @@ export interface RouterConfig {
    * Automatically derives a transcription mini-ladder from STT-capable registered providers.
    */
   transcription?: TranscriptionConfig;
+  /**
+   * Router-level default Prompt Cache setting applied to every Route unless overridden by a
+   * Provider or request.
+   * @default undefined
+   * Defaults to `{ mode: "auto", retention: "default" }`.
+   */
+  promptCache?: PromptCacheOption;
 }
 
 /**
@@ -992,6 +1056,23 @@ export interface RouterBuilder {
    */
   transcription(config: TranscriptionConfig): RouterBuilder;
   /**
+   * Sets the Router-level default Prompt Cache option (`RouterConfig.promptCache`).
+   *
+   * @param option - Boolean shorthand, mode string, or {@link PromptCacheConfig} object.
+   * @returns The same builder, for chaining.
+   * @example
+   * ```ts
+   * import { anthropic, openai, pelen } from "@pelen/kit/ai";
+   *
+   * const router = pelen()
+   *   .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+   *   .use(openai({ defaultModel: "gpt-6-luna" }))
+   *   .promptCache({ mode: "auto", retention: "extended" })
+   *   .build();
+   * ```
+   */
+  promptCache(option: PromptCacheOption): RouterBuilder;
+  /**
    * Validates the collected config and creates the Router.
    * @returns A ready Router.
    * @throws {@link PelenError} with `code` `"configuration"` when the collected config is invalid.
@@ -1052,10 +1133,18 @@ export interface RequestOptions {
    */
   session?: string;
   /**
-   * Prompt cache key forwarded to OpenAI-compatible Providers that support it.
-   * @default undefined — no cache key is sent.
+   * Shorthand for {@link PromptCacheConfig.key} forwarded to Providers that accept a cache key.
+   * Never place secrets, credentials, or raw prompt text in a cache key.
+   * @default undefined
+   * Inherits any key resolved from `promptCache`, else omits the cache key.
    */
   promptCacheKey?: string;
+  /**
+   * Per-request Prompt Cache setting overriding Provider and Router defaults.
+   * @default undefined
+   * Inherits Provider and Router Prompt Cache settings.
+   */
+  promptCache?: PromptCacheOption;
   /**
    * Usage Attribution recorded with the completed request in the Usage Ledger.
    * Stripped before the request is sent to any Provider Transport.

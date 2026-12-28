@@ -1,8 +1,10 @@
 import { snapshotConfig } from "./config.js";
 import type { EnvSource } from "./env.js";
+import { snapshotPromptCacheOption } from "./prompt-cache.js";
 import type {
   Clock,
   CooldownStore,
+  PromptCacheOption,
   ProviderConfig,
   ProviderId,
   Route,
@@ -29,6 +31,7 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
   let routerClock: Clock | undefined;
   let envSource: EnvSource | undefined;
   let transcriptionConfig: TranscriptionConfig | undefined;
+  let promptCacheOption: PromptCacheOption | undefined;
 
   const builder: RouterBuilder = {
     use(provider: ProviderConfig): RouterBuilder {
@@ -116,6 +119,11 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
+    promptCache(option: PromptCacheOption): RouterBuilder {
+      promptCacheOption = snapshotPromptCacheOption(option);
+      return builder;
+    },
+
     build(): Router {
       const draft: RouterConfig = {
         providers,
@@ -156,6 +164,9 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       }
       if (transcriptionConfig !== undefined) {
         draft.transcription = transcriptionConfig;
+      }
+      if (promptCacheOption !== undefined) {
+        draft.promptCache = promptCacheOption;
       }
 
       return create(snapshotConfig(draft));
