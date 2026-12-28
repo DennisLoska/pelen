@@ -525,12 +525,17 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     if (!canDrag() || drag() !== undefined) return;
     if (event.button !== 0 || event.isPrimary === false) return;
 
-    const target = event.target as HTMLElement | null;
+    const rowEl = rowElements.get(stepId);
+    const targetNode = event.target as Node | null;
+    if (!rowEl || !targetNode || !rowEl.contains(targetNode)) return;
+    const target = targetNode instanceof Element ? targetNode : targetNode.parentElement;
     const onHandle = Boolean(target?.closest('[data-drag-handle="true"]'));
     if (event.pointerType === "touch" && !onHandle) return;
     if (
       !onHandle &&
-      target?.closest('button, [role="combobox"], input, select, textarea, a, [data-no-drag]')
+      target?.closest(
+        'button, [role="combobox"], [role="listbox"], [role="option"], input, select, textarea, a, [data-no-drag]',
+      )
     ) {
       return;
     }
@@ -862,7 +867,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   role="listitem"
                   data-dragging={isDraggingRow() ? "true" : undefined}
                   data-unsaved={isUnsavedRoute() ? "true" : undefined}
-                  onPointerDown={(event) => handleRowPointerDown(stepId, index(), event)}
+                  on:pointerdown={(event) => handleRowPointerDown(stepId, index(), event)}
                   style={rowStyle(stepId, index())}
                   class={cn(
                     "@container relative grid min-w-0 gap-1.5 rounded-md border border-border bg-background px-2.5 py-2",
