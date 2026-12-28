@@ -3,6 +3,7 @@ import type {
   ContentPart,
   FinishReason,
   Message,
+  PromptCacheOption,
   Route,
   RouteLadder,
   Router,
@@ -46,6 +47,10 @@ export interface RouterStreamInput {
   ladder?: RouteLadder;
   /** Usage Attribution forwarded to the Router's Usage Ledger for this model call. */
   attribution?: UsageAttribution;
+  /** Prompt Cache setting forwarded to the Router for this model call. */
+  promptCache?: PromptCacheOption;
+  /** Opaque Prompt Cache routing key forwarded to the Router for this model call. */
+  promptCacheKey?: string;
   /**
    * Pre-hydrated multimodal `ContentPart` entries keyed by managed Chat Attachment ID.
    *
@@ -236,6 +241,8 @@ export async function streamRouterTurnInternal(
       : {}),
     ...(input.ladder !== undefined ? { ladder: input.ladder } : {}),
     ...(input.attribution !== undefined ? { attribution: input.attribution } : {}),
+    ...(input.promptCache !== undefined ? { promptCache: input.promptCache } : {}),
+    ...(input.promptCacheKey !== undefined ? { promptCacheKey: input.promptCacheKey } : {}),
   };
 
   const turn: ChatModelTurn = { text: "", reasoning: "", toolCalls: [], finish: "stop" };
@@ -276,10 +283,26 @@ export async function streamRouterTurnInternal(
           if (event.usage.cachedInputTokens !== undefined) {
             usage.cachedInputTokens = event.usage.cachedInputTokens;
           }
+          if (
+            typeof event.usage.cacheWriteInputTokens === "number" &&
+            Number.isFinite(event.usage.cacheWriteInputTokens) &&
+            event.usage.cacheWriteInputTokens >= 0
+          ) {
+            usage.cacheWriteInputTokens = event.usage.cacheWriteInputTokens;
+          }
           const hasTokens =
             event.usage.inputTokens !== undefined || event.usage.outputTokens !== undefined;
           if (hasTokens && typeof input.router.usage?.estimate === "function") {
-            const estimated = input.router.usage.estimate(event.route.model, event.usage);
+            const estimated = input.router.usage.estimate(event.route.model, {
+              ...(usage.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+              ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+              ...(usage.cachedInputTokens !== undefined
+                ? { cachedInputTokens: usage.cachedInputTokens }
+                : {}),
+              ...(usage.cacheWriteInputTokens !== undefined
+                ? { cacheWriteInputTokens: usage.cacheWriteInputTokens }
+                : {}),
+            });
             if (estimated !== undefined) {
               usage.estimatedCostUsd = estimated;
             } else {

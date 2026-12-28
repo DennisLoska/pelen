@@ -416,6 +416,82 @@ describe("Chat Engine multi-step usage accounting", () => {
     expect(rows.some((row) => row.role === "assistant")).toBe(false);
     expect((await store.list(undefined))[0]?.usage).toBeUndefined();
   });
+
+  it("sums cacheWriteInputTokens across tool-loop steps, persists and aggregates it, and prices with Anthropic cacheWritePerMillionUsd", async () => {
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider(
+          "anthropic",
+          [
+            reply.toolCalls([{ name: "lookup", arguments: { q: "pelen" } }], {
+              usage: {
+                inputTokens: 1_000_000,
+                outputTokens: 200_000,
+                totalTokens: 1_200_000,
+                cacheWriteInputTokens: 400_000,
+              },
+            }),
+            reply.text("done", {
+              usage: {
+                inputTokens: 1_000_000,
+                outputTokens: 200_000,
+                totalTokens: 1_200_000,
+                cachedInputTokens: 400_000,
+                cacheWriteInputTokens: 200_000,
+              },
+            }),
+          ],
+          { defaultModel: "claude-sonnet-4-5" },
+        ),
+      ],
+    });
+    const store = memorySessionStore();
+    const engine = createChatEngine({
+      router: t.router,
+      store,
+      tools: [lookupTool],
+    });
+
+    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const done = doneOf(events);
+    const sessionId = sessionIdOf(events);
+
+    // Step 1: 0.6M * $3 + 0.4M * $3.75 + 0.2M * $15 = $1.80 + $1.50 + $3.00 = $6.30
+    // Step 2: 0.4M * $3 + 0.4M * $0.30 + 0.2M * $3.75 + 0.2M * $15 = $1.20 + $0.12 + $0.75 + $3.00 = $5.07
+    // Total: $11.37
+    expect(done.usage).toMatchObject({
+      inputTokens: 2_000_000,
+      outputTokens: 400_000,
+      totalTokens: 2_400_000,
+      cachedInputTokens: 400_000,
+      cacheWriteInputTokens: 600_000,
+    });
+    expect(done.usage?.estimatedCostUsd).toBeCloseTo(11.37, 10);
+    expect(done.usage?.costIncomplete).toBeUndefined();
+
+    const rows = (await store.load(undefined, sessionId)) as StoredChatMessage[];
+    const accounted = rows.filter((row) => row.usage !== undefined);
+    expect(accounted).toHaveLength(1);
+    expect(accounted[0]?.usage).toMatchObject({
+      inputTokens: 2_000_000,
+      outputTokens: 400_000,
+      totalTokens: 2_400_000,
+      cachedInputTokens: 400_000,
+      cacheWriteInputTokens: 600_000,
+    });
+    expect(accounted[0]?.usage?.estimatedCostUsd).toBeCloseTo(11.37, 10);
+
+    const summaries = await store.list(undefined);
+    const summary = summaries.find((item) => item.id === sessionId);
+    expect(summary?.usage).toMatchObject({
+      inputTokens: 2_000_000,
+      outputTokens: 400_000,
+      totalTokens: 2_400_000,
+      cachedInputTokens: 400_000,
+      cacheWriteInputTokens: 600_000,
+    });
+    expect(summary?.usage?.estimatedCostUsd).toBeCloseTo(11.37, 10);
+  });
 });
 
 describe("Chat Engine usage attribution precedence", () => {

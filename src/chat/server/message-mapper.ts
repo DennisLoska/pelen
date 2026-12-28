@@ -102,6 +102,7 @@ function sanitizeStoredUsage(raw: unknown): ChatUsage | undefined {
     "outputTokens",
     "totalTokens",
     "cachedInputTokens",
+    "cacheWriteInputTokens",
     "estimatedCostUsd",
   ] as const) {
     const value = ownData(raw, key);

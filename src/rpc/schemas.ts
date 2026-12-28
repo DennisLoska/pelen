@@ -275,6 +275,7 @@ export const ChatUsageSchema = z.object({
   outputTokens: z.number().finite().nonnegative().optional(),
   totalTokens: z.number().finite().nonnegative().optional(),
   cachedInputTokens: z.number().finite().nonnegative().optional(),
+  cacheWriteInputTokens: z.number().finite().nonnegative().optional(),
   estimatedCostUsd: z.number().finite().nonnegative().optional(),
   costIncomplete: z.boolean().optional(),
 }) satisfies z.ZodType<ChatUsage>;

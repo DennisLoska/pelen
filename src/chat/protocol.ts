@@ -81,6 +81,8 @@ export interface ChatUsage {
   totalTokens?: number;
   /** Cached subset of `inputTokens`, when the provider reports it. */
   cachedInputTokens?: number;
+  /** Input tokens written into a provider Prompt Cache, when the provider reports it. */
+  cacheWriteInputTokens?: number;
   /** Estimated spend in US dollars based on configured rates, when known. */
   estimatedCostUsd?: number;
   /** Whether at least one contributing model call lacked pricing coverage. */
@@ -796,6 +798,7 @@ export function isChatUsage(v: unknown): v is ChatUsage {
     isOptionalNonNegativeNumber(v.outputTokens) &&
     isOptionalNonNegativeNumber(v.totalTokens) &&
     isOptionalNonNegativeNumber(v.cachedInputTokens) &&
+    isOptionalNonNegativeNumber(v.cacheWriteInputTokens) &&
     isOptionalNonNegativeNumber(v.estimatedCostUsd) &&
     (v.costIncomplete === undefined || typeof v.costIncomplete === "boolean")
   );
