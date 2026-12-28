@@ -54,7 +54,8 @@ Each `scriptedProvider(id, outcomes)` is a real `custom()` provider whose outcom
 | `fail.rateLimited({ retryAfterMs? })` | `rate_limited`: falls back and cools down for `retryAfterMs` (or policy default) |
 | `fail.unavailable()` | `provider_unavailable`: falls back and cools down |
 | `fail.timeout()` / `fail.hang()` | Instant timeout, or hangs until the attempt deadline aborts it |
-| `fail.auth()` / `fail.policy()` | Terminal under the default policy (no fallback) |
+| `fail.auth()` | `auth`: falls back on unpinned ladders without a cooldown; terminal on pinned routes |
+| `fail.policy()` | Terminal under the default policy (no fallback) |
 | `fail.invalidOutput()` | Transport-raised `invalid_output` (no fallback) |
 | `fail.streamCut(partial?, { code? })` | Fails mid-stream or before the first event (see below) |
 | `fail.error(value)` | Throws a `PelenError`, error code, or arbitrary value (masked as `internal`) |
@@ -117,7 +118,7 @@ Wired via `RouterConfig.clock`, it drives cooldown expiry, `router.status()` fil
 `scriptedJudge` mirrors `Router.completeObject()`:
 
 - **Output validation**: Script Outcome text runs through JSON extraction (unwrapping a single fenced JSON block) and `schema.validate`, raising `invalid_output` on malformed or invalid payloads.
-- **Error semantics**: fallback-eligible `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`) reject with `RoutesExhaustedError`, while explicit `Error` values, terminal failures, `invalid_output`, aborted `request.signal` (`aborted`), and real-time `request.timeoutMs` (`timeout`) preserve their individual errors.
+- **Error semantics**: fallback-eligible `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`, plus `auth` on unpinned requests) reject with `RoutesExhaustedError`, while pinned `auth` (`provider`, `model`, or `fallback: false` without `fallback: true`), explicit `Error` values, terminal failures, `invalid_output`, aborted `request.signal` (`aborted`), and real-time `request.timeoutMs` (`timeout`) preserve their individual errors.
 
 ## Usage ledger and strict mode
 
