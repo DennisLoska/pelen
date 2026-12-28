@@ -51,7 +51,11 @@ const router = pelen()
   .promptCache({ mode: "auto", retention: "default" })
   .cooldowns(fileCooldownStore())
   .usage(ledger)
-  .pricing({ "glm-5.4": glmPricing, "gpt-6-luna": gptLunaPricing, "claude-sonnet-5-5": claudeSonnetPricing })
+  .pricing({
+    "glm-5.4": glmPricing,
+    "gpt-6-luna": gptLunaPricing,
+    "claude-sonnet-5-5": claudeSonnetPricing,
+  })
   .budget(budget)
   .timeout(30_000)
   .build();
