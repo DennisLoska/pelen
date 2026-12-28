@@ -36,10 +36,12 @@ test("shows the prompts and the packaged skills", async ({ page, open, checkA11y
 
 test("pins a live model, then disables and re-enables it", async ({ page, open, restart, checkA11y }) => {
   const row = page.getByRole("button", { name: /pelenloth-reasoning-v1/ });
+  const providerTabs = page.getByRole("tablist", { name: "Provider" });
   const control = page.getByRole("switch", { name: "Enable pelenloth-reasoning-v1 from pelenloth-local" });
   const pinned = page.getByText("Chat is pinned to pelenloth-reasoning-v1");
   await open("settings");
 
+  await expect(providerTabs.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
   await row.click();
   await page.getByRole("button", { name: "Save Override" }).click();
   await expect(pinned).toBeVisible();
@@ -117,6 +119,14 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await addGroup.getByRole("button", { name: "Add step" }).click();
   await expect(steps).toHaveCount(2);
   await expect(addToggle).toBeFocused();
+
+  // Every ladder step's model dropdown must share the exact same x position and width
+  const firstSelectBox = await steps.nth(0).getByRole("combobox").boundingBox();
+  const secondSelectBox = await steps.nth(1).getByRole("combobox").boundingBox();
+  expect(firstSelectBox).not.toBeNull();
+  expect(secondSelectBox).not.toBeNull();
+  expect(Math.abs(firstSelectBox!.x - secondSelectBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(firstSelectBox!.width - secondSelectBox!.width)).toBeLessThanOrEqual(1);
 
   await page.getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 up" }).click();
   await page.getByRole("button", { name: "Save ladder" }).click();

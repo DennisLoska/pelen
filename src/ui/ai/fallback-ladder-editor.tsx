@@ -727,164 +727,165 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             {props.client ? ` ${t().invalidLadderEditable}` : ` ${t().invalidLadderReadOnly}`}
           </p>
         </Show>
-        <ol
-          role="list"
-          aria-label={t().fallbackRoutesList}
-          class={cn("grid gap-2", isDraggingAny() && "select-none")}
-        >
-          <For each={stepIds()}>
-            {(stepId, index) => {
-              const initial = untrack(() => draft().find((item) => item.id === stepId))!;
-              const step = createMemo(() => draft().find((item) => item.id === stepId) ?? initial);
-              const provider = () => step().provider;
-              const model = () => step().model;
-              const stepLabel = () =>
-                (providerCounts().get(provider()) ?? 0) > 1
-                  ? `${providerName(provider())} ${model()}`
-                  : providerName(provider());
-              const status = () =>
-                stepStatusByKey().get(routeKey(step()))?.state ?? providerStatus(provider())?.state;
-              const savedModels = createMemo(
-                () =>
-                  new Set(
-                    props.state.saved
-                      ?.filter((route) => route.provider === provider())
-                      .map((route) => route.model) ?? [],
-                  ),
-              );
-              const deploymentModels = createMemo(
-                () =>
-                  new Set(
-                    props.state.deployment
-                      .filter((route) => route.provider === provider())
-                      .map((route) => route.model),
-                  ),
-              );
-              const isUnsavedRoute = () => {
-                if (!props.client) return false;
-                const baseline = savedModels().size > 0 ? savedModels() : deploymentModels();
-                return !baseline.has(model());
-              };
-              const statusNote = () => {
-                if (!status()) return undefined;
-                if (isUnsavedRoute()) {
-                  return t().statusAdvisoryUnsaved;
-                }
-                if (props.state.invalid && !deploymentModels().has(model())) {
-                  return t().statusReflectsDeployment;
-                }
-                return undefined;
-              };
-              const info = () => discoveryFor(provider());
-              const models = () => info().result?.models ?? [];
-              const selectedSource = (): AiProviderModelSource | undefined =>
-                models().find((option) => option.model === model())?.source ??
-                (savedModels().has(model())
-                  ? "saved"
-                  : deploymentModels().has(model())
-                    ? "catalog"
-                    : undefined);
-              const siblingModels = createMemo(
-                () =>
-                  new Set(
-                    draft()
-                      .filter((other) => other.id !== stepId && other.provider === provider())
-                      .map((other) => other.model),
-                  ),
-              );
-              const options = createMemo<SelectOption[]>(() => {
-                const messages = t();
-                const usedByOthers = siblingModels();
-                const items = models()
-                  .filter(
-                    (option) =>
-                      !usedByOthers.has(option.model) &&
-                      (option.model === model() || savedModels().has(option.model) || !isDisabled(option)),
-                  )
-                  .map((option) => ({
-                    value: option.model,
-                    label: option.label ?? option.model,
-                    icon: <Badge variant="outline">{discoverySourceLabel(option.source, messages)}</Badge>,
-                  }));
-                if (!props.state.invalid) {
-                  for (const saved of savedModels()) {
-                    if (!usedByOthers.has(saved) && !items.some((item) => item.value === saved)) {
-                      items.push({
-                        value: saved,
-                        label: saved,
-                        icon: <Badge variant="outline">{discoverySourceLabel("saved", messages)}</Badge>,
-                      });
+        <div class="@container min-w-0">
+          <ol
+            role="list"
+            aria-label={t().fallbackRoutesList}
+            class={cn(
+              "grid gap-y-2 gap-x-2 @xl:gap-x-3",
+              props.client
+                ? "grid-cols-[minmax(0,1fr)_auto] @xl:grid-cols-[minmax(8.5rem,14.5rem)_minmax(9.5rem,1fr)_auto_auto] @3xl:grid-cols-[minmax(11rem,16rem)_minmax(12rem,1fr)_auto_auto]"
+                : "grid-cols-1 @xl:grid-cols-[minmax(10rem,16rem)_minmax(0,1fr)]",
+              isDraggingAny() && "select-none",
+            )}
+          >
+            <For each={stepIds()}>
+              {(stepId, index) => {
+                const initial = untrack(() => draft().find((item) => item.id === stepId))!;
+                const step = createMemo(() => draft().find((item) => item.id === stepId) ?? initial);
+                const provider = () => step().provider;
+                const model = () => step().model;
+                const stepLabel = () =>
+                  (providerCounts().get(provider()) ?? 0) > 1
+                    ? `${providerName(provider())} ${model()}`
+                    : providerName(provider());
+                const status = () =>
+                  stepStatusByKey().get(routeKey(step()))?.state ?? providerStatus(provider())?.state;
+                const savedModels = createMemo(
+                  () =>
+                    new Set(
+                      props.state.saved
+                        ?.filter((route) => route.provider === provider())
+                        .map((route) => route.model) ?? [],
+                    ),
+                );
+                const deploymentModels = createMemo(
+                  () =>
+                    new Set(
+                      props.state.deployment
+                        .filter((route) => route.provider === provider())
+                        .map((route) => route.model),
+                    ),
+                );
+                const isUnsavedRoute = () => {
+                  if (!props.client) return false;
+                  const baseline = savedModels().size > 0 ? savedModels() : deploymentModels();
+                  return !baseline.has(model());
+                };
+                const statusNote = () => {
+                  if (!status()) return undefined;
+                  if (isUnsavedRoute()) {
+                    return t().statusAdvisoryUnsaved;
+                  }
+                  if (props.state.invalid && !deploymentModels().has(model())) {
+                    return t().statusReflectsDeployment;
+                  }
+                  return undefined;
+                };
+                const info = () => discoveryFor(provider());
+                const models = () => info().result?.models ?? [];
+                const selectedSource = (): AiProviderModelSource | undefined =>
+                  models().find((option) => option.model === model())?.source ??
+                  (savedModels().has(model())
+                    ? "saved"
+                    : deploymentModels().has(model())
+                      ? "catalog"
+                      : undefined);
+                const siblingModels = createMemo(
+                  () =>
+                    new Set(
+                      draft()
+                        .filter((other) => other.id !== stepId && other.provider === provider())
+                        .map((other) => other.model),
+                    ),
+                );
+                const options = createMemo<SelectOption[]>(() => {
+                  const messages = t();
+                  const usedByOthers = siblingModels();
+                  const items = models()
+                    .filter(
+                      (option) =>
+                        !usedByOthers.has(option.model) &&
+                        (option.model === model() || savedModels().has(option.model) || !isDisabled(option)),
+                    )
+                    .map((option) => ({
+                      value: option.model,
+                      label: option.label ?? option.model,
+                      icon: <Badge variant="outline">{discoverySourceLabel(option.source, messages)}</Badge>,
+                    }));
+                  if (!props.state.invalid) {
+                    for (const saved of savedModels()) {
+                      if (!usedByOthers.has(saved) && !items.some((item) => item.value === saved)) {
+                        items.push({
+                          value: saved,
+                          label: saved,
+                          icon: <Badge variant="outline">{discoverySourceLabel("saved", messages)}</Badge>,
+                        });
+                      }
                     }
                   }
-                }
-                if (items.some((item) => item.value === model())) return items;
-                return [{ value: model(), label: model(), icon: undefined }, ...items];
-              });
-              let up: HTMLButtonElement | undefined;
-              let down: HTMLButtonElement | undefined;
+                  if (items.some((item) => item.value === model())) return items;
+                  return [{ value: model(), label: model(), icon: undefined }, ...items];
+                });
+                let up: HTMLButtonElement | undefined;
+                let down: HTMLButtonElement | undefined;
 
-              const isDraggingRow = () => {
-                const current = drag();
-                return Boolean(current?.active && !current.settling && current.stepId === stepId);
-              };
-              const isSettlingRow = () => {
-                const current = drag();
-                return Boolean(current?.settling && current.stepId === stepId);
-              };
+                const isDraggingRow = () => {
+                  const current = drag();
+                  return Boolean(current?.active && !current.settling && current.stepId === stepId);
+                };
+                const isSettlingRow = () => {
+                  const current = drag();
+                  return Boolean(current?.settling && current.stepId === stepId);
+                };
 
-              const move = (offset: -1 | 1) => {
-                flushPendingDrag();
-                const start = index();
-                const end = start + offset;
-                const routes = [...draft()];
-                if (end < 0 || end >= routes.length) return;
-                const label = stepLabel();
-                const [route] = routes.splice(start, 1);
-                if (!route) return;
-                routes.splice(end, 0, route);
-                edit(routes);
-                setAnnouncement(t().movedStepAnnouncement(label, end + 1, routes.length));
-                const focus = end === 0 || (offset === 1 && end < routes.length - 1) ? down : up;
-                focus?.focus();
-              };
+                const move = (offset: -1 | 1) => {
+                  flushPendingDrag();
+                  const start = index();
+                  const end = start + offset;
+                  const routes = [...draft()];
+                  if (end < 0 || end >= routes.length) return;
+                  const label = stepLabel();
+                  const [route] = routes.splice(start, 1);
+                  if (!route) return;
+                  routes.splice(end, 0, route);
+                  edit(routes);
+                  setAnnouncement(t().movedStepAnnouncement(label, end + 1, routes.length));
+                  const focus = end === 0 || (offset === 1 && end < routes.length - 1) ? down : up;
+                  focus?.focus();
+                };
 
-              const remove = () => {
-                flushPendingDrag();
-                if (draft().length <= 1) return;
-                const label = stepLabel();
-                edit(draft().filter((item) => item.id !== stepId));
-                setAnnouncement(t().removedStepAnnouncement(label));
-                addToggle?.focus();
-              };
+                const remove = () => {
+                  flushPendingDrag();
+                  if (draft().length <= 1) return;
+                  const label = stepLabel();
+                  edit(draft().filter((item) => item.id !== stepId));
+                  setAnnouncement(t().removedStepAnnouncement(label));
+                  addToggle?.focus();
+                };
 
-              onCleanup(() => {
-                if (rowElements.get(stepId)) rowElements.delete(stepId);
-              });
+                onCleanup(() => {
+                  if (rowElements.get(stepId)) rowElements.delete(stepId);
+                });
 
-              return (
-                <li
-                  ref={(el) => { rowElements.set(stepId, el); }}
-                  role="listitem"
-                  data-dragging={isDraggingRow() ? "true" : undefined}
-                  data-unsaved={isUnsavedRoute() ? "true" : undefined}
-                  on:pointerdown={(event) => handleRowPointerDown(stepId, index(), event)}
-                  style={rowStyle(stepId, index())}
-                  class={cn(
-                    "@container relative grid min-w-0 gap-1.5 rounded-md border border-border bg-background px-2.5 py-2",
-                    isUnsavedRoute() && !isDraggingRow() && !isSettlingRow() && "border-dashed border-primary/50 bg-muted/20",
-                    canDrag() && !isDraggingAny() && "cursor-grab",
-                    isDraggingRow() && "z-20 cursor-grabbing border-ring/50 bg-card shadow-md ring-2 ring-ring/30",
-                    isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
-                  )}
-                >
-                  <div
+                return (
+                  <li
+                    ref={(el) => { rowElements.set(stepId, el); }}
+                    role="listitem"
+                    data-dragging={isDraggingRow() ? "true" : undefined}
+                    data-unsaved={isUnsavedRoute() ? "true" : undefined}
+                    on:pointerdown={(event) => handleRowPointerDown(stepId, index(), event)}
+                    style={rowStyle(stepId, index())}
                     class={cn(
-                      props.client
-                        ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 @xl:grid-cols-[minmax(11rem,14.5rem)_minmax(12rem,1fr)_auto] @xl:gap-x-3"
-                        : "flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 @xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_auto] @xl:items-center @xl:gap-x-3",
+                      "col-span-full relative grid min-w-0 grid-cols-subgrid items-center gap-y-1.5 rounded-lg border border-border bg-background px-3 py-2.5 transition-colors motion-reduce:transition-none",
+                      props.client && !isDraggingRow() && !isSettlingRow() && "hover:border-ring/40 hover:bg-accent/20",
+                      isUnsavedRoute() && !isDraggingRow() && !isSettlingRow() && "border-dashed border-primary/50 bg-muted/20",
+                      canDrag() && !isDraggingAny() && "cursor-grab",
+                      isDraggingRow() && "z-20 cursor-grabbing border-ring/50 bg-card shadow-md ring-2 ring-ring/30",
+                      isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
                     )}
                   >
-                    <div class="flex min-w-0 items-center gap-1 @xl:gap-1.5">
+                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
                       <Show when={props.client}>
                         <span
                           data-drag-handle="true"
@@ -900,7 +901,19 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           <IconGrip size={15} />
                         </span>
                       </Show>
-                      <div class="flex min-w-0 items-center gap-1 @xl:gap-1.5">
+                      <span
+                        data-step-index=""
+                        aria-hidden="true"
+                        class={cn(
+                          "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] leading-none tabular-nums",
+                          index() === 0
+                            ? "bg-primary/15 font-semibold text-primary"
+                            : "bg-muted font-medium text-muted-foreground",
+                        )}
+                      >
+                        {index() + 1}
+                      </span>
+                      <div class="flex min-w-0 items-center gap-1.5">
                         <span
                           title={providerName(provider())}
                           class="min-w-0 truncate text-sm font-medium text-foreground"
@@ -955,63 +968,67 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                     <Show
                       when={props.client}
                       fallback={
-                        <span class="break-all font-mono text-sm text-foreground @xl:text-right">
+                        <span class="col-start-1 row-start-2 break-all font-mono text-sm text-foreground @xl:col-start-2 @xl:row-start-1 @xl:text-right">
                           {model()}
                         </span>
                       }
                     >
                       <div
                         data-no-drag=""
-                        class="col-span-2 row-start-2 flex min-w-0 items-center gap-1.5 @xl:col-span-1 @xl:row-start-auto"
+                        class="col-start-1 row-start-2 min-w-0 @xl:col-start-2 @xl:row-start-1"
+                        onFocusIn={() => void loadModels(provider())}
                       >
-                        <div class="min-w-0 flex-1 @xl:max-w-sm" onFocusIn={() => void loadModels(provider())}>
-                          <Select
-                            ariaLabel={t().modelForStep(stepLabel())}
-                            size="sm"
-                            touchTarget="compact"
-                            options={options()}
-                            value={model()}
-                            disabled={saving()}
-                            allowDuplicateSelectionEvents={false}
-                            onOpenChange={(open) => { if (open) void loadModels(provider()); }}
-                            onChange={(value) => {
-                              flushPendingDrag();
-                              if (value === model()) return;
-                              edit(draft().map((item) =>
-                                item.id === stepId ? { ...item, model: value } : item,
-                              ));
-                            }}
-                          />
-                        </div>
-                        <div class="flex shrink-0 items-center gap-1.5 @xl:ml-auto">
-                          <Show when={selectedSource()}>
-                            {(source) => (
-                              <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
-                                {discoverySourceLabel(source(), t())}
-                              </Badge>
-                            )}
-                          </Show>
-                          <IconButton
-                            variant="ghost"
-                            size="sm"
-                            touchTarget="compact"
-                            class="max-md:size-7"
-                            label={t().refreshModelsForStep(stepLabel())}
-                            title={t().refreshModels}
-                            loading={info().refreshing}
-                            disabled={saving()}
-                            onClick={() => void loadModels(provider(), true)}
-                          >
-                            <Show when={!info().refreshing}>
-                              <IconRefresh size={14} />
-                            </Show>
-                          </IconButton>
-                        </div>
+                        <Select
+                          class="w-full"
+                          ariaLabel={t().modelForStep(stepLabel())}
+                          size="sm"
+                          touchTarget="compact"
+                          options={options()}
+                          value={model()}
+                          disabled={saving()}
+                          allowDuplicateSelectionEvents={false}
+                          onOpenChange={(open) => { if (open) void loadModels(provider()); }}
+                          onChange={(value) => {
+                            flushPendingDrag();
+                            if (value === model()) return;
+                            edit(draft().map((item) =>
+                              item.id === stepId ? { ...item, model: value } : item,
+                            ));
+                          }}
+                        />
                       </div>
 
                       <div
                         data-no-drag=""
-                        class="col-start-2 row-start-1 flex shrink-0 items-center gap-0 @xl:col-start-auto @xl:row-start-auto @xl:gap-0.5"
+                        class="col-start-2 row-start-2 flex shrink-0 items-center justify-end gap-1.5 @xl:col-start-3 @xl:row-start-1"
+                      >
+                        <Show when={selectedSource()}>
+                          {(source) => (
+                            <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
+                              {discoverySourceLabel(source(), t())}
+                            </Badge>
+                          )}
+                        </Show>
+                        <IconButton
+                          variant="ghost"
+                          size="sm"
+                          touchTarget="compact"
+                          class="max-md:size-7"
+                          label={t().refreshModelsForStep(stepLabel())}
+                          title={t().refreshModels}
+                          loading={info().refreshing}
+                          disabled={saving()}
+                          onClick={() => void loadModels(provider(), true)}
+                        >
+                          <Show when={!info().refreshing}>
+                            <IconRefresh size={14} />
+                          </Show>
+                        </IconButton>
+                      </div>
+
+                      <div
+                        data-no-drag=""
+                        class="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-0 @xl:col-start-4 @xl:row-start-1 @xl:gap-0.5 @xl:border-l @xl:border-border/60 @xl:pl-2"
                       >
                         <IconButton
                           ref={(el) => { up = el; }}
@@ -1053,32 +1070,32 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         </IconButton>
                       </div>
                     </Show>
-                  </div>
 
-                  <Show when={props.client}>
-                    <div role="status" class="grid gap-1 @xl:pl-6 empty:hidden">
-                      <Show when={info().loading}>
-                        <span class="text-xs text-muted-foreground">{t().loadingModels}</span>
-                      </Show>
-                      <Show when={info().failed}>
-                        <span class="text-xs text-muted-foreground">
-                          {discoveryIssueMessage("unavailable", t())}
-                        </span>
-                      </Show>
-                      <For each={info().result?.issues}>
-                        {(issue) => (
+                    <Show when={props.client}>
+                      <div role="status" class="col-span-full grid gap-1 @xl:pl-7 empty:hidden">
+                        <Show when={info().loading}>
+                          <span class="text-xs text-muted-foreground">{t().loadingModels}</span>
+                        </Show>
+                        <Show when={info().failed}>
                           <span class="text-xs text-muted-foreground">
-                            {discoveryIssueMessage(issue, t())}
+                            {discoveryIssueMessage("unavailable", t())}
                           </span>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                </li>
-              );
-            }}
-          </For>
-        </ol>
+                        </Show>
+                        <For each={info().result?.issues}>
+                          {(issue) => (
+                            <span class="text-xs text-muted-foreground">
+                              {discoveryIssueMessage(issue, t())}
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </li>
+                );
+              }}
+            </For>
+          </ol>
+        </div>
         <Show when={hasRepeatedProvider()}>
           <p class="text-xs text-muted-foreground">{t().sharedCooldownNote}</p>
         </Show>

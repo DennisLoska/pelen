@@ -1162,6 +1162,7 @@ function LadderEditorPreview() {
   const deployment = [
     { provider: "anthropic", model: "claude-sonnet-5-5" },
     { provider: "openai", model: "gpt-6-luna" },
+    { provider: "opencode-go", model: "glm-5.4" },
   ];
   const [state, setState] = createSignal<AiLadderState>({
     revision: `rev-${rev}`,
@@ -1173,7 +1174,10 @@ function LadderEditorPreview() {
     provider,
     models: demoSnapshot.catalog
       .filter((entry) => entry.provider === provider)
-      .map((entry) => ({ ...entry, source: "catalog" as const })),
+      .map((entry) => ({
+        ...entry,
+        source: (entry.provider === "anthropic" ? "live" : "catalog") as "live" | "catalog",
+      })),
     issues: [],
     checkedAt: new Date().toISOString(),
   });
