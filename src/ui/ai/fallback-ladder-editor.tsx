@@ -705,10 +705,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
 
   return (
     <Card class={props.class}>
-      <CardHeader>
+      <CardHeader class="pb-4 sm:pb-6">
         <CardTitle>{t().fallbackLadderTitle}</CardTitle>
       </CardHeader>
-      <CardContent class="grid gap-4">
+      <CardContent class="grid gap-3 px-4 pb-4 pt-0 sm:gap-4 sm:px-6 sm:pb-6">
         <Show when={props.activeOverride}>
           {(pin) => (
             <p class="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
@@ -874,20 +874,19 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 >
                   <div
                     class={cn(
-                      "flex flex-wrap items-center gap-x-2 gap-y-2",
                       props.client
-                        ? "@xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_minmax(12rem,1.25fr)_auto] @xl:items-center @xl:gap-x-3"
-                        : "@xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_auto] @xl:items-center @xl:gap-x-3",
+                        ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 @xl:grid-cols-[minmax(9.5rem,1fr)_minmax(12rem,1.25fr)_auto] @xl:gap-x-3"
+                        : "flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 @xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_auto] @xl:items-center @xl:gap-x-3",
                     )}
                   >
-                    <div class="flex min-w-0 flex-1 items-center gap-1.5 @xl:flex-none">
+                    <div class="flex min-w-0 items-center gap-1 @xl:gap-1.5">
                       <Show when={props.client}>
                         <span
                           data-drag-handle="true"
                           aria-hidden="true"
                           title={canDrag() ? t().dragToReorder : undefined}
                           class={cn(
-                            "inline-flex shrink-0 touch-none items-center justify-center rounded p-0.5 text-muted-foreground transition-colors max-md:-ml-1 max-md:min-h-11 max-md:min-w-8",
+                            "inline-flex shrink-0 touch-none items-center justify-center rounded p-0.5 text-muted-foreground transition-colors max-md:-ml-1 max-md:min-h-7 max-md:min-w-5",
                             canDrag()
                               ? "cursor-grab hover:text-foreground active:cursor-grabbing"
                               : "cursor-default opacity-40",
@@ -896,15 +895,31 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           <IconGrip size={15} />
                         </span>
                       </Show>
-                      <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span class="truncate text-sm font-medium text-foreground">{providerName(provider())}</span>
-                        <Show when={index() === 0}><Badge variant="secondary">{t().defaultStepBadge}</Badge></Show>
-                        <Show when={status()} fallback={<Badge variant="outline">{t().statusUnavailable}</Badge>}>
+                      <div class="flex min-w-0 items-center gap-1 @xl:gap-1.5">
+                        <span
+                          title={providerName(provider())}
+                          class="min-w-0 truncate text-sm font-medium text-foreground"
+                        >
+                          {providerName(provider())}
+                        </span>
+                        <Show when={index() === 0}>
+                          <Badge variant="secondary" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
+                            {t().defaultStepBadge}
+                          </Badge>
+                        </Show>
+                        <Show
+                          when={status()}
+                          fallback={
+                            <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
+                              {t().statusUnavailable}
+                            </Badge>
+                          }
+                        >
                           {(value) => (
                             <Show
                               when={statusNote()}
                               fallback={
-                                <Badge variant={statusVariants[value()]}>
+                                <Badge variant={statusVariants[value()]} class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
                                   {providerStateLabel(value(), t())}
                                 </Badge>
                               }
@@ -914,11 +929,11 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                                   <TooltipTrigger
                                     data-no-drag=""
                                     title={note()}
-                                    class="inline-flex cursor-help rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    class="inline-flex shrink-0 cursor-help rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                   >
                                     <Badge
                                       variant={statusVariants[value()]}
-                                      class="border-dashed"
+                                      class="border-dashed px-1.5 py-0 text-[11px] leading-5"
                                     >
                                       {providerStateLabel(value(), t())}
                                     </Badge>
@@ -940,11 +955,15 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         </span>
                       }
                     >
-                      <div data-no-drag="" class="flex w-full min-w-0 items-center gap-1.5 @xl:w-auto">
+                      <div
+                        data-no-drag=""
+                        class="col-span-2 row-start-2 flex min-w-0 items-center gap-1.5 @xl:col-span-1 @xl:row-start-auto"
+                      >
                         <div class="min-w-0 flex-1" onFocusIn={() => void loadModels(provider())}>
                           <Select
                             ariaLabel={t().modelForStep(stepLabel())}
                             size="sm"
+                            touchTarget="compact"
                             options={options()}
                             value={model()}
                             disabled={saving()}
@@ -961,17 +980,16 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         </div>
                         <Show when={selectedSource()}>
                           {(source) => (
-                            <Badge variant="outline" class="shrink-0">
+                            <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
                               {discoverySourceLabel(source(), t())}
                             </Badge>
                           )}
                         </Show>
-                      </div>
-
-                      <div data-no-drag="" class="ml-auto flex shrink-0 items-center gap-0.5 @xl:ml-0">
                         <IconButton
                           variant="ghost"
                           size="sm"
+                          touchTarget="compact"
+                          class="max-md:size-7"
                           label={t().refreshModelsForStep(stepLabel())}
                           title={t().refreshModels}
                           loading={info().refreshing}
@@ -982,10 +1000,18 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                             <IconRefresh size={14} />
                           </Show>
                         </IconButton>
+                      </div>
+
+                      <div
+                        data-no-drag=""
+                        class="col-start-2 row-start-1 flex shrink-0 items-center gap-0 @xl:col-start-auto @xl:row-start-auto @xl:gap-0.5"
+                      >
                         <IconButton
                           ref={(el) => { up = el; }}
                           variant="ghost"
                           size="sm"
+                          touchTarget="compact"
+                          class="max-md:size-7"
                           label={t().moveStepUp(stepLabel())}
                           title={t().moveUp}
                           disabled={saving() || index() === 0}
@@ -997,6 +1023,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           ref={(el) => { down = el; }}
                           variant="ghost"
                           size="sm"
+                          touchTarget="compact"
+                          class="max-md:size-7"
                           label={t().moveStepDown(stepLabel())}
                           title={t().moveDown}
                           disabled={saving() || index() === draft().length - 1}
@@ -1007,9 +1035,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         <IconButton
                           variant="ghost"
                           size="sm"
+                          touchTarget="compact"
+                          class="max-md:size-7 hover:text-destructive"
                           label={t().removeStep(stepLabel())}
                           title={t().remove}
-                          class="hover:text-destructive"
                           disabled={saving() || draft().length <= 1}
                           onClick={remove}
                         >
@@ -1020,7 +1049,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   </div>
 
                   <Show when={props.client}>
-                    <div role="status" class="grid gap-1 pl-6 empty:hidden">
+                    <div role="status" class="grid gap-1 @xl:pl-6 empty:hidden">
                       <Show when={info().loading}>
                         <span class="text-xs text-muted-foreground">{t().loadingModels}</span>
                       </Show>

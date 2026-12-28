@@ -1613,4 +1613,43 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     expect(firstRow.dataset.dragging).toBeUndefined();
     window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
   });
+
+  it("uses a compact two-row grid on narrow viewports with reorder/remove in the header and refresh beside the model select", () => {
+    renderEditor({ client: createClient().client });
+    const firstRow = rowFor("anthropic");
+
+    const select = within(firstRow).getByRole("combobox", { name: "Model for Anthropic" });
+    const refresh = within(firstRow).getByRole("button", { name: "Refresh models for Anthropic" });
+    const up = within(firstRow).getByRole("button", { name: "Move Anthropic up" });
+    const down = within(firstRow).getByRole("button", { name: "Move Anthropic down" });
+    const remove = within(firstRow).getByRole("button", { name: "Remove Anthropic" });
+    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+    const statusRegion = within(firstRow).getByRole("status");
+
+    // Refresh sits in the model row container alongside the select, not orphaned in a 3rd row
+    const modelGroup = select.closest('[data-no-drag]') as HTMLElement;
+    expect(modelGroup).not.toBeNull();
+    expect(modelGroup).toContainElement(refresh);
+    expect(modelGroup).toHaveClass("col-span-2", "row-start-2");
+
+    // Reorder and remove actions sit on row 1 alongside provider identity
+    const headerActions = up.parentElement as HTMLElement;
+    expect(headerActions).toContainElement(down);
+    expect(headerActions).toContainElement(remove);
+    expect(headerActions).not.toContainElement(refresh);
+    expect(headerActions).toHaveClass("col-start-2", "row-start-1");
+
+    // Row grid uses 2 columns on mobile and 3 columns on @xl
+    const rowGrid = modelGroup.parentElement as HTMLElement;
+    expect(rowGrid).toHaveClass("grid", "grid-cols-[minmax(0,1fr)_auto]");
+
+    // Dense ladder controls avoid 44px mobile min-height bloat
+    for (const control of [select, refresh, up, down, remove, handle]) {
+      expect(control).not.toHaveClass("max-md:min-h-11");
+    }
+
+    // Status message does not indent on mobile, only aligns under provider name on @xl
+    expect(statusRegion).not.toHaveClass("pl-6");
+    expect(statusRegion).toHaveClass("@xl:pl-6");
+  });
 });
