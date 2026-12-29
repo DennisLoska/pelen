@@ -7,8 +7,10 @@ import {
 import type { PelenErrorOptions } from "../errors.js";
 import type { Route } from "../types.js";
 import { classifyHttpFailure } from "./http-errors.js";
+import { isAbortLikeError, isNetworkError, isRecord } from "./http-shared.js";
 
-const MAX_ERROR_BODY_BYTES = 65_536;
+export { readBoundedErrorBody as readGeminiErrorBody } from "./http-shared.js";
+
 const MAX_RETRY_AFTER_MS = 86_400_000;
 
 const ERROR_INFO_TYPE = "type.googleapis.com/google.rpc.ErrorInfo";
@@ -21,30 +23,6 @@ const AUTH_ERROR_INFO_REASONS = new Set([
 ]);
 
 const PROTO_DURATION_RE = /^(\d+)(?:\.(\d+))?s$/;
-
-const NETWORK_ERROR_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ECONNABORTED",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EPIPE",
-  "ETIMEDOUT",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENETDOWN",
-  "EHOSTDOWN",
-  "ESOCKETTIMEDOUT",
-  "ERR_SOCKET_CLOSED",
-  "ERR_STREAM_PREMATURE_CLOSE",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT",
-  "UND_ERR_SOCKET",
-  "UND_ERR_CLOSED",
-  "UND_ERR_DESTROYED",
-  "UND_ERR_RESET",
-]);
 
 export interface ClassifyGeminiFailureInput {
   status?: number;
@@ -60,10 +38,6 @@ export interface MapGeminiTransportErrorContext {
   signal?: AbortSignal;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function errorOptions(
   route: Route | undefined,
   status?: number,
@@ -74,58 +48,6 @@ function errorOptions(
     ...(status !== undefined ? { status } : {}),
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
   };
-}
-
-function isNetworkErrorCode(code: unknown): boolean {
-  if (typeof code !== "string") {
-    return false;
-  }
-  return NETWORK_ERROR_CODES.has(code.trim().toUpperCase());
-}
-
-function isAbortLikeError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) {
-    return false;
-  }
-  return (error as { name?: unknown }).name === "AbortError";
-}
-
-function isNetworkTransportError(error: unknown): boolean {
-  if (error instanceof TypeError) {
-    return true;
-  }
-
-  const queue: unknown[] = [error];
-  const visited = new Set<unknown>();
-
-  while (queue.length > 0 && visited.size < 16) {
-    const current = queue.shift();
-    if (typeof current !== "object" || current === null || visited.has(current)) {
-      continue;
-    }
-    visited.add(current);
-
-    if (current instanceof TypeError) {
-      return true;
-    }
-
-    const record = current as { code?: unknown; cause?: unknown; errors?: unknown };
-    if (isNetworkErrorCode(record.code)) {
-      return true;
-    }
-
-    if (record.cause !== undefined) {
-      queue.push(record.cause);
-    }
-
-    if (Array.isArray(record.errors)) {
-      for (const nested of record.errors) {
-        queue.push(nested);
-      }
-    }
-  }
-
-  return false;
 }
 
 export function parseGeminiRetryDelayMs(
@@ -156,64 +78,6 @@ export function parseGeminiRetryDelayMs(
   const totalMs = wholeSeconds * 1_000 + msPart + (hasNonZeroSubMs ? 1 : 0);
 
   return Math.min(totalMs, effectiveMaxMs);
-}
-
-export async function readGeminiErrorBody(response: Response): Promise<unknown> {
-  if (response.body === null) {
-    return undefined;
-  }
-
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-  let totalBytes = 0;
-  let text = "";
-
-  try {
-    reader = response.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      if (value === undefined || value.byteLength === 0) {
-        continue;
-      }
-
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_ERROR_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        return undefined;
-      }
-
-      text += decoder.decode(value, { stream: true });
-    }
-
-    text += decoder.decode();
-  } catch {
-    await reader?.cancel().catch(() => undefined);
-    return undefined;
-  } finally {
-    try {
-      reader?.releaseLock();
-    } catch {
-      // Lock already released or stream closed.
-    }
-  }
-
-  if (totalBytes === 0) {
-    return undefined;
-  }
-
-  const trimmed = text.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return undefined;
-  }
 }
 
 interface ParsedGoogleErrorEnvelope {
@@ -366,7 +230,8 @@ export function mapGeminiTransportError(
     return new PelenError("aborted", errorOptions(route));
   }
 
-  if (isNetworkTransportError(error)) {
+  // Unlike the other transports, any TypeError counts as a network failure here.
+  if (isNetworkError(error, (current) => (current instanceof TypeError ? "network" : undefined))) {
     return new PelenError("provider_unavailable", errorOptions(route));
   }
 

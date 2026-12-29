@@ -1,4 +1,5 @@
 import { isOpenCodeGoMissingSession, isOpenCodeGoUsageLimit } from "./http-errors.js";
+import { MAX_ERROR_BODY_BYTES } from "./http-shared.js";
 
 /**
  * The OpenAI SDK keeps only `body.error` when an error body (HTTP or SSE event)
@@ -43,7 +44,8 @@ function parseJson(text: string): unknown {
 
 /**
  * Accumulates an HTTP 400 body only as the SDK itself reads it, then checks the
- * whole envelope once at its end, before the SDK's own read resolves.
+ * whole envelope once at its end, before the SDK's own read resolves. Past the
+ * size limit it stops matching and buffering; the SDK still gets every byte.
  */
 function createHttpScanner(onMatch: (mark: EnvelopeMark) => void): {
   push(chunk: Uint8Array): void;
@@ -51,11 +53,18 @@ function createHttpScanner(onMatch: (mark: EnvelopeMark) => void): {
 } {
   const decoder = new TextDecoder("utf-8");
   let text = "";
+  let totalBytes = 0;
   return {
     push(chunk) {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > MAX_ERROR_BODY_BYTES) {
+        text = "";
+        return;
+      }
       text += decoder.decode(chunk, { stream: true });
     },
     end() {
+      if (totalBytes > MAX_ERROR_BODY_BYTES) return;
       text += decoder.decode();
       if (isOpenCodeGoMissingSession(parseJson(text))) onMatch("missing-session");
     },

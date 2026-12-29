@@ -1,3 +1,9 @@
+import { PelenError } from "../errors.js";
+import { discard } from "./http-shared.js";
+
+/** Largest single event: its pending line plus the `data:` lines collected so far. */
+const MAX_SSE_EVENT_CHARS = 33_554_432;
+
 export interface SseEvent {
   event?: string;
   data: string;
@@ -14,6 +20,7 @@ export async function* parseSse(
   let pendingCr = false;
   let eventName: string | undefined;
   let dataLines: string[] = [];
+  let collectedChars = 0;
   let streamDone = false;
 
   const isAborted = (): boolean => signal?.aborted === true;
@@ -40,6 +47,7 @@ export async function* parseSse(
     const event: SseEvent =
       eventName !== undefined && eventName.length > 0 ? { event: eventName, data } : { data };
     dataLines = [];
+    collectedChars = 0;
     eventName = undefined;
     return event;
   }
@@ -62,6 +70,7 @@ export async function* parseSse(
 
     if (field === "data") {
       dataLines.push(value);
+      collectedChars += line.length;
     } else if (field === "event") {
       eventName = value;
     }
@@ -69,8 +78,14 @@ export async function* parseSse(
     return undefined;
   }
 
-  function consumeText(text: string): SseEvent[] {
-    const events: SseEvent[] = [];
+  function assertEventSize(pendingChars: number): void {
+    if (collectedChars + pendingChars > MAX_SSE_EVENT_CHARS) {
+      throw new PelenError("invalid_output");
+    }
+  }
+
+  // Lazy, so events ahead of an oversized one in the same chunk still reach the consumer.
+  function* consumeText(text: string): Generator<SseEvent> {
     let segmentStart = 0;
 
     for (let i = 0; i < text.length; i += 1) {
@@ -85,6 +100,7 @@ export async function* parseSse(
       }
 
       if (code === 10 || code === 13) {
+        assertEventSize(lineBuffer.length + i - segmentStart);
         const line = lineBuffer + text.slice(segmentStart, i);
         lineBuffer = "";
         segmentStart = i + 1;
@@ -93,16 +109,15 @@ export async function* parseSse(
         }
         const dispatched = processLine(line);
         if (dispatched !== undefined) {
-          events.push(dispatched);
+          yield dispatched;
         }
       }
     }
 
     if (segmentStart < text.length) {
+      assertEventSize(lineBuffer.length + text.length - segmentStart);
       lineBuffer += text.slice(segmentStart);
     }
-
-    return events;
   }
 
   try {
@@ -131,8 +146,7 @@ export async function* parseSse(
       }
 
       const decoded = decoder.decode(result.value, { stream: true });
-      const events = consumeText(decoded);
-      for (const event of events) {
+      for (const event of consumeText(decoded)) {
         yield event;
         if (isAborted()) {
           return;
@@ -142,8 +156,7 @@ export async function* parseSse(
 
     const tail = decoder.decode();
     if (tail.length > 0) {
-      const events = consumeText(tail);
-      for (const event of events) {
+      for (const event of consumeText(tail)) {
         yield event;
         if (isAborted()) {
           return;
@@ -173,11 +186,7 @@ export async function* parseSse(
     }
 
     if (!streamDone) {
-      try {
-        await reader.cancel();
-      } catch {
-        // Ignore cancellation errors during cleanup.
-      }
+      discard(reader);
     }
 
     reader.releaseLock();

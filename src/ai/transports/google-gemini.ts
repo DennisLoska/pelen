@@ -25,6 +25,13 @@ import {
   createGeminiStreamNormalizer,
   normalizeGeminiCompletion,
 } from "./google-gemini-response.js";
+import {
+  isRecord,
+  isRedirectResponse,
+  readJsonResponse,
+  rejectIfRedirect,
+  sanitizeHeaders,
+} from "./http-shared.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 import { parseSse } from "./sse.js";
@@ -52,59 +59,11 @@ const BLOCKED_HEADERS = new Set([
   "__proto__",
 ]);
 
-function setSanitizedHeader(
-  target: Record<string, string>,
-  rawKey: string,
-  value: string,
-): void {
-  const key = rawKey.trim().toLowerCase();
-  if (key.length === 0 || BLOCKED_HEADERS.has(key)) {
-    return;
-  }
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function sanitizeHeaders(source: HeadersInit | undefined): Record<string, string> {
-  const result = Object.create(null) as Record<string, string>;
-  if (source === undefined) {
-    return result;
-  }
-
-  if (source instanceof Headers) {
-    source.forEach((value, key) => {
-      setSanitizedHeader(result, key, value);
-    });
-    return result;
-  }
-
-  if (Array.isArray(source)) {
-    for (const [key, value] of source) {
-      setSanitizedHeader(result, key, value);
-    }
-    return result;
-  }
-
-  for (const [key, value] of Object.entries(source)) {
-    setSanitizedHeader(result, key, value);
-  }
-
-  return result;
-}
-
 function snapshotModel(model: ModelDefinition): ModelDefinition {
   return {
     ...model,
     ...(model.capabilities !== undefined ? { capabilities: { ...model.capabilities } } : {}),
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -131,54 +90,6 @@ function normalizeListedModelId(value: unknown): string | undefined {
   }
 }
 
-function isRedirectResponse(response: Response): boolean {
-  return (
-    response.type === "opaqueredirect" ||
-    (response.status >= 300 && response.status < 400)
-  );
-}
-
-async function rejectIfRedirect(
-  response: Response,
-  route: Route | undefined,
-): Promise<void> {
-  if (!isRedirectResponse(response)) {
-    return;
-  }
-  await response.body?.cancel().catch(() => undefined);
-  throw new PelenError("invalid_request", {
-    ...(route !== undefined ? { route } : {}),
-    ...(response.status > 0 ? { status: response.status } : {}),
-  });
-}
-
-async function readJsonResponse(
-  response: Response,
-  route: Route | undefined,
-  signal: AbortSignal,
-): Promise<unknown> {
-  let rawText: string;
-  try {
-    rawText = await response.text();
-  } catch (error) {
-    const mapped = mapGeminiTransportError(error, { route, signal });
-    if (
-      error instanceof PelenError ||
-      mapped.code === "aborted" ||
-      mapped.code === "provider_unavailable"
-    ) {
-      throw mapped;
-    }
-    throw new PelenError("invalid_output", route !== undefined ? { route } : undefined);
-  }
-
-  try {
-    return JSON.parse(rawText) as unknown;
-  } catch {
-    throw new PelenError("invalid_output", route !== undefined ? { route } : undefined);
-  }
-}
-
 export class GoogleGeminiTransport implements Transport {
   private readonly apiKey: string;
   private readonly baseURL: string;
@@ -196,7 +107,7 @@ export class GoogleGeminiTransport implements Transport {
       customFetch !== undefined
         ? (input, init) => customFetch(input, init)
         : (input, init) => globalThis.fetch(input, init);
-    this.defaultHeaders = sanitizeHeaders(options.headers);
+    this.defaultHeaders = sanitizeHeaders(options.headers, BLOCKED_HEADERS);
     this.onRateLimits = options.onRateLimits;
 
     const byId = new Map<string, ModelDefinition>();
@@ -243,7 +154,7 @@ export class GoogleGeminiTransport implements Transport {
       }
 
       if (requestHeaders !== undefined) {
-        const sanitized = sanitizeHeaders(requestHeaders);
+        const sanitized = sanitizeHeaders(requestHeaders, BLOCKED_HEADERS);
         for (const [key, value] of Object.entries(sanitized)) {
           headers.set(key, value);
         }
@@ -325,7 +236,7 @@ export class GoogleGeminiTransport implements Transport {
       throw mapGeminiTransportError(error, { route, signal });
     }
 
-    await rejectIfRedirect(response, route);
+    rejectIfRedirect(response, route);
     this.reportRateLimits(response.headers);
 
     if (!response.ok) {
@@ -348,10 +259,8 @@ export class GoogleGeminiTransport implements Transport {
       accept: "application/json",
     });
 
-    const payload = await readJsonResponse(
-      response,
-      transportRequest.route,
-      transportRequest.signal,
+    const payload = await readJsonResponse(response, transportRequest.route, (error) =>
+      mapGeminiTransportError(error, transportRequest),
     );
 
     return normalizeGeminiCompletion(payload, transportRequest);
@@ -541,7 +450,7 @@ export class GoogleGeminiTransport implements Transport {
       throw mapGeminiTransportError(error, { route, signal });
     }
 
-    await rejectIfRedirect(response, route);
+    rejectIfRedirect(response, route);
     this.reportRateLimits(response.headers);
 
     if (!response.ok) {
@@ -555,7 +464,9 @@ export class GoogleGeminiTransport implements Transport {
       });
     }
 
-    const payload = await readJsonResponse(response, route, signal);
+    const payload = await readJsonResponse(response, route, (error) =>
+      mapGeminiTransportError(error, { route, signal }),
+    );
     const completion = normalizeGeminiCompletion(payload, {
       route,
       request: { messages: [], reasoning: "strip" },
@@ -605,7 +516,7 @@ export class GoogleGeminiTransport implements Transport {
         throw mapGeminiTransportError(error, { signal });
       }
 
-      await rejectIfRedirect(response, undefined);
+      rejectIfRedirect(response, undefined);
 
       if (!response.ok) {
         const errorPayload = await readGeminiErrorBody(response);
@@ -617,7 +528,9 @@ export class GoogleGeminiTransport implements Transport {
         });
       }
 
-      const payload = await readJsonResponse(response, undefined, signal);
+      const payload = await readJsonResponse(response, undefined, (error) =>
+        mapGeminiTransportError(error, { signal }),
+      );
       if (!isRecord(payload) || !Array.isArray(payload.models)) {
         throw new PelenError("invalid_output");
       }
