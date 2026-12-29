@@ -14,8 +14,8 @@ import {
   createFunctionTarget,
   defineCustomScorer,
   memoryEvalStore,
-  type EvalEngine,
 } from "../../src/eval/server/index.js";
+import { waitForRunCompletion } from "./helpers.js";
 
 const EXPECTED_TOOL_NAMES = [
   "eval_list_datasets",
@@ -35,22 +35,6 @@ function findTool(
   const found = tools.find((t) => t.name === name);
   expect(found, `Expected tool "${name}" to exist`).toBeDefined();
   return found!;
-}
-
-async function waitForRunCompletion(engine: EvalEngine, runId: string): Promise<void> {
-  const deadline = Date.now() + 3_000;
-  while (Date.now() < deadline) {
-    const detail = await engine.getRun(runId);
-    if (
-      detail.run.status === "completed" ||
-      detail.run.status === "failed" ||
-      detail.run.status === "cancelled"
-    ) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`Timed out waiting for run "${runId}".`);
 }
 
 describe("createEvalCopilotTools & createEvalCopilotAgent", () => {

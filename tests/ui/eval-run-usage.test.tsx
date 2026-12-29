@@ -1,27 +1,13 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { EvalClient, EvalRun, EvalRunMetrics } from "../../src/eval/index.js";
 import { formatCostUsd, formatTokenCount } from "../../src/ui/ai/format-usage.js";
-import { createEvalLab } from "../../src/ui/eval/create-eval-lab.js";
 import { EvalOverview } from "../../src/ui/eval/eval-overview.js";
 import { EvalRunWorkspace } from "../../src/ui/eval/eval-run-workspace.js";
+import { loadLab, runMetrics } from "./helpers/eval-fixtures.js";
 
 function baseMetrics(overrides: Partial<EvalRunMetrics> = {}): EvalRunMetrics {
-  return {
-    totalCases: 20,
-    passCount: 17,
-    failCount: 3,
-    errorCount: 0,
-    passRate: 0.85,
-    wilson95: { lower: 0.64, upper: 0.948 },
-    averageScore: 0.88,
-    latencyMs: { p50: 320, p95: 780, mean: 410 },
-    tokens: { input: 4_200, output: 1_850, total: 6_050 },
-    costUsd: 0.042,
-    byScorer: {},
-    ...overrides,
-  };
+  return runMetrics({ byScorer: {}, ...overrides });
 }
 
 function runWith(metrics?: EvalRunMetrics, id = "run-1"): EvalRun {
@@ -174,12 +160,7 @@ describe("EvalRunWorkspace run usage summary", () => {
   it("shows a compact cost and token summary beside pass rate and latency", async () => {
     const run = runWith(baseMetrics());
     const { client } = createRunClient(run);
-    let dispose!: () => void;
-    const lab = createRoot((d) => {
-      dispose = d;
-      return createEvalLab({ client });
-    });
-    await lab.refresh();
+    const lab = await loadLab({ client });
     await lab.selectRun(run.id);
 
     const { container } = render(() => <EvalRunWorkspace controller={lab} />);
@@ -193,18 +174,12 @@ describe("EvalRunWorkspace run usage summary", () => {
     const text = cost?.textContent ?? "";
     expect(text).toContain(formatCostUsd(0.042));
     expectTokens(text, 6_050);
-    dispose();
   });
 
   it("does not fabricate zero usage for a run without metrics", async () => {
     const run = runWith(undefined);
     const { client } = createRunClient(run);
-    let dispose!: () => void;
-    const lab = createRoot((d) => {
-      dispose = d;
-      return createEvalLab({ client });
-    });
-    await lab.refresh();
+    const lab = await loadLab({ client });
     await lab.selectRun(run.id);
 
     const { container } = render(() => <EvalRunWorkspace controller={lab} />);
@@ -212,18 +187,12 @@ describe("EvalRunWorkspace run usage summary", () => {
     expect(container.querySelector("[data-eval-run-cost]")).toBeNull();
     expect(container.textContent).not.toContain("$0.00");
     expect(container.textContent).not.toMatch(/\b0\s+(tok|tokens)\b/);
-    dispose();
   });
 
   it("reacts when the selected run metrics update", async () => {
     const run = runWith(baseMetrics());
     const { client, state } = createRunClient(run);
-    let dispose!: () => void;
-    const lab = createRoot((d) => {
-      dispose = d;
-      return createEvalLab({ client });
-    });
-    await lab.refresh();
+    const lab = await loadLab({ client });
     await lab.selectRun(run.id);
 
     const { container } = render(() => <EvalRunWorkspace controller={lab} />);
@@ -245,7 +214,6 @@ describe("EvalRunWorkspace run usage summary", () => {
       expect(text).toContain(formatCostUsd(0.5));
       expectTokens(text, 30_000);
     });
-    dispose();
   });
 
   it("discloses an unpriced target-only run from combinedUsage instead of rendering $0.00", async () => {
@@ -257,12 +225,7 @@ describe("EvalRunWorkspace run usage summary", () => {
       }),
     );
     const { client } = createRunClient(run);
-    let dispose!: () => void;
-    const lab = createRoot((d) => {
-      dispose = d;
-      return createEvalLab({ client });
-    });
-    await lab.refresh();
+    const lab = await loadLab({ client });
     await lab.selectRun(run.id);
 
     const { container } = render(() => <EvalRunWorkspace controller={lab} />);
@@ -275,7 +238,6 @@ describe("EvalRunWorkspace run usage summary", () => {
     expect(disclosed).not.toContain("$0.00");
     expectTokens(visible, 250);
     expect(disclosed).toMatch(/partial|incomplete/i);
-    dispose();
   });
 
   it("discloses a partially priced target-only run from combinedUsage", async () => {
@@ -292,12 +254,7 @@ describe("EvalRunWorkspace run usage summary", () => {
       }),
     );
     const { client } = createRunClient(run);
-    let dispose!: () => void;
-    const lab = createRoot((d) => {
-      dispose = d;
-      return createEvalLab({ client });
-    });
-    await lab.refresh();
+    const lab = await loadLab({ client });
     await lab.selectRun(run.id);
 
     const { container } = render(() => <EvalRunWorkspace controller={lab} />);
@@ -309,6 +266,5 @@ describe("EvalRunWorkspace run usage summary", () => {
     expect(visible).toContain(`~${formatCostUsd(0.015)}`);
     expectTokens(visible, 250);
     expect(disclosed).toMatch(/partial|incomplete/i);
-    dispose();
   });
 });

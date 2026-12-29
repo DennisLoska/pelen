@@ -18,8 +18,9 @@ import {
   scoreVideoTransition,
 } from "../../src/eval/server/scorers/media.js";
 import { createDefaultScorerRegistry } from "../../src/eval/server/scorers/registry.js";
-import type { EvalScorerContext, EvalScorerFn } from "../../src/eval/server/scorers/types.js";
+import type { EvalScorerFn } from "../../src/eval/server/scorers/types.js";
 import { scriptedJudge, type ScriptedJudge } from "../../src/testing/index.js";
+import { makeCase, makeCtx, makeOutput, makeSpec } from "./helpers.js";
 
 const TINY_PNG_DATA_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -29,57 +30,6 @@ const TINY_WAV_DATA_URI =
 
 const TINY_WEBM_DATA_URI =
   "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYEC";
-
-function makeCase(overrides: Partial<EvalCase> = {}): EvalCase {
-  const now = "2026-12-07T12:00:00.000Z";
-  return {
-    id: "case-1",
-    datasetId: "ds-1",
-    input: { prompt: "Test input prompt" },
-    expected: {},
-    createdAt: now,
-    updatedAt: now,
-    ...overrides,
-  };
-}
-
-function makeOutput(overrides: Partial<EvalTargetOutput> = {}): EvalTargetOutput {
-  return {
-    text: "",
-    latencyMs: 120,
-    ...overrides,
-  };
-}
-
-function makeSpec(
-  kind: EvalScorerKind,
-  overrides: Partial<EvalScorerSpec> = {},
-): EvalScorerSpec {
-  return {
-    id: `scorer-${kind}`,
-    name: `Scorer ${kind}`,
-    kind,
-    weight: 1,
-    threshold: 0.7,
-    hardFail: false,
-    enabled: true,
-    config: {},
-    ...overrides,
-  };
-}
-
-function makeCtx(
-  spec: EvalScorerSpec,
-  evalCase: EvalCase,
-  output: EvalTargetOutput,
-): EvalScorerContext {
-  return {
-    evalCase,
-    output,
-    spec,
-    signal: new AbortController().signal,
-  };
-}
 
 function makeMockRouter(): ScriptedJudge {
   return scriptedJudge(() => ({ score: 0.9, passed: true, reason: "Mock judge approval" }), {
@@ -94,7 +44,7 @@ async function runScorer(
 ) {
   const registry = createDefaultScorerRegistry({ router: makeMockRouter() });
   const scorer = registry.resolve(spec);
-  return scorer(makeCtx(spec, evalCase, output));
+  return scorer(makeCtx(spec, { evalCase, output }));
 }
 
 describe("deterministic scorers", () => {
@@ -890,7 +840,7 @@ describe("multimodal technical scorers", () => {
         hasTextOverlay: false,
       };
 
-      const res = await scoreImageTechnical(makeCtx(spec, makeCase(), makeOutput({ artifacts: [image] })));
+      const res = await scoreImageTechnical(makeCtx(spec, { output: makeOutput({ artifacts: [image] }) }));
       expect(res.score).toBe(1);
       expect(res.passed).toBe(true);
       expect(res.hardFail).toBe(true);
@@ -988,7 +938,7 @@ describe("multimodal technical scorers", () => {
         durationSec: 12,
       };
 
-      const res = await scoreAudioTechnical(makeCtx(audioSpec, makeCase(), makeOutput({ artifacts: [audio] })));
+      const res = await scoreAudioTechnical(makeCtx(audioSpec, { output: makeOutput({ artifacts: [audio] }) }));
       expect(res.score).toBe(1);
       expect(res.passed).toBe(true);
       expect(res.details).toBeDefined();
@@ -1054,7 +1004,7 @@ describe("multimodal technical scorers", () => {
       };
 
       const res = await scoreVideoTransition(
-        makeCtx(transitionSpec, makeCase(), makeOutput({ artifacts: [video, transition] })),
+        makeCtx(transitionSpec, { output: makeOutput({ artifacts: [video, transition] }) }),
       );
       expect(res.score).toBe(1);
       expect(res.passed).toBe(true);
@@ -1126,8 +1076,7 @@ describe("multimodal technical scorers", () => {
       const imgWithAudioUri = await scoreImageTechnical(
         makeCtx(
           makeSpec("image_technical"),
-          makeCase(),
-          makeOutput({ artifacts: [{ kind: "image", url: TINY_WAV_DATA_URI }] }),
+          { output: makeOutput({ artifacts: [{ kind: "image", url: TINY_WAV_DATA_URI }] }) },
         ),
       );
       expect(imgWithAudioUri.passed).toBe(false);
@@ -1136,8 +1085,7 @@ describe("multimodal technical scorers", () => {
       const audioWithImageUri = await scoreAudioTechnical(
         makeCtx(
           makeSpec("audio_technical"),
-          makeCase(),
-          makeOutput({ artifacts: [{ kind: "audio", url: TINY_PNG_DATA_URI }] }),
+          { output: makeOutput({ artifacts: [{ kind: "audio", url: TINY_PNG_DATA_URI }] }) },
         ),
       );
       expect(audioWithImageUri.passed).toBe(false);
@@ -1146,8 +1094,7 @@ describe("multimodal technical scorers", () => {
       const videoWithImageUri = await scoreVideoTransition(
         makeCtx(
           makeSpec("video_transition"),
-          makeCase(),
-          makeOutput({ artifacts: [{ kind: "video", url: TINY_PNG_DATA_URI }] }),
+          { output: makeOutput({ artifacts: [{ kind: "video", url: TINY_PNG_DATA_URI }] }) },
         ),
       );
       expect(videoWithImageUri.passed).toBe(false);
@@ -1155,10 +1102,11 @@ describe("multimodal technical scorers", () => {
       const posterWithAudioUri = await scoreVideoTransition(
         makeCtx(
           makeSpec("video_transition"),
-          makeCase(),
-          makeOutput({
-            artifacts: [{ kind: "video", url: TINY_WEBM_DATA_URI, posterUrl: TINY_WAV_DATA_URI }],
-          }),
+          {
+            output: makeOutput({
+              artifacts: [{ kind: "video", url: TINY_WEBM_DATA_URI, posterUrl: TINY_WAV_DATA_URI }],
+            }),
+          },
         ),
       );
       expect(posterWithAudioUri.passed).toBe(false);
@@ -1166,10 +1114,11 @@ describe("multimodal technical scorers", () => {
       const clipWithImageUri = await scoreVideoTransition(
         makeCtx(
           makeSpec("video_transition"),
-          makeCase(),
-          makeOutput({
-            artifacts: [{ kind: "transition", transitionKind: "cut", clipUrl: TINY_PNG_DATA_URI }],
-          }),
+          {
+            output: makeOutput({
+              artifacts: [{ kind: "transition", transitionKind: "cut", clipUrl: TINY_PNG_DATA_URI }],
+            }),
+          },
         ),
       );
       expect(clipWithImageUri.passed).toBe(false);
@@ -1177,16 +1126,17 @@ describe("multimodal technical scorers", () => {
       const fromFrameWithAudioUri = await scoreVideoTransition(
         makeCtx(
           makeSpec("video_transition"),
-          makeCase(),
-          makeOutput({
-            artifacts: [
-              {
-                kind: "transition",
-                transitionKind: "cut",
-                fromFrame: { kind: "image", url: TINY_WAV_DATA_URI },
-              },
-            ],
-          }),
+          {
+            output: makeOutput({
+              artifacts: [
+                {
+                  kind: "transition",
+                  transitionKind: "cut",
+                  fromFrame: { kind: "image", url: TINY_WAV_DATA_URI },
+                },
+              ],
+            }),
+          },
         ),
       );
       expect(fromFrameWithAudioUri.passed).toBe(false);
@@ -1194,17 +1144,18 @@ describe("multimodal technical scorers", () => {
       const toFrameWithVideoUri = await scoreVideoTransition(
         makeCtx(
           makeSpec("video_transition"),
-          makeCase(),
-          makeOutput({
-            artifacts: [
-              {
-                kind: "transition",
-                transitionKind: "cut",
-                fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
-                toFrame: { kind: "image", url: TINY_WEBM_DATA_URI },
-              },
-            ],
-          }),
+          {
+            output: makeOutput({
+              artifacts: [
+                {
+                  kind: "transition",
+                  transitionKind: "cut",
+                  fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+                  toFrame: { kind: "image", url: TINY_WEBM_DATA_URI },
+                },
+              ],
+            }),
+          },
         ),
       );
       expect(toFrameWithVideoUri.passed).toBe(false);
@@ -1212,19 +1163,20 @@ describe("multimodal technical scorers", () => {
       const validVideoAndFrames = await scoreVideoTransition(
         makeCtx(
           makeSpec("video_transition"),
-          makeCase(),
-          makeOutput({
-            artifacts: [
-              { kind: "video", url: TINY_WEBM_DATA_URI, posterUrl: TINY_PNG_DATA_URI },
-              {
-                kind: "transition",
-                transitionKind: "cut",
-                clipUrl: TINY_WEBM_DATA_URI,
-                fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
-                toFrame: { kind: "image", url: TINY_PNG_DATA_URI },
-              },
-            ],
-          }),
+          {
+            output: makeOutput({
+              artifacts: [
+                { kind: "video", url: TINY_WEBM_DATA_URI, posterUrl: TINY_PNG_DATA_URI },
+                {
+                  kind: "transition",
+                  transitionKind: "cut",
+                  clipUrl: TINY_WEBM_DATA_URI,
+                  fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+                  toFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+                },
+              ],
+            }),
+          },
         ),
       );
       expect(validVideoAndFrames.passed).toBe(true);
@@ -1280,17 +1232,13 @@ describe("createDefaultScorerRegistry", () => {
     });
 
     const specFromOpts = makeSpec("custom", { id: "domain-scorer-1" });
-    const res1 = await registry.resolve(specFromOpts)(
-      makeCtx(specFromOpts, makeCase(), makeOutput()),
-    );
+    const res1 = await registry.resolve(specFromOpts)(makeCtx(specFromOpts));
     expect(res1.score).toBe(0.85);
     expect(res1.passed).toBe(true);
 
     registry.register("registered-later", customFn);
     const specRegistered = makeSpec("custom", { id: "registered-later" });
-    const res2 = await registry.resolve(specRegistered)(
-      makeCtx(specRegistered, makeCase(), makeOutput()),
-    );
+    const res2 = await registry.resolve(specRegistered)(makeCtx(specRegistered));
     expect(res2.score).toBe(0.85);
     expect(res2.passed).toBe(true);
   });
@@ -1643,10 +1591,11 @@ describe("scorer edge cases and defensive guards", () => {
           threshold: 1,
           config: { maxWidth: 1000, maxHeight: 1000 },
         }),
-        makeCase(),
-        makeOutput({
-          artifacts: [{ kind: "image", url: TINY_PNG_DATA_URI, width: 1200, height: 1200 }],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [{ kind: "image", url: TINY_PNG_DATA_URI, width: 1200, height: 1200 }],
+          }),
+        },
       ),
     );
     expect(imgMaxCheck.passed).toBe(false);
@@ -1654,8 +1603,7 @@ describe("scorer edge cases and defensive guards", () => {
     const imgUrlOnly = await scoreImageTechnical(
       makeCtx(
         makeSpec("image_technical"),
-        makeCase(),
-        makeOutput({ artifacts: [{ kind: "image", url: TINY_PNG_DATA_URI }] }),
+        { output: makeOutput({ artifacts: [{ kind: "image", url: TINY_PNG_DATA_URI }] }) },
       ),
     );
     expect(imgUrlOnly.passed).toBe(true);
@@ -1663,8 +1611,7 @@ describe("scorer edge cases and defensive guards", () => {
     const audioBadUrl = await scoreAudioTechnical(
       makeCtx(
         makeSpec("audio_technical", { config: { minSampleRateHz: 44100 } }),
-        makeCase(),
-        makeOutput({ artifacts: [{ kind: "audio", url: "javascript:alert(1)" }] }),
+        { output: makeOutput({ artifacts: [{ kind: "audio", url: "javascript:alert(1)" }] }) },
       ),
     );
     expect(audioBadUrl.passed).toBe(false);
@@ -1672,10 +1619,11 @@ describe("scorer edge cases and defensive guards", () => {
     const audioSampleRate = await scoreAudioTechnical(
       makeCtx(
         makeSpec("audio_technical", { threshold: 1, config: { minSampleRateHz: 48000 } }),
-        makeCase(),
-        makeOutput({
-          artifacts: [{ kind: "audio", url: TINY_WAV_DATA_URI, sampleRateHz: 44100 }],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [{ kind: "audio", url: TINY_WAV_DATA_URI, sampleRateHz: 44100 }],
+          }),
+        },
       ),
     );
     expect(audioSampleRate.passed).toBe(false);
@@ -1683,8 +1631,7 @@ describe("scorer edge cases and defensive guards", () => {
     const badVideoUrl = await scoreVideoTransition(
       makeCtx(
         makeSpec("video_transition"),
-        makeCase(),
-        makeOutput({ artifacts: [{ kind: "video", url: "javascript:void(0)" }] }),
+        { output: makeOutput({ artifacts: [{ kind: "video", url: "javascript:void(0)" }] }) },
       ),
     );
     expect(badVideoUrl.passed).toBe(false);
@@ -1692,12 +1639,13 @@ describe("scorer edge cases and defensive guards", () => {
     const badPosterUrl = await scoreVideoTransition(
       makeCtx(
         makeSpec("video_transition"),
-        makeCase(),
-        makeOutput({
-          artifacts: [
-            { kind: "video", url: "https://cdn.example.com/a.mp4", posterUrl: "javascript:void(0)" },
-          ],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [
+              { kind: "video", url: "https://cdn.example.com/a.mp4", posterUrl: "javascript:void(0)" },
+            ],
+          }),
+        },
       ),
     );
     expect(badPosterUrl.passed).toBe(false);
@@ -1705,12 +1653,13 @@ describe("scorer edge cases and defensive guards", () => {
     const badClipUrl = await scoreVideoTransition(
       makeCtx(
         makeSpec("video_transition"),
-        makeCase(),
-        makeOutput({
-          artifacts: [
-            { kind: "transition", transitionKind: "cut", clipUrl: "javascript:void(0)" },
-          ],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [
+              { kind: "transition", transitionKind: "cut", clipUrl: "javascript:void(0)" },
+            ],
+          }),
+        },
       ),
     );
     expect(badClipUrl.passed).toBe(false);
@@ -1718,16 +1667,17 @@ describe("scorer edge cases and defensive guards", () => {
     const badFromFrame = await scoreVideoTransition(
       makeCtx(
         makeSpec("video_transition"),
-        makeCase(),
-        makeOutput({
-          artifacts: [
-            {
-              kind: "transition",
-              transitionKind: "cut",
-              fromFrame: { kind: "image", url: "javascript:void(0)" },
-            },
-          ],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [
+              {
+                kind: "transition",
+                transitionKind: "cut",
+                fromFrame: { kind: "image", url: "javascript:void(0)" },
+              },
+            ],
+          }),
+        },
       ),
     );
     expect(badFromFrame.passed).toBe(false);
@@ -1735,17 +1685,18 @@ describe("scorer edge cases and defensive guards", () => {
     const badToFrame = await scoreVideoTransition(
       makeCtx(
         makeSpec("video_transition"),
-        makeCase(),
-        makeOutput({
-          artifacts: [
-            {
-              kind: "transition",
-              transitionKind: "cut",
-              fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
-              toFrame: { kind: "image", url: "javascript:void(0)" },
-            },
-          ],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [
+              {
+                kind: "transition",
+                transitionKind: "cut",
+                fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+                toFrame: { kind: "image", url: "javascript:void(0)" },
+              },
+            ],
+          }),
+        },
       ),
     );
     expect(badToFrame.passed).toBe(false);
@@ -1753,10 +1704,11 @@ describe("scorer edge cases and defensive guards", () => {
     const videoDurationFallback = await scoreVideoTransition(
       makeCtx(
         makeSpec("video_transition", { config: { minDurationMs: 1000, maxDurationMs: 5000 } }),
-        makeCase(),
-        makeOutput({
-          artifacts: [{ kind: "video", url: "https://cdn.example.com/v.mp4", durationSec: 3 }],
-        }),
+        {
+          output: makeOutput({
+            artifacts: [{ kind: "video", url: "https://cdn.example.com/v.mp4", durationSec: 3 }],
+          }),
+        },
       ),
     );
     expect(videoDurationFallback.passed).toBe(true);
