@@ -3,6 +3,7 @@ import {
   fetchRequestHandler,
   type FetchCreateContextFnOptions,
 } from "@trpc/server/adapters/fetch";
+import { createStandaloneOriginGuard, CROSS_ORIGIN_MESSAGE } from "../../ai/origin-guard.js";
 import { createDefaultTrpcContext } from "./trpc.js";
 
 const DEFAULT_ENDPOINT = "/api/trpc";
@@ -60,6 +61,30 @@ export type CreatePelenFetchHandlerOptions<
    * @default 1_048_576
    */
   maxBodyBytes?: number;
+  /**
+   * Opt-in Origin Guard, checked before `createContext` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /** Called with error details whenever a procedure fails; errors it throws are ignored. */
   onError?: (opts: PelenFetchErrorInfo) => void;
 } & PelenFetchContextOption<TCtx>;
@@ -79,7 +104,7 @@ export interface HonoTrpcLikeContext {
 function jsonTrpcErrorResponse(
   status: number,
   rpcCode: number,
-  trpcCode: "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "CLIENT_CLOSED_REQUEST",
+  trpcCode: "BAD_REQUEST" | "FORBIDDEN" | "PAYLOAD_TOO_LARGE" | "CLIENT_CLOSED_REQUEST",
   message: string,
 ): Response {
   return new Response(
@@ -224,8 +249,9 @@ function ensureNoStore(response: Response): Response {
  * @param options - Router, endpoint, body limit, context factory and error callback.
  * @returns A Fetch-standard `(req: Request) => Promise<Response>` handler.
  * @remarks Requires the Optional Peers `@trpc/server` and `zod`. Throws a `RangeError` when
- * `maxBodyBytes` is negative or not finite. Oversized bodies get a `413` `PAYLOAD_TOO_LARGE`
- * tRPC error response, unreadable bodies a `400` `BAD_REQUEST`, and aborted requests a `499`
+ * `maxBodyBytes` is negative or not finite, and a `TypeError` when `csrf` is invalid. Requests the
+ * opt-in Origin Guard rejects get a `403` `FORBIDDEN` tRPC error response, oversized bodies a `413`
+ * `PAYLOAD_TOO_LARGE`, unreadable bodies a `400` `BAD_REQUEST`, and aborted requests a `499`
  * `CLIENT_CLOSED_REQUEST`.
  * @example
  * ```ts
@@ -256,11 +282,18 @@ export function createPelenFetchHandler<
     throw new RangeError("maxBodyBytes must be a non-negative finite number.");
   }
 
+  const originGuard = createStandaloneOriginGuard(options.csrf);
+
   const createContextFn = (
     options as { createContext?: (opts: FetchCreateContextFnOptions) => TCtx | Promise<TCtx> }
   ).createContext;
 
   return async (req: Request): Promise<Response> => {
+    if (!originGuard(req)) {
+      void cancelBodySafely(req.body);
+      return jsonTrpcErrorResponse(403, -32003, "FORBIDDEN", CROSS_ORIGIN_MESSAGE);
+    }
+
     let bounded: Request | typeof TOO_LARGE;
     try {
       bounded = await enforceBodyLimit(req, maxBodyBytes);
@@ -321,7 +354,8 @@ export function createPelenFetchHandler<
  * @param options - The same options as {@link createPelenFetchHandler}.
  * @returns A handler taking a Hono-like context and resolving to the `Response`.
  * @remarks Has no runtime dependency on Hono; it only reads `c.req.raw`. Requires the Optional
- * Peers `@trpc/server` and `zod`, and throws a `RangeError` for an invalid `maxBodyBytes`.
+ * Peers `@trpc/server` and `zod`, and throws a `RangeError` for an invalid `maxBodyBytes`
+ * and a `TypeError` for an invalid `csrf`.
  * @example
  * ```ts
  * import { createHonoTrpcRoute, createPelenRouter, createSystemTrpcRouter } from "@pelen/kit/rpc/server";

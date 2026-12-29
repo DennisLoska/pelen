@@ -127,6 +127,25 @@ export const guarded = createPelenServer({
 
 Disable via `csrf: false` only for token-authenticated APIs that never accept ambient browser credentials (cookies). Handle CORS and `OPTIONS` preflights at the host.
 
+### Standalone handlers
+
+Handlers mounted without `createPelenServer` can opt in to the same guard. Pass `csrf: {}` to `createChatHandler`, `createChatSessionsHandler`, the AI Settings handlers, `createEvalHandler`, or `createPelenFetchHandler` (and their Hono wrappers):
+
+| `csrf` | Standalone handler | `createPelenServer` |
+| --- | --- | --- |
+| omitted | No guard | Same-origin guard |
+| `{}` | Same-origin guard | Same-origin guard |
+| `{ allowedOrigins, allowedHosts }` | Guard with your lists | Guard with your lists |
+| `false` | No guard | No guard |
+
+- **Order**: it runs before `authorize` (or `createContext`) and before the body is read. Invalid options throw `TypeError` at construction time.
+- **Rejections** are `403` in the handler's own error shape: `unauthorized` for chat and AI Settings, `forbidden` for evaluations, and a `FORBIDDEN` tRPC error.
+- **Local development**: a frontend on another `localhost` port is `same-site`, not `same-origin`, so list it in `allowedOrigins`.
+- **TLS proxies**: when the proxy rewrites `Host`, list the public origin, such as `https://app.example.com`, in `allowedOrigins`.
+- **Custom Routes**: leave `csrf` unset on handlers mounted inside `createPelenServer`. Its own guard already ran, and a second one ignores the server's `allowedOrigins`.
+
+`createChatAttachmentsHandler` and `createChatTranscribeHandler` always run the guard and take a flat `allowedOrigins` option.
+
 ## Health, errors, and streaming
 
 - **Health and version**: public `GET /api/health` returns `{ status: "ok", version, features }` (`chat`, `sessions`, `settings`, `usage`, `system`, `eval`) without probing LLMs, and `GET /api/version` returns `{ version }`. Add extra fields with `health: { details: () => ({ mode: "offline" }) }` (reserved keys take precedence; never return secrets or user data), or disable both endpoints with `health: false`.

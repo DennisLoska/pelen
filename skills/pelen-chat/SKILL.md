@@ -94,7 +94,7 @@ Mount `server.fetch` at `/api` (Base Path decodes segments, rejects encoded sepa
 
 ### Direct Handlers & Custom Parts
 
-Enforce CSRF on direct handlers (`createChatAttachmentsHandler` includes Origin Guard). No `authorize` runs open; `null`/`undefined` -> 401; AI Settings -> 499 (`no-store`) on disconnect. Share one `ChatEngine` across Fetch/tRPC; return `toolCustomResult` or `emitCustomPart`; persist `StoredChatMessage.displayParts`.
+Standalone mounts: set `authorize` (none = open; tRPC: `createContext` + procedure checks) and `csrf: {}` (opt-in Origin Guard, also on `createPelenFetchHandler`; omitted = none; same lists; add the public origin behind `Host`-rewriting proxies). Omit `csrf` in `createPelenServer`. Attachments/transcribe always guard. AI Settings -> 499 (`no-store`) on disconnect. Return `toolCustomResult` or `emitCustomPart`; persist `StoredChatMessage.displayParts`.
 
 ```ts continue
 import {
@@ -108,17 +108,18 @@ const usage = createUsageService<Principal>({ router, resolveQuery: (c, q) => ({
 const engine = createChatEngine<Principal>({
   router, store: memorySessionStore<Principal>({ principal: (c) => c.userId }),
   attachments: { principal: (c) => c.userId, store: memoryAttachmentStore() },
-  maxToolSteps: 6, resolveRouting: aiSettings.ladder!.resolveRouting,
+  resolveRouting: aiSettings.ladder!.resolveRouting,
   usageAttribution: (c, { sessionId }) => ({ scope: "chat", sessionId, tags: { user: c.userId } }),
   onTurnStart({ emitCustomPart }) { emitCustomPart({ type: "custom", id: "req", kind: "app.status", data: "Queued" }); },
 });
+const guarded = { authorize: verifySession, csrf: {} };
 export const handlers = [
-  createChatHandler({ engine, authorize: verifySession }),
-  createHonoChatRoute({ engine, authorize: verifySession }),
-  createChatSessionsHandler({ engine, authorize: verifySession }),
+  createChatHandler({ engine, ...guarded }),
+  createHonoChatRoute({ engine, ...guarded }),
+  createChatSessionsHandler({ engine, ...guarded }),
   createChatAttachmentsHandler({ engine, authorize: verifySession }),
-  createAiSettingsHandler({ service: aiSettings, authorize: verifySession }),
-  createAiSettingsLadderHandlers({ service: aiSettings, authorize: verifySession }),
+  createAiSettingsHandler({ service: aiSettings, ...guarded }),
+  createAiSettingsLadderHandlers({ service: aiSettings, ...guarded }),
   createUsageHandler({ service: usage, authorize: verifySession }),
 ];
 ```

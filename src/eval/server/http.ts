@@ -1,3 +1,4 @@
+import { createStandaloneOriginGuard, CROSS_ORIGIN_MESSAGE } from "../../ai/origin-guard.js";
 import type { EvalModality, EvalScorerSpec } from "../index.js";
 import type { EvalEngine } from "./engine.js";
 import { readTextCapped } from "./body.js";
@@ -45,6 +46,30 @@ export interface CreateEvalHandlerOptions {
   basePath?: string;
   /** Called before each request to allow or reject it; every request is allowed when omitted. */
   authorize?: EvalAuthorizeFn;
+  /**
+   * Opt-in Origin Guard, checked before `authorize` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /**
    * Maximum request body size in bytes, enforced before parsing.
    *
@@ -216,7 +241,7 @@ function parseCaseFilter(searchParams: URLSearchParams): EvalCaseListFilter | un
  *
  * @param options - Eval Engine, base path, authorization hook, body size limit, heartbeat interval and error callback.
  * @returns An {@link EvalHandler} that accepts a Fetch `Request` and resolves to a `Response`.
- * @remarks Routes under `basePath`: `/datasets` (with `/cases`, `/import.jsonl`, `/export.jsonl`, `/ingest/:adapterId` and `/baseline`), `/scorers` (with `/preview`), `/custom-scorers`, `/targets`, `/runs` (with `/cancel`, `/stream`, `/reviews` and `/concordance`) and `/compare`. JSON responses use `cache-control: no-store`; errors are `{ error: { code, message, retryable } }` built by {@link sanitizeEvalError}, so internal errors never leak. Run streams follow the Eval Protocol like {@link createEvalSSEHandler}. Request bodies are decoded with `TextDecoder`.
+ * @remarks Routes under `basePath`: `/datasets` (with `/cases`, `/import.jsonl`, `/export.jsonl`, `/ingest/:adapterId` and `/baseline`), `/scorers` (with `/preview`), `/custom-scorers`, `/targets`, `/runs` (with `/cancel`, `/stream`, `/reviews` and `/concordance`) and `/compare`. JSON responses use `cache-control: no-store`; errors are `{ error: { code, message, retryable } }` built by {@link sanitizeEvalError}, so internal errors never leak. Run streams follow the Eval Protocol like {@link createEvalSSEHandler}. Request bodies are decoded with `TextDecoder`. Throws a `TypeError` when `csrf` is invalid; requests its Origin Guard rejects get a `403` with code `forbidden`.
  * @example
  * ```ts
  * import { createEvalEngine, createEvalHandler } from "@pelen/kit/eval/server";
@@ -240,6 +265,7 @@ function parseCaseFilter(searchParams: URLSearchParams): EvalCaseListFilter | un
  */
 export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandler {
   const { engine } = options;
+  const originGuard = createStandaloneOriginGuard(options.csrf);
   const basePath = normalizeBasePath(options.basePath).split("/").slice(1).map(decodePrefixSegment);
   const maxBodyBytes =
     options.maxBodyBytes !== undefined &&
@@ -253,6 +279,14 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
       : DEFAULT_HEARTBEAT_MS;
 
   return async (req: Request): Promise<Response> => {
+    if (!originGuard(req)) {
+      try {
+        void req.body?.cancel().catch(() => undefined);
+      } catch {
+        // Body may already be locked or disturbed.
+      }
+      return evalJsonErrorResponse(403, "forbidden", CROSS_ORIGIN_MESSAGE);
+    }
     const denied = await authorizeEvalRequest(req, options.authorize, options.onError);
     if (denied !== undefined) {
       return denied;

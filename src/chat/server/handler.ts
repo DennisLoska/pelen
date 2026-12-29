@@ -19,7 +19,8 @@ import {
   type PreparedChatTurn,
 } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
-import { jsonResponse } from "./http-internal.js";
+import { cancelBodyQuietly, jsonResponse } from "./http-internal.js";
+import { createStandaloneOriginGuard, CROSS_ORIGIN_MESSAGE } from "./origin-guard.js";
 import { readBody, TOO_LARGE } from "./read-body.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
@@ -51,6 +52,30 @@ interface CreateChatHandlerEngineOptions<Ctx = undefined> {
    * @default undefined — requests proceed with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
+  /**
+   * Opt-in Origin Guard, checked before `authorize` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /**
    * HTTP body size limit; configure `maxMessageChars` on `createChatEngine()` instead.
    * @default undefined — request bodies are capped at 1_000_000 bytes.
@@ -87,6 +112,30 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
    * @default undefined — requests proceed with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
+  /**
+   * Opt-in Origin Guard, checked before `authorize` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /**
    * Chat Session Store that persists sessions.
    *
@@ -292,10 +341,12 @@ function internalError(): SafeChatError {
  * @param opts - A pre-built `engine`, or a `router` plus Chat Engine options.
  * @returns A {@link ChatHandler} for `POST` chat requests.
  * @remarks Server-only. Throws a `TypeError` when `engine` was not created by
- * {@link createChatEngine} or is combined with `limits.maxMessageChars`, and (router variant, via
+ * {@link createChatEngine} or is combined with `limits.maxMessageChars`, or when `csrf` is invalid,
+ * and (router variant, via
  * {@link createChatEngine}) a `RangeError` when the effective `maxToolSteps` is not a non-negative
  * integer. Before streaming, the
- * handler answers with JSON `{ error }` responses: `405` for non-POST, `401` when `authorize`
+ * handler answers with JSON `{ error }` responses: `405` for non-POST, `403` when the opt-in
+ * `csrf` Origin Guard rejects the request, `401` when `authorize`
  * returns `null` or `undefined`, `500` when it throws or rejects, `413` for oversized bodies, `400` for invalid
  * requests, and the {@link ChatEngineError} status for refused turns. The engine signals runtime
  * failures with `error` events. Request aborts and body cancellation close the SSE stream and
@@ -325,6 +376,7 @@ function internalError(): SafeChatError {
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const originGuard = createStandaloneOriginGuard(opts.csrf);
   if (
     opts.engine !== undefined &&
     opts.limits !== undefined &&
@@ -378,6 +430,10 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
   return async (req) => {
     if (req.method !== "POST") {
       return badRequest(405, HTTP_MESSAGES.method, { allow: "POST" });
+    }
+    if (!originGuard(req)) {
+      cancelBodyQuietly(req);
+      return jsonError(403, { code: "unauthorized", message: CROSS_ORIGIN_MESSAGE, retryable: false });
     }
 
     let ctx: Ctx;

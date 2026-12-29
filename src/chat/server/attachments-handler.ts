@@ -37,6 +37,7 @@ import {
 } from "./http-internal.js";
 import {
   createOriginGuard,
+  CROSS_ORIGIN_MESSAGE,
   isUnsafeMethod,
   normalizeAllowedOrigins,
 } from "./origin-guard.js";
@@ -50,7 +51,7 @@ const CAPACITY_EXCEEDED_MESSAGE =
 const HANDLER_MESSAGES = {
   notFound: "Not found.",
   methodNotAllowed: "Method not allowed.",
-  crossOrigin: "Cross-origin requests are not allowed.",
+  crossOrigin: CROSS_ORIGIN_MESSAGE,
   unsupportedMediaType: "Unsupported attachment media type.",
   unsupportedEncoding: "Unsupported Content-Encoding for attachment upload.",
   invalidFilename: "Invalid attachment filename.",

@@ -13,7 +13,8 @@ import {
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
 } from "./ai-settings-service.js";
-import { jsonResponse, requestCancelled } from "./http-internal.js";
+import { cancelBodyQuietly, jsonResponse, requestCancelled } from "./http-internal.js";
+import { createStandaloneOriginGuard, CROSS_ORIGIN_MESSAGE } from "./origin-guard.js";
 import { readBody, TOO_LARGE } from "./read-body.js";
 
 export { buildAiSettingsSnapshot, type BuildAiSettingsSnapshotOptions };
@@ -34,6 +35,30 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
    * @default undefined — every request is authorized with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
+  /**
+   * Opt-in Origin Guard, checked before `authorize` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /** Called to load the persisted Model Override for a context. */
   getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
   /** Called to persist a validated Model Override, or `null` to clear it. */
@@ -77,6 +102,30 @@ export interface CreateAiSettingsServiceHandlerOptions<Ctx = undefined> {
    * @default undefined — every request is authorized with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
+  /**
+   * Opt-in Origin Guard, checked before `authorize` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /**
    * Receives original errors for server-side logging, including failures from the Ladder Store and
    * internal abort failures while the request remains active. Confirmed client cancellations
@@ -150,10 +199,11 @@ async function readJsonBody(req: Request, maxBytes: number, report: (err: unknow
 }
 
 function settingsHandler<Ctx>(
-  opts: Pick<CreateAiSettingsServiceHandlerOptions<Ctx>, "authorize" | "onError">,
+  opts: Pick<CreateAiSettingsServiceHandlerOptions<Ctx>, "authorize" | "csrf" | "onError">,
   methods: readonly string[],
   respond: (req: Request, ctx: Ctx, report: (err: unknown) => void) => Promise<Response>,
 ): AiSettingsHandler {
+  const originGuard = createStandaloneOriginGuard(opts.csrf);
   const report = (err: unknown, ctx: Ctx): void => {
     try {
       const pending: unknown = opts.onError?.(err, ctx);
@@ -176,6 +226,11 @@ function settingsHandler<Ctx>(
       return jsonError(405, "bad_request", ERROR_MESSAGES.methodNotAllowed, {
         allow: methods.join(", "),
       });
+    }
+
+    if (!originGuard(req)) {
+      cancelBodyQuietly(req);
+      return jsonError(403, "unauthorized", CROSS_ORIGIN_MESSAGE);
     }
 
     let ctx = undefined as Ctx;
@@ -228,11 +283,13 @@ function settingsHandler<Ctx>(
  * @param opts - Shared service or legacy Router and override callbacks, with HTTP options.
  * @returns An {@link AiSettingsHandler}.
  * @remarks Server-only. Never throws: failures become JSON `{ error }` responses (`405` with an
- * `allow` header, `401` when `authorize` returns `null` or `undefined`, `413` for oversized bodies,
+ * `allow` header, `403` when the opt-in `csrf` Origin Guard rejects the request, `401` when
+ * `authorize` returns `null` or `undefined`, `413` for oversized bodies,
  * `400` for invalid input, `499` for confirmed client cancellations and `503` for Ladder Store
  * failures), all with `cache-control: no-store`. Confirmed client cancellations bypass `onError`,
  * while internal failures (including internal abort failures while the request remains active) are
- * passed to `onError` before the sanitized response is returned.
+ * passed to `onError` before the sanitized response is returned. Creating the handler throws a
+ * `TypeError` when `csrf` is invalid.
  * @example
  * ```ts
  * import { createAiSettingsHandler } from "@pelen/kit/chat/server";
@@ -295,7 +352,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
  * @typeParam Ctx - Request context returned by `authorize`.
  * @param opts - Shared AI Settings Service, authorization, logging and body size limit.
  * @returns The Ladder Override and model discovery handlers.
- * @remarks Both endpoints return 404 after authorization when the service lacks Ladder editing.
+ * @remarks Throws a `TypeError` when `csrf` is invalid. Both endpoints return 404 after
+ * authorization when the service lacks Ladder editing.
  * Confirmed client cancellations return a sanitized HTTP 499 (`cache-control: no-store`) and
  * bypass `onError`, while internal abort failures while the request remains active follow normal
  * error handling. Every response uses `cache-control: no-store`.
@@ -367,7 +425,8 @@ export function createAiSettingsLadderHandlers<Ctx = undefined>(
  * @typeParam Ctx - Request context returned by `authorize`.
  * @param opts - Shared AI Settings Service, authorization, logging and body size limit.
  * @returns An {@link AiSettingsHandler}.
- * @remarks Server-only. Returns 404 after authorization when the service has no model settings, and
+ * @remarks Server-only. Throws a `TypeError` when `csrf` is invalid. Returns 404 after
+ * authorization when the service has no model settings, and
  * for `PUT` when it has no Disabled Model Store. Disabling a model in use returns 409. Confirmed
  * client cancellations return 499 and bypass `onError`. Every response uses `cache-control: no-store`.
  * @example
@@ -425,7 +484,8 @@ export function createAiSettingsModelsHandler<Ctx = undefined>(
  * @typeParam Ctx - Request context returned by `authorize`.
  * @param opts - Shared AI Settings Service, authorization, logging, and body size limit.
  * @returns An {@link AiSettingsHandler}.
- * @remarks Server-only. Returns 404 after authorization when the service has no editable voice
+ * @remarks Server-only. Throws a `TypeError` when `csrf` is invalid. Returns 404 after
+ * authorization when the service has no editable voice
  * settings (`service.voice?.editable !== true`), 405 for methods other than `PUT`/`DELETE`, 400
  * for invalid or unsupported providers (such as Anthropic), 413 for oversized bodies, and 499 for
  * confirmed client cancellations (bypassing `onError`). Every response uses `cache-control: no-store`.

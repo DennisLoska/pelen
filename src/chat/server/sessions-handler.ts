@@ -3,6 +3,7 @@ import { ChatEngineError, type ChatEngine } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
 import { cancelBodyQuietly, jsonResponse } from "./http-internal.js";
 import { storedToUiMessages } from "./message-mapper.js";
+import { createStandaloneOriginGuard, CROSS_ORIGIN_MESSAGE } from "./origin-guard.js";
 import { readBody, TOO_LARGE } from "./read-body.js";
 import type { ChatSessionStore } from "./types.js";
 
@@ -12,9 +13,8 @@ type MaybePromise<T> = T | Promise<T>;
  * Options shared by both `createChatSessionsHandler` variants (store mode and engine mode).
  *
  * Security note for cookie-authenticated deployments: `PATCH /:id` and `DELETE /:id` mutate server
- * state. Because browsers attach cookies automatically on cross-site requests, enforce CSRF
- * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
- * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
+ * state, and browsers attach cookies automatically on cross-site requests. Pass `csrf: {}` to enable
+ * the Origin Guard, or enforce CSRF protection in `authorize` or upstream middleware.
  *
  * @typeParam Ctx - Request context returned by `authorize`.
  */
@@ -29,6 +29,30 @@ interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
    * @default undefined — every request is authorized with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | Response | null | undefined>;
+  /**
+   * Opt-in Origin Guard, checked before `authorize` and before the body is read.
+   *
+   * `{}` accepts only same-origin unsafe requests, `allowedOrigins` adds exact browser origins, and
+   * `allowedHosts` restricts the request host on every method. Rejected requests get a `403`. Leave
+   * it unset inside `createPelenServer`, which already applies its own Origin Guard.
+   * @default undefined
+   * No Origin Guard runs, so cross-origin requests are accepted.
+   */
+  csrf?:
+    | false
+    | {
+        /**
+         * Extra exact `http(s)://host[:port]` origins accepted on unsafe methods.
+         * @default []
+         */
+        allowedOrigins?: readonly string[];
+        /**
+         * Exact `host` or `host:port` authorities accepted on every method.
+         * @default undefined
+         * Every host is accepted.
+         */
+        allowedHosts?: readonly string[];
+      };
   /**
    * Mount path prefix stripped before routing (`/` for list, `/:id` for get/rename/delete), for example `"/api/sessions"`.
    * @default "/"
@@ -47,9 +71,8 @@ interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
  * `ChatSessionStore` access) or `engine` (routes go through a Chat Engine).
  *
  * Security note for cookie-authenticated deployments: `PATCH /:id` and `DELETE /:id` mutate server
- * state. Because browsers attach cookies automatically on cross-site requests, enforce CSRF
- * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
- * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
+ * state, and browsers attach cookies automatically on cross-site requests. Pass `csrf: {}` to enable
+ * the Origin Guard, or enforce CSRF protection in `authorize` or upstream middleware.
  *
  * @typeParam Ctx - Request context returned by `authorize`.
  */
@@ -245,10 +268,11 @@ function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]
  * @param opts - Store or engine, authorization, mount path and error logging.
  * @returns A {@link ChatSessionsHandler}.
  * @remarks Server-only. Errors become JSON `{ error }` responses (`400` invalid ids or rename
- * bodies, `401` when `authorize` returns `null` or `undefined`, `404`, `405` with an `allow`
+ * bodies, `401` when `authorize` returns `null` or `undefined`, `403` when the opt-in `csrf` Origin
+ * Guard rejects the request, `404`, `405` with an `allow`
  * header, `413` for oversized rename bodies, `415` for non-JSON rename requests, `500` for
  * storage failures, `501` when the configured store does not support renaming), all with
- * `cache-control: no-store`.
+ * `cache-control: no-store`. Throws a `TypeError` at construction when `csrf` is invalid.
  *
  * @example
  * ```ts
@@ -281,6 +305,7 @@ export function createChatSessionsHandler<Ctx = undefined>(
   opts: CreateChatSessionsHandlerOptions<Ctx>,
 ): ChatSessionsHandler {
   const prefix = normalizeBasePath(opts.basePath).split("/").slice(1).map(decodePrefixSegment);
+  const originGuard = createStandaloneOriginGuard(opts.csrf);
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {
@@ -305,6 +330,10 @@ export function createChatSessionsHandler<Ctx = undefined>(
     }
     if (route.kind === "item" && method !== "GET" && method !== "PATCH" && method !== "DELETE") {
       return badRequest(405, SESSION_MESSAGES.methodNotAllowed, { allow: "GET, PATCH, DELETE" });
+    }
+    if (!originGuard(req)) {
+      cancelBodyQuietly(req);
+      return jsonError(403, { code: "unauthorized", message: CROSS_ORIGIN_MESSAGE, retryable: false });
     }
 
     let ctx: Ctx;

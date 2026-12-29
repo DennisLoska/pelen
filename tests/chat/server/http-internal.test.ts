@@ -75,9 +75,10 @@ describe("a stalled request stream cannot delay an early rejection", () => {
   const engine = createChatEngine({ router: fakeRouter, store: memorySessionStore() });
 
   it("answers 413 in the Chat Handler", async () => {
-    const { req } = stalledRequest("POST", json);
+    const { req, cancel } = stalledRequest("POST", json);
     const res = await createChatHandler({ engine, limits: { maxBodyBytes: 10 } })(req);
     expect(res.status).toBe(413);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("answers 413 in the AI Settings handler", async () => {
@@ -86,18 +87,20 @@ describe("a stalled request stream cannot delay an early rejection", () => {
       getOverride: () => null,
       setOverride: () => {},
     });
-    const { req } = stalledRequest("PUT", json, 20_000);
+    const { req, cancel } = stalledRequest("PUT", json, 20_000);
     expect((await handler(req)).status).toBe(413);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it.each([
     [413, json],
     [415, { "content-type": "text/plain" }],
   ])("answers %i in the Chat Sessions Handler", async (status, headers) => {
-    const { req } = stalledRequest("PATCH", headers, 10_000);
+    const { req, cancel } = stalledRequest("PATCH", headers, 10_000);
     const patch = new Request(`${URL_}/s1`, req);
     const res = await createChatSessionsHandler({ engine, basePath: "/api" })(patch);
     expect(res.status).toBe(status);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
 

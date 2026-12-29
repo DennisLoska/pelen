@@ -132,10 +132,12 @@ export const pelenServer = createPelenServer({
   eval: evalFeature({ engine: evalEngine }),
 });
 
-// Standalone Fetch REST + SSE handler (/api/eval/* with x-pelen-eval: 1 streams)
+// Standalone Fetch REST + SSE handler (/api/eval/* with x-pelen-eval: 1 streams).
+// Add `authorize`; `csrf: {}` opts in to the Origin Guard, which is off when omitted.
 export const handleEval = createEvalHandler({
   engine: evalEngine,
   basePath: "/api/eval",
+  csrf: {},
 });
 
 // Or mount on a typed tRPC v11 router:

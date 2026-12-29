@@ -34,7 +34,7 @@ import {
   jsonResponse,
   requestCancelled,
 } from "./http-internal.js";
-import { createOriginGuard, normalizeAllowedOrigins } from "./origin-guard.js";
+import { createOriginGuard, CROSS_ORIGIN_MESSAGE, normalizeAllowedOrigins } from "./origin-guard.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -50,7 +50,7 @@ export const MULTIPART_TRANSCRIBE_OVERHEAD_BYTES = 65_536;
 
 const HANDLER_MESSAGES = {
   methodNotAllowed: "Method not allowed.",
-  crossOrigin: "Cross-origin requests are not allowed.",
+  crossOrigin: CROSS_ORIGIN_MESSAGE,
   unauthorized: "Unauthorized.",
   unsupportedEncoding: "Unsupported Content-Encoding for audio transcription.",
   unsupportedMediaType: "Unsupported audio media type.",
