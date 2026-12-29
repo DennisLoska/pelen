@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# Only superseded PR runs are cancelled. Each push to main gets its own group, because a shared
+# group drops queued runs even when cancel-in-progress is false.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   node:
     name: Node.js ${{ matrix.node-version }}
@@ -20,10 +26,12 @@ jobs:
         node-version: [22, 24]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -31,17 +39,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Every later step reads this dist/, so use only :no-build scripts below.
+      - name: Build
+        run: npm run build
+
       - name: Typecheck
-        run: npm run typecheck
+        run: npm run typecheck:no-build
 
       - name: Lint
         run: npm run lint
 
       - name: Run guardrails
         run: npm run guard
-
-      - name: Build
-        run: npm run build
 
       - name: Check theme CSS synchronization
         run: npm run build:check-themes
@@ -51,13 +60,13 @@ jobs:
         run: npm run docs:check -- --format github && npm run docs:coverage -- --strict
 
       - name: Test with coverage
-        run: npm run test:coverage
+        run: npm run test:coverage:no-build
 
       - name: Inspect package contents
         run: npm pack --dry-run
 
       - name: Verify publishable package (Node + edge)
-        run: npm run verify:package -- --runtimes=edge --require-runtimes
+        run: npm run verify:package:no-build -- --runtimes=edge --require-runtimes
 
       - name: Build docs site
         env:
@@ -74,37 +83,40 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Build (Bun)
+        run: bun --bun run build
+
       - name: Typecheck (Bun)
-        run: bun --bun run typecheck
+        run: bun --bun run typecheck:no-build
 
       - name: Lint (Bun)
         run: bun --bun run lint
 
-      - name: Build (Bun)
-        run: bun --bun run build
-
       - name: Test under Bun runtime
-        run: bun --bun run test:bun
+        run: bun --bun run test:bun:no-build
 
       - name: Inspect package contents
         run: npm pack --dry-run
 
+      # Through npm on purpose: `bun --bun` would replace Node.js in the Node consumer checks.
       - name: Verify publishable package (Node + Bun-only consumer)
-        run: npm run verify:package -- --runtimes=bun --require-runtimes
+        run: npm run verify:package:no-build -- --runtimes=bun --require-runtimes
 
   deno:
     name: Deno
@@ -112,16 +124,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
 
       - name: Setup Deno
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
 
@@ -132,10 +146,10 @@ jobs:
         run: npm run build
 
       - name: Test under Deno runtime
-        run: npm run test:deno
+        run: npm run test:deno:no-build
 
       - name: Verify Deno consumer
-        run: npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only
+        run: npm run verify:package:no-build -- --runtimes=deno --require-runtimes --runtime-only
 
   testing-runtimes:
     name: Testing kit (Bun + Deno)
@@ -143,19 +157,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Deno
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
 
@@ -168,12 +184,15 @@ jobs:
   demo:
     name: Demo
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -238,13 +257,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -273,7 +292,7 @@ jobs:
 
       - name: Upload Verification Evidence
         if: ${{ !cancelled() && steps.plan.outputs.journeys != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: demo-e2e
           path: demo/.verify/runs
@@ -291,21 +310,23 @@ jobs:
         runtime: [node, bun, deno]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
 
       - name: Setup Bun
         if: matrix.runtime == 'bun'
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Deno
         if: matrix.runtime == 'deno'
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
 

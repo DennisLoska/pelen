@@ -100,6 +100,8 @@ Hard rules:
 
 ## Key Commands
 
+`typecheck`, `test`, `test:coverage`, `test:bun`, `test:deno` and `verify:package` build `dist/` first. Each has a `:no-build` variant (for example `npm run test:no-build`) that reuses the current `dist/`. CI and release jobs build once and then run only those.
+
 - `npm run typecheck` — TypeScript check across library and site
 - `npm run lint` — ESLint across library, tests, site, and demo
 - `npm run guard` — Static guardrails (no tracked secrets/DBs, key-less `.env.example`, zero tests in `demo/`, npm tarball exclusion and Demo Sentinel checks, client bundle exposure checks)

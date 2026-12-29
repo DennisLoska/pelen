@@ -18,7 +18,7 @@ describe("verification setup", () => {
   });
 
   it("typechecks integration tests and ignores Vitest state", () => {
-    expect(pkg.scripts.typecheck).toContain("tsc --noEmit -p tests/integration/tsconfig.json");
+    expect(pkg.scripts["typecheck:no-build"]).toContain("tsc --noEmit -p tests/integration/tsconfig.json");
     expect(read(".gitignore").split("\n")).toContain(".vitest/");
   });
 
