@@ -69,7 +69,7 @@ const reply = await router.complete({
 
 ## Fallback ladders and cooldowns
 
-`.fallback(...)` orders routes by provider ID (using `defaultModel`) or `{ provider, model }`. Rate-limit and quota errors record a cooldown in a `CooldownStore` and advance to the next eligible route:
+`.fallback(...)` orders routes by provider ID (using `defaultModel`) or `{ provider, model }`. On unpinned ladders, the default `policy.fallbackOn` advances to the next eligible route on `rate_limited`, `provider_unavailable`, `timeout`, and `auth` (for example HTTP 401/403 credential or workspace model-access denials, plus pre-output structured SSE errors). Rate-limit and provider-unavailable errors also record a cooldown in a `CooldownStore`, whereas `auth` advances immediately without writing a cooldown or retrying the same route:
 
 - `memoryCooldownStore()`: in-process store for serverless functions and tests.
 - `fileCooldownStore({ path?, lockTimeoutMs? })` (`@pelen/kit/ai/fs`, Node/Bun/Deno): lock-guarded JSON at `$XDG_CACHE_HOME/pelen/cooldowns.json` (or `~/.cache/pelen/cooldowns.json`).
@@ -90,7 +90,7 @@ const router = pelen()
   .build();
 ```
 
-Pinning `{ provider, model }` disables fallback unless `fallback: true` is passed. If every route fails or is cooling down, the router throws `RoutesExhaustedError`.
+Pinning `{ provider, model }` (or passing `fallback: false`) disables fallback unless `fallback: true` is passed, keeping `auth` terminal so callers receive direct `PelenError("auth")` diagnostics. Callers who want strict fail-fast on `auth` across unpinned ladders can override `policy.fallbackOn` to opt out. During streaming, fallback is permitted only before the first caller-visible event is emitted; any error after output has started terminates the stream. If every route fails or is cooling down, the router throws `RoutesExhaustedError`.
 
 Pass `RequestOptions.ladder` to override the fallback ladder on a single call, or `StatusOptions.ladder` to inspect a candidate ladder's readiness. Use `router.ladderSettings` to validate ladders and discover provider models without mutating cooldowns, and `router.modelSettings` to check allowlists and model inventory across registered providers:
 

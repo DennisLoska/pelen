@@ -33,11 +33,12 @@ export type Protocol = OpenCodeGoProtocol | "google-gemini";
  * Machine-readable failure category carried by every {@link PelenError}.
  *
  * @remarks
- * `rate_limited`, `provider_unavailable` and `timeout` are Fallback-eligible by default (see
- * {@link RoutingPolicy.fallbackOn}); `aborted`, `model_not_allowed`, `routes_exhausted` and
- * `invalid_output` never trigger Fallback. `configuration` reports an invalid {@link RouterConfig},
- * `route_unresolved` a request that names an unknown Provider or an ambiguous Model, and `internal`
- * an unexpected Transport failure.
+ * `rate_limited`, `provider_unavailable`, `timeout` and `auth` are Fallback-eligible by default on
+ * unpinned Route Ladders (see {@link RoutingPolicy.fallbackOn}); Pinned Routes still treat `auth`
+ * as terminal, and `aborted`, `model_not_allowed`, `routes_exhausted` and `invalid_output` never
+ * trigger Fallback. `configuration` reports an invalid {@link RouterConfig}, `route_unresolved` a
+ * request that names an unknown Provider or an ambiguous Model, and `internal` an unexpected
+ * Transport failure.
  */
 export type ErrorCode =
   | "rate_limited"
@@ -508,8 +509,8 @@ export interface RoutingPolicy {
   /**
    * Error codes that move the request to the next Route on the Ladder.
    *
-   * @remarks `aborted`, `model_not_allowed`, `routes_exhausted` and `invalid_output` never fall back.
-   * @default ["rate_limited", "provider_unavailable", "timeout"]
+   * @remarks `aborted`, `model_not_allowed`, `routes_exhausted` and `invalid_output` never fall back. Pinned Routes also treat `auth` as terminal and rethrow `PelenError("auth")` directly.
+   * @default ["rate_limited", "provider_unavailable", "timeout", "auth"]
    */
   fallbackOn: readonly ErrorCode[];
   /**

@@ -331,7 +331,7 @@ export interface FailBuilders {
    */
   timeout(): ScriptOutcome;
   /**
-   * `PelenError("auth")` (status 401 by default); never falls back under the default policy.
+   * `PelenError("auth")` (status 401 by default); falls back on unpinned ladders without a Cooldown and stays terminal on Pinned Routes under the default policy.
    * @param options - Status.
    * @returns A failure outcome.
    * @remarks Throws a `RangeError` when `status` is not an integer.

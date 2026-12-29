@@ -24,7 +24,7 @@ import type {
   TransportRequest,
   Usage,
 } from "../types.js";
-import { classifyHttpFailure, isOpenCodeGoMissingSession } from "./http-errors.js";
+import { classifyHttpFailure } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
@@ -335,38 +335,24 @@ function mapTransportError(
 }
 
 function classifyAnthropicSseError(
-  errorType: string | undefined,
+  fields: {
+    providerCode?: string;
+    providerType?: string;
+    parameter?: string;
+  },
   route: Route,
   payload: unknown,
   providerKind: TransportProviderKind | undefined,
 ): PelenError {
-  if (providerKind === "opencode-go" && isOpenCodeGoMissingSession(payload)) {
-    return new PelenError("configuration", { route });
-  }
-  const normalized = errorType?.trim().toLowerCase();
-  switch (normalized) {
-    case "rate_limit_error":
-      return new PelenError("rate_limited", { route });
-    case "overloaded_error":
-    case "api_error":
-      return new PelenError("provider_unavailable", { route });
-    case "timeout_error":
-      return new PelenError("timeout", { route });
-    case "authentication_error":
-    case "permission_error":
-      return new PelenError("auth", { route });
-    case "content_policy_violation":
-    case "policy_violation":
-    case "content_filter":
-    case "safety_violation":
-      return new PelenError("policy", { route });
-    case "invalid_request_error":
-    case "not_found_error":
-    case "request_too_large":
-      return new PelenError("invalid_request", { route });
-    default:
-      return new PelenError("internal", { route });
-  }
+  return classifyHttpFailure({
+    route,
+    providerCode: fields.providerCode,
+    providerType: fields.providerType,
+    parameter: fields.parameter,
+    ...(providerKind !== undefined ? { providerKind } : {}),
+    errorPayload: payload,
+    streamEvent: true,
+  });
 }
 
 function isRedirectResponse(response: Response): boolean {
@@ -1031,9 +1017,16 @@ export class AnthropicMessagesTransport implements Transport {
 
         if (eventType === "error" || sseEvent.event === "error") {
           const errorRecord = isRecord(payload.error) ? payload.error : undefined;
-          const errorType =
-            nonEmptyString(errorRecord?.type) ?? nonEmptyString(errorRecord?.code);
-          throw classifyAnthropicSseError(errorType, routeCopy, payload, this.providerKind);
+          throw classifyAnthropicSseError(
+            {
+              providerCode: nonEmptyString(errorRecord?.code),
+              providerType: nonEmptyString(errorRecord?.type),
+              parameter: nonEmptyString(errorRecord?.param),
+            },
+            routeCopy,
+            payload,
+            this.providerKind,
+          );
         }
 
         if (eventType === "ping") {

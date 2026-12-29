@@ -174,10 +174,11 @@ function signalDeadline(signal: AbortSignal | undefined): Deadline {
  * or `<= 0`) or `modes` (empty or unknown) rejects with `PelenError("invalid_request")` without
  * consuming an entry. Without a signal or `timeoutMs`, `fail.hang()` never settles.
  * An `Error` entry (or one returned by a script function) is thrown as is. Fallback-eligible
- * `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout` under the Router's default
- * policy) are wrapped in {@link RoutesExhaustedError} with the failed attempt, matching the real
- * Router; terminal failures (`auth`, `policy`, `invalid_output`, etc.), validation errors, and
- * caller cancellation or `request.timeoutMs` expiry are thrown directly.
+ * `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`, plus `auth` on unpinned
+ * requests under the Router's default policy) are wrapped in {@link RoutesExhaustedError} with the
+ * failed attempt, matching the real Router; pinned `auth` (`provider`, `model`, or `fallback: false`
+ * without `fallback: true`), terminal failures (`policy`, `invalid_output`, etc.), validation
+ * errors, and caller cancellation or `request.timeoutMs` expiry are thrown directly.
  *
  * @param script - Plain values, `reply.*`/`fail.*` outcomes, `Error`s, or a function.
  * @param options - Default route and exhaustion policy.
@@ -255,6 +256,11 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
         if (call.outcome === "pending") call.outcome = "error";
         // Caller abort wins over timeout; both carry the route, like the Router's `failure()`.
         checkDeadline(deadline, signal, route);
+        const isPinned =
+          (request.provider !== undefined ||
+            request.model !== undefined ||
+            request.fallback === false) &&
+          request.fallback !== true;
         if (
           scriptedFailure &&
           error instanceof PelenError &&
@@ -262,6 +268,7 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
           error.code !== "invalid_output" &&
           error.code !== "model_not_allowed" &&
           error.code !== "routes_exhausted" &&
+          !(error.code === "auth" && isPinned) &&
           DEFAULT_ROUTING_POLICY.fallbackOn.includes(error.code)
         ) {
           throw new RoutesExhaustedError([{ route, outcome: "failed", code: error.code }]);

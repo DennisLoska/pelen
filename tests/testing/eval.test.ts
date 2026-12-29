@@ -143,12 +143,43 @@ describe("scriptedJudge", () => {
   });
 
   it.each([
-    ["auth", fail.auth()],
     ["policy", fail.policy()],
     ["invalid_output", fail.invalidOutput()],
   ] as const)("preserves terminal scripted failures (%s)", async (code, outcome) => {
     const judge = scriptedJudge([outcome]);
     await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code });
+  });
+
+  it("wraps unpinned fail.auth() in RoutesExhaustedError and keeps pinned fail.auth() terminal", async () => {
+    const unpinned = scriptedJudge([fail.auth({ status: 403 })]);
+    const unpinnedError = await unpinned.completeObject(judgeRequest).catch((caught: unknown) => caught);
+    expect(unpinnedError).toBeInstanceOf(RoutesExhaustedError);
+    expect(unpinnedError).toMatchObject({
+      code: "routes_exhausted",
+      attempts: [{ route: { provider: "scripted-judge", model: "test-judge" }, outcome: "failed", code: "auth" }],
+    });
+
+    const unpinnedExplicit = scriptedJudge([fail.auth({ status: 403 })]);
+    const unpinnedExplicitError = await unpinnedExplicit
+      .completeObject({ ...judgeRequest, provider: "custom-judge", fallback: true })
+      .catch((caught: unknown) => caught);
+    expect(unpinnedExplicitError).toBeInstanceOf(RoutesExhaustedError);
+    expect(unpinnedExplicitError).toMatchObject({
+      code: "routes_exhausted",
+      attempts: [{ route: { provider: "custom-judge", model: "test-judge" }, outcome: "failed", code: "auth" }],
+    });
+
+    for (const pinnedRequest of [
+      { ...judgeRequest, provider: "custom-judge" },
+      { ...judgeRequest, model: "judge-model" },
+      { ...judgeRequest, fallback: false },
+    ]) {
+      const pinned = scriptedJudge([fail.auth({ status: 403 })]);
+      const pinnedError = await pinned.completeObject(pinnedRequest).catch((caught: unknown) => caught);
+      expect(pinnedError).toBeInstanceOf(PelenError);
+      expect(pinnedError).not.toBeInstanceOf(RoutesExhaustedError);
+      expect(pinnedError).toMatchObject({ code: "auth", status: 403 });
+    }
   });
 
   it("propagates an explicit Error entry unchanged", async () => {
