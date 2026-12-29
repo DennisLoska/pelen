@@ -86,12 +86,13 @@ function textOfContent(message: Record<string, unknown>): string {
     .join("");
 }
 
+/** `usage: null` leaves the field out of the payload. */
 function messageResponse(
   options: {
     id?: string;
     content?: readonly unknown[];
     stopReason?: string;
-    usage?: Record<string, unknown>;
+    usage?: Record<string, unknown> | null;
   } = {},
 ): SyntheticResponse {
   return {
@@ -102,7 +103,9 @@ function messageResponse(
       model: ANTHROPIC_MODEL,
       content: options.content ?? [{ type: "text", text: "Hello" }],
       stop_reason: options.stopReason ?? "end_turn",
-      usage: options.usage ?? { input_tokens: 3, output_tokens: 2 },
+      ...(options.usage !== null
+        ? { usage: options.usage ?? { input_tokens: 3, output_tokens: 2 } }
+        : {}),
     },
   };
 }
@@ -1108,11 +1111,13 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
         id: "msg-edge-2",
         content: [{ type: "text", text: "ok" }],
         stopReason: "future_reason",
+        usage: null,
       }),
       messageResponse({
         id: "msg-edge-bad-tool",
         content: [{ type: "tool_use", id: "", name: "lookup", input: {} }],
         stopReason: "tool_use",
+        usage: null,
       }),
       { json: { id: "msg-malformed", content: "not-an-array" } },
     ]);
