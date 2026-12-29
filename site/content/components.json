@@ -526,7 +526,7 @@
     "name": "ChatSettingsPanel",
     "export": "ChatSettingsPanel",
     "category": "chat",
-    "description": "Dedicated chat preferences panel with toggles for the floating chat button, file uploads, and speech-to-text, plus an embedded VoiceSettingsCard while speech-to-text is enabled; connects to ChatSettingsProvider or runs standalone.",
+    "description": "Dedicated chat preferences panel with toggles for the floating chat button, file uploads, and speech-to-text, plus an embedded VoiceSettingsCard while speech-to-text is enabled; supports optional collapsible cards and per-card SettingsCardConfig customization.",
     "usage": "import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider } from \"@pelen/kit/ui\";\n\nexport function ChatSettingsPage() {\n  return (\n    <PelenApiProvider apiBase=\"/api\">\n      <ChatSettingsProvider>\n        <ChatSettingsPanel />\n      </ChatSettingsProvider>\n    </PelenApiProvider>\n  );\n}",
     "propsInterface": "ChatSettingsPanelProps"
   },
@@ -544,7 +544,7 @@
     "name": "AiSettingsPanel",
     "export": "AiSettingsPanel",
     "category": "ai",
-    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; controlled via a snapshot or self-managed via an endpoint or client.",
+    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; controlled via a snapshot or self-managed via an endpoint or client, with optional collapsible cards and per-card SettingsCardConfig overrides.",
     "usage": "import { AiSettingsPanel } from \"@pelen/kit/ui\";\n\n// Talks to createAiSettingsHandler() from \"@pelen/kit/chat/server\" (GET / PUT / DELETE).\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
     "propsInterface": "AiSettingsPanelProps"
   },
@@ -553,7 +553,7 @@
     "name": "VoiceSettingsCard",
     "export": "VoiceSettingsCard",
     "category": "ai",
-    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (Server STT overrides), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended).",
+    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT model list with Voice Overrides), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended), plus optional collapsible card disclosure via SettingsCardConfig.",
     "usage": "import { VoiceSettingsCard, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <VoiceSettingsCard controller={voice} />;\n}",
     "propsInterface": "VoiceSettingsCardProps"
   },
@@ -562,7 +562,7 @@
     "name": "FallbackLadderEditor",
     "export": "FallbackLadderEditor",
     "category": "ai",
-    "description": "Route Ladder editor for adding, reordering, and removing fallback steps (including repeated providers with distinct models), selecting an Eligible Model per step with lazy discovery and refresh (hiding Disabled Models and sharing the panel's discovery cache), showing per-step status when snapshot.ladderRoutes is passed as routes, and saving or resetting a principal Ladder Override.",
+    "description": "Route Ladder editor for adding, reordering, and removing fallback steps (including repeated providers with distinct models), selecting an Eligible Model per step with lazy discovery and refresh (hiding Disabled Models and sharing the panel's discovery cache), showing per-step status when snapshot.ladderRoutes is passed as routes, saving or resetting a principal Ladder Override, and optional collapsible card disclosure via SettingsCardConfig.",
     "usage": "import { FallbackLadderEditor } from \"@pelen/kit/ui\";\nimport type { AiLadderState } from \"@pelen/kit/chat\";\n\nconst ladderState: AiLadderState = {\n  revision: \"rev-1\",\n  deployment: [\n    { provider: \"anthropic\", model: \"claude-sonnet-5-5\" },\n    { provider: \"openai\", model: \"gpt-6-luna\" },\n  ],\n  saved: null,\n  invalid: false,\n};\n\nexport function LadderCard() {\n  return (\n    <FallbackLadderEditor\n      state={ladderState}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\", ladderIndex: 0 },\n        { id: \"openai\", label: \"OpenAI\", state: \"ready\", ladderIndex: 1 },\n      ]}\n      activeOverride={null}\n    />\n  );\n}",
     "propsInterface": "FallbackLadderEditorProps"
   },
@@ -580,7 +580,7 @@
     "name": "ModelManager",
     "export": "ModelManager",
     "category": "ai",
-    "description": "Provider-tabbed, searchable list of Eligible Models with a single height-limited scroll container, source badges, refresh, and switches that enable or disable each model for selection; models in use stay locked.",
+    "description": "Provider-tabbed, searchable list of Eligible Models with a single height-limited scroll container, source badges, optional search and refresh controls, collapsible card disclosure via SettingsCardConfig, and switches that enable or disable each model for selection; models in use stay locked.",
     "usage": "import { Show } from \"solid-js\";\nimport { createAiSettings, ModelManager } from \"@pelen/kit/ui\";\n\nexport function Models() {\n  const settings = createAiSettings({ apiBase: \"/api\" });\n  void settings.refresh().then(() => {\n    settings.models?.ensure(settings.snapshot()?.providers.map((provider) => provider.id) ?? []);\n  });\n  return (\n    <Show when={settings.snapshot()?.modelSettings}>\n      {(modelSettings) => (\n        <ModelManager\n          providers={settings.snapshot()?.providers ?? []}\n          catalog={settings.snapshot()?.catalog ?? []}\n          modelSettings={modelSettings()}\n          models={settings.models!}\n        />\n      )}\n    </Show>\n  );\n}",
     "propsInterface": "ModelManagerProps"
   },

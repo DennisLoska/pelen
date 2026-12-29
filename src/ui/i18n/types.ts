@@ -950,6 +950,16 @@ export interface PelenUiVoiceMessages {
   readonly unsupportedSttBadge: string;
   /** Section heading for the server STT model selector in Option 2. */
   readonly sttModelsLabel: string;
+  /** Accessible label for the STT provider tab list in Option 2. */
+  readonly sttProvidersTabsLabel: string;
+  /** Search field label for filtering server STT models in Option 2. */
+  readonly searchSttModels: string;
+  /** Search field placeholder for filtering server STT models in Option 2. */
+  readonly filterSttModelsPlaceholder: string;
+  /** Empty-state text when no server STT models match the current search filter. */
+  readonly noSttModelsMatch: string;
+  /** Formats the model count summary shown for a provider tab in Option 2. */
+  readonly sttModelsCount: (count: number) => string;
   /** Badge marking a provider's default STT model. */
   readonly defaultModelBadge: string;
   /** Empty-state text when no server STT models exist in the catalog. */

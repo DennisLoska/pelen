@@ -27,10 +27,9 @@ import { Button } from "../primitives/button.js";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from "../primitives/card.js";
+import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import {
   createAiSettings,
@@ -44,9 +43,12 @@ import {
   isModelsControllerUnsupported,
   type AiModelsController,
 } from "./create-models-controller.js";
-import { FallbackLadderEditor } from "./fallback-ladder-editor.js";
+import {
+  FallbackLadderEditor,
+  type FallbackLadderEditorProps,
+} from "./fallback-ladder-editor.js";
 import { keepOrder, routeKey, selectableModels, type SelectableModel } from "./merge-models.js";
-import { ModelManager } from "./model-manager.js";
+import { ModelManager, type ModelManagerProps } from "./model-manager.js";
 import { ModelPicker } from "./model-picker.js";
 import {
   formatCooldownTime,
@@ -112,6 +114,36 @@ export interface AiSettingsPanelProps {
   onRefresh?: () => void | Promise<void>;
   /** Optional visibility toggles for individual cards and editors inside the panel. */
   sections?: AiSettingsPanelSections;
+  /**
+   * Enables collapsible disclosure headers on all cards rendered by the panel unless overridden per card in `cards`.
+   * @default false
+   */
+  collapsible?: boolean;
+  /**
+   * Initial open state for collapsible cards: a boolean applies to every card, or pass a per-section map.
+   * @default true
+   */
+  defaultOpen?: boolean | Partial<Record<keyof AiSettingsPanelSections, boolean>>;
+  /** Per-card appearance and disclosure configuration overrides keyed by section name. */
+  cards?: Partial<Record<keyof AiSettingsPanelSections, SettingsCardConfig>>;
+  /** Optional extra props forwarded to the embedded {@link ModelManager}. */
+  modelManagerProps?: Omit<
+    ModelManagerProps,
+    "providers" | "catalog" | "modelSettings" | "models"
+  >;
+  /** Optional extra props forwarded to the embedded {@link FallbackLadderEditor}. */
+  fallbackLadderProps?: Omit<
+    FallbackLadderEditorProps,
+    | "state"
+    | "routes"
+    | "providers"
+    | "activeOverride"
+    | "client"
+    | "models"
+    | "disabled"
+    | "onSaved"
+    | "onReload"
+  >;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -365,6 +397,73 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     return handleRefresh;
   };
 
+  const sectionCard = (section: keyof AiSettingsPanelSections): SettingsCardConfig | undefined =>
+    props.cards?.[section];
+
+  const sectionDefaultOpen = (section: keyof AiSettingsPanelSections): boolean | undefined => {
+    const value = props.defaultOpen;
+    if (typeof value === "boolean") return value;
+    return value?.[section];
+  };
+
+  const resolveCardCollapsible = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): boolean | undefined =>
+    sectionCard(section)?.collapsible ?? extra?.collapsible ?? props.collapsible;
+
+  const resolveCardDefaultOpen = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): boolean | undefined =>
+    sectionCard(section)?.defaultOpen ?? extra?.defaultOpen ?? sectionDefaultOpen(section);
+
+  const resolveCardOpen = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): boolean | undefined =>
+    sectionCard(section)?.open ?? extra?.open;
+
+  const resolveCardOnOpenChange = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): ((open: boolean) => void) | undefined =>
+    sectionCard(section)?.onOpenChange ?? extra?.onOpenChange;
+
+  const resolveCardTitle = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): JSX.Element | undefined =>
+    sectionCard(section)?.title !== undefined ? sectionCard(section)?.title : extra?.title;
+
+  const resolveCardDescription = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): JSX.Element | undefined =>
+    sectionCard(section)?.description !== undefined
+      ? sectionCard(section)?.description
+      : extra?.description;
+
+  const resolveCardHeaderActions = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): JSX.Element | undefined =>
+    sectionCard(section)?.headerActions !== undefined
+      ? sectionCard(section)?.headerActions
+      : extra?.headerActions;
+
+  const resolveCardClass = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): string | undefined =>
+    cn(extra?.class, sectionCard(section)?.class) || undefined;
+
+  const resolveCardContentClass = (
+    section: keyof AiSettingsPanelSections,
+    extra?: SettingsCardConfig,
+  ): string | undefined =>
+    cn(extra?.contentClass, sectionCard(section)?.contentClass) || undefined;
+
   return (
     <div class={cn("grid gap-6", props.class)}>
       <Switch>
@@ -414,84 +513,97 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                 </Show>
 
                 <Show when={showActiveModel()}>
-                  <Card>
-                    <CardHeader>
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <CardTitle>{t().activeModelTitle}</CardTitle>
-                        <Badge variant={snap().source === "override" ? "default" : "secondary"}>
-                          {snap().source === "override" ? t().sourceOverride : t().sourceDefaults}
-                        </Badge>
-                      </div>
-                      <CardDescription>{t().activeModelDescription}</CardDescription>
-                    </CardHeader>
-                    <CardContent class="flex flex-col gap-3">
-                      <div class="font-mono text-sm text-foreground">
-                        {snap().effective !== null
-                          ? `${snap().effective!.provider} / ${snap().effective!.model}`
-                          : t().noActiveModel}
-                      </div>
+                  <SettingsCard
+                    defaultTitle={t().activeModelTitle}
+                    defaultDescription={t().activeModelDescription}
+                    defaultContentClass="flex flex-col gap-3"
+                    collapsible={resolveCardCollapsible("activeModel")}
+                    defaultOpen={resolveCardDefaultOpen("activeModel")}
+                    open={resolveCardOpen("activeModel")}
+                    onOpenChange={resolveCardOnOpenChange("activeModel")}
+                    title={resolveCardTitle("activeModel")}
+                    description={resolveCardDescription("activeModel")}
+                    headerActions={resolveCardHeaderActions("activeModel")}
+                    class={resolveCardClass("activeModel")}
+                    contentClass={resolveCardContentClass("activeModel")}
+                    builtInActions={
+                      <Badge variant={snap().source === "override" ? "default" : "secondary"}>
+                        {snap().source === "override" ? t().sourceOverride : t().sourceDefaults}
+                      </Badge>
+                    }
+                  >
+                    <div class="font-mono text-sm text-foreground">
+                      {snap().effective !== null
+                        ? `${snap().effective!.provider} / ${snap().effective!.model}`
+                        : t().noActiveModel}
+                    </div>
 
-                      <Show when={snap().ladder.length > 0 || (snap().ladderRoutes?.length ?? 0) > 0}>
-                        <div class="text-xs text-muted-foreground">
-                          <span class="font-medium text-foreground">{t().fallbackLadderPrefix}</span>
-                          <span>{ladderSummary(snap())}</span>
-                        </div>
-                      </Show>
+                    <Show when={snap().ladder.length > 0 || (snap().ladderRoutes?.length ?? 0) > 0}>
+                      <div class="text-xs text-muted-foreground">
+                        <span class="font-medium text-foreground">{t().fallbackLadderPrefix}</span>
+                        <span>{ladderSummary(snap())}</span>
+                      </div>
+                    </Show>
 
-                      <Show when={isEffectiveUnavailable()}>
-                        <Alert variant="destructive" class="border-warning/50 text-warning">
-                          <IconAlert size={16} />
-                          <AlertTitle>{t().activeModelUnavailableTitle}</AlertTitle>
-                          <AlertDescription>
+                    <Show when={isEffectiveUnavailable()}>
+                      <Alert variant="destructive" class="border-warning/50 text-warning">
+                        <IconAlert size={16} />
+                        <AlertTitle>{t().activeModelUnavailableTitle}</AlertTitle>
+                        <AlertDescription>
+                          <Show
+                            when={snap().effective !== null || effectiveStatus() !== undefined}
+                            fallback={t().activeModelUnconfigured}
+                          >
                             <Show
-                              when={snap().effective !== null || effectiveStatus() !== undefined}
-                              fallback={t().activeModelUnconfigured}
+                              when={effectiveStatus()?.cooldownUntil}
+                              fallback={t().activeModelUnavailable}
                             >
-                              <Show
-                                when={effectiveStatus()?.cooldownUntil}
-                                fallback={t().activeModelUnavailable}
-                              >
-                                {(until) => (
-                                  <>
-                                    {t().activeModelUnavailableUntilPrefix}
-                                    <time datetime={until()}>
-                                      {formatCooldownTime(until(), ui.formatLocale())}
-                                    </time>
-                                    {t().activeModelUnavailableUntilSuffix}
-                                  </>
-                                )}
-                              </Show>
+                              {(until) => (
+                                <>
+                                  {t().activeModelUnavailableUntilPrefix}
+                                  <time datetime={until()}>
+                                    {formatCooldownTime(until(), ui.formatLocale())}
+                                  </time>
+                                  {t().activeModelUnavailableUntilSuffix}
+                                </>
+                              )}
                             </Show>
-                          </AlertDescription>
-                        </Alert>
-                      </Show>
-                    </CardContent>
-                  </Card>
+                          </Show>
+                        </AlertDescription>
+                      </Alert>
+                    </Show>
+                  </SettingsCard>
                 </Show>
 
                 <Show when={showModelOverride()}>
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>
-                        {snap().ladderSettings === undefined
-                          ? t().chooseModelTitle
-                          : t().modelOverrideTitle}
-                      </CardTitle>
-                      <CardDescription>{t().modelOverrideDescription}</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <ModelPicker
-                        catalog={pickerCatalog()}
-                        quickPicks={snap().quickPicks}
-                        current={snap().override}
-                        source={snap().source}
-                        saving={isSaving()}
-                        discovering={discovering()}
-                        onSave={handleSave}
-                        onReset={handleReset}
-                      />
-                    </CardContent>
-                  </Card>
+                  <SettingsCard
+                    defaultTitle={
+                      snap().ladderSettings === undefined
+                        ? t().chooseModelTitle
+                        : t().modelOverrideTitle
+                    }
+                    defaultDescription={t().modelOverrideDescription}
+                    collapsible={resolveCardCollapsible("modelOverride")}
+                    defaultOpen={resolveCardDefaultOpen("modelOverride")}
+                    open={resolveCardOpen("modelOverride")}
+                    onOpenChange={resolveCardOnOpenChange("modelOverride")}
+                    title={resolveCardTitle("modelOverride")}
+                    description={resolveCardDescription("modelOverride")}
+                    headerActions={resolveCardHeaderActions("modelOverride")}
+                    class={resolveCardClass("modelOverride")}
+                    contentClass={resolveCardContentClass("modelOverride")}
+                  >
+                    <ModelPicker
+                      catalog={pickerCatalog()}
+                      quickPicks={snap().quickPicks}
+                      current={snap().override}
+                      source={snap().source}
+                      saving={isSaving()}
+                      discovering={discovering()}
+                      onSave={handleSave}
+                      onReset={handleReset}
+                    />
+                  </SettingsCard>
                 </Show>
 
                 <Show when={showFallbackLadder() ? snap().ladderSettings : undefined}>
@@ -506,6 +618,15 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                       disabled={snap().modelSettings?.disabled}
                       onSaved={controller()?.applySnapshot ?? props.onLadderSaved}
                       onReload={controller()?.refresh ?? props.onRefresh}
+                      collapsible={resolveCardCollapsible("fallbackLadder", props.fallbackLadderProps)}
+                      defaultOpen={resolveCardDefaultOpen("fallbackLadder", props.fallbackLadderProps)}
+                      open={resolveCardOpen("fallbackLadder", props.fallbackLadderProps)}
+                      onOpenChange={resolveCardOnOpenChange("fallbackLadder", props.fallbackLadderProps)}
+                      title={resolveCardTitle("fallbackLadder", props.fallbackLadderProps)}
+                      description={resolveCardDescription("fallbackLadder", props.fallbackLadderProps)}
+                      headerActions={resolveCardHeaderActions("fallbackLadder", props.fallbackLadderProps)}
+                      class={resolveCardClass("fallbackLadder", props.fallbackLadderProps)}
+                      contentClass={resolveCardContentClass("fallbackLadder", props.fallbackLadderProps)}
                     />
                   )}
                 </Show>
@@ -519,6 +640,17 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                           catalog={snap().catalog}
                           modelSettings={modelSettings()}
                           models={models()}
+                          searchable={props.modelManagerProps?.searchable}
+                          showRefreshButton={props.modelManagerProps?.showRefreshButton}
+                          collapsible={resolveCardCollapsible("modelManager", props.modelManagerProps)}
+                          defaultOpen={resolveCardDefaultOpen("modelManager", props.modelManagerProps)}
+                          open={resolveCardOpen("modelManager", props.modelManagerProps)}
+                          onOpenChange={resolveCardOnOpenChange("modelManager", props.modelManagerProps)}
+                          title={resolveCardTitle("modelManager", props.modelManagerProps)}
+                          description={resolveCardDescription("modelManager", props.modelManagerProps)}
+                          headerActions={resolveCardHeaderActions("modelManager", props.modelManagerProps)}
+                          class={resolveCardClass("modelManager", props.modelManagerProps)}
+                          contentClass={resolveCardContentClass("modelManager", props.modelManagerProps)}
                         />
                       )}
                     </Show>
@@ -526,28 +658,34 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                 </Show>
 
                 <Show when={showProviders()}>
-                  <Card>
-                    <CardHeader>
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <CardTitle>{t().providersTitle}</CardTitle>
-                        <Show when={refreshHandler()}>
-                          {(onRefresh) => (
-                            <ProviderRefreshButton
-                              refreshing={isLoading()}
-                              onRefresh={onRefresh()}
-                            />
-                          )}
-                        </Show>
-                      </div>
-                      <CardDescription>{t().providersDescription}</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <ProviderStatusList
-                        providers={snap().providers}
-                        ladder={snap().ladder}
-                      />
-                    </CardContent>
-                  </Card>
+                  <SettingsCard
+                    defaultTitle={t().providersTitle}
+                    defaultDescription={t().providersDescription}
+                    collapsible={resolveCardCollapsible("providers")}
+                    defaultOpen={resolveCardDefaultOpen("providers")}
+                    open={resolveCardOpen("providers")}
+                    onOpenChange={resolveCardOnOpenChange("providers")}
+                    title={resolveCardTitle("providers")}
+                    description={resolveCardDescription("providers")}
+                    headerActions={resolveCardHeaderActions("providers")}
+                    class={resolveCardClass("providers")}
+                    contentClass={resolveCardContentClass("providers")}
+                    builtInActions={
+                      <Show when={refreshHandler()}>
+                        {(onRefresh) => (
+                          <ProviderRefreshButton
+                            refreshing={isLoading()}
+                            onRefresh={onRefresh()}
+                          />
+                        )}
+                      </Show>
+                    }
+                  >
+                    <ProviderStatusList
+                      providers={snap().providers}
+                      ladder={snap().ladder}
+                    />
+                  </SettingsCard>
                 </Show>
               </>
             );

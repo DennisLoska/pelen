@@ -233,4 +233,60 @@ describe("ModelManager", () => {
       .getAllByRole("switch").map((item) => item.getAttribute("aria-label"));
     expect(names.at(-1)).toBe("Enable gpt-new from OpenAI");
   });
+
+  it("supports searchable=false, showRefreshButton=false, custom header props, and collapsible disclosure", async () => {
+    const user = userEvent.setup();
+    const onCustomAction = vi.fn();
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+
+    const { container } = render(() => (
+      <main>
+        <ModelManager
+          providers={providers}
+          catalog={[]}
+          modelSettings={settings}
+          models={models}
+          searchable={false}
+          showRefreshButton={false}
+          collapsible
+          defaultOpen
+          title="Eligible catalog"
+          description={null}
+          headerActions={<button type="button" onClick={onCustomAction}>Export list</button>}
+        />
+      </main>
+    ));
+
+    expect(screen.queryByLabelText("Search models")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh models" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/New models are enabled automatically/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Eligible catalog" })).toBeInTheDocument();
+
+    const trigger = screen.getByRole("button", { name: "Eligible catalog" });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("list", { name: "OpenAI model list" })).toBeVisible();
+
+    // Header action button must not toggle collapse
+    await user.click(screen.getByRole("button", { name: "Export list" }));
+    expect(onCustomAction).toHaveBeenCalledOnce();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    // Collapsing hides the body cleanly
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "OpenAI model list" })).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });

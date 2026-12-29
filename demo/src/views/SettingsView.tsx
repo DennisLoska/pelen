@@ -53,8 +53,8 @@ export function SettingsView(props: { store: Workspace; voice?: VoiceController 
           <TabsTrigger value="prompts">Prompts & Guardrails</TabsTrigger>
           <TabsTrigger value="skills">Pelen Skills</TabsTrigger>
         </TabsList>
-        <TabsContent value="providers"><AiSettingsPanel /></TabsContent>
-        <TabsContent value="chat"><ChatSettingsPanel voiceController={props.voice} /></TabsContent>
+        <TabsContent value="providers"><AiSettingsPanel collapsible /></TabsContent>
+        <TabsContent value="chat"><ChatSettingsPanel voiceController={props.voice} collapsible /></TabsContent>
         <TabsContent value="usage"><UsageCostPanel /></TabsContent>
         <TabsContent value="prompts">
           <section class="grid gap-4">

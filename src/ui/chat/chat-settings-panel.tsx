@@ -23,10 +23,9 @@ import { Button } from "../primitives/button.js";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from "../primitives/card.js";
+import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import { Switch } from "../primitives/switch.js";
 import type { VoiceController } from "../voice/create-voice-controller.js";
@@ -97,6 +96,30 @@ export interface ChatSettingsPanelProps {
   apiBase?: string;
   /** Custom `fetch` implementation passed to {@link createAiSettings} when auto-loading server voice settings. */
   fetch?: typeof fetch;
+  /**
+   * Enables collapsible disclosure headers on the Chat and Voice cards unless overridden in `cards` or `voiceCardProps`.
+   * @default false
+   */
+  collapsible?: boolean;
+  /**
+   * Initial open state for collapsible cards: a boolean applies to both cards, or pass `{ chat?, voice? }`.
+   * @default true
+   */
+  defaultOpen?:
+    | boolean
+    | {
+        /** Initial open state for the Chat preferences card. */
+        chat?: boolean;
+        /** Initial open state for the embedded {@link VoiceSettingsCard}. */
+        voice?: boolean;
+      };
+  /** Per-card appearance and disclosure configuration overrides for the Chat and Voice cards. */
+  cards?: {
+    /** Appearance and disclosure overrides for the Chat preferences card. */
+    chat?: SettingsCardConfig;
+    /** Appearance and disclosure overrides for the embedded {@link VoiceSettingsCard}. */
+    voice?: SettingsCardConfig;
+  };
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -274,69 +297,113 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
     return props.onVoiceSettingsSaved;
   });
 
+  const chatCardDefaultOpen = (): boolean | undefined =>
+    props.cards?.chat?.defaultOpen ??
+    (typeof props.defaultOpen === "boolean" ? props.defaultOpen : props.defaultOpen?.chat);
+
+  const voiceCardCollapsible = (): boolean | undefined =>
+    props.cards?.voice?.collapsible ?? props.voiceCardProps?.collapsible ?? props.collapsible;
+
+  const voiceCardDefaultOpen = (): boolean | undefined =>
+    props.cards?.voice?.defaultOpen ??
+    props.voiceCardProps?.defaultOpen ??
+    (typeof props.defaultOpen === "boolean" ? props.defaultOpen : props.defaultOpen?.voice);
+
+  const voiceCardOpen = (): boolean | undefined =>
+    props.cards?.voice?.open ?? props.voiceCardProps?.open;
+
+  const voiceCardOnOpenChange = (): ((open: boolean) => void) | undefined =>
+    props.cards?.voice?.onOpenChange ?? props.voiceCardProps?.onOpenChange;
+
+  const voiceCardTitle = (): JSX.Element | undefined =>
+    props.cards?.voice?.title !== undefined ? props.cards.voice.title : props.voiceCardProps?.title;
+
+  const voiceCardDescription = (): JSX.Element | undefined =>
+    props.cards?.voice?.description !== undefined
+      ? props.cards.voice.description
+      : props.voiceCardProps?.description;
+
+  const voiceCardHeaderActions = (): JSX.Element | undefined =>
+    props.cards?.voice?.headerActions !== undefined
+      ? props.cards.voice.headerActions
+      : props.voiceCardProps?.headerActions;
+
+  const voiceCardClass = (): string | undefined =>
+    cn(props.voiceCardProps?.class, props.cards?.voice?.class) || undefined;
+
+  const voiceCardContentClass = (): string | undefined =>
+    cn(props.voiceCardProps?.contentClass, props.cards?.voice?.contentClass) || undefined;
+
   return (
     <div class={cn("grid gap-6", props.class)}>
       <Show when={showAnyToggle()}>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t().title}</CardTitle>
-            <CardDescription>{t().description}</CardDescription>
-          </CardHeader>
-          <CardContent class="flex flex-col divide-y divide-border">
-            <Show when={showFloatingButton()}>
-              <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <span class="text-sm font-medium text-foreground">
-                    {t().floatingButtonLabel}
-                  </span>
-                  <p id={floatingDescId} class="text-xs text-muted-foreground">
-                    {t().floatingButtonDescription}
-                  </p>
-                </div>
-                <Switch
-                  checked={activeSettings().showFloatingButton()}
-                  onChange={(checked) => activeSettings().setShowFloatingButton(checked)}
-                  aria-label={t().floatingButtonLabel}
-                  aria-describedby={floatingDescId}
-                />
+        <SettingsCard
+          defaultTitle={t().title}
+          defaultDescription={t().description}
+          defaultContentClass="flex flex-col divide-y divide-border"
+          collapsible={props.cards?.chat?.collapsible ?? props.collapsible}
+          defaultOpen={chatCardDefaultOpen()}
+          open={props.cards?.chat?.open}
+          onOpenChange={props.cards?.chat?.onOpenChange}
+          title={props.cards?.chat?.title}
+          description={props.cards?.chat?.description}
+          headerActions={props.cards?.chat?.headerActions}
+          class={props.cards?.chat?.class}
+          contentClass={props.cards?.chat?.contentClass}
+        >
+          <Show when={showFloatingButton()}>
+            <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
+              <div class="flex min-w-0 flex-col gap-0.5">
+                <span class="text-sm font-medium text-foreground">
+                  {t().floatingButtonLabel}
+                </span>
+                <p id={floatingDescId} class="text-xs text-muted-foreground">
+                  {t().floatingButtonDescription}
+                </p>
               </div>
-            </Show>
+              <Switch
+                checked={activeSettings().showFloatingButton()}
+                onChange={(checked) => activeSettings().setShowFloatingButton(checked)}
+                aria-label={t().floatingButtonLabel}
+                aria-describedby={floatingDescId}
+              />
+            </div>
+          </Show>
 
-            <Show when={showAttachments()}>
-              <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <span class="text-sm font-medium text-foreground">{t().attachmentsLabel}</span>
-                  <p id={attachmentsDescId} class="text-xs text-muted-foreground">
-                    {t().attachmentsDescription}
-                  </p>
-                </div>
-                <Switch
-                  checked={activeSettings().allowAttachments()}
-                  onChange={(checked) => activeSettings().setAllowAttachments(checked)}
-                  aria-label={t().attachmentsLabel}
-                  aria-describedby={attachmentsDescId}
-                />
+          <Show when={showAttachments()}>
+            <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
+              <div class="flex min-w-0 flex-col gap-0.5">
+                <span class="text-sm font-medium text-foreground">{t().attachmentsLabel}</span>
+                <p id={attachmentsDescId} class="text-xs text-muted-foreground">
+                  {t().attachmentsDescription}
+                </p>
               </div>
-            </Show>
+              <Switch
+                checked={activeSettings().allowAttachments()}
+                onChange={(checked) => activeSettings().setAllowAttachments(checked)}
+                aria-label={t().attachmentsLabel}
+                aria-describedby={attachmentsDescId}
+              />
+            </div>
+          </Show>
 
-            <Show when={showStt()}>
-              <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <span class="text-sm font-medium text-foreground">{t().sttLabel}</span>
-                  <p id={sttDescId} class="text-xs text-muted-foreground">
-                    {t().sttDescription}
-                  </p>
-                </div>
-                <Switch
-                  checked={activeSettings().sttEnabled()}
-                  onChange={(checked) => activeSettings().setSttEnabled(checked)}
-                  aria-label={t().sttLabel}
-                  aria-describedby={sttDescId}
-                />
+          <Show when={showStt()}>
+            <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
+              <div class="flex min-w-0 flex-col gap-0.5">
+                <span class="text-sm font-medium text-foreground">{t().sttLabel}</span>
+                <p id={sttDescId} class="text-xs text-muted-foreground">
+                  {t().sttDescription}
+                </p>
               </div>
-            </Show>
-          </CardContent>
-        </Card>
+              <Switch
+                checked={activeSettings().sttEnabled()}
+                onChange={(checked) => activeSettings().setSttEnabled(checked)}
+                aria-label={t().sttLabel}
+                aria-describedby={sttDescId}
+              />
+            </div>
+          </Show>
+        </SettingsCard>
       </Show>
 
       <Show when={showVoiceCard()}>
@@ -360,6 +427,15 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
               </Show>
               <VoiceSettingsCard
                 {...(props.voiceCardProps ?? {})}
+                collapsible={voiceCardCollapsible()}
+                defaultOpen={voiceCardDefaultOpen()}
+                open={voiceCardOpen()}
+                onOpenChange={voiceCardOnOpenChange()}
+                title={voiceCardTitle()}
+                description={voiceCardDescription()}
+                headerActions={voiceCardHeaderActions()}
+                class={voiceCardClass()}
+                contentClass={voiceCardContentClass()}
                 {...(isFullVoiceController(props.voiceController)
                   ? { controller: props.voiceController }
                   : {})}

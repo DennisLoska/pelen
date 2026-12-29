@@ -259,9 +259,17 @@ test("configures voice settings in the Chat tab across all 3 modes and persists 
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toBeVisible();
 
-  // Option 2: Provider API (Server) is default in demo; save an override and prove SQLite persistence
+  // Option 2: Provider API (Server) is default in demo; verify provider tabs + search filter, then save override
   const providerTab = page.getByRole("tab", { name: "Provider API (Server)" });
   await expect(providerTab).toHaveAttribute("aria-selected", "true");
+  const sttProviderTabs = page.getByRole("tablist", { name: "Transcription providers" });
+  await expect(sttProviderTabs.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
+  const sttSearch = page.getByLabel("Search transcription models");
+  await sttSearch.fill("accurate");
+  await expect(page.getByRole("radio", { name: /Pelenloth Local STT Accurate/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Pelenloth Local STT Fast/ })).toHaveCount(0);
+  await sttSearch.clear();
+
   await page.getByRole("radio", { name: /Pelenloth Local STT Accurate/ }).click();
   await page.getByRole("button", { name: "Save Voice Override" }).click();
   await expect(page.getByText("Voice Override", { exact: true })).toBeVisible();
@@ -360,4 +368,43 @@ test("toggles Chat settings and propagates them to the floating launcher, voice 
   await page.getByRole("link", { name: "AI Copilot" }).click();
   await expect(page.getByRole("button", { name: "Attach files" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
+});
+
+test("collapses and expands settings cards across AI Providers & Ladder and Chat tabs", async ({ page, open, checkA11y }) => {
+  await open("settings");
+
+  // AI Providers & Ladder tab: verify cards start expanded and can collapse/expand
+  const providersTrigger = page.getByRole("button", { name: "Providers", exact: true });
+  const modelsTrigger = page.getByRole("button", { name: "Models", exact: true });
+  await expect(providersTrigger).toHaveAttribute("aria-expanded", "true");
+  await expect(modelsTrigger).toHaveAttribute("aria-expanded", "true");
+
+  // Clicking Refresh in the Providers header must not collapse the card
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(providersTrigger).toHaveAttribute("aria-expanded", "true");
+
+  await modelsTrigger.click();
+  await expect(modelsTrigger).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Search models")).toHaveCount(0);
+  await checkA11y("settings");
+
+  await modelsTrigger.click();
+  await expect(modelsTrigger).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByLabel("Search models")).toBeVisible();
+
+  // Chat tab: collapse and re-expand Voice & Speech-to-Text and Chat cards
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  const chatTrigger = page.getByRole("button", { name: "Chat", exact: true });
+  const voiceTrigger = page.getByRole("button", { name: "Voice & Speech-to-Text", exact: true });
+  await expect(chatTrigger).toHaveAttribute("aria-expanded", "true");
+  await expect(voiceTrigger).toHaveAttribute("aria-expanded", "true");
+
+  await voiceTrigger.click();
+  await expect(voiceTrigger).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toHaveCount(0);
+  await checkA11y("settings");
+
+  await voiceTrigger.click();
+  await expect(voiceTrigger).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toBeVisible();
 });

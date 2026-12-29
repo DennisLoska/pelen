@@ -26,9 +26,9 @@ import { usePelenUi, type PelenUiAiSettingsMessages } from "../i18n/index.js";
 import { IconArrowDown, IconArrowUp, IconGrip, IconRefresh, IconX } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
-import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Select, type SelectOption } from "../primitives/select.js";
+import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../primitives/tooltip.js";
 import { AddLadderStep } from "./add-ladder-step.js";
 import {
@@ -40,7 +40,7 @@ import { MAX_LADDER_ROUTES, routeKey } from "./merge-models.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Props for {@link FallbackLadderEditor}. */
-export interface FallbackLadderEditorProps {
+export interface FallbackLadderEditorProps extends SettingsCardConfig {
   /** Deployment routes, saved Ladder Override, and revision from the AI Settings Snapshot. */
   state: AiLadderState;
   /** Per-step availability on the active Route Ladder, used to badge repeated providers individually. */
@@ -59,8 +59,6 @@ export interface FallbackLadderEditorProps {
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
   /** Called to fetch a current AI Settings Snapshot when a write conflicts. */
   onReload?: () => void | Promise<void>;
-  /** Additional classes merged onto the editor card. */
-  class?: string;
 }
 
 const statusVariants = { ready: "success", cooldown: "warning", unconfigured: "outline" } as const;
@@ -709,11 +707,20 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   };
 
   return (
-    <Card class={props.class}>
-      <CardHeader class="pb-4 sm:pb-6">
-        <CardTitle>{t().fallbackLadderTitle}</CardTitle>
-      </CardHeader>
-      <CardContent class="grid gap-3 px-4 pb-4 pt-0 sm:gap-4 sm:px-6 sm:pb-6">
+    <SettingsCard
+      defaultTitle={t().fallbackLadderTitle}
+      headerClass="pb-4 sm:pb-6"
+      defaultContentClass="grid gap-3 px-4 pb-4 pt-0 sm:gap-4 sm:px-6 sm:pb-6"
+      collapsible={props.collapsible}
+      defaultOpen={props.defaultOpen}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      title={props.title}
+      description={props.description}
+      headerActions={props.headerActions}
+      class={props.class}
+      contentClass={props.contentClass}
+    >
         <Show when={props.activeOverride}>
           {(pin) => (
             <p class="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
@@ -1220,7 +1227,6 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>{t().resetLadderToDefaults}</Button>
           </div>
         </Show>
-      </CardContent>
-    </Card>
+    </SettingsCard>
   );
 }
