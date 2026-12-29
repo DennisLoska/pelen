@@ -54,7 +54,7 @@ describe("createSSEParser event cap", () => {
     const line = `data: ${"a".repeat(CAP - "data: ".length - 1)}`;
     const [message] = createSSEParser().push(`${line}\n\n`);
     expect(message?.data.length).toBe(CAP - "data: ".length - 1);
-    expect(() => createSSEParser().push(`${line}aa\n\n`)).toThrow(OVER_CAP);
+    expect(() => createSSEParser().push(`${line}a\n\n`)).toThrow(OVER_CAP);
   });
 
   it("throws on a line that never ends, then stays failed", () => {
