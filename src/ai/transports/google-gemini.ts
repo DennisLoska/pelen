@@ -236,7 +236,7 @@ export class GoogleGeminiTransport implements Transport {
       throw mapGeminiTransportError(error, { route, signal });
     }
 
-    await rejectIfRedirect(response, route);
+    rejectIfRedirect(response, route);
     this.reportRateLimits(response.headers);
 
     if (!response.ok) {
@@ -450,7 +450,7 @@ export class GoogleGeminiTransport implements Transport {
       throw mapGeminiTransportError(error, { route, signal });
     }
 
-    await rejectIfRedirect(response, route);
+    rejectIfRedirect(response, route);
     this.reportRateLimits(response.headers);
 
     if (!response.ok) {
@@ -516,7 +516,7 @@ export class GoogleGeminiTransport implements Transport {
         throw mapGeminiTransportError(error, { signal });
       }
 
-      await rejectIfRedirect(response, undefined);
+      rejectIfRedirect(response, undefined);
 
       if (!response.ok) {
         const errorPayload = await readGeminiErrorBody(response);

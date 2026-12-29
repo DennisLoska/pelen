@@ -24,7 +24,6 @@ const CONTENT_FILTER_FINISH_REASONS = new Set([
   "IMAGE_RECITATION",
 ]);
 
-
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;

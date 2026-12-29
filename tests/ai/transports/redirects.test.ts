@@ -167,8 +167,8 @@ describe("OpenAI Chat transport redirects", () => {
     expect(inits.map((init) => init?.redirect)).toEqual(["manual"]);
   });
 
-  it("cancels an endless redirect body instead of reading it, and ignores its rate limits", async () => {
-    const cancel = vi.fn();
+  it("cancels an endless redirect body without waiting for it, and ignores its rate limits", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => undefined));
     const reported: ProviderRateLimits[] = [];
     const transport = new OpenAIChatTransport({
       apiKey: API_KEY,
@@ -205,6 +205,18 @@ describe("OpenAI Chat transport redirects", () => {
 });
 
 describe("sibling transports keep rejecting redirects", () => {
+  it("does not wait for a redirect body whose cancel never settles", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => undefined));
+    const transport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: "https://provider.invalid/v1",
+      fetch: () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 302 })),
+    });
+
+    expectRedirectRejection(await caught(operations.complete(transport)), "complete", 302);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["anthropic", (baseURL: string) => new AnthropicMessagesTransport({ apiKey: API_KEY, baseURL })],
     ["gemini", (baseURL: string) => new GoogleGeminiTransport({ apiKey: API_KEY, baseURL })],

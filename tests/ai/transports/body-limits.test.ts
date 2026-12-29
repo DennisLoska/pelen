@@ -20,6 +20,9 @@ const CANARY = "RAW_BODY_CANARY";
 const route: Route = { provider: "custom", model: "model-1" };
 const encoder = new TextEncoder();
 
+/** A custom `fetch` may return a body whose cleanup hangs; no limit may wait for it. */
+const neverSettles = (): Promise<void> => new Promise(() => undefined);
+
 function requestFor(): TransportRequest {
   return {
     route,
@@ -43,7 +46,7 @@ function paddedEnvelope(envelope: Record<string, unknown>, bytes: number): strin
 
 /** Only a cancel finishes the read cleanly; an unbounded reader hits the error far past the limit. */
 function endlessBody(first: string): { body: ReadableStream<Uint8Array>; cancel: ReturnType<typeof vi.fn> } {
-  const cancel = vi.fn();
+  const cancel = vi.fn(neverSettles);
   let bytes = 0;
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {
@@ -185,7 +188,7 @@ describe("OpenCode Go envelope scanner limit", () => {
 
 /** Emits `prefix`, then `chunk` until cancelled. */
 function repeating(prefix: string, chunk: string): { body: ReadableStream<Uint8Array>; cancel: ReturnType<typeof vi.fn>; chars: () => number } {
-  const cancel = vi.fn();
+  const cancel = vi.fn(neverSettles);
   const bytes = encoder.encode(chunk);
   let first = true;
   let chars = 0;

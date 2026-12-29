@@ -999,7 +999,7 @@ export class AnthropicMessagesTransport implements Transport {
         throw mapTransportError(error, route, signal);
       }
 
-      await rejectIfRedirect(response, route);
+      rejectIfRedirect(response, route);
       this.reportRateLimits(response.headers);
 
       if (response.ok) {
@@ -1343,7 +1343,7 @@ export class AnthropicMessagesTransport implements Transport {
         throw mapTransportError(error, undefined, signal);
       }
 
-      await rejectIfRedirect(response, undefined);
+      rejectIfRedirect(response, undefined);
       if (!response.ok) {
         throw await classifyResponseFailure(response, undefined, signal, this.providerKind);
       }

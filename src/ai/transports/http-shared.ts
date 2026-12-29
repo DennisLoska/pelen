@@ -174,14 +174,18 @@ export function redirectError(status: number, route: Route | undefined): PelenEr
   });
 }
 
-export async function rejectIfRedirect(
-  response: Response,
-  route: Route | undefined,
-): Promise<void> {
+/** Starts a cancel without waiting: a custom `fetch` body may never finish its cleanup. */
+export function discard(
+  source: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null | undefined,
+): void {
+  void source?.cancel().catch(() => undefined);
+}
+
+export function rejectIfRedirect(response: Response, route: Route | undefined): void {
   if (!isRedirectResponse(response)) {
     return;
   }
-  await response.body?.cancel().catch(() => undefined);
+  discard(response.body);
   throw redirectError(response.status, route);
 }
 
@@ -242,7 +246,7 @@ export async function readBoundedErrorBody(response: Response): Promise<unknown>
 
       totalBytes += value.byteLength;
       if (totalBytes > MAX_ERROR_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
+        discard(reader);
         return undefined;
       }
 
@@ -252,7 +256,7 @@ export async function readBoundedErrorBody(response: Response): Promise<unknown>
     text += decoder.decode();
     return JSON.parse(text.trim()) as unknown;
   } catch {
-    await reader?.cancel().catch(() => undefined);
+    discard(reader);
     return undefined;
   } finally {
     try {

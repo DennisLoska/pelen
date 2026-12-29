@@ -69,6 +69,7 @@ import {
 } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
 import {
+  discard,
   fetchMessageRule,
   isNetworkError,
   isRedirectResponse,
@@ -631,8 +632,8 @@ function createIsolatedOpenAIClient(options: ClientOptions, apiKey: string): Ope
 class OpaqueRedirectError extends Error {}
 
 /**
- * Drops the body of a redirect, which the SDK would otherwise read in full, and
- * leaves the 3xx status for `mapTransportError`. A browser's opaque redirect has
+ * Drops the headers and body of a redirect, which the SDK would otherwise read in
+ * full, and leaves the 3xx status for `mapTransportError`. A browser's opaque redirect has
  * status 0, which the SDK reports like a failed connection, so it is marked here.
  */
 function withRedirectRejection(
@@ -643,11 +644,11 @@ function withRedirectRejection(
     if (!isRedirectResponse(response)) {
       return response;
     }
-    await response.body?.cancel().catch(() => undefined);
+    discard(response.body);
     if (!isRedirectStatus(response.status)) {
       throw new OpaqueRedirectError();
     }
-    return new Response(null, { status: response.status, headers: response.headers });
+    return new Response(null, { status: response.status });
   };
 }
 
@@ -859,7 +860,7 @@ export class OpenAIChatTransport implements Transport {
   }
 
   private reportErrorRateLimits(error: unknown): void {
-    if (error instanceof APIError && !isRedirectStatus(error.status ?? 0)) {
+    if (error instanceof APIError) {
       this.reportRateLimits(error.headers);
     }
   }

@@ -1,4 +1,5 @@
 import { PelenError } from "../errors.js";
+import { discard } from "./http-shared.js";
 
 /** Largest single event: its pending line plus the `data:` lines collected so far. */
 const MAX_SSE_EVENT_CHARS = 33_554_432;
@@ -185,11 +186,7 @@ export async function* parseSse(
     }
 
     if (!streamDone) {
-      try {
-        await reader.cancel();
-      } catch {
-        // Ignore cancellation errors during cleanup.
-      }
+      discard(reader);
     }
 
     reader.releaseLock();

@@ -85,7 +85,6 @@ interface PendingAssistantCall {
   readonly wireId?: string;
 }
 
-
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
