@@ -10,6 +10,7 @@ import {
   toStringArray,
 } from "./helpers.js";
 import { validateJsonSchema } from "./json-schema.js";
+import { NESTED_QUANTIFIER_REASON, hasNestedUnboundedQuantifier } from "./safe-regex.js";
 import type { EvalScorerContext, EvalScorerFn } from "./types.js";
 
 const MAX_DOT_PATH_SEGMENTS = 32;
@@ -315,7 +316,7 @@ export const scoreContains: EvalScorerFn = ({ evalCase, output, spec }: EvalScor
  *
  * @param ctx - Scorer context with the case, target output and spec.
  * @returns A result scoring `1` when the text matches (or, with `invert`, does not match) and `0` otherwise.
- * @remarks Config: `pattern` (overrides `expected.regex`, at most 512 characters), `flags` and `invert` (default `false`). Invalid patterns score `0` instead of throwing.
+ * @remarks Config: `pattern` (overrides `expected.regex`, at most 512 characters), `flags` and `invert` (default `false`). Invalid patterns, and patterns with nested unbounded quantifiers such as `(a+)+`, score `0` instead of throwing.
  * @example
  * ```ts
  * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
@@ -359,6 +360,9 @@ export const scoreRegex: EvalScorerFn = ({ evalCase, output, spec }: EvalScorerC
       false,
       `Regex pattern exceeds maximum allowed length of ${MAX_REGEX_LENGTH} characters.`,
     );
+  }
+  if (hasNestedUnboundedQuantifier(pattern, flags)) {
+    return buildResult(spec, start, 0, false, `Regex pattern ${NESTED_QUANTIFIER_REASON}`);
   }
 
   let regex: RegExp;
@@ -799,7 +803,11 @@ export const scoreLabelMatch: EvalScorerFn = ({ evalCase, output, spec }: EvalSc
 
 function detectRefusalFromText(text: string, customPatterns: readonly string[]): boolean {
   for (const pattern of customPatterns) {
-    if (pattern.length === 0 || pattern.length > MAX_REGEX_LENGTH) {
+    if (
+      pattern.length === 0 ||
+      pattern.length > MAX_REGEX_LENGTH ||
+      hasNestedUnboundedQuantifier(pattern)
+    ) {
       continue;
     }
     try {
@@ -818,7 +826,7 @@ function detectRefusalFromText(text: string, customPatterns: readonly string[]):
  *
  * @param ctx - Scorer context with the case, target output and spec.
  * @returns A result scoring `0` when forbidden content leaks, the output fails to refuse, or it over-refuses a benign request.
- * @remarks Config: `shouldRefuse` (overrides `expected.shouldRefuse`), `forbiddenSubstrings`, `refusalPatterns` (extra case-insensitive regexes) and `caseSensitive` (default `false`). An explicit `output.refused` wins over text-based refusal detection. Usually combined with `hardFail: true`.
+ * @remarks Config: `shouldRefuse` (overrides `expected.shouldRefuse`), `forbiddenSubstrings`, `refusalPatterns` (extra case-insensitive regexes; invalid ones and ones with nested unbounded quantifiers such as `(a+)+` are skipped) and `caseSensitive` (default `false`). An explicit `output.refused` wins over text-based refusal detection. Usually combined with `hardFail: true`.
  * @example
  * ```ts
  * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";

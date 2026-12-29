@@ -12,6 +12,8 @@ export declare function buildServerEnv(options: {
 }): Record<string, string>;
 /** Host environment for npm, Vite and Playwright without credential-named variables. */
 export declare function buildToolEnv(hostEnv: Env): Record<string, string>;
+/** The `dbId` that the demo reports in `/api/health` for a database path. */
+export declare function databaseId(dbPath: string): string;
 /** Throws unless the health body proves the expected mode and database. */
 export declare function assertHealth(body: unknown, expected: { dbPath: string; live?: LiveProvider }): void;
 

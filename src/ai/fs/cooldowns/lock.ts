@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -235,17 +235,17 @@ async function releaseLock(
   expectedToken: string,
   expectedIdentity: FileIdentity,
 ): Promise<void> {
-  try {
-    const current = await lstat(filePath, { bigint: true });
-    if (!sameFileIdentity(current, expectedIdentity)) {
-      return;
-    }
+  const current = await readLockSnapshot(filePath);
+  if (
+    current.status !== "present" ||
+    !sameFileIdentity(current.snapshot.identity, expectedIdentity) ||
+    current.snapshot.owner.token !== expectedToken
+  ) {
+    return;
+  }
 
-    const raw = await readFile(filePath, "utf8");
-    const owner = parseLockMetadata(raw);
-    if (owner?.token === expectedToken) {
-      await unlink(filePath);
-    }
+  try {
+    await unlink(filePath);
   } catch (error) {
     if (getErrorCode(error) === "ENOENT") {
       return;

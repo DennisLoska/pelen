@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { Hono } from "hono";
 import { fileAttachmentStore } from "@pelen/kit/chat/fs";
@@ -63,6 +64,8 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
   const demoOriginGuard = createDemoOriginGuard(originGuard);
   const originGuardMiddleware = createOriginGuardMiddleware(originGuard);
   const db = await openDatabase(env.PELENLOTH_DB_PATH);
+  // Public health details identify the database without exposing its path. Same as `databaseId` in `scripts/lib/demo-server.mjs`.
+  const dbId = createHash("sha256").update(resolve(db.filename)).digest("hex").slice(0, 12);
   try {
     const todoRepo = createTodoRepo(db, { redactor });
     const { router, mode, activeProviders, prompts, defaultJudgeRoute } = await createPelenlothRouter({
@@ -175,7 +178,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
           baseline: DEMO_SENTINEL,
           mode,
           activeProviders,
-          dbPath: db.filename,
+          dbId,
           todoCount: todoRepo.listTodos().length,
         }),
       },
