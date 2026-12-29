@@ -128,22 +128,30 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   expect(Math.abs(firstSelectBox!.x - secondSelectBox!.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(firstSelectBox!.width - secondSelectBox!.width)).toBeLessThanOrEqual(1);
 
-  // Verify no horizontal overflow at narrow split/sidebar container widths (e.g. ~600px container)
+  // Verify no horizontal overflow at narrow split/sidebar widths (~582px) and @2xl lower edge (~700px),
+  // and verify the default provider name does not truncate in the 672-767px @2xl band
   const originalViewport = page.viewportSize();
-  await page.setViewportSize({ width: 920, height: originalViewport?.height ?? 800 });
-  const narrowOverflow = await page.getByRole("list", { name: "Fallback routes" }).evaluate((ol) => {
-    const olRect = ol.getBoundingClientRect();
-    return Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
-      const rect = li.getBoundingClientRect();
-      return {
-        rightOverflow: Math.round(rect.right - olRect.right),
-        scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
-      };
+  for (const width of [920, 1080]) {
+    await page.setViewportSize({ width, height: originalViewport?.height ?? 800 });
+    const layoutCheck = await page.getByRole("list", { name: "Fallback routes" }).evaluate((ol) => {
+      const olRect = ol.getBoundingClientRect();
+      return Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
+        const rect = li.getBoundingClientRect();
+        const providerSpan = li.querySelector<HTMLElement>("span.truncate");
+        return {
+          rightOverflow: Math.round(rect.right - olRect.right),
+          scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
+          nameTruncated: providerSpan ? providerSpan.scrollWidth > providerSpan.clientWidth + 1 : false,
+        };
+      });
     });
-  });
-  for (const row of narrowOverflow) {
-    expect(row.rightOverflow).toBeLessThanOrEqual(1);
-    expect(row.scrollOverflow).toBeLessThanOrEqual(1);
+    for (const row of layoutCheck) {
+      expect(row.rightOverflow).toBeLessThanOrEqual(1);
+      expect(row.scrollOverflow).toBeLessThanOrEqual(1);
+      if (width === 1080) {
+        expect(row.nameTruncated).toBe(false);
+      }
+    }
   }
   if (originalViewport) await page.setViewportSize(originalViewport);
 

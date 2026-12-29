@@ -734,7 +734,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             class={cn(
               "grid gap-y-2 gap-x-1.5 @2xl:gap-x-3",
               props.client
-                ? "grid-cols-[minmax(0,1fr)_auto] @2xl:grid-cols-[minmax(10.5rem,14.5rem)_minmax(11rem,1fr)_auto_auto] @3xl:grid-cols-[minmax(13.5rem,17.5rem)_minmax(12rem,1fr)_auto_auto]"
+                ? "grid-cols-[minmax(0,1fr)_auto] @2xl:grid-cols-[minmax(10.5rem,17.5rem)_minmax(10.5rem,1fr)_auto_auto] @3xl:grid-cols-[minmax(13.5rem,17.5rem)_minmax(12rem,1fr)_auto_auto]"
                 : "grid-cols-1 @2xl:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)]",
               isDraggingAny() && "select-none",
             )}
@@ -885,7 +885,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
                     )}
                   >
-                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1 @2xl:gap-1.5">
+                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1 overflow-hidden @2xl:gap-1.5">
                       <Show when={props.client}>
                         <span
                           data-drag-handle="true"
