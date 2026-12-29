@@ -22,7 +22,7 @@ interface LockSnapshot {
 type LockReadResult =
   | { status: "present"; snapshot: LockSnapshot }
   | { status: "missing" }
-  | { status: "invalid" };
+  | { status: "invalid"; error?: unknown };
 
 const MIN_RETRY_DELAY_MS = 10;
 const RETRY_JITTER_MS = 25;
@@ -153,7 +153,7 @@ async function readLockSnapshot(filePath: string): Promise<LockReadResult> {
     if (getErrorCode(error) === "ENOENT") {
       return { status: "missing" };
     }
-    return { status: "invalid" };
+    return { status: "invalid", error };
   } finally {
     if (handle !== undefined) {
       await handle.close().catch(() => {});
@@ -236,6 +236,14 @@ async function releaseLock(
   expectedIdentity: FileIdentity,
 ): Promise<void> {
   const current = await readLockSnapshot(filePath);
+  if (
+    current.status === "invalid" &&
+    current.error !== undefined &&
+    // A symlink that replaced the lock is not ours: leave it alone, like any other foreign file.
+    getErrorCode(current.error) !== "ELOOP"
+  ) {
+    throw current.error;
+  }
   if (
     current.status !== "present" ||
     !sameFileIdentity(current.snapshot.identity, expectedIdentity) ||

@@ -49,6 +49,18 @@ describe.skipIf(process.platform === "win32")("fileEvalStore record files", () =
     await expect(fileEvalStore({ dir }).getDataset("dangling")).rejects.toMatchObject(REFUSED);
   });
 
+  it("ignores hidden files such as editor locks when it lists and deletes", async () => {
+    await mkdir(join(dir, "runs"));
+    for (const folder of ["datasets", "runs"]) {
+      await symlink("user@host.1234:5678", join(dir, folder, ".#ds.json"));
+    }
+    const store = fileEvalStore({ dir });
+    await store.saveDataset(dataset("ds"));
+    await expect(store.listDatasets()).resolves.toEqual([dataset("ds")]);
+    await expect(store.listRuns()).resolves.toEqual([]);
+    await expect(store.deleteDataset("ds")).resolves.toBeUndefined();
+  });
+
   it("refuses a directory, and a FIFO without blocking on it", async () => {
     await mkdir(join(dir, "datasets", "folder.json"));
     execFileSync("mkfifo", [join(dir, "datasets", "pipe.json")]);

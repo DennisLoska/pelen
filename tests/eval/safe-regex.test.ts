@@ -88,9 +88,9 @@ describe("hasNestedUnboundedQuantifier", () => {
   });
 });
 
-// Exponential: without the guard, one evaluation of this pair blocks the process for hours.
+// Exponential, but short enough that a missing guard fails these tests after seconds instead of hanging.
 const EVIL_PATTERN = "^(a+)+$";
-const EVIL_TEXT = `${"a".repeat(60)}!`;
+const EVIL_TEXT = `${"a".repeat(26)}!`;
 
 async function run(
   kind: EvalScorerKind,

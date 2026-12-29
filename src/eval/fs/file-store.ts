@@ -46,6 +46,11 @@ function getFsErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+/** No valid ID starts with a dot, but editors leave such files, often dangling symlinks like `.#name.json`. */
+function isHiddenFile(name: string): boolean {
+  return name.startsWith(".");
+}
+
 function notARegularFile(cause?: unknown): EvalEngineError {
   return new EvalEngineError({
     code: "internal",
@@ -261,6 +266,7 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
     const result: EvalRun[] = [];
     for (const name of entries) {
       if (
+        isHiddenFile(name) ||
         !name.endsWith(".json") ||
         name.endsWith(".results.json") ||
         name.endsWith(".reviews.json")
@@ -291,7 +297,7 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
 
       const result: EvalDataset[] = [];
       for (const name of entries) {
-        if (!name.endsWith(".json") || name.endsWith(".cases.json")) {
+        if (isHiddenFile(name) || !name.endsWith(".json") || name.endsWith(".cases.json")) {
           continue;
         }
         const filePath = resolveSafePath("datasets", name);
