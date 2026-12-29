@@ -379,9 +379,17 @@ class RequestRun {
 
   canFallback(error: unknown, route?: Route): boolean {
     this.check(route);
-    if (!(error instanceof PelenError) || error.code === "aborted" || error.code === "model_not_allowed" ||
-      error.code === "routes_exhausted" || error.code === "invalid_output" ||
-      !this.config.policy.fallbackOn.includes(error.code)) return false;
+    if (
+      !(error instanceof PelenError) ||
+      error.code === "aborted" ||
+      error.code === "model_not_allowed" ||
+      error.code === "routes_exhausted" ||
+      error.code === "invalid_output" ||
+      (error.code === "auth" && this.selection.pinned) ||
+      !this.config.policy.fallbackOn.includes(error.code)
+    ) {
+      return false;
+    }
     this.reason = error.code;
     return true;
   }

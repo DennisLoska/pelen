@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { PelenError } from "../../../src/ai/errors.js";
-import { classifyHttpFailure, isOpenCodeGoMissingSession } from "../../../src/ai/transports/http-errors.js";
+import { isNonResponseFormatCapabilityError, PelenError } from "../../../src/ai/errors.js";
+import {
+  classifyHttpFailure,
+  hasOpenCodeGoUsageLimitIdentifier,
+  isOpenCodeGoMissingSession,
+  isOpenCodeGoUsageLimit,
+} from "../../../src/ai/transports/http-errors.js";
 import type { Route } from "../../../src/ai/types.js";
 
 const route: Route = { provider: "openai", model: "gpt-4.1" };
@@ -244,5 +249,173 @@ describe("OpenCode Go MissingSessionID classification", () => {
     const controller = new AbortController();
     controller.abort();
     expect(classifyHttpFailure({ route: goRoute, status: 400, providerKind: "opencode-go", errorPayload: nested, signal: controller.signal }).code).toBe("aborted");
+  });
+});
+
+describe("in-stream SSE error classification", () => {
+  const sseRoute: Route = { provider: "openai", model: "gpt-6-luna" };
+  const goRoute: Route = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
+
+  it.each([
+    ["rate_limit_error", "rate_limited"],
+    ["rate_limit_exceeded", "rate_limited"],
+    ["insufficient_quota", "rate_limited"],
+    ["server_error", "provider_unavailable"],
+    ["overloaded_error", "provider_unavailable"],
+    ["api_error", "provider_unavailable"],
+    ["service_unavailable", "provider_unavailable"],
+    ["upstream_error", "provider_unavailable"],
+    ["internal_error", "provider_unavailable"],
+    ["timeout_error", "timeout"],
+    ["request_timeout", "timeout"],
+    ["authentication_error", "auth"],
+    ["permission_error", "auth"],
+    ["invalid_api_key", "auth"],
+    ["content_policy_violation", "policy"],
+    ["policy_violation", "policy"],
+    ["content_filter", "policy"],
+    ["safety_violation", "policy"],
+    ["unsupported_parameter", "unsupported_capability"],
+    ["unsupported_value", "unsupported_capability"],
+    ["invalid_request_error", "invalid_request"],
+    ["not_found_error", "invalid_request"],
+    ["request_too_large", "invalid_request"],
+    ["context_length_exceeded", "invalid_request"],
+  ] as const)("maps exact SSE token %s to %s when streamEvent is true", (token, expected) => {
+    const byCode = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: token,
+      streamEvent: true,
+      retryAfter: "4",
+    });
+    expect(byCode.code).toBe(expected);
+    if (expected === "rate_limited" || expected === "provider_unavailable") {
+      expect(byCode.retryAfterMs).toBe(4_000);
+    }
+
+    const byType = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: "unrecognized_vendor_subcode",
+      providerType: token,
+      streamEvent: true,
+    });
+    expect(byType.code).toBe(expected);
+  });
+
+  it("prioritizes providerCode over providerType and requires streamEvent: true", () => {
+    expect(
+      classifyHttpFailure({
+        route: sseRoute,
+        providerCode: "rate_limit_exceeded",
+        providerType: "invalid_request_error",
+        streamEvent: true,
+      }).code,
+    ).toBe("rate_limited");
+
+    expect(
+      classifyHttpFailure({
+        route: sseRoute,
+        providerCode: "rate_limit_exceeded",
+        streamEvent: false,
+      }).code,
+    ).toBe("internal");
+
+    expect(
+      classifyHttpFailure({
+        route: sseRoute,
+        providerCode: "overloaded",
+        streamEvent: true,
+      }).code,
+    ).toBe("internal");
+  });
+
+  it("guards SSE unsupported capability tokens with UNSUPPORTED_CAPABILITY_PARAMETERS", () => {
+    const unsupportedTemp = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: "unsupported_value",
+      providerType: "invalid_request_error",
+      parameter: "temperature",
+      streamEvent: true,
+    });
+    expect(unsupportedTemp.code).toBe("invalid_request");
+
+    const unsupportedSeed = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: "unsupported_parameter",
+      parameter: "seed",
+      streamEvent: true,
+    });
+    expect(unsupportedSeed.code).toBe("invalid_request");
+
+    const unsupportedCacheKey = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: "unsupported_parameter",
+      parameter: "prompt_cache_key",
+      streamEvent: true,
+    });
+    expect(unsupportedCacheKey.code).toBe("unsupported_capability");
+    expect(isNonResponseFormatCapabilityError(unsupportedCacheKey)).toBe(true);
+
+    const unsupportedResponseFormat = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: "unsupported_parameter",
+      parameter: "response_format",
+      streamEvent: true,
+    });
+    expect(unsupportedResponseFormat.code).toBe("unsupported_capability");
+    expect(isNonResponseFormatCapabilityError(unsupportedResponseFormat)).toBe(false);
+
+    const unsupportedWithoutParam = classifyHttpFailure({
+      route: sseRoute,
+      providerCode: "unsupported_parameter",
+      streamEvent: true,
+    });
+    expect(unsupportedWithoutParam.code).toBe("unsupported_capability");
+    expect(isNonResponseFormatCapabilityError(unsupportedWithoutParam)).toBe(false);
+  });
+
+  it("matches top-level GoUsageLimitError non-recursively in hasOpenCodeGoUsageLimitIdentifier", () => {
+    expect(hasOpenCodeGoUsageLimitIdentifier({ type: "GoUsageLimitError" })).toBe(true);
+    expect(hasOpenCodeGoUsageLimitIdentifier({ code: "GoUsageLimitError" })).toBe(true);
+    expect(hasOpenCodeGoUsageLimitIdentifier({ name: "GoUsageLimitError" })).toBe(true);
+    for (const value of [
+      undefined,
+      null,
+      "GoUsageLimitError",
+      { message: "GoUsageLimitError" },
+      { type: "gousagelimiterror" },
+      { error: { name: "GoUsageLimitError" } },
+      { error: { type: "GoUsageLimitError" } },
+      { error: { code: "GoUsageLimitError" } },
+    ]) {
+      expect(hasOpenCodeGoUsageLimitIdentifier(value)).toBe(false);
+    }
+  });
+
+  it("recognizes OpenCode Go GoUsageLimitError in type, code, or name for opencode-go only", () => {
+    expect(isOpenCodeGoUsageLimit({ name: "GoUsageLimitError" })).toBe(true);
+    expect(isOpenCodeGoUsageLimit({ error: { name: "GoUsageLimitError" } })).toBe(true);
+    expect(isOpenCodeGoUsageLimit({ error: { type: "GoUsageLimitError" } })).toBe(true);
+    expect(isOpenCodeGoUsageLimit({ error: { code: "GoUsageLimitError" } })).toBe(true);
+    expect(isOpenCodeGoUsageLimit({ error: { message: "GoUsageLimitError" } })).toBe(false);
+    expect(isOpenCodeGoUsageLimit({ error: { error: { name: "GoUsageLimitError" } } })).toBe(false);
+
+    expect(
+      classifyHttpFailure({
+        route: goRoute,
+        providerKind: "opencode-go",
+        errorPayload: { error: { name: "GoUsageLimitError", message: "quota" } },
+        streamEvent: true,
+      }).code,
+    ).toBe("rate_limited");
+
+    expect(
+      classifyHttpFailure({
+        route: goRoute,
+        providerKind: "openai",
+        errorPayload: { error: { name: "GoUsageLimitError", message: "quota" } },
+        streamEvent: true,
+      }).code,
+    ).toBe("internal");
   });
 });

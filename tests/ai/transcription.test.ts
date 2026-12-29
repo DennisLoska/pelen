@@ -579,4 +579,40 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
     const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
     expect(result.text).toBe("stt unaffected by chat cooldown");
   });
+
+  it("falls back on unpinned auth errors without cooldown and keeps pinned auth terminal", async () => {
+    const cooldowns = memoryCooldownStore();
+    const geminiFetch = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        candidates: [{ content: { parts: [{ text: "Fallback transcript" }] } }],
+      }),
+    );
+    const router = pelen({
+      providers: [
+        openai({
+          defaultModel: "gpt-6-luna",
+          apiKey: "sk-openai",
+          fetch: async () => jsonResponse({ error: { message: "bad key" } }, 401),
+        }),
+        gemini({
+          defaultModel: "gemini-4-hydrogen",
+          apiKey: "gm-key",
+          fetch: geminiFetch,
+        }),
+      ],
+      cooldowns,
+    });
+
+    const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
+    expect(result.text).toBe("Fallback transcript");
+    expect(result.route).toEqual({ provider: "gemini", model: "gemini-2.5-flash" });
+    expect(await cooldowns.list()).toEqual([]);
+
+    const pinnedErr = await router
+      .transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav", provider: "openai" })
+      .catch((e) => e);
+    expect(pinnedErr).toBeInstanceOf(PelenError);
+    expect((pinnedErr as PelenError).code).toBe("auth");
+    expect(geminiFetch).toHaveBeenCalledTimes(1);
+  });
 });

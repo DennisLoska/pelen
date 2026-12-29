@@ -858,26 +858,48 @@ describe("Google Gemini Router integration", () => {
       recording.assertExhausted();
     });
 
-    it("reports an API_KEY_INVALID ErrorInfo as auth without falling back", async () => {
+    it("falls back on an unpinned API_KEY_INVALID auth error without cooldown and keeps pinned auth terminal", async () => {
       const recording = createRecordingFetch([
         {
           status: 400,
           json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT", reason: "API_KEY_INVALID" }),
         },
+        {
+          status: 400,
+          json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT", reason: "API_KEY_INVALID" }),
+        },
       ]);
-      const secondary = fakeTransport({ completions: [{ text: "unused" }] });
+      const events: RouterEvent[] = [];
+      const secondary = fakeTransport({ completions: [{ text: "secondary" }] });
       const router = createRouter({
         env: {},
+        hooks: {
+          onEvent(event) {
+            events.push(event);
+          },
+        },
         providers: [
           geminiProvider(recording.fetch),
           custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
         ],
       });
 
-      const error = await rejection(router.complete({ messages: MESSAGES }));
+      const completion = await router.complete({ messages: MESSAGES });
+      expect(completion.route.provider).toBe("secondary");
+      expect(secondary.completionRequests).toHaveLength(1);
+      expect(events).toContainEqual({
+        type: "attempt-failed",
+        route: { provider: GEMINI_PROVIDER_ID, model: MODEL },
+        code: "auth",
+      });
+      const status = await router.status();
+      expect(status.providers[0]?.cooldowns).toEqual([]);
 
+      const error = await rejection(
+        router.complete({ provider: GEMINI_PROVIDER_ID, messages: MESSAGES }),
+      );
       expect(error.code).toBe("auth");
-      expect(secondary.completionRequests).toHaveLength(0);
+      expect(secondary.completionRequests).toHaveLength(1);
       recording.assertExhausted();
     });
 

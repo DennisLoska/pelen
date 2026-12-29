@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   hasOpenCodeGoMissingSessionEnvelope,
+  hasOpenCodeGoUsageLimitEnvelope,
   withOpenCodeGoEnvelopeInspection,
 } from "../../../src/ai/transports/opencode-go-envelope.js";
 
@@ -250,5 +251,64 @@ describe("OpenCode Go envelope inspection wrapper", () => {
       expect(await response.text()).toBe(`data: ${ENVELOPE}\n\n`);
       expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(true);
     }
+  });
+
+  it("marks SSE responses with top-level or depth-1 GoUsageLimitError envelopes and rejects 2-deep nesting", async () => {
+    const streamBody = JSON.stringify({ model: "m", stream: true });
+
+    for (const payload of [
+      { name: "GoUsageLimitError", error: { message: "quota" } },
+      { type: "GoUsageLimitError", error: { message: "quota" } },
+      { code: "GoUsageLimitError", error: { message: "quota" } },
+      { error: { name: "GoUsageLimitError", message: "quota" } },
+    ]) {
+      const sse = `data: ${JSON.stringify(payload)}\n\n`;
+      const fetch = withOpenCodeGoEnvelopeInspection(() =>
+        Promise.resolve(new Response(sse, { status: 200 })),
+      );
+      const response = await fetch(URL, { method: "POST", body: streamBody });
+      expect(await response.text()).toBe(sse);
+      expect(hasOpenCodeGoUsageLimitEnvelope(response.headers)).toBe(true);
+      expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(false);
+    }
+
+    const twoDeep = `data: ${JSON.stringify({ error: { error: { name: "GoUsageLimitError" } } })}\n\n`;
+    const twoDeepFetch = withOpenCodeGoEnvelopeInspection(() =>
+      Promise.resolve(new Response(twoDeep, { status: 200 })),
+    );
+    const twoDeepResponse = await twoDeepFetch(URL, { method: "POST", body: streamBody });
+    expect(await twoDeepResponse.text()).toBe(twoDeep);
+    expect(hasOpenCodeGoUsageLimitEnvelope(twoDeepResponse.headers)).toBe(false);
+  });
+
+  it("gives MissingSessionID precedence over GoUsageLimitError in SSE envelope marks", async () => {
+    const streamBody = JSON.stringify({ model: "m", stream: true });
+    const sse = `data: ${JSON.stringify({ type: "MissingSessionID", error: { name: "GoUsageLimitError" } })}\n\n`;
+    const fetch = withOpenCodeGoEnvelopeInspection(() =>
+      Promise.resolve(new Response(sse, { status: 200 })),
+    );
+    const response = await fetch(URL, { method: "POST", body: streamBody });
+    expect(await response.text()).toBe(sse);
+    expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(true);
+    expect(hasOpenCodeGoUsageLimitEnvelope(response.headers)).toBe(false);
+  });
+
+  it("does not mark non-SSE HTTP 400 responses or non-Headers values for GoUsageLimitError", async () => {
+    for (const payload of [
+      { name: "GoUsageLimitError", error: { message: "quota" } },
+      { error: { name: "GoUsageLimitError", message: "quota" } },
+    ]) {
+      const body = JSON.stringify(payload);
+      const fetch = withOpenCodeGoEnvelopeInspection(() =>
+        Promise.resolve(new Response(body, { status: 400 })),
+      );
+      const response = await fetch(URL, { method: "POST", body: "{}" });
+      expect(await response.text()).toBe(body);
+      expect(hasOpenCodeGoUsageLimitEnvelope(response.headers)).toBe(false);
+    }
+
+    expect(hasOpenCodeGoUsageLimitEnvelope(undefined)).toBe(false);
+    expect(hasOpenCodeGoUsageLimitEnvelope(null)).toBe(false);
+    expect(hasOpenCodeGoUsageLimitEnvelope({})).toBe(false);
   });
 });

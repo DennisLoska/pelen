@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PelenError } from "../../../src/ai/errors.js";
+import { isNonResponseFormatCapabilityError, PelenError } from "../../../src/ai/errors.js";
 import { AnthropicMessagesTransport } from "../../../src/ai/transports/anthropic-messages.js";
 import type {
   CompletionRequest,
@@ -2555,5 +2555,121 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       ttl: "1h",
     });
     recording.assertExhausted();
+  });
+});
+
+describe("AnthropicMessagesTransport OpenCode Go SSE usage limits", () => {
+  it("classifies OpenCode Go GoUsageLimitError SSE events as rate_limited only for opencode-go", async () => {
+    const goRoute: Route = { provider: "opencode-go", model: "claude-haiku-5-5" };
+    const errorFrame: Frame = {
+      event: "error",
+      data: { type: "error", error: { name: "GoUsageLimitError", message: "quota reached" } },
+    };
+
+    const goRecording = createRecordingFetch([sseResponse([errorFrame])]);
+    const goTransport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: goRecording.fetch,
+      providerKind: "opencode-go",
+    });
+    const goResult = await drain(
+      goTransport.stream(
+        requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: goRoute }),
+      ),
+    );
+    expect(goResult.collected).toEqual([]);
+    expect(goResult.error).toBeInstanceOf(PelenError);
+    expect((goResult.error as PelenError).code).toBe("rate_limited");
+
+    const anthropicRecording = createRecordingFetch([sseResponse([errorFrame])]);
+    const anthropicTransport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: anthropicRecording.fetch,
+      providerKind: "anthropic",
+    });
+    const anthropicResult = await drain(
+      anthropicTransport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(anthropicResult.collected).toEqual([]);
+    expect(anthropicResult.error).toBeInstanceOf(PelenError);
+    expect((anthropicResult.error as PelenError).code).toBe("internal");
+  });
+
+  it("classifies dual-field SSE error events using both code and type and forwards param", async () => {
+    const { transport } = setup([
+      sseResponse([
+        {
+          event: "error",
+          data: {
+            type: "error",
+            error: { type: "error", code: "rate_limit_error", message: "slow down" },
+          },
+        },
+      ]),
+      sseResponse([
+        {
+          event: "error",
+          data: {
+            type: "error",
+            error: { type: "rate_limit_error", code: "vendor_subcode", message: "slow down" },
+          },
+        },
+      ]),
+      sseResponse([
+        {
+          event: "error",
+          data: {
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              code: "unsupported_parameter",
+              param: "prompt_cache_key",
+              message: "unsupported",
+            },
+          },
+        },
+      ]),
+      sseResponse([
+        {
+          event: "error",
+          data: {
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              code: "unsupported_value",
+              param: "temperature",
+              message: "unsupported temperature",
+            },
+          },
+        },
+      ]),
+    ]);
+
+    const codeRecognized = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(codeRecognized.error).toBeInstanceOf(PelenError);
+    expect((codeRecognized.error as PelenError).code).toBe("rate_limited");
+
+    const typeRecognized = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(typeRecognized.error).toBeInstanceOf(PelenError);
+    expect((typeRecognized.error as PelenError).code).toBe("rate_limited");
+
+    const paramForwarded = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(paramForwarded.error).toBeInstanceOf(PelenError);
+    expect((paramForwarded.error as PelenError).code).toBe("unsupported_capability");
+    expect(isNonResponseFormatCapabilityError(paramForwarded.error)).toBe(true);
+
+    const unrelatedParam = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(unrelatedParam.error).toBeInstanceOf(PelenError);
+    expect((unrelatedParam.error as PelenError).code).toBe("invalid_request");
   });
 });

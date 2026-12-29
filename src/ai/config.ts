@@ -39,7 +39,7 @@ const RESERVED_HEADERS = new Set([
 ]);
 
 export const DEFAULT_ROUTING_POLICY: RoutingPolicy = {
-  fallbackOn: ["rate_limited", "provider_unavailable", "timeout"],
+  fallbackOn: ["rate_limited", "provider_unavailable", "timeout", "auth"],
   cooldownOn: ["rate_limited", "provider_unavailable"],
   defaultCooldownMs: 60_000,
   maxCooldownMs: 86_400_000,
