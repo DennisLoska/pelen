@@ -385,7 +385,7 @@ test("collapses and expands settings cards across AI Providers & Ladder and Chat
 
   await modelsTrigger.click();
   await expect(modelsTrigger).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("tablist", { name: "Provider" })).toHaveCount(0);
+  await expect(page.getByRole("tablist", { name: "Provider" })).toBeHidden();
   await checkA11y("settings");
 
   await modelsTrigger.click();
@@ -401,7 +401,7 @@ test("collapses and expands settings cards across AI Providers & Ladder and Chat
 
   await voiceTrigger.click();
   await expect(voiceTrigger).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toBeHidden();
   await checkA11y("settings");
 
   await voiceTrigger.click();

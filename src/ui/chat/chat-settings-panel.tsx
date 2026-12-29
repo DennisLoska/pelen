@@ -265,6 +265,11 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   const resolvedAllProviders = (): readonly AiProviderStatus[] | undefined =>
     props.allProviders ?? aiController()?.snapshot()?.providers;
 
+  const cards = createMemo(() => props.cards);
+  const chatCard = createMemo(() => cards()?.chat);
+  const voiceCard = createMemo(() => cards()?.voice);
+  const voiceCardExtra = createMemo(() => props.voiceCardProps);
+
   const resolvedVoiceClient = (): AiVoiceSettingsClient | null | undefined => {
     if (props.voiceClient !== undefined) {
       return props.voiceClient;
@@ -273,10 +278,8 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
     if (ctrl !== undefined) {
       return ctrl.voice ?? null;
     }
-    if (
-      props.voiceCardProps?.voiceEndpoint !== undefined ||
-      props.voiceCardProps?.apiBase !== undefined
-    ) {
+    const extra = voiceCardExtra();
+    if (extra?.voiceEndpoint !== undefined || extra?.apiBase !== undefined) {
       return undefined;
     }
     return null;
@@ -298,41 +301,43 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   });
 
   const chatCardDefaultOpen = (): boolean | undefined =>
-    props.cards?.chat?.defaultOpen ??
+    chatCard()?.defaultOpen ??
     (typeof props.defaultOpen === "boolean" ? props.defaultOpen : props.defaultOpen?.chat);
 
   const voiceCardCollapsible = (): boolean | undefined =>
-    props.cards?.voice?.collapsible ?? props.voiceCardProps?.collapsible ?? props.collapsible;
+    voiceCard()?.collapsible ?? voiceCardExtra()?.collapsible ?? props.collapsible;
 
   const voiceCardDefaultOpen = (): boolean | undefined =>
-    props.cards?.voice?.defaultOpen ??
-    props.voiceCardProps?.defaultOpen ??
+    voiceCard()?.defaultOpen ??
+    voiceCardExtra()?.defaultOpen ??
     (typeof props.defaultOpen === "boolean" ? props.defaultOpen : props.defaultOpen?.voice);
 
   const voiceCardOpen = (): boolean | undefined =>
-    props.cards?.voice?.open ?? props.voiceCardProps?.open;
+    voiceCard()?.open ?? voiceCardExtra()?.open;
 
   const voiceCardOnOpenChange = (): ((open: boolean) => void) | undefined =>
-    props.cards?.voice?.onOpenChange ?? props.voiceCardProps?.onOpenChange;
+    voiceCard()?.onOpenChange ?? voiceCardExtra()?.onOpenChange;
 
-  const voiceCardTitle = (): JSX.Element | undefined =>
-    props.cards?.voice?.title !== undefined ? props.cards.voice.title : props.voiceCardProps?.title;
+  const voiceCardTitle = (): JSX.Element | undefined => {
+    const primary = voiceCard()?.title;
+    return primary !== undefined ? primary : voiceCardExtra()?.title;
+  };
 
-  const voiceCardDescription = (): JSX.Element | undefined =>
-    props.cards?.voice?.description !== undefined
-      ? props.cards.voice.description
-      : props.voiceCardProps?.description;
+  const voiceCardDescription = (): JSX.Element | undefined => {
+    const primary = voiceCard()?.description;
+    return primary !== undefined ? primary : voiceCardExtra()?.description;
+  };
 
-  const voiceCardHeaderActions = (): JSX.Element | undefined =>
-    props.cards?.voice?.headerActions !== undefined
-      ? props.cards.voice.headerActions
-      : props.voiceCardProps?.headerActions;
+  const voiceCardHeaderActions = (): JSX.Element | undefined => {
+    const primary = voiceCard()?.headerActions;
+    return primary !== undefined ? primary : voiceCardExtra()?.headerActions;
+  };
 
   const voiceCardClass = (): string | undefined =>
-    cn(props.voiceCardProps?.class, props.cards?.voice?.class) || undefined;
+    cn(voiceCardExtra()?.class, voiceCard()?.class) || undefined;
 
   const voiceCardContentClass = (): string | undefined =>
-    cn(props.voiceCardProps?.contentClass, props.cards?.voice?.contentClass) || undefined;
+    cn(voiceCardExtra()?.contentClass, voiceCard()?.contentClass) || undefined;
 
   return (
     <div class={cn("grid gap-6", props.class)}>
@@ -341,15 +346,15 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
           defaultTitle={t().title}
           defaultDescription={t().description}
           defaultContentClass="flex flex-col divide-y divide-border"
-          collapsible={props.cards?.chat?.collapsible ?? props.collapsible}
+          collapsible={chatCard()?.collapsible ?? props.collapsible}
           defaultOpen={chatCardDefaultOpen()}
-          open={props.cards?.chat?.open}
-          onOpenChange={props.cards?.chat?.onOpenChange}
-          title={props.cards?.chat?.title}
-          description={props.cards?.chat?.description}
-          headerActions={props.cards?.chat?.headerActions}
-          class={props.cards?.chat?.class}
-          contentClass={props.cards?.chat?.contentClass}
+          open={chatCard()?.open}
+          onOpenChange={chatCard()?.onOpenChange}
+          title={chatCard()?.title}
+          description={chatCard()?.description}
+          headerActions={chatCard()?.headerActions}
+          class={chatCard()?.class}
+          contentClass={chatCard()?.contentClass}
         >
           <Show when={showFloatingButton()}>
             <div class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
@@ -426,7 +431,7 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
                 )}
               </Show>
               <VoiceSettingsCard
-                {...(props.voiceCardProps ?? {})}
+                {...(voiceCardExtra() ?? {})}
                 collapsible={voiceCardCollapsible()}
                 defaultOpen={voiceCardDefaultOpen()}
                 open={voiceCardOpen()}

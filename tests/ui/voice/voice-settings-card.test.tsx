@@ -1041,4 +1041,38 @@ describe("VoiceSettingsCard", () => {
     expect(screen.getByLabelText("Transkriptionsmodelle suchen")).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: "Transkriptionsanbieter" })).toBeInTheDocument();
   });
+
+  it("preserves both search query and auto-switched provider tab across Voice mode switches", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <VoiceSettingsCard
+        defaultMode="provider"
+        persistMode={false}
+        voiceSettings={sampleVoiceSettings}
+        allProviders={allProvidersWithAnthropic}
+        browserEnv={makeChromeSodaEnv()}
+        modelStore={createMemoryModelStore()}
+        detectLocalRuntime={wasmRuntime()}
+      />
+    ));
+
+    // Search a term matching only the second provider (Google Gemini)
+    const searchInput = screen.getByLabelText("Search transcription models");
+    await user.type(searchInput, "gemini-2.5");
+    expect(screen.getByRole("tab", { name: "Google Gemini" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("radio", { name: /gemini-2\.5-flash/i })).toBeVisible();
+    expect(screen.queryByText("No transcription models match")).toBeNull();
+
+    // Switch Voice mode Browser -> Provider -> Browser -> Provider
+    await user.click(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i }));
+    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
+    await user.click(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i }));
+    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
+
+    // Both the query and Google Gemini tab stay active with the matching radio visible
+    expect(screen.getByLabelText("Search transcription models")).toHaveValue("gemini-2.5");
+    expect(screen.getByRole("tab", { name: "Google Gemini" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("radio", { name: /gemini-2\.5-flash/i })).toBeVisible();
+    expect(screen.queryByText("No transcription models match")).toBeNull();
+  });
 });

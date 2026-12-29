@@ -397,8 +397,23 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     return handleRefresh;
   };
 
+  const cards = createMemo(() => props.cards);
+  const modelManagerExtra = createMemo(() => props.modelManagerProps);
+  const fallbackLadderExtra = createMemo(() => props.fallbackLadderProps);
+
+  const sectionCardMemos: Record<
+    keyof AiSettingsPanelSections,
+    () => SettingsCardConfig | undefined
+  > = {
+    activeModel: createMemo(() => cards()?.activeModel),
+    modelOverride: createMemo(() => cards()?.modelOverride),
+    fallbackLadder: createMemo(() => cards()?.fallbackLadder),
+    modelManager: createMemo(() => cards()?.modelManager),
+    providers: createMemo(() => cards()?.providers),
+  };
+
   const sectionCard = (section: keyof AiSettingsPanelSections): SettingsCardConfig | undefined =>
-    props.cards?.[section];
+    sectionCardMemos[section]();
 
   const sectionDefaultOpen = (section: keyof AiSettingsPanelSections): boolean | undefined => {
     const value = props.defaultOpen;
@@ -408,61 +423,63 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
 
   const resolveCardCollapsible = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
+    extra?: () => SettingsCardConfig | undefined,
   ): boolean | undefined =>
-    sectionCard(section)?.collapsible ?? extra?.collapsible ?? props.collapsible;
+    sectionCard(section)?.collapsible ?? extra?.()?.collapsible ?? props.collapsible;
 
   const resolveCardDefaultOpen = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
+    extra?: () => SettingsCardConfig | undefined,
   ): boolean | undefined =>
-    sectionCard(section)?.defaultOpen ?? extra?.defaultOpen ?? sectionDefaultOpen(section);
+    sectionCard(section)?.defaultOpen ?? extra?.()?.defaultOpen ?? sectionDefaultOpen(section);
 
   const resolveCardOpen = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
+    extra?: () => SettingsCardConfig | undefined,
   ): boolean | undefined =>
-    sectionCard(section)?.open ?? extra?.open;
+    sectionCard(section)?.open ?? extra?.()?.open;
 
   const resolveCardOnOpenChange = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
+    extra?: () => SettingsCardConfig | undefined,
   ): ((open: boolean) => void) | undefined =>
-    sectionCard(section)?.onOpenChange ?? extra?.onOpenChange;
+    sectionCard(section)?.onOpenChange ?? extra?.()?.onOpenChange;
 
   const resolveCardTitle = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
-  ): JSX.Element | undefined =>
-    sectionCard(section)?.title !== undefined ? sectionCard(section)?.title : extra?.title;
+    extra?: () => SettingsCardConfig | undefined,
+  ): JSX.Element | undefined => {
+    const primary = sectionCard(section)?.title;
+    return primary !== undefined ? primary : extra?.()?.title;
+  };
 
   const resolveCardDescription = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
-  ): JSX.Element | undefined =>
-    sectionCard(section)?.description !== undefined
-      ? sectionCard(section)?.description
-      : extra?.description;
+    extra?: () => SettingsCardConfig | undefined,
+  ): JSX.Element | undefined => {
+    const primary = sectionCard(section)?.description;
+    return primary !== undefined ? primary : extra?.()?.description;
+  };
 
   const resolveCardHeaderActions = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
-  ): JSX.Element | undefined =>
-    sectionCard(section)?.headerActions !== undefined
-      ? sectionCard(section)?.headerActions
-      : extra?.headerActions;
+    extra?: () => SettingsCardConfig | undefined,
+  ): JSX.Element | undefined => {
+    const primary = sectionCard(section)?.headerActions;
+    return primary !== undefined ? primary : extra?.()?.headerActions;
+  };
 
   const resolveCardClass = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
+    extra?: () => SettingsCardConfig | undefined,
   ): string | undefined =>
-    cn(extra?.class, sectionCard(section)?.class) || undefined;
+    cn(extra?.()?.class, sectionCard(section)?.class) || undefined;
 
   const resolveCardContentClass = (
     section: keyof AiSettingsPanelSections,
-    extra?: SettingsCardConfig,
+    extra?: () => SettingsCardConfig | undefined,
   ): string | undefined =>
-    cn(extra?.contentClass, sectionCard(section)?.contentClass) || undefined;
+    cn(extra?.()?.contentClass, sectionCard(section)?.contentClass) || undefined;
 
   return (
     <div class={cn("grid gap-6", props.class)}>
@@ -618,15 +635,15 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                       disabled={snap().modelSettings?.disabled}
                       onSaved={controller()?.applySnapshot ?? props.onLadderSaved}
                       onReload={controller()?.refresh ?? props.onRefresh}
-                      collapsible={resolveCardCollapsible("fallbackLadder", props.fallbackLadderProps)}
-                      defaultOpen={resolveCardDefaultOpen("fallbackLadder", props.fallbackLadderProps)}
-                      open={resolveCardOpen("fallbackLadder", props.fallbackLadderProps)}
-                      onOpenChange={resolveCardOnOpenChange("fallbackLadder", props.fallbackLadderProps)}
-                      title={resolveCardTitle("fallbackLadder", props.fallbackLadderProps)}
-                      description={resolveCardDescription("fallbackLadder", props.fallbackLadderProps)}
-                      headerActions={resolveCardHeaderActions("fallbackLadder", props.fallbackLadderProps)}
-                      class={resolveCardClass("fallbackLadder", props.fallbackLadderProps)}
-                      contentClass={resolveCardContentClass("fallbackLadder", props.fallbackLadderProps)}
+                      collapsible={resolveCardCollapsible("fallbackLadder", fallbackLadderExtra)}
+                      defaultOpen={resolveCardDefaultOpen("fallbackLadder", fallbackLadderExtra)}
+                      open={resolveCardOpen("fallbackLadder", fallbackLadderExtra)}
+                      onOpenChange={resolveCardOnOpenChange("fallbackLadder", fallbackLadderExtra)}
+                      title={resolveCardTitle("fallbackLadder", fallbackLadderExtra)}
+                      description={resolveCardDescription("fallbackLadder", fallbackLadderExtra)}
+                      headerActions={resolveCardHeaderActions("fallbackLadder", fallbackLadderExtra)}
+                      class={resolveCardClass("fallbackLadder", fallbackLadderExtra)}
+                      contentClass={resolveCardContentClass("fallbackLadder", fallbackLadderExtra)}
                     />
                   )}
                 </Show>
@@ -640,17 +657,17 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                           catalog={snap().catalog}
                           modelSettings={modelSettings()}
                           models={models()}
-                          searchable={props.modelManagerProps?.searchable}
-                          showRefreshButton={props.modelManagerProps?.showRefreshButton}
-                          collapsible={resolveCardCollapsible("modelManager", props.modelManagerProps)}
-                          defaultOpen={resolveCardDefaultOpen("modelManager", props.modelManagerProps)}
-                          open={resolveCardOpen("modelManager", props.modelManagerProps)}
-                          onOpenChange={resolveCardOnOpenChange("modelManager", props.modelManagerProps)}
-                          title={resolveCardTitle("modelManager", props.modelManagerProps)}
-                          description={resolveCardDescription("modelManager", props.modelManagerProps)}
-                          headerActions={resolveCardHeaderActions("modelManager", props.modelManagerProps)}
-                          class={resolveCardClass("modelManager", props.modelManagerProps)}
-                          contentClass={resolveCardContentClass("modelManager", props.modelManagerProps)}
+                          searchable={modelManagerExtra()?.searchable}
+                          showRefreshButton={modelManagerExtra()?.showRefreshButton}
+                          collapsible={resolveCardCollapsible("modelManager", modelManagerExtra)}
+                          defaultOpen={resolveCardDefaultOpen("modelManager", modelManagerExtra)}
+                          open={resolveCardOpen("modelManager", modelManagerExtra)}
+                          onOpenChange={resolveCardOnOpenChange("modelManager", modelManagerExtra)}
+                          title={resolveCardTitle("modelManager", modelManagerExtra)}
+                          description={resolveCardDescription("modelManager", modelManagerExtra)}
+                          headerActions={resolveCardHeaderActions("modelManager", modelManagerExtra)}
+                          class={resolveCardClass("modelManager", modelManagerExtra)}
+                          contentClass={resolveCardContentClass("modelManager", modelManagerExtra)}
                         />
                       )}
                     </Show>

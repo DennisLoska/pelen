@@ -439,6 +439,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
 
   const [selectedRoute, setSelectedRoute] = createSignal<AiVoiceOverride | null>(null);
   const [voiceModelQuery, setVoiceModelQuery] = createSignal("");
+  const [selectedVoiceProvider, setSelectedVoiceProvider] = createSignal<string | undefined>(undefined);
   const [providerSaving, setProviderSaving] = createSignal(false);
   const [providerError, setProviderError] = createSignal(false);
   let activeVoiceAbort: AbortController | undefined;
@@ -528,6 +529,15 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
       return preferred;
     }
     return order[0];
+  });
+
+  const activeVoiceProvider = createMemo(() => {
+    const current = selectedVoiceProvider();
+    const order = voiceProviderOrder();
+    if (current !== undefined && order.includes(current)) {
+      return current;
+    }
+    return defaultVoiceProvider() ?? "";
   });
 
   createEffect(
@@ -1195,6 +1205,8 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                         tabs={voiceProviderTabs()}
                         query={effectiveVoiceQuery()}
                         onQueryChange={setVoiceModelQuery}
+                        activeProvider={activeVoiceProvider()}
+                        onActiveProviderChange={setSelectedVoiceProvider}
                         searchable={props.searchable}
                         searchLabel={t().searchSttModels}
                         searchPlaceholder={t().filterSttModelsPlaceholder}

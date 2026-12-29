@@ -4,6 +4,7 @@ import { cn } from "../cn.js";
 import { IconChevronDown } from "../icons.js";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../primitives/card.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
+import { hasResolvedContent } from "../shell/nav-utils.js";
 
 /**
  * Shared appearance and collapsible-disclosure configuration for settings cards such as
@@ -70,6 +71,8 @@ export interface SettingsCardProps extends SettingsCardConfig {
   headerClass?: string;
   /** Default classes applied to {@link CardContent} before `contentClass`. */
   defaultContentClass?: string;
+  /** Optional live status region kept outside collapsible content so announcements work while collapsed. */
+  liveRegion?: JSX.Element;
   /** Card body rendered inside {@link CardContent}. */
   children?: JSX.Element;
 }
@@ -93,24 +96,27 @@ function SettingsCardChevron(): JSX.Element {
  * cleanly to an accessible {@link Collapsible} disclosure card when `collapsible` is `true`.
  *
  * Header actions remain siblings of the heading trigger so interactive buttons are never nested
- * and clicking header controls does not toggle collapse state.
+ * and clicking header controls does not toggle collapse state. Uses `forceMount` on
+ * {@link Collapsible} so unsaved form state inside collapsed cards is preserved while hidden.
  */
 export function SettingsCard(props: SettingsCardProps): JSX.Element {
+  const resolvedTitle = children(() => {
+    const custom = props.title;
+    return custom !== undefined ? custom : props.defaultTitle;
+  });
+
+  const resolvedDescription = children(() => {
+    const custom = props.description;
+    return custom !== undefined ? custom : props.defaultDescription;
+  });
+
   const resolvedBuiltIn = children(() => props.builtInActions);
   const resolvedCustom = children(() => props.headerActions);
+
   const hasActions = (): boolean =>
-    resolvedBuiltIn.toArray().length > 0 || resolvedCustom.toArray().length > 0;
+    hasResolvedContent(resolvedBuiltIn()) || hasResolvedContent(resolvedCustom());
 
-  const resolvedTitle = (): JSX.Element =>
-    props.title !== undefined ? props.title : props.defaultTitle;
-
-  const resolvedDescription = (): JSX.Element =>
-    props.description !== undefined ? props.description : props.defaultDescription;
-
-  const hasDescription = (): boolean => {
-    const value = resolvedDescription();
-    return value !== undefined && value !== null && value !== false && value !== "";
-  };
+  const hasDescription = (): boolean => hasResolvedContent(resolvedDescription());
 
   return (
     <Card class={cn(props.defaultClass, props.class)}>
@@ -125,7 +131,10 @@ export function SettingsCard(props: SettingsCardProps): JSX.Element {
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle>{resolvedTitle()}</CardTitle>
-                  <div class="flex shrink-0 flex-wrap items-center gap-2">
+                  <div
+                    data-slot="settings-card-actions"
+                    class="flex shrink-0 flex-wrap items-center gap-2"
+                  >
                     {resolvedBuiltIn()}
                     {resolvedCustom()}
                   </div>
@@ -143,6 +152,7 @@ export function SettingsCard(props: SettingsCardProps): JSX.Element {
       >
         <Collapsible
           class="min-w-0"
+          forceMount
           open={props.open}
           defaultOpen={props.defaultOpen ?? true}
           onOpenChange={props.onOpenChange}
@@ -162,7 +172,10 @@ export function SettingsCard(props: SettingsCardProps): JSX.Element {
                 </CollapsibleTrigger>
               </CardTitle>
               <Show when={hasActions()}>
-                <div class="flex shrink-0 flex-wrap items-center gap-2">
+                <div
+                  data-slot="settings-card-actions"
+                  class="flex shrink-0 flex-wrap items-center gap-2"
+                >
                   {resolvedBuiltIn()}
                   {resolvedCustom()}
                 </div>
@@ -179,6 +192,7 @@ export function SettingsCard(props: SettingsCardProps): JSX.Element {
           </CollapsibleContent>
         </Collapsible>
       </Show>
+      {props.liveRegion}
     </Card>
   );
 }

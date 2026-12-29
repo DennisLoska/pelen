@@ -240,6 +240,7 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
   const [query, setQuery] = createSignal("");
+  const [selectedProvider, setSelectedProvider] = createSignal<string | undefined>(undefined);
   const [refreshing, setRefreshing] = createSignal(false);
   const [announcement, setAnnouncement] = createSignal("");
   let disposed = false;
@@ -247,6 +248,14 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
 
   const effectiveQuery = (): string => (props.searchable === false ? "" : query());
   const providerIds = createMemo(() => props.providers.map((provider) => provider.id));
+  const activeProvider = createMemo(() => {
+    const current = selectedProvider();
+    const ids = providerIds();
+    if (current !== undefined && ids.includes(current)) {
+      return current;
+    }
+    return ids[0] ?? "";
+  });
   const disabled = createMemo(() => new Set(props.modelSettings.disabled.map(routeKey)));
   const nameOf = (id: string) => props.providers.find((provider) => provider.id === id)?.label ?? id;
 
@@ -309,11 +318,14 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
           </Button>
         </Show>
       }
+      liveRegion={<div class="sr-only" aria-live="polite">{announcement()}</div>}
     >
       <ProviderModelTabs
         tabs={providerTabs()}
         query={effectiveQuery()}
         onQueryChange={setQuery}
+        activeProvider={activeProvider()}
+        onActiveProviderChange={setSelectedProvider}
         searchable={props.searchable}
         searchLabel={t().searchModels}
         searchPlaceholder={t().filterModelsPlaceholder}
@@ -330,7 +342,6 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
           />
         )}
       />
-      <div class="sr-only" aria-live="polite">{announcement()}</div>
     </SettingsCard>
   );
 }
