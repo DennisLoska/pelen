@@ -9,6 +9,7 @@
 
 import { isValidAttachmentFilename } from "./attachment-policy.js";
 import { aiSettingsVoiceEndpoint, chatEndpoints, chatTranscribeEndpoint } from "./endpoints.js";
+import { isAbortError, isRecord, readBoundedText, readErrorBody } from "./http-internal.js";
 import type {
   AiSettingsSnapshot,
   AiVoiceOverride,
@@ -24,7 +25,6 @@ import {
 } from "./transcribe-policy.js";
 
 const MAX_RESPONSE_BYTES = 262_144;
-const MAX_ERROR_RESPONSE_BYTES = 16_384;
 
 /** Audio payload accepted by {@link transcribeChatAudio}. */
 export type ChatAudioInput = Blob | File | Uint8Array;
@@ -162,34 +162,6 @@ export class ChatTranscribeError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { name?: unknown }).name === "AbortError"
-  );
-}
-
-function createAbortError(signal?: AbortSignal): unknown {
-  if (signal !== undefined && signal.reason !== undefined) {
-    return signal.reason;
-  }
-  return new DOMException("The operation was aborted.", "AbortError");
-}
-
-function isJsonContentType(contentType: string | null): boolean {
-  if (contentType === null) {
-    return false;
-  }
-  const semi = contentType.indexOf(";");
-  const essence = (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
-  return essence === "application/json" || essence.endsWith("+json");
-}
-
 function resolveExplicitUrl(url: string): string {
   const trimmed = url.trim();
   if (trimmed.length === 0) {
@@ -203,68 +175,6 @@ function resolveExplicitUrl(url: string): string {
     throw new TypeError(`url must not be empty (received ${JSON.stringify(url)}).`);
   }
   return stripped;
-}
-
-async function readBoundedText(
-  response: Response,
-  maxBytes: number,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  if (signal?.aborted) {
-    void response.body?.cancel().catch(() => {});
-    throw createAbortError(signal);
-  }
-  if (response.body === null) {
-    return "";
-  }
-
-  const reader = response.body.getReader();
-  const onAbort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-
-  const decoder = new TextDecoder();
-  let totalBytes = 0;
-  let text = "";
-  let finished = false;
-
-  try {
-    while (true) {
-      if (signal?.aborted) {
-        throw createAbortError(signal);
-      }
-      const { value, done } = await reader.read();
-      if (signal?.aborted) {
-        throw createAbortError(signal);
-      }
-      if (done) {
-        finished = true;
-        text += decoder.decode();
-        return text;
-      }
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } catch (error) {
-    if (signal?.aborted || isAbortError(error)) {
-      throw error;
-    }
-    return null;
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    if (!finished) {
-      void reader.cancel().catch(() => {});
-    }
-    try {
-      reader.releaseLock();
-    } catch {
-      // Reader lock already released.
-    }
-  }
 }
 
 function defaultTranscribeHttpError(status: number): ChatTranscribeError {
@@ -322,37 +232,6 @@ function defaultTranscribeHttpError(status: number): ChatTranscribeError {
     "bad_request",
     false,
   );
-}
-
-async function readSanitizedErrorBody(
-  response: Response,
-  signal?: AbortSignal,
-): Promise<{ code?: string; message?: string; retryable?: boolean } | null> {
-  if (!isJsonContentType(response.headers.get("content-type"))) {
-    void response.body?.cancel().catch(() => {});
-    return null;
-  }
-  const rawText = await readBoundedText(response, MAX_ERROR_RESPONSE_BYTES, signal);
-  if (rawText === null || rawText.trim().length === 0) {
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return null;
-  }
-  if (isRecord(parsed) && isRecord(parsed.error)) {
-    const err = parsed.error;
-    return {
-      ...(typeof err.code === "string" && err.code.trim().length > 0 ? { code: err.code } : {}),
-      ...(typeof err.message === "string" && err.message.trim().length > 0
-        ? { message: err.message }
-        : {}),
-      ...(typeof err.retryable === "boolean" ? { retryable: err.retryable } : {}),
-    };
-  }
-  return null;
 }
 
 function isBasicAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
@@ -534,7 +413,7 @@ export async function transcribeChatAudio(
   if (response.status !== 200) {
     if (!response.ok) {
       const fallback = defaultTranscribeHttpError(response.status);
-      const parsedError = await readSanitizedErrorBody(response, options?.signal);
+      const parsedError = await readErrorBody(response, options?.signal);
       if (parsedError?.code !== undefined && parsedError.message !== undefined) {
         throw new ChatTranscribeError(
           parsedError.message,
@@ -648,7 +527,7 @@ export function createVoiceSettingsClient(
 
     const response = await fetchFn(endpoint, init);
     if (!response.ok) {
-      const parsedError = await readSanitizedErrorBody(response, signal);
+      const parsedError = await readErrorBody(response, signal);
       throw new Error(
         parsedError?.message ?? `Failed to update voice settings (HTTP ${response.status}).`,
       );

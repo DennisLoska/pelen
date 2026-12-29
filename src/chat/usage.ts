@@ -1,3 +1,5 @@
+import { isRecord } from "./http-internal.js";
+
 /** Default API Base used by every pelen client when none is given. */
 const DEFAULT_API_BASE = "/api";
 
@@ -176,10 +178,6 @@ export interface CreateUsageClientOptions {
    * @default globalThis.fetch
    */
   fetch?: typeof globalThis.fetch;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isNonNegativeFinite(value: unknown): value is number {

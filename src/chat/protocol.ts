@@ -11,6 +11,7 @@ import {
   type CustomChatEvent,
   type CustomPart,
 } from "./custom-part.js";
+import { isRecord } from "./http-internal.js";
 import { safeMediaUrl } from "./media-url.js";
 
 export {
@@ -760,10 +761,6 @@ export interface AiSettingsClient {
 }
 
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
 
 function isOptionalString(v: unknown): boolean {
   return v === undefined || typeof v === "string";

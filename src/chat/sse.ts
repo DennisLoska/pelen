@@ -141,6 +141,9 @@ export function encodeSSE(event: unknown, id?: number | string): string {
   return `data: ${payload}\n\n`;
 }
 
+// Limit for one event: the pending line plus the `data:` lines collected so far.
+const MAX_SSE_EVENT_CHARS = 33_554_432;
+
 /**
  * Creates an incremental Server-Sent Events parser that accepts arbitrary chunk boundaries.
  *
@@ -148,6 +151,8 @@ export function encodeSSE(event: unknown, id?: number | string): string {
  * UTF-8 characters split across chunks.
  *
  * @returns A new {@link SSEParser} with an empty buffer.
+ * @remarks One event may span at most 33,554,432 characters. A larger event makes `push` and `flush`
+ * throw an `Error`; the parser then keeps throwing, so cancel the stream and discard it.
  * @example
  * ```ts
  * import { createSSEParser, parseChatEvent } from "@pelen/kit/chat";
@@ -175,8 +180,20 @@ export function createSSEParser(): SSEParser {
   let buffer = "";
   let skipLeadingLf = false;
   let dataLines: string[] = [];
+  let dataChars = 0;
+  let overflowed = false;
   let eventName: string | undefined;
   let eventId: string | undefined;
+
+  // Once over the cap the parser stays failed: the rest of the stream starts mid-event.
+  function assertWithinCap(pendingChars: number): void {
+    if (overflowed || dataChars + pendingChars > MAX_SSE_EVENT_CHARS) {
+      overflowed = true;
+      buffer = "";
+      dataLines = [];
+      throw new Error(`Chat SSE event exceeds the maximum size of ${MAX_SSE_EVENT_CHARS} characters`);
+    }
+  }
 
   function dispatch(out: SSEMessage[]): void {
     if (dataLines.length > 0) {
@@ -190,6 +207,7 @@ export function createSSEParser(): SSEParser {
       out.push(message);
     }
     dataLines = [];
+    dataChars = 0;
     eventName = undefined;
     eventId = undefined;
   }
@@ -210,6 +228,7 @@ export function createSSEParser(): SSEParser {
     }
     if (field === "data") {
       dataLines.push(value);
+      dataChars += line.length + 1;
     } else if (field === "event") {
       eventName = value;
     } else if (field === "id" && !value.includes("\0")) {
@@ -238,6 +257,7 @@ export function createSSEParser(): SSEParser {
         break;
       }
       const ch = buffer[newlineIndex];
+      assertWithinCap(newlineIndex - start);
       processLine(buffer.slice(start, newlineIndex), out);
       if (ch === "\n") {
         start = newlineIndex + 1;
@@ -251,6 +271,7 @@ export function createSSEParser(): SSEParser {
     if (start > 0) {
       buffer = buffer.slice(start);
     }
+    assertWithinCap(buffer.length);
     if (final) {
       skipLeadingLf = false;
       if (buffer.length > 0) {
@@ -263,14 +284,21 @@ export function createSSEParser(): SSEParser {
 
   return {
     push(chunk: string | Uint8Array): SSEMessage[] {
+      assertWithinCap(0);
       const text =
         typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
       buffer += text;
+      // Without a line break there is nothing to parse, so skip rescanning the pending line.
+      if (!skipLeadingLf && !/[\r\n]/.test(text)) {
+        assertWithinCap(buffer.length);
+        return [];
+      }
       const out: SSEMessage[] = [];
       drain(false, out);
       return out;
     },
     flush(): SSEMessage[] {
+      assertWithinCap(0);
       buffer += decoder.decode();
       const out: SSEMessage[] = [];
       drain(true, out);
