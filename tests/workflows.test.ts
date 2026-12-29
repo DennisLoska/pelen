@@ -632,10 +632,10 @@ describe("release and documentation workflows", () => {
 
     // The tarball is packed from the dist/ the steps above tested, so nothing may touch it in between.
     const record = buildSteps[buildIdx + 1]?.run ?? "";
-    expect(record, "expected dist/ checksums recorded directly after Build").toContain("find dist -type f");
+    expect(record, "expected dist/ checksums recorded directly after Build").toMatch(/^find dist -type f .*\bsha256sum\b/);
     expect(record).toContain('> "$RUNNER_TEMP/dist.sha256"');
     const compare = buildSteps[packIdx - 1]?.run ?? "";
-    expect(compare, "expected dist/ checksums compared directly before Pack").toContain("find dist -type f");
+    expect(compare, "expected dist/ checksums compared directly before Pack").toMatch(/^find dist -type f .*\bsha256sum\b/);
     expect(compare).toContain('diff "$RUNNER_TEMP/dist.sha256" -');
 
     expect(

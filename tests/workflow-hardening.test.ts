@@ -28,7 +28,9 @@ const rootScripts = () => (JSON.parse(readRepoFile("package.json")) as { scripts
 /** How often a command line runs the root `build` script, following `npm run` / `bun run` references. */
 function countBuilds(command: string, scripts: Record<string, string>): number {
   let builds = 0;
-  for (const [, name = ""] of command.matchAll(/\b(?:npm|bun(?: --bun)?) run ([\w:-]+)/g)) {
+  const flags = String.raw`(?:-\S+\s+)*`;
+  const calls = new RegExp(String.raw`\b(?:(?:npm|bun)\s+${flags}run\s+${flags}([\w:-]+)|npm\s+${flags}(?:t|test)(?![\w:-]))`, "g");
+  for (const [, name = "test"] of command.matchAll(calls)) {
     builds += name === "build" ? 1 : countBuilds(scripts[name] ?? "", scripts);
   }
   return builds;
@@ -47,7 +49,9 @@ describe("workflow hardening", () => {
 
   it("builds dist/ at most once per CI and release job, before anything that needs it", () => {
     const scripts = rootScripts();
-    expect(countBuilds("npm run typecheck && bun --bun run build", scripts)).toBe(2);
+    for (const command of ["npm run build", "npm test", "npm --silent run typecheck", "npm run -s test", "bun --bun run test:bun"]) {
+      expect(countBuilds(command, scripts), command).toBe(1);
+    }
     for (const path of [`${workflowDir}/ci.yml`, `${workflowDir}/release.yml`]) {
       for (const [id, job] of Object.entries(readWorkflow(path).jobs ?? {})) {
         const runs = (job.steps ?? []).filter((step) => !step["working-directory"]).map((step) => step.run ?? "");
@@ -107,7 +111,7 @@ describe("workflow hardening", () => {
         "package-ecosystem": string;
         directory: string;
         schedule: { interval: string };
-        groups?: Record<string, unknown>;
+        groups?: Record<string, { "exclude-patterns"?: string[]; "update-types"?: string[] }>;
         ignore?: { "dependency-name": string }[];
         "versioning-strategy"?: string;
       }[];
@@ -123,9 +127,13 @@ describe("workflow hardening", () => {
       expect(update.schedule.interval).toBe("weekly");
       expect(Object.keys(update.groups ?? {}).length).toBeGreaterThan(0);
       if (update["package-ecosystem"] !== "npm") continue;
-      // Other strategies rewrite the public peerDependencies ranges.
+      // Other strategies also rewrite public peerDependencies ranges that already allow the update.
       expect(update["versioning-strategy"]).toBe("increase-if-necessary");
+      // Majors change ranges that must match templates/app, so they may not block the grouped PR.
+      for (const group of Object.values(update.groups ?? {})) expect(group["update-types"]).toEqual(["minor", "patch"]);
     }
+    expect(config.updates[1]?.groups?.npm?.["exclude-patterns"]).toEqual(["@playwright/test", "axe-core"]);
+    expect(config.updates[2]?.groups?.["npm-demo"]?.["exclude-patterns"]).toEqual(["@hono/vite-dev-server"]);
     expect(config.updates[2]?.ignore).toEqual([{ "dependency-name": "@pelen/kit" }]);
   });
 

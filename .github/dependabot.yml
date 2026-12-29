@@ -1,6 +1,7 @@
 version: 2
 
-# templates/app is left out on purpose: its versions are placeholders that `npm run template:write` fills in.
+# templates/app is left out on purpose: its kit version is a placeholder, and `npm run template:write`
+# copies its other ranges from the root and demo/.
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -14,11 +15,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # Other strategies would rewrite the public peerDependencies ranges.
+    # Keeps ranges, public peerDependencies included, unless the new version is outside them.
     versioning-strategy: increase-if-necessary
     groups:
+      # Major updates get their own PRs: they change ranges that must match the Starter App
+      # (`npm run template:write`), and one failing major would block the whole group.
       npm:
         patterns: ["*"]
+        # Pinned exactly in tests/verification-setup.test.ts.
+        exclude-patterns: ["@playwright/test", "axe-core"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /demo
@@ -31,3 +37,6 @@ updates:
     groups:
       npm-demo:
         patterns: ["*"]
+        # Still 0.x, so its minor updates change a range that must match the Starter App.
+        exclude-patterns: ["@hono/vite-dev-server"]
+        update-types: [minor, patch]
