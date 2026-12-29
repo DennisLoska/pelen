@@ -885,7 +885,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
                     )}
                   >
-                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1 overflow-hidden @2xl:gap-1.5">
+                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-1 @2xl:gap-1.5">
                       <Show when={props.client}>
                         <span
                           data-drag-handle="true"
@@ -913,7 +913,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       >
                         {index() + 1}
                       </span>
-                      <div class="flex min-w-0 items-center gap-1 @2xl:gap-1.5">
+                      <div class="flex min-w-0 items-center gap-1 overflow-x-clip pr-0.5 @2xl:gap-1.5">
                         <span
                           title={providerName(provider())}
                           class="min-w-0 truncate text-sm font-medium text-foreground"

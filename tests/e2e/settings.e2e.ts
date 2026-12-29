@@ -135,17 +135,24 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
     await page.setViewportSize({ width, height: originalViewport?.height ?? 800 });
     const layoutCheck = await page.getByRole("list", { name: "Fallback routes" }).evaluate((ol) => {
       const olRect = ol.getBoundingClientRect();
-      return Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
-        const rect = li.getBoundingClientRect();
-        const providerSpan = li.querySelector<HTMLElement>("span.truncate");
-        return {
-          rightOverflow: Math.round(rect.right - olRect.right),
-          scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
-          nameTruncated: providerSpan ? providerSpan.scrollWidth > providerSpan.clientWidth + 1 : false,
-        };
-      });
+      return {
+        olWidth: Math.round(olRect.width),
+        rows: Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
+          const rect = li.getBoundingClientRect();
+          const providerSpan = li.querySelector<HTMLElement>("span.truncate");
+          return {
+            rightOverflow: Math.round(rect.right - olRect.right),
+            scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
+            nameTruncated: providerSpan ? providerSpan.scrollWidth > providerSpan.clientWidth + 1 : null,
+          };
+        }),
+      };
     });
-    for (const row of layoutCheck) {
+    if (width === 1080) {
+      expect(layoutCheck.olWidth).toBeGreaterThanOrEqual(672);
+      expect(layoutCheck.olWidth).toBeLessThanOrEqual(767);
+    }
+    for (const row of layoutCheck.rows) {
       expect(row.rightOverflow).toBeLessThanOrEqual(1);
       expect(row.scrollOverflow).toBeLessThanOrEqual(1);
       if (width === 1080) {

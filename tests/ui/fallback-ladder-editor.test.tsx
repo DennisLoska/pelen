@@ -1636,7 +1636,9 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
       "@3xl:grid-cols-[minmax(13.5rem,17.5rem)_minmax(12rem,1fr)_auto_auto]",
     );
     expect(firstRow).toHaveClass("col-span-full", "grid", "grid-cols-subgrid");
-    expect(handle.parentElement).toHaveClass("overflow-hidden");
+    expect(handle.parentElement).not.toHaveClass("overflow-hidden");
+    const nameBadgeGroup = within(firstRow).getByText("Anthropic").parentElement as HTMLElement;
+    expect(nameBadgeGroup).toHaveClass("overflow-x-clip", "pr-0.5");
 
     // Step index indicator reflects row position (1, 2, 3)
     const stepBadges = rows().map((row) => row.querySelector('[data-step-index]')?.textContent);
