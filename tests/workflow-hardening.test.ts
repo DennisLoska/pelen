@@ -138,7 +138,11 @@ describe("workflow hardening", () => {
       "@kobalte/core",
       "class-variance-authority",
     ]);
-    expect(config.updates[2]?.groups?.["npm-demo"]?.["exclude-patterns"]).toEqual(["@hono/vite-dev-server"]);
+    expect(config.updates[2]?.groups?.["npm-demo"]?.["exclude-patterns"]).toEqual([
+      "@hono/vite-dev-server",
+      "@kobalte/core",
+      "class-variance-authority",
+    ]);
     expect(config.updates[2]?.ignore).toEqual([{ "dependency-name": "@pelen/kit" }]);
   });
 

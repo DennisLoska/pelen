@@ -39,6 +39,6 @@ updates:
     groups:
       npm-demo:
         patterns: ["*"]
-        # Still 0.x, so its minor updates change a range that must match the Starter App.
-        exclude-patterns: ["@hono/vite-dev-server"]
+        # Still 0.x, so their minor updates change ranges that must match the Starter App or the kit's peers.
+        exclude-patterns: ["@hono/vite-dev-server", "@kobalte/core", "class-variance-authority"]
         update-types: [minor, patch]
