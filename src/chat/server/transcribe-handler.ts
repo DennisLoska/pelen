@@ -26,12 +26,18 @@ import {
 } from "../transcribe-policy.js";
 import { readAttachmentBytes } from "./attachment-bytes.js";
 import { SAFE_CHAT_ERROR_MESSAGES } from "./error-map.js";
-import { createOriginGuard, normalizeAllowedOrigins } from "./origin-guard.js";
-import { isAbortError } from "./tool-loop.js";
+import {
+  cancelBodyQuietly,
+  declaredBodyLength,
+  hasEncodedBody,
+  isPrintableAscii,
+  jsonResponse,
+  requestCancelled,
+} from "./http-internal.js";
+import { createOriginGuard, CROSS_ORIGIN_MESSAGE, normalizeAllowedOrigins } from "./origin-guard.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
-const DIGITS_RE = /^\d+$/;
 const MAX_ENCODED_HEADER_LEN = 1_024;
 const MAX_ENCODED_PROMPT_HEADER_LEN = 8_192;
 
@@ -44,7 +50,7 @@ export const MULTIPART_TRANSCRIBE_OVERHEAD_BYTES = 65_536;
 
 const HANDLER_MESSAGES = {
   methodNotAllowed: "Method not allowed.",
-  crossOrigin: "Cross-origin requests are not allowed.",
+  crossOrigin: CROSS_ORIGIN_MESSAGE,
   unauthorized: "Unauthorized.",
   unsupportedEncoding: "Unsupported Content-Encoding for audio transcription.",
   unsupportedMediaType: "Unsupported audio media type.",
@@ -131,14 +137,6 @@ export interface AuthorizedTranscribeRequest<Ctx = undefined> {
   readonly onError?: (error: unknown, ctx: Ctx | undefined) => void;
 }
 
-function cancelBodyQuietly(request: Request): void {
-  try {
-    void request.body?.cancel().catch(() => undefined);
-  } catch {
-    // Body may already be locked or disturbed.
-  }
-}
-
 function reportError<Ctx>(
   onError: ((error: unknown, ctx: Ctx | undefined) => void) | undefined,
   error: unknown,
@@ -168,12 +166,10 @@ function withNoStore(response: Response): Response {
   });
 }
 
-function jsonResponse(status: number, body: unknown, headers: HeadersInit = {}): Response {
+function nosniffJson(status: number, body: unknown, headers?: HeadersInit): Response {
   const h = new Headers(headers);
-  h.set("content-type", "application/json; charset=utf-8");
-  h.set("cache-control", "no-store");
   h.set("x-content-type-options", "nosniff");
-  return new Response(JSON.stringify(body), { status, headers: h });
+  return jsonResponse(status, body, h);
 }
 
 function errorResponse(
@@ -182,7 +178,7 @@ function errorResponse(
   message: string,
   options: { retryable?: boolean; headers?: HeadersInit } = {},
 ): Response {
-  return jsonResponse(
+  return nosniffJson(
     status,
     {
       error: {
@@ -195,21 +191,12 @@ function errorResponse(
   );
 }
 
-function requestCancelled(request: Request, error: unknown): boolean {
+/** Like `requestCancelled`, and also accepts the Router's own `aborted` error. */
+function transcriptionCancelled(request: Request, error: unknown): boolean {
   return (
-    request.signal.aborted &&
-    (isAbortError(error) ||
-      error === request.signal.reason ||
-      (error instanceof PelenError && error.code === "aborted"))
+    requestCancelled(request, error) ||
+    (request.signal.aborted && error instanceof PelenError && error.code === "aborted")
   );
-}
-
-function isPrintableAscii(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code > 0x7e) return false;
-  }
-  return true;
 }
 
 function decodeEncodedHeader(raw: string | null, maxLen: number): string | null | undefined {
@@ -349,23 +336,12 @@ interface ParsedAudioPayload {
 }
 
 function parseContentLength(request: Request, maxAllowed: number): number | undefined | Response {
-  const rawLength = request.headers.get("content-length");
-  if (rawLength === null) return undefined;
-  const trimmed = rawLength.trim();
-  if (!DIGITS_RE.test(trimmed)) {
-    cancelBodyQuietly(request);
-    return errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed > maxAllowed) {
-    cancelBodyQuietly(request);
-    return errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
-  }
-  if (parsed === 0) {
-    cancelBodyQuietly(request);
-    return errorResponse(400, "bad_request", HANDLER_MESSAGES.emptyBody);
-  }
-  return parsed;
+  const declared = declaredBodyLength(request, maxAllowed);
+  if (typeof declared !== "string") return declared;
+  cancelBodyQuietly(request);
+  return declared === "empty"
+    ? errorResponse(400, "bad_request", HANDLER_MESSAGES.emptyBody)
+    : errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
 }
 
 async function parseMultipartAudio(
@@ -389,7 +365,7 @@ async function parseMultipartAudio(
     if (error instanceof RangeError) {
       return errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
     }
-    if (requestCancelled(request, error)) {
+    if (transcriptionCancelled(request, error)) {
       return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
     }
     onError?.(error);
@@ -535,7 +511,7 @@ async function parseRawAudio(
     if (error instanceof RangeError) {
       return errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
     }
-    if (requestCancelled(request, error)) {
+    if (transcriptionCancelled(request, error)) {
       return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
     }
     onError?.(error);
@@ -575,13 +551,9 @@ export async function handleAuthorizedTranscribeRequest<Ctx = undefined>(
     return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
   }
 
-  const contentEncoding = request.headers.get("content-encoding");
-  if (contentEncoding !== null) {
-    const normalizedEncoding = contentEncoding.trim().toLowerCase();
-    if (normalizedEncoding !== "" && normalizedEncoding !== "identity") {
-      cancelBodyQuietly(request);
-      return errorResponse(415, "bad_request", HANDLER_MESSAGES.unsupportedEncoding);
-    }
+  if (hasEncodedBody(request)) {
+    cancelBodyQuietly(request);
+    return errorResponse(415, "bad_request", HANDLER_MESSAGES.unsupportedEncoding);
   }
 
   const rawContentType = request.headers.get("content-type");
@@ -616,7 +588,7 @@ export async function handleAuthorizedTranscribeRequest<Ctx = undefined>(
     try {
       resolvedRoute = await route(ctx);
     } catch (error) {
-      if (requestCancelled(request, error)) {
+      if (transcriptionCancelled(request, error)) {
         return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
       }
       report(error);
@@ -652,9 +624,9 @@ export async function handleAuthorizedTranscribeRequest<Ctx = undefined>(
       ...(result.language !== undefined ? { language: result.language } : {}),
       ...(result.durationSec !== undefined ? { durationSec: result.durationSec } : {}),
     };
-    return jsonResponse(200, payload);
+    return nosniffJson(200, payload);
   } catch (error) {
-    if (requestCancelled(request, error)) {
+    if (transcriptionCancelled(request, error)) {
       return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
     }
     report(error);
@@ -796,7 +768,7 @@ export function createChatTranscribeHandler<Ctx = undefined>(
         if (error instanceof Response) {
           return withNoStore(error);
         }
-        if (requestCancelled(request, error)) {
+        if (transcriptionCancelled(request, error)) {
           return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
         }
         reportError(onError, error, undefined);

@@ -151,8 +151,13 @@ export const server = createPelenServer<string>({
   routes: [chatRoute({ path: "/eval/copilot", engine: copilotEngine })],
 });
 
-// Standalone alternatives require their own access control.
-export const handleEval = createEvalHandler({ engine, basePath: "/api/eval" });
+// Standalone alternatives need their own `authorize`, plus `csrf: {}` to opt in to the Origin Guard.
+export const handleEval = createEvalHandler({
+  engine,
+  basePath: "/api/eval",
+  authorize: async (req) => (await verifyReviewer(req)) !== null,
+  csrf: {},
+});
 
 // Optional typed tRPC v11 router
 export const appRouter = createPelenRouter({

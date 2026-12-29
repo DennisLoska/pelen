@@ -72,6 +72,7 @@ export const handleTrpc = createPelenFetchHandler({
   router: appRouter,
   endpoint: "/api/trpc",
   maxBodyBytes: 1024 * 1024,
+  csrf: {}, // opt-in Origin Guard for standalone mounts
 });
 
 // Or mount directly inside Hono with zero Hono runtime dependency:
@@ -79,6 +80,7 @@ export const handleTrpc = createPelenFetchHandler({
 ```
 
 - **Built-in hardening:** `createPelenFetchHandler` enforces `maxBodyBytes` (default 1 MiB), sets `cache-control: no-store`, and sanitizes Zod validation errors without leaking stack traces or provider secrets.
+- **Opt-in Origin Guard:** pass `csrf: {}` (or `{ allowedOrigins, allowedHosts }`) to `createPelenFetchHandler` or `createHonoTrpcRoute` to answer cross-origin mutations with a `403` `FORBIDDEN` tRPC error before `createContext` runs. Omitted means no guard. Leave it unset when the handler is a Custom Route of `createPelenServer`, which already applies [its own guard](server.md#standalone-handlers).
 - **Authenticated principals:** when using a typed context (`Ctx`), pass `createContext` to `createPelenFetchHandler` and create a shared instance with `createPelenTrpc<PelenTrpcContext<Ctx>>`. Pass that `trpc` instance to `createUsageTrpcRouter({ service, trpc })` so `UsageService.resolveQuery(ctx, query)` receives the authenticated principal.
 
 ## Client adapters

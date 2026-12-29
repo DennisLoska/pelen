@@ -29,14 +29,21 @@ import {
 import { chatEngineControls, type ChatEngine } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES } from "./error-map.js";
 import {
+  cancelBodyQuietly,
+  declaredBodyLength,
+  hasEncodedBody,
+  isPrintableAscii,
+  jsonResponse,
+} from "./http-internal.js";
+import {
   createOriginGuard,
+  CROSS_ORIGIN_MESSAGE,
   isUnsafeMethod,
   normalizeAllowedOrigins,
 } from "./origin-guard.js";
 import { isAbortError } from "./tool-loop.js";
 
 const MAX_ENCODED_FILENAME_LENGTH = 1024;
-const DIGITS_RE = /^\d+$/;
 
 const CAPACITY_EXCEEDED_MESSAGE =
   "Attachment storage is temporarily full. Please try again later.";
@@ -44,7 +51,7 @@ const CAPACITY_EXCEEDED_MESSAGE =
 const HANDLER_MESSAGES = {
   notFound: "Not found.",
   methodNotAllowed: "Method not allowed.",
-  crossOrigin: "Cross-origin requests are not allowed.",
+  crossOrigin: CROSS_ORIGIN_MESSAGE,
   unsupportedMediaType: "Unsupported attachment media type.",
   unsupportedEncoding: "Unsupported Content-Encoding for attachment upload.",
   invalidFilename: "Invalid attachment filename.",
@@ -119,14 +126,6 @@ export interface CreateChatAttachmentsHandlerOptions<Ctx = undefined> {
 /** Fetch-standard Chat Attachments Handler serving binary uploads, ranged downloads and deletes. */
 export type ChatAttachmentsHandler = (request: Request) => Promise<Response>;
 
-function cancelBodyQuietly(request: Request): void {
-  try {
-    void request.body?.cancel().catch(() => undefined);
-  } catch {
-    // Body may already be locked or disturbed.
-  }
-}
-
 function reportError<Ctx>(
   onError: ((error: unknown, ctx: Ctx | undefined) => void) | undefined,
   error: unknown,
@@ -168,31 +167,15 @@ function errorResponse(
   if (options.headOnly === true) {
     return new Response(null, { status, headers });
   }
-  headers.set("content-type", "application/json; charset=utf-8");
-  return new Response(
-    JSON.stringify({
-      error: {
-        code,
-        message,
-        retryable: options.retryable === true,
-      },
-    }),
-    { status, headers },
+  return jsonResponse(
+    status,
+    { error: { code, message, retryable: options.retryable === true } },
+    headers,
   );
 }
 
 function unavailableResponse(headOnly: boolean): Response {
   return errorResponse(404, "not_found", ATTACHMENT_UNAVAILABLE_MESSAGE, { headOnly });
-}
-
-function isPrintableAscii(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x20 || code > 0x7e) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function parseUploadedFilename(request: Request): string | null {
@@ -254,13 +237,9 @@ async function handleUpload<Ctx>(
   onError?: (error: unknown, ctx: Ctx | undefined) => void,
 ): Promise<Response> {
   // 1. Validate Content-Encoding (identity or absent) and single allowed Content-Type.
-  const contentEncoding = request.headers.get("content-encoding");
-  if (contentEncoding !== null) {
-    const normalizedEncoding = contentEncoding.trim().toLowerCase();
-    if (normalizedEncoding !== "" && normalizedEncoding !== "identity") {
-      cancelBodyQuietly(request);
-      return errorResponse(415, "bad_request", HANDLER_MESSAGES.unsupportedEncoding);
-    }
+  if (hasEncodedBody(request)) {
+    cancelBodyQuietly(request);
+    return errorResponse(415, "bad_request", HANDLER_MESSAGES.unsupportedEncoding);
   }
 
   const rawContentType = request.headers.get("content-type");
@@ -278,24 +257,12 @@ async function handleUpload<Ctx>(
   }
 
   // 3. Validate declared Content-Length (if present).
-  let declaredLength: number | undefined;
-  const rawLength = request.headers.get("content-length");
-  if (rawLength !== null) {
-    const trimmed = rawLength.trim();
-    if (!DIGITS_RE.test(trimmed)) {
-      cancelBodyQuietly(request);
-      return errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isSafeInteger(parsed) || parsed > service.limits.maxFileBytes) {
-      cancelBodyQuietly(request);
-      return errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
-    }
-    if (parsed === 0) {
-      cancelBodyQuietly(request);
-      return errorResponse(400, "bad_request", HANDLER_MESSAGES.emptyBody);
-    }
-    declaredLength = parsed;
+  const declaredLength = declaredBodyLength(request, service.limits.maxFileBytes);
+  if (typeof declaredLength === "string") {
+    cancelBodyQuietly(request);
+    return declaredLength === "empty"
+      ? errorResponse(400, "bad_request", HANDLER_MESSAGES.emptyBody)
+      : errorResponse(413, "bad_request", HANDLER_MESSAGES.tooLarge);
   }
 
   // 4. Stream body with strict byte cap and declared-length enforcement.

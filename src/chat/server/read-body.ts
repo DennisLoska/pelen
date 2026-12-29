@@ -1,11 +1,17 @@
+import { cancelBodyQuietly } from "./http-internal.js";
+
 /** Marks a request body that exceeded its byte limit. */
 export const TOO_LARGE = Symbol("too-large");
 
-/** Reads a request body as text, stopping as soon as it exceeds `maxBytes`. */
+/**
+ * Reads a request body as text, stopping as soon as it exceeds `maxBytes`.
+ *
+ * Cancellation is never awaited: a request stream whose `cancel()` stalls must not delay the 413.
+ */
 export async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
   const declared = req.headers.get("content-length");
   if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > maxBytes) {
-    await req.body?.cancel().catch(() => {});
+    cancelBodyQuietly(req);
     return TOO_LARGE;
   }
   if (req.body === null) {
@@ -31,7 +37,7 @@ export async function readBody(req: Request, maxBytes: number): Promise<string |
     }
   } finally {
     if (!complete) {
-      await reader.cancel().catch(() => {});
+      void reader.cancel().catch(() => {});
     }
     try {
       reader.releaseLock();

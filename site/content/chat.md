@@ -2,7 +2,7 @@
 
 `@pelen/kit/chat` defines Chat Protocol v1: an isomorphic SSE streaming protocol, pure reducer, and client transports. `@pelen/kit/chat/server` adds Fetch-standard handlers wired to `@pelen/kit/ai`.
 
-> **Want everything mounted in one step?** [`createPelenServer`](server.md) mounts chat, sessions, attachments, AI settings, and usage reporting behind one Fetch handler with shared `authorize` and Origin Guard. Use the standalone handlers below when composing routes yourself.
+> **Want everything mounted in one step?** [`createPelenServer`](server.md) mounts chat, sessions, attachments, AI settings, and usage reporting behind one Fetch handler with shared `authorize` and Origin Guard. Use the standalone handlers below when composing routes yourself, and pass them [`csrf: {}`](server.md#standalone-handlers) to opt in to the same Origin Guard.
 
 ## Server setup & SolidJS
 
@@ -32,6 +32,8 @@ const options = {
     const session = await verifySession(req);
     return session ? { userId: session.userId } : null;
   },
+  // Opt in to the Origin Guard: 403 for cross-origin writes. Omitted means no guard.
+  csrf: {},
   system: "You are a concise assistant.",
   tools: [statusTool],
   maxToolSteps: 6,
@@ -127,7 +129,7 @@ interface ChatSessionStore<Ctx> {
 }
 ```
 
-Mount `createChatSessionsHandler({ store, authorize, basePath?, onError? })` for HTTP CRUD (all responses set `cache-control: no-store`; guard `PATCH` and `DELETE` against CSRF with cookie auth, or use `createPelenServer`'s Origin Guard):
+Mount `createChatSessionsHandler({ store, authorize, csrf?, basePath?, onError? })` for HTTP CRUD (all responses set `cache-control: no-store`; with cookie auth, pass `csrf: {}` to guard `PATCH` and `DELETE`, or use `createPelenServer`):
 
 | Method & path | Body / response | Notes |
 | --- | --- | --- |

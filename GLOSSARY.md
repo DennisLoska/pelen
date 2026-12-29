@@ -1071,6 +1071,8 @@ _Considered_: UI locale provider, i18n context, UI dictionary context.
 
 The built-in CSRF and allowed-host protection of a Pelen Server. When `csrf.allowedHosts` is configured, it validates the request URL authority and `Host` header (ignoring `X-Forwarded-Host`) on every HTTP method including `GET`, `HEAD`, and `OPTIONS`. After that check passes (or when `allowedHosts` is omitted), safe methods pass and unsafe methods first allow exact `csrf.allowedOrigins` matches, then decide by `Sec-Fetch-Site` when present, otherwise allowing requests without `Origin` and checking any supplied `Origin` against the request URL host and `Host` header when present. Rejections return 403; `csrf: false` disables both checks.
 
+Standalone handlers (`createChatHandler`, `createChatSessionsHandler`, the AI Settings handlers, `createEvalHandler` and `createPelenFetchHandler`) take the same `csrf` option as an opt-in: omitted means no guard and `csrf: {}` enables it. `createChatAttachmentsHandler` and `createChatTranscribeHandler` always guard `POST` and `DELETE` and take a flat `allowedOrigins`.
+
 _Considered_: CSRF middleware, same-origin check, CORS (CORS is a different, host-owned concern).
 
 ### Custom Route
