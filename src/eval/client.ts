@@ -74,7 +74,8 @@ export interface CreateEvalClientOptions {
  * Error raised by {@link EvalClient} methods when the Eval Handler answers with a non-2xx status or an incompatible stream.
  *
  * The message and `code` come from the JSON error body (`{ error: { code, message } }`,
- * `{ error }` or `{ code, message }`) when present, else from the plain-text body or the HTTP status.
+ * `{ error }` or `{ code, message }`) when present, else from a short single-line plain-text body or
+ * the HTTP status. At most 65,536 bytes of the body are read.
  */
 export class EvalClientError extends Error {
   /** HTTP status of the failed response. */
@@ -100,6 +101,9 @@ export class EvalClientError extends Error {
 
 type FetchFn = (...args: Parameters<typeof globalThis.fetch>) => ReturnType<typeof globalThis.fetch>;
 
+const MAX_ERROR_RESPONSE_BYTES = 65_536;
+const MAX_ERROR_MESSAGE_CHARS = 200;
+
 const defaultFetch: FetchFn = (input, init) => globalThis.fetch(input, init);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -121,20 +125,49 @@ async function resolveHeaders(
   return headers;
 }
 
+/** Reads an error body as text, or resolves to `""` when it is too large or unreadable. */
+async function readErrorText(response: Response): Promise<string> {
+  try {
+    if (response.body === null) {
+      return "";
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    let text = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        return text + decoder.decode();
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_ERROR_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return "";
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return "";
+  }
+}
+
+/** Whether a non-JSON error body is safe to show as a message, unlike an HTML page or stack trace. */
+function isShortPlainText(text: string, contentType: string | null): boolean {
+  return (
+    (contentType === null || /^\s*text\/plain\s*(;|$)/i.test(contentType)) &&
+    text.length > 0 &&
+    text.length <= MAX_ERROR_MESSAGE_CHARS &&
+    !text.startsWith("<") &&
+    !/[\p{Cc}\u2028\u2029]/u.test(text)
+  );
+}
+
 async function parseErrorResponse(response: Response): Promise<EvalClientError> {
   const fallback = `Eval request failed: HTTP ${response.status}${
     response.statusText ? ` ${response.statusText}` : ""
   }`;
-  let text: string;
-  try {
-    text = await response.text();
-  } catch {
-    return new EvalClientError(fallback, response.status);
-  }
-
-  if (text.length === 0) {
-    return new EvalClientError(fallback, response.status);
-  }
+  const text = await readErrorText(response);
 
   try {
     const parsed: unknown = JSON.parse(text);
@@ -152,7 +185,11 @@ async function parseErrorResponse(response: Response): Promise<EvalClientError> 
       }
     }
   } catch {
-    // Non-JSON error body; fall through to plain text.
+    const message = text.trim();
+    return new EvalClientError(
+      isShortPlainText(message, response.headers.get("content-type")) ? message : fallback,
+      response.status,
+    );
   }
 
   return new EvalClientError(text, response.status);
@@ -408,7 +445,7 @@ export function createEvalClient(options: CreateEvalClientOptions = {}): EvalCli
     } finally {
       signal?.removeEventListener("abort", onAbort);
       if (!doneReading) {
-        await reader.cancel().catch(() => {});
+        void reader.cancel().catch(() => {});
       }
       try {
         reader.releaseLock();

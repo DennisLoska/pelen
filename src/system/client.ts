@@ -68,6 +68,9 @@ function parseSnapshotData(data: string): SystemSnapshot | undefined {
   }
 }
 
+// Limit for one event: the pending line plus the `data:` lines collected so far.
+const MAX_FRAME_CHARS = 4_194_304;
+
 function createFrameParser(): {
   push(chunk: Uint8Array): ParsedSseFrame[];
   flush(): ParsedSseFrame[];
@@ -77,6 +80,13 @@ function createFrameParser(): {
   let skipLeadingLf = false;
   let eventName: string | undefined;
   let dataLines: string[] = [];
+  let dataChars = 0;
+
+  function assertWithinCap(pendingChars: number): void {
+    if (dataChars + pendingChars > MAX_FRAME_CHARS) {
+      throw new Error(`System telemetry SSE event exceeds the maximum size of ${MAX_FRAME_CHARS} characters`);
+    }
+  }
 
   function dispatch(out: ParsedSseFrame[]): void {
     if (dataLines.length > 0) {
@@ -84,6 +94,7 @@ function createFrameParser(): {
     }
     eventName = undefined;
     dataLines = [];
+    dataChars = 0;
   }
 
   function processLine(line: string, out: ParsedSseFrame[]): void {
@@ -97,7 +108,10 @@ function createFrameParser(): {
     let value = colon === -1 ? "" : line.slice(colon + 1);
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "event") eventName = value;
-    else if (field === "data") dataLines.push(value);
+    else if (field === "data") {
+      dataLines.push(value);
+      dataChars += line.length + 1;
+    }
   }
 
   function drain(final: boolean, out: ParsedSseFrame[]): void {
@@ -116,6 +130,7 @@ function createFrameParser(): {
       }
       if (nl === -1) break;
       const ch = buffer[nl];
+      assertWithinCap(nl - start);
       processLine(buffer.slice(start, nl), out);
       if (ch === "\n") {
         start = nl + 1;
@@ -127,6 +142,7 @@ function createFrameParser(): {
       }
     }
     if (start > 0) buffer = buffer.slice(start);
+    assertWithinCap(buffer.length);
     if (final) {
       skipLeadingLf = false;
       if (buffer.length > 0) {
@@ -139,7 +155,13 @@ function createFrameParser(): {
 
   return {
     push(chunk) {
-      buffer += decoder.decode(chunk, { stream: true });
+      const text = decoder.decode(chunk, { stream: true });
+      buffer += text;
+      // Without a line break there is nothing to parse, so skip rescanning the pending line.
+      if (!skipLeadingLf && !/[\r\n]/.test(text)) {
+        assertWithinCap(buffer.length);
+        return [];
+      }
       const out: ParsedSseFrame[] = [];
       drain(false, out);
       return out;
@@ -221,7 +243,8 @@ export async function fetchSystemSnapshot(
  * work and there is no automatic reconnect; callers re-invoke `stream()` to reconnect.
  * Both methods reject with an `Error` when a response status is not 2xx; `snapshot()` also
  * rejects with an `Error` when the JSON payload is invalid or the stream closes before emitting
- * a snapshot, and with the abort reason when its `signal` is aborted.
+ * a snapshot, and with the abort reason when its `signal` is aborted. A single event larger than
+ * 4,194,304 characters cancels the stream and rejects with an `Error`.
  * @example
  * ```ts
  * import { sseSystemTelemetryClient } from "@pelen/kit/system";
@@ -334,7 +357,7 @@ export function sseSystemTelemetryClient(
       }
     } finally {
       signal?.removeEventListener("abort", onAbort);
-      if (!doneReading) await reader.cancel().catch(() => {});
+      if (!doneReading) void reader.cancel().catch(() => {});
       try {
         reader.releaseLock();
       } catch {

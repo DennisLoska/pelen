@@ -7,6 +7,7 @@ import {
   type ChatTransport,
 } from "../protocol.js";
 import { chatEndpoints } from "../endpoints.js";
+import { isAbortError } from "../http-internal.js";
 import { createSSEParser, parseChatEvent } from "../sse.js";
 
 /** Options for {@link sseTransport}. */
@@ -118,14 +119,6 @@ async function isSupersededConflict(response: Response, signal: AbortSignal): Pr
     if (!finished) void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-}
-
-function isAbortError(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { name?: unknown }).name === "AbortError"
-  );
 }
 
 function hasUrlGetter(options: object): boolean {
@@ -320,6 +313,8 @@ export function sseTransport(options: SSETransportOptions = {}): ChatTransport {
         yield { type: "aborted" };
         return;
       }
+      // Release the connection now: the consumer may never resume after the error event.
+      void reader.cancel().catch(() => {});
       yield {
         type: "error",
         code: "unavailable",
@@ -329,11 +324,7 @@ export function sseTransport(options: SSETransportOptions = {}): ChatTransport {
     } finally {
       signal.removeEventListener("abort", onAbort);
       if (!finished) {
-        if (signal.aborted) {
-          void reader.cancel().catch(() => {});
-        } else {
-          await reader.cancel().catch(() => {});
-        }
+        void reader.cancel().catch(() => {});
       }
       try {
         reader.releaseLock();

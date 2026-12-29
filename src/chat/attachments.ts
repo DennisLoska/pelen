@@ -5,12 +5,12 @@ import {
   normalizeAttachmentMimeType,
 } from "./attachment-policy.js";
 import { chatEndpoints } from "./endpoints.js";
+import { isAbortError, isRecord, readBoundedText, readErrorBody } from "./http-internal.js";
 import { safeMediaUrl } from "./media-url.js";
 import type { ChatAttachmentRef } from "./protocol.js";
 
 const HTTP_SCHEME_RE = /^https?:\/\//i;
 const MAX_UPLOAD_RESPONSE_BYTES = 65_536;
-const MAX_ERROR_RESPONSE_BYTES = 16_384;
 
 /** Options for {@link uploadChatAttachment}. */
 export interface UploadChatAttachmentOptions {
@@ -124,25 +124,6 @@ export class ChatAttachmentUploadError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { name?: unknown }).name === "AbortError"
-  );
-}
-
-function createAbortError(signal?: AbortSignal): unknown {
-  if (signal !== undefined && signal.reason !== undefined) {
-    return signal.reason;
-  }
-  return new DOMException("The operation was aborted.", "AbortError");
-}
-
 function resolveCollectionUrl(options?: { url?: string; apiBase?: string }): string {
   if (options?.url !== undefined) {
     const trimmed = options.url.trim();
@@ -236,15 +217,6 @@ function isValidCanonicalAttachmentUrl(rawUrl: string, collectionUrl: string, id
   return rawUrl.startsWith("/") && rawUrl === expectedPath;
 }
 
-function isJsonContentType(contentType: string | null): boolean {
-  if (contentType === null) {
-    return false;
-  }
-  const semi = contentType.indexOf(";");
-  const essence = (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
-  return essence === "application/json" || essence.endsWith("+json");
-}
-
 function defaultHttpError(status: number): ChatAttachmentUploadError {
   if (status === 401 || status === 403) {
     return new ChatAttachmentUploadError(
@@ -302,103 +274,21 @@ function defaultHttpError(status: number): ChatAttachmentUploadError {
   );
 }
 
-async function readBoundedText(
-  response: Response,
-  maxBytes: number,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  if (signal?.aborted) {
-    void response.body?.cancel().catch(() => {});
-    throw createAbortError(signal);
-  }
-  if (response.body === null) {
-    return "";
-  }
-
-  const reader = response.body.getReader();
-  const onAbort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-
-  const decoder = new TextDecoder();
-  let totalBytes = 0;
-  let text = "";
-  let finished = false;
-
-  try {
-    while (true) {
-      if (signal?.aborted) {
-        throw createAbortError(signal);
-      }
-      const { value, done } = await reader.read();
-      if (signal?.aborted) {
-        throw createAbortError(signal);
-      }
-      if (done) {
-        finished = true;
-        text += decoder.decode();
-        return text;
-      }
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } catch (error) {
-    if (signal?.aborted || isAbortError(error)) {
-      throw error;
-    }
-    return null;
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    if (!finished) {
-      void reader.cancel().catch(() => {});
-    }
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore if reader lock was already released.
-    }
-  }
-}
-
 async function mapErrorResponse(
   response: Response,
   signal?: AbortSignal,
 ): Promise<ChatAttachmentUploadError> {
   const fallback = defaultHttpError(response.status);
-  if (!isJsonContentType(response.headers.get("content-type"))) {
-    void response.body?.cancel().catch(() => {});
+  const body = await readErrorBody(response, signal);
+  if (body?.code === undefined || body.message === undefined) {
     return fallback;
   }
-
-  const rawText = await readBoundedText(response, MAX_ERROR_RESPONSE_BYTES, signal);
-  if (rawText === null || rawText.trim().length === 0) {
-    return fallback;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return fallback;
-  }
-
-  if (isRecord(parsed) && isRecord(parsed.error)) {
-    const err = parsed.error;
-    const code = typeof err.code === "string" && err.code.trim().length > 0 ? err.code : undefined;
-    const message =
-      typeof err.message === "string" && err.message.trim().length > 0 ? err.message : undefined;
-    const retryable = typeof err.retryable === "boolean" ? err.retryable : fallback.retryable;
-
-    if (code !== undefined && message !== undefined) {
-      return new ChatAttachmentUploadError(message, response.status, code, retryable);
-    }
-  }
-
-  return fallback;
+  return new ChatAttachmentUploadError(
+    body.message,
+    response.status,
+    body.code,
+    body.retryable ?? fallback.retryable,
+  );
 }
 
 /**

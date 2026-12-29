@@ -573,6 +573,10 @@ export function encodeEvalSSE(event: EvalEvent, id?: number | string): string {
   return `${idPrefix}event: ${event.type}\ndata: ${payload}\n\n`;
 }
 
+// Limit for one event: the pending line plus the `data:` lines collected so far. One artifact data
+// URI may be 5 MiB, and a `case_result` can carry several.
+const MAX_SSE_EVENT_CHARS = 33_554_432;
+
 /**
  * Creates an incremental parser that turns Eval Protocol SSE bytes or text into validated Eval Events.
  *
@@ -582,6 +586,8 @@ export function encodeEvalSSE(event: EvalEvent, id?: number | string): string {
  * @param options - Event and error callbacks.
  * @returns An {@link EvalSSEParser}; call {@link EvalSSEParser.flush} when the stream ends.
  * @remarks Malformed JSON or invalid events are reported to `onError` as plain `Error` values and never thrown.
+ * One event may span at most 33,554,432 characters. A larger event is reported to `onError` once, and
+ * the parser ignores everything after it.
  * @example
  * ```ts
  * import { createEvalSSEParser } from "@pelen/kit/eval";
@@ -603,6 +609,22 @@ export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParse
   let buffer = "";
   let skipLeadingLf = false;
   let dataLines: string[] = [];
+  let dataChars = 0;
+  let overflowed = false;
+
+  // Reports an event over the cap once; the parser then ignores the rest of the stream.
+  function exceedsCap(pendingChars: number): boolean {
+    if (dataChars + pendingChars <= MAX_SSE_EVENT_CHARS) {
+      return false;
+    }
+    overflowed = true;
+    buffer = "";
+    dataLines = [];
+    options.onError?.(
+      new Error(`Eval SSE event exceeds the maximum size of ${MAX_SSE_EVENT_CHARS} characters`),
+    );
+    return true;
+  }
 
   function dispatch(): void {
     if (dataLines.length === 0) {
@@ -610,6 +632,7 @@ export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParse
     }
     const raw = dataLines.join("\n");
     dataLines = [];
+    dataChars = 0;
 
     let parsed: unknown;
     try {
@@ -647,6 +670,7 @@ export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParse
     }
     if (field === "data") {
       dataLines.push(value);
+      dataChars += line.length + 1;
     }
   }
 
@@ -672,6 +696,9 @@ export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParse
         break;
       }
       const ch = buffer[newlineIndex];
+      if (exceedsCap(newlineIndex - start)) {
+        return;
+      }
       processLine(buffer.slice(start, newlineIndex));
       if (ch === "\n") {
         start = newlineIndex + 1;
@@ -686,6 +713,9 @@ export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParse
     if (start > 0) {
       buffer = buffer.slice(start);
     }
+    if (exceedsCap(buffer.length)) {
+      return;
+    }
 
     if (final) {
       skipLeadingLf = false;
@@ -699,12 +729,23 @@ export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParse
 
   return {
     feed(chunk: string | Uint8Array): void {
+      if (overflowed) {
+        return;
+      }
       const text =
         typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
       buffer += text;
+      // Without a line break there is nothing to parse, so skip rescanning the pending line.
+      if (!skipLeadingLf && !/[\r\n]/.test(text)) {
+        exceedsCap(buffer.length);
+        return;
+      }
       drain(false);
     },
     flush(): void {
+      if (overflowed) {
+        return;
+      }
       buffer += decoder.decode();
       drain(true);
     },
