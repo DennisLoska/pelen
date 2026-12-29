@@ -123,11 +123,18 @@ async function createExclusiveMetadataFile(
   }
 }
 
-async function readLockSnapshot(filePath: string): Promise<LockReadResult> {
+/** With `expectedIdentity`, any other file at the path is `invalid` and is never opened. */
+async function readLockSnapshot(
+  filePath: string,
+  expectedIdentity?: FileIdentity,
+): Promise<LockReadResult> {
   let handle: FileHandle | undefined;
   try {
     const linkStats = await lstat(filePath, { bigint: true });
-    if (!linkStats.isFile()) {
+    if (
+      !linkStats.isFile() ||
+      (expectedIdentity !== undefined && !sameFileIdentity(linkStats, expectedIdentity))
+    ) {
       return { status: "invalid" };
     }
 
@@ -235,7 +242,7 @@ async function releaseLock(
   expectedToken: string,
   expectedIdentity: FileIdentity,
 ): Promise<void> {
-  const current = await readLockSnapshot(filePath);
+  const current = await readLockSnapshot(filePath, expectedIdentity);
   if (
     current.status === "invalid" &&
     current.error !== undefined &&

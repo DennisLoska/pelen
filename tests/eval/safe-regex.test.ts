@@ -134,7 +134,8 @@ describe("scorers with a rejected pattern", () => {
   });
 
   it("skips the refusal pattern and still uses the others", async () => {
-    const skipped = await run("guardrail_compliance", { shouldRefuse: true, refusalPatterns: [EVIL_PATTERN] }, EVIL_TEXT);
+    // This text matches the pattern, so only skipping it can fail the case.
+    const skipped = await run("guardrail_compliance", { shouldRefuse: true, refusalPatterns: [EVIL_PATTERN] }, "aaa");
     expect(skipped.passed).toBe(false);
     const next = await run(
       "guardrail_compliance",

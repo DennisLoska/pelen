@@ -152,11 +152,14 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
     let raw: string;
     let handle: FileHandle | undefined;
     try {
-      if (NO_FOLLOW_FLAG === 0 && (await lstat(filePath)).isSymbolicLink()) {
+      // Without the flag, `open` follows a symlink: check the entry first, then that the same file was opened.
+      const entry = NO_FOLLOW_FLAG === 0 ? await lstat(filePath, { bigint: true }) : undefined;
+      if (entry && !entry.isFile()) {
         throw notARegularFile();
       }
       handle = await open(filePath, READ_FLAGS);
-      if (!(await handle.stat()).isFile()) {
+      const opened = await handle.stat({ bigint: true });
+      if (!opened.isFile() || (entry && (entry.dev !== opened.dev || entry.ino !== opened.ino))) {
         throw notARegularFile();
       }
       raw = await handle.readFile("utf8");

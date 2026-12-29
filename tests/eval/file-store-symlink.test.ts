@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +26,7 @@ describe.skipIf(process.platform === "win32")("fileEvalStore record files", () =
   });
   afterEach(async () => {
     vi.doUnmock("node:fs");
+    vi.doUnmock("node:fs/promises");
     vi.resetModules();
     await rm(base, { recursive: true, force: true });
   });
@@ -94,14 +95,36 @@ describe.skipIf(process.platform === "win32")("fileEvalStore record files", () =
       const actual = await importOriginal<typeof import("node:fs")>();
       return { ...actual, constants: { ...actual.constants, O_NOFOLLOW: undefined } };
     });
+    /** Runs once, right after the next `lstat`, to swap a record between check and open. */
+    let afterLstat: (() => Promise<void>) | undefined;
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      const racingLstat = async (...args: Parameters<typeof actual.lstat>) => {
+        const stats = await actual.lstat(...args);
+        const swap = afterLstat;
+        afterLstat = undefined;
+        await swap?.();
+        return stats;
+      };
+      return { ...actual, lstat: racingLstat };
+    });
     const { fileEvalStore: storeWithoutFlag } = await import("../../src/eval/fs/file-store.js");
     await writeFile(join(base, "outside.json"), JSON.stringify(dataset("linked")));
     await symlink(join(base, "outside.json"), join(dir, "datasets", "linked.json"));
+    await mkdir(join(dir, "datasets", "folder.json"));
 
     const store = storeWithoutFlag({ dir });
+    await expect(store.getDataset("folder")).rejects.toMatchObject(REFUSED);
     await expect(store.getDataset("linked")).rejects.toMatchObject(REFUSED);
     await expect(store.getDataset("missing")).resolves.toBeNull();
     await store.saveDataset(dataset("ds"));
     await expect(store.getDataset("ds")).resolves.toEqual(dataset("ds"));
+
+    const record = join(dir, "datasets", "ds.json");
+    afterLstat = async () => {
+      await unlink(record);
+      await symlink(join(base, "outside.json"), record);
+    };
+    await expect(store.getDataset("ds")).rejects.toMatchObject(REFUSED);
   });
 });

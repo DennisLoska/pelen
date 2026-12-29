@@ -83,4 +83,14 @@ describe("withFileLock release", () => {
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("reports a lock that it cannot read", async () => {
     await expect(withFileLock(path, 100, async () => chmod(lockPath, 0o000))).rejects.toMatchObject({ code: "EACCES" });
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("ignores a foreign lock that it cannot read", async () => {
+    const result = withFileLock(path, 100, async () => {
+      await writeFile(`${lockPath}.foreign`, "{}", { mode: 0o000 });
+      await rename(`${lockPath}.foreign`, lockPath);
+      return "done";
+    });
+    await expect(result).resolves.toBe("done");
+    expect((await lstat(lockPath)).isFile()).toBe(true);
+  });
 });
