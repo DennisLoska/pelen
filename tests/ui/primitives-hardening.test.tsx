@@ -190,10 +190,10 @@ describe.each([
 });
 
 describe("Checkbox alignment", () => {
-  it("aligns to the first label line", () => {
+  it("aligns to the first label line and pads the mobile touch target", () => {
     render(() => <Checkbox label="Long text" align="start" />);
     const input = screen.getByRole("checkbox");
-    expect(input.parentElement).toHaveClass("items-start");
+    expect(input.parentElement).toHaveClass("items-start", "max-md:py-3");
   });
 });
 

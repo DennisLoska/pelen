@@ -105,7 +105,7 @@ describe("Select polish", () => {
 });
 
 describe("DropdownMenu polish & subcomponents", () => {
-  it("renders item icon/shortcut, destructive, checkbox, radio, and groups", async () => {
+  it("renders item icon/shortcut, checkbox, radio, and groups", async () => {
     expect(DropdownMenuGroup).toBeDefined();
     expect(DropdownMenuGroupLabel).toBeDefined();
     expect(DropdownMenuCheckboxItem).toBeDefined();

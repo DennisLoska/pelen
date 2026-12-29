@@ -75,12 +75,10 @@ function send(
 async function openUpstream400(options: {
   signal?: AbortSignal;
   cancelResult?: Promise<void>;
-  headers?: Readonly<Record<string, string>>;
   wait?: boolean;
 } = {}) {
   const upstream = controlledBody(options.cancelResult);
-  const init: ResponseInit = { status: 400, ...(options.headers !== undefined ? { headers: options.headers } : {}) };
-  const promise = send(new Response(upstream.body, init), { signal: options.signal });
+  const promise = send(new Response(upstream.body, { status: 400 }), { signal: options.signal });
   const response = options.wait === false ? await promise : await within(promise, 200);
   return { upstream, response };
 }

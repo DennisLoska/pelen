@@ -61,7 +61,7 @@ export const alice: LadderUserCtx = { userId: "alice" };
 export const bob: LadderUserCtx = { userId: "bob" };
 
 /** Returns a fresh shallow copy of stored ladder routes, or `null`. */
-export function cloneRoutes(routes: readonly FakeRoute[] | null): FakeRoute[] | null {
+function cloneRoutes(routes: readonly FakeRoute[] | null): FakeRoute[] | null {
   return routes === null ? null : routes.map(({ provider, model }) => ({ provider, model }));
 }
 

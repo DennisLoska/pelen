@@ -154,6 +154,12 @@ export function makeJudgeRouter(
   };
 }
 
+const ENDED_STATUSES: ReadonlySet<EvalRun["status"]> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
 const TERMINAL_EVENTS: ReadonlySet<EvalEvent["type"]> = new Set([
   "run_done",
   "run_aborted",
@@ -161,14 +167,15 @@ const TERMINAL_EVENTS: ReadonlySet<EvalEvent["type"]> = new Set([
 ]);
 
 /**
- * Waits for the terminal event of a run (replayed when the run already ended), then reads it.
+ * Returns an ended run at once, otherwise waits for its terminal event and then reads it.
  * Rejects for an unknown run, and after 3 seconds without a terminal event.
  */
 export async function waitForRunCompletion(
   engine: EvalEngine,
   runId: string,
 ): Promise<EvalRunDetail> {
-  await engine.getRun(runId);
+  const initial = await engine.getRun(runId);
+  if (ENDED_STATUSES.has(initial.run.status)) return initial;
   const subscription = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {

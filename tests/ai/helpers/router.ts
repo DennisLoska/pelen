@@ -10,17 +10,17 @@ import type {
 } from "../../../src/ai/types.js";
 import { sseData } from "./fetch.js";
 
-export const CREDENTIAL_ENV_KEYS = [
+const CREDENTIAL_ENV_KEYS = [
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
   "OPENCODE_API_KEY",
 ] as const;
 
-export function installCleanCredentialEnv(keys: readonly string[] = CREDENTIAL_ENV_KEYS): void {
+export function installCleanCredentialEnv(): void {
   const savedEnv = new Map<string, string | undefined>();
   beforeEach(() => {
     savedEnv.clear();
-    for (const key of keys) {
+    for (const key of CREDENTIAL_ENV_KEYS) {
       savedEnv.set(key, process.env[key]);
       delete process.env[key];
     }

@@ -9,6 +9,7 @@ export interface MatchMediaMock {
   restore(): void;
 }
 
+/** Fakes `window.matchMedia`: only `targetQuery` can match, and only its listeners are tracked. */
 export function mockMatchMedia(targetQuery: string, initialMatches: boolean): MatchMediaMock {
   const original = window.matchMedia;
   let matches = initialMatches;
@@ -23,12 +24,12 @@ export function mockMatchMedia(targetQuery: string, initialMatches: boolean): Ma
       },
       media: query,
       addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-        if (typeof listener === "function") {
+        if (query === targetQuery && typeof listener === "function") {
           listeners.add(listener as (event: MediaQueryListEvent) => void);
         }
       },
       removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-        if (typeof listener === "function") {
+        if (query === targetQuery && typeof listener === "function") {
           listeners.delete(listener as (event: MediaQueryListEvent) => void);
         }
       },

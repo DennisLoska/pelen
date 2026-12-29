@@ -271,7 +271,10 @@ describe("createEvalLab", () => {
   it("launchRun(input) streams EvalEvents via reduceEvalRun and refreshes completed results on run_done", async () => {
     const liveRun = candidateRun({
       id: "run-live-1",
+      scorerIds: ["sc-guardrail"],
       status: "running",
+      config: { concurrency: 2, passThreshold: 0.85, caseTimeoutMs: 15_000 },
+      label: "Live Stream Check",
       metrics: undefined,
       completedAt: undefined,
     });

@@ -106,10 +106,12 @@ function buildResponse(entry: SyntheticResponse): Response {
 export function createRecordingFetch(responses: readonly SyntheticResponse[]): RecordingFetch {
   const queue = [...responses];
   const requests: RecordedRequest[] = [];
+  const waiters = new Set<() => void>();
 
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const request = recordRequest(input, init);
     requests.push(request);
+    for (const notify of [...waiters]) notify();
 
     const entry = queue.shift();
     if (entry === undefined) {
@@ -130,18 +132,26 @@ export function createRecordingFetch(responses: readonly SyntheticResponse[]): R
   return {
     fetch: fetchImpl,
     requests,
-    async waitForRequests(count: number): Promise<void> {
-      for (let attempt = 0; attempt < 1_000; attempt += 1) {
-        if (requests.length >= count) {
-          return;
-        }
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 0);
-        });
-      }
-      throw new Error(
-        `timed out waiting for ${count} fetch request(s); saw ${requests.length}`,
-      );
+    waitForRequests(count: number): Promise<void> {
+      return new Promise((resolve, reject) => {
+        const settle = (finish: () => void): void => {
+          clearTimeout(deadline);
+          waiters.delete(check);
+          finish();
+        };
+        const check = (): void => {
+          if (requests.length >= count) settle(resolve);
+        };
+        const deadline = setTimeout(() => {
+          settle(() =>
+            reject(
+              new Error(`timed out waiting for ${count} fetch request(s); saw ${requests.length}`),
+            ),
+          );
+        }, 2_000);
+        waiters.add(check);
+        check();
+      });
     },
     assertExhausted(): void {
       if (queue.length > 0) {

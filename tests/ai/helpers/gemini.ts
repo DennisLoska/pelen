@@ -10,13 +10,13 @@ export interface GeminiErrorPayloadOptions {
 
 export function geminiCompletionPayload(
   text: string,
-  options: { readonly finishReason?: string; readonly usageMetadata?: unknown } = {},
+  options: { readonly usageMetadata?: unknown } = {},
 ): Record<string, unknown> {
   return {
     candidates: [
       {
         content: { parts: [{ text }] },
-        finishReason: options.finishReason ?? "STOP",
+        finishReason: "STOP",
       },
     ],
     ...(options.usageMetadata !== undefined ? { usageMetadata: options.usageMetadata } : {}),

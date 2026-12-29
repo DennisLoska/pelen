@@ -7,10 +7,20 @@ export interface MediaGlobalsOptions {
   getUserMedia?: ReturnType<typeof vi.fn>;
 }
 
+/** Fakes the media globals; `MediaRecorder` and `AudioContext` change only when their key is given. */
 export function installMediaGlobals(options: MediaGlobalsOptions = {}) {
-  const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-  const originalMediaRecorder = globalThis.MediaRecorder;
-  const originalAudioContext = globalThis.AudioContext;
+  const restores: Array<() => void> = [];
+  const define = (target: object, key: string, value: unknown): void => {
+    const original = Object.getOwnPropertyDescriptor(target, key);
+    Object.defineProperty(target, key, { configurable: true, writable: true, value });
+    restores.push(() => {
+      if (original !== undefined) {
+        Object.defineProperty(target, key, original);
+      } else {
+        Reflect.deleteProperty(target, key);
+      }
+    });
+  };
 
   const trackStop = vi.fn();
   const fakeStream = {
@@ -18,24 +28,15 @@ export function installMediaGlobals(options: MediaGlobalsOptions = {}) {
   } as unknown as MediaStream;
   const getUserMedia = options.getUserMedia ?? vi.fn().mockResolvedValue(fakeStream);
 
-  Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true,
-    value: { getUserMedia },
-  });
-  (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = options.mediaRecorder;
-  (globalThis as unknown as { AudioContext: unknown }).AudioContext = options.audioContext;
+  define(navigator, "mediaDevices", { getUserMedia });
+  if ("mediaRecorder" in options) define(globalThis, "MediaRecorder", options.mediaRecorder);
+  if ("audioContext" in options) define(globalThis, "AudioContext", options.audioContext);
 
   return {
     trackStop,
     getUserMedia,
     restore() {
-      if (originalMediaDevices) {
-        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
-      } else {
-        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
-      }
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+      for (const restore of restores) restore();
     },
   };
 }

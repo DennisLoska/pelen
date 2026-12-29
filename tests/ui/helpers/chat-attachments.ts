@@ -123,8 +123,8 @@ export function deleteFetch() {
   return vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
 }
 
-export async function flush(times = 8): Promise<void> {
-  for (let i = 0; i < times; i += 1) {
+export async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
     await Promise.resolve();
   }
   await new Promise((resolve) => setTimeout(resolve, 0));

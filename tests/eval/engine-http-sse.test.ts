@@ -1266,7 +1266,12 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     const orphanStore = memoryEvalStore({
       datasets: [makeDataset({ id: "orphan-ds", name: "Orphan" })],
       runs: [
-        makeRun({ id: "orphan-run", datasetId: "orphan-ds", status: "running" }),
+        makeRun({
+          id: "orphan-run",
+          datasetId: "orphan-ds",
+          targetId: "pass",
+          status: "running",
+        }),
       ],
     });
     const orphanEngine = createEvalEngine({ store: orphanStore, targets: [passTarget()] });
@@ -1310,12 +1315,17 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   });
 
   it("covers HTTP route edge cases, filters, 405s, body errors, cold SSE replay, and SSE heartbeats", async () => {
+    const seededNow = new Date().toISOString();
     const seededStore = memoryEvalStore({
       datasets: [makeDataset({ id: "seed-ds", name: "Seeded", revision: 2 })],
       runs: [
         makeRun({
           id: "cold-done",
           datasetId: "seed-ds",
+          datasetRevision: 2,
+          targetId: "pass",
+          startedAt: seededNow,
+          completedAt: seededNow,
           metrics: {
             totalCases: 1,
             passCount: 1,
@@ -1330,8 +1340,23 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
             byScorer: {},
           },
         }),
-        makeRun({ id: "cold-cancelled", datasetId: "seed-ds", status: "cancelled" }),
-        makeRun({ id: "cold-failed", datasetId: "seed-ds", status: "failed", error: "Store boom" }),
+        makeRun({
+          id: "cold-cancelled",
+          datasetId: "seed-ds",
+          datasetRevision: 2,
+          targetId: "pass",
+          status: "cancelled",
+          completedAt: seededNow,
+        }),
+        makeRun({
+          id: "cold-failed",
+          datasetId: "seed-ds",
+          datasetRevision: 2,
+          targetId: "pass",
+          status: "failed",
+          error: "Store boom",
+          completedAt: seededNow,
+        }),
       ],
       caseResults: [makeCaseResult({ runId: "cold-done", caseId: "c-1" })],
     });
@@ -1888,8 +1913,14 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     const coldStore = memoryEvalStore({
       datasets: [makeDataset({ id: "cold-ds", name: "Cold DS" })],
       runs: [
-        makeRun({ id: "cold-running", datasetId: "cold-ds", status: "running" }),
-        makeRun({ id: "cold-queued", datasetId: "cold-ds", status: "queued" }),
+        makeRun({
+          id: "cold-running",
+          datasetId: "cold-ds",
+          targetId: "t1",
+          status: "running",
+          startedAt: now,
+        }),
+        makeRun({ id: "cold-queued", datasetId: "cold-ds", targetId: "t1", status: "queued" }),
       ],
     });
 
