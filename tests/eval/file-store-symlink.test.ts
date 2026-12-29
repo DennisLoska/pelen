@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -120,7 +120,15 @@ describe.skipIf(process.platform === "win32")("fileEvalStore record files", () =
     await store.saveDataset(dataset("ds"));
     await expect(store.getDataset("ds")).resolves.toEqual(dataset("ds"));
 
+    // A save that lands between check and open is no reason to refuse the record.
     const record = join(dir, "datasets", "ds.json");
+    const saved = { ...dataset("ds"), name: "Saved meanwhile" };
+    afterLstat = async () => {
+      await writeFile(`${record}.new`, JSON.stringify(saved));
+      await rename(`${record}.new`, record);
+    };
+    await expect(store.getDataset("ds")).resolves.toEqual(saved);
+
     afterLstat = async () => {
       await unlink(record);
       await symlink(join(base, "outside.json"), record);

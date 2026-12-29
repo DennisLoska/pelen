@@ -11,7 +11,7 @@
 /** Completes a sentence about a rejected pattern and tells its author what to change. */
 export const NESTED_QUANTIFIER_REASON =
   "has nested unbounded quantifiers, as in (a+)+, which can take exponential time. " +
-  "Rewrite it without the repeated group: use a+ for (a+)+, or [\\w\\s]* for (\\w+\\s?)*. " +
+  "Rewrite it without the repeated group: use a+ for (a+)+, or, if repeated spaces are fine, [\\w\\s]* for (\\w+\\s?)*. " +
   "Only if every repeat starts with a separator that the inner part cannot match, limit the inner part " +
   "to the longest value you expect instead, as in (,\\w{1,64})* for (,\\w+)*.";
 

@@ -36,6 +36,8 @@ const DEFAULT_MAX_BYTES_PER_FILE = 20_971_520;
 // Zero where the platform has no such flag. `O_NONBLOCK` keeps a FIFO from blocking `open`.
 const NO_FOLLOW_FLAG = constants.O_NOFOLLOW ?? 0;
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | NO_FOLLOW_FLAG;
+/** How often a read without `O_NOFOLLOW` starts over when the record is replaced while it opens. */
+const MAX_OPEN_ATTEMPTS = 5;
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function getFsErrorCode(err: unknown): string | undefined {
@@ -152,15 +154,26 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
     let raw: string;
     let handle: FileHandle | undefined;
     try {
-      // Without the flag, `open` follows a symlink: check the entry first, then that the same file was opened.
-      const entry = NO_FOLLOW_FLAG === 0 ? await lstat(filePath, { bigint: true }) : undefined;
-      if (entry && !entry.isFile()) {
-        throw notARegularFile();
-      }
-      handle = await open(filePath, READ_FLAGS);
-      const opened = await handle.stat({ bigint: true });
-      if (!opened.isFile() || (entry && (entry.dev !== opened.dev || entry.ino !== opened.ino))) {
-        throw notARegularFile();
+      for (let attempt = 1; ; attempt += 1) {
+        // Without the flag, `open` follows a symlink: check the entry first, then that the same file was opened.
+        const entry = NO_FOLLOW_FLAG === 0 ? await lstat(filePath, { bigint: true }) : undefined;
+        if (entry && !entry.isFile()) {
+          throw notARegularFile();
+        }
+        handle = await open(filePath, READ_FLAGS);
+        const opened = await handle.stat({ bigint: true });
+        if (!opened.isFile()) {
+          throw notARegularFile();
+        }
+        if (!entry || (entry.dev === opened.dev && entry.ino === opened.ino)) {
+          break;
+        }
+        // Usually a concurrent save that renamed a new file into place. A symlink fails the next check.
+        if (attempt === MAX_OPEN_ATTEMPTS) {
+          throw notARegularFile();
+        }
+        await handle.close();
+        handle = undefined;
       }
       raw = await handle.readFile("utf8");
     } catch (err) {
