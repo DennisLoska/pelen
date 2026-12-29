@@ -19,6 +19,7 @@ import {
   bodyOf,
   caught,
   drain,
+  expectPelenError,
   hiRequest,
   makeRequestFor,
   messagesOf,
@@ -147,34 +148,6 @@ function httpError(
   headers?: Readonly<Record<string, string>>,
 ): SyntheticResponse {
   return { status, ...(headers !== undefined ? { headers } : {}), json: { error } };
-}
-
-function expectPelenError(
-  error: unknown,
-  code: PelenError["code"],
-  options: {
-    route?: Route;
-    notCode?: PelenError["code"];
-    status?: number;
-    retryAfterMs?: number;
-  } = {},
-): PelenError {
-  expect(error).toBeInstanceOf(PelenError);
-  const pelenError = error as PelenError;
-  expect(pelenError.code).toBe(code);
-  if (options.notCode !== undefined) {
-    expect(pelenError.code).not.toBe(options.notCode);
-  }
-  if (options.route !== undefined) {
-    expect(pelenError.route).toEqual(options.route);
-  }
-  if (options.status !== undefined) {
-    expect(pelenError.status).toBe(options.status);
-  }
-  if (options.retryAfterMs !== undefined) {
-    expect(pelenError.retryAfterMs).toBe(options.retryAfterMs);
-  }
-  return pelenError;
 }
 
 describe("OpenAIChatTransport.complete", () => {
@@ -773,7 +746,6 @@ describe("OpenAIChatTransport retry policy", () => {
     ]);
 
     expectPelenError(await caught(transport.complete(requestFor(hiRequest()))), "internal", {
-      notCode: "provider_unavailable",
       route,
     });
     expect(recording.requests).toHaveLength(1);
@@ -784,7 +756,7 @@ describe("OpenAIChatTransport retry policy", () => {
     expectPelenError(
       await caught(collect(malformedSse.transport.stream(requestFor(hiRequest())))),
       "internal",
-      { notCode: "provider_unavailable", route },
+      { route },
     );
 
     const malformedChunk = setup([
@@ -799,7 +771,7 @@ describe("OpenAIChatTransport retry policy", () => {
     expectPelenError(
       await caught(collect(malformedChunk.transport.stream(requestFor(hiRequest())))),
       "internal",
-      { notCode: "provider_unavailable", route },
+      { route },
     );
   });
 
@@ -834,7 +806,6 @@ describe("OpenAIChatTransport retry policy", () => {
       throw errorWithCode("invalid argument", "UND_ERR_INVALID_ARG");
     });
     expectPelenError(await caught(direct.complete(requestFor(hiRequest()))), "internal", {
-      notCode: "provider_unavailable",
       route,
     });
 
@@ -844,7 +815,6 @@ describe("OpenAIChatTransport retry policy", () => {
       });
     });
     expectPelenError(await caught(wrapped.complete(requestFor(hiRequest()))), "internal", {
-      notCode: "provider_unavailable",
       route,
     });
 
@@ -865,7 +835,6 @@ describe("OpenAIChatTransport retry policy", () => {
       throw errorWithCode("response status code error", "UND_ERR_RESPONSE_STATUS_CODE");
     });
     expectPelenError(await caught(direct.complete(requestFor(hiRequest()))), "internal", {
-      notCode: "provider_unavailable",
       route,
     });
 
@@ -875,7 +844,6 @@ describe("OpenAIChatTransport retry policy", () => {
       });
     });
     expectPelenError(await caught(wrapped.complete(requestFor(hiRequest()))), "internal", {
-      notCode: "provider_unavailable",
       route,
     });
   });
@@ -885,7 +853,6 @@ describe("OpenAIChatTransport retry policy", () => {
       throw new Error("SSRF blocked");
     });
     expectPelenError(await caught(ssrf.complete(requestFor(hiRequest()))), "internal", {
-      notCode: "provider_unavailable",
       route,
     });
 

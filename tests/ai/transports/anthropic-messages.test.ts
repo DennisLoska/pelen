@@ -19,6 +19,7 @@ import {
   bodyOf,
   caught,
   drain,
+  expectPelenError,
   hiRequest,
   makeRequestFor,
   messagesOf,
@@ -222,32 +223,6 @@ function toolStreamFrames(): readonly Frame[] {
     messageDeltaFrame("tool_use", 2),
     messageStopFrame,
   ];
-}
-
-function expectPelenError(
-  error: unknown,
-  code: PelenError["code"],
-  options: {
-    route?: Route | null;
-    status?: number;
-    retryAfterMs?: number;
-  } = {},
-): PelenError {
-  expect(error).toBeInstanceOf(PelenError);
-  const pelenError = error as PelenError;
-  expect(pelenError.code).toBe(code);
-  if (options.route === null) {
-    expect(pelenError.route).toBeUndefined();
-  } else if (options.route !== undefined) {
-    expect(pelenError.route).toEqual(options.route);
-  }
-  if (options.status !== undefined) {
-    expect(pelenError.status).toBe(options.status);
-  }
-  if (options.retryAfterMs !== undefined) {
-    expect(pelenError.retryAfterMs).toBe(options.retryAfterMs);
-  }
-  return pelenError;
 }
 
 function serializedError(error: unknown): string {

@@ -49,8 +49,10 @@ export async function loadLab(options: EvalLabOptions): Promise<EvalLabControlle
 
 /** Resolves once `signal` aborts, like a stream that stays open until it is cancelled. */
 export function untilAborted(signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) throw new Error("the stream was opened without an abort signal");
+  if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    signal?.addEventListener("abort", () => resolve(), { once: true });
+    signal.addEventListener("abort", () => resolve(), { once: true });
   });
 }
 

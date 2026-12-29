@@ -524,11 +524,13 @@ describe("site docs", () => {
 
   it("renders geometric copy/check SVG icons with toggled aria-label in DocProse code copy buttons", () => {
     const docProseSource = readFileSync(resolve(repoRoot, "site/src/docs/doc-prose.tsx"), "utf8");
+    const stylesSource = readFileSync(resolve(repoRoot, "site/src/styles.css"), "utf8");
 
     expect(docProseSource).toContain("http://www.w3.org/2000/svg");
     expect(docProseSource).toContain('copied ? "Copied" : "Copy code"');
     expect(docProseSource).not.toContain('button.textContent = "Copy"');
     expect(docProseSource).not.toContain('copied ? "Copied" : "Copy"');
+    expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-code-copy\s*\{[^}]*display:\s*inline-flex/);
   });
 
   it("matches pelen/eval untrusted tags, copilot tool names, and site build/tsconfig paths", () => {
@@ -1258,6 +1260,7 @@ describe("site docs", () => {
       loadDocProseModule();
     const skillsDoc = readFileSync(resolve(repoRoot, "site/content/skills.md"), "utf8");
     const skillsRoute = readFileSync(resolve(repoRoot, "site/src/routes/skills.tsx"), "utf8");
+    const stylesSource = readFileSync(resolve(repoRoot, "site/src/styles.css"), "utf8");
 
     const { body } = splitDoc(skillsDoc);
     const headings = extractHeadings(body);
@@ -1338,6 +1341,9 @@ describe("site docs", () => {
     const renderedIds = Array.from(`${beforeHtml}${afterHtml}`.matchAll(/<h[23] id="([^"]+)">/g), (m) => m[1]);
     expect(renderedIds).toEqual(extractHeadings(repeatedDoc).map((h) => h.id));
     expect(renderedIds).toEqual(["included-skills", "notes", "download-directly", "notes-2", "setup-2"]);
+
+    // Unlayered .doc-prose > :last-child resets bottom margin cleanly for split prose blocks.
+    expect(stylesSource).toMatch(/\.doc-prose\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
 
     // The route splits the body via renderBody so the cards sit after Included skills and before Download directly.
     expect(skillsRoute).toContain("renderBody=");

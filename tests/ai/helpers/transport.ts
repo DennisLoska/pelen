@@ -1,3 +1,6 @@
+import { expect } from "vitest";
+
+import { PelenError } from "../../../src/ai/errors.js";
 import type {
   CompletionRequest,
   Route,
@@ -100,10 +103,7 @@ export function toolCallsOf(events: readonly StreamEvent[]): readonly ToolCall[]
   return events.flatMap((event) => (event.type === "tool-call" ? [event.toolCall] : []));
 }
 
-export function streamOfChunks(
-  chunks: readonly Uint8Array[],
-  onCancel?: () => void,
-): ReadableStream<Uint8Array> {
+export function streamOfChunks(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) {
@@ -111,10 +111,36 @@ export function streamOfChunks(
       }
       controller.close();
     },
-    ...(onCancel !== undefined ? { cancel: onCancel } : {}),
   });
 }
 
 export function streamOfText(...parts: readonly string[]): ReadableStream<Uint8Array> {
   return streamOfChunks(parts.map((part) => encoder.encode(part)));
+}
+
+/** Asserts a `PelenError` with `code`; `route: null` asserts that it carries no route. */
+export function expectPelenError(
+  error: unknown,
+  code: PelenError["code"],
+  options: {
+    route?: Route | null;
+    status?: number;
+    retryAfterMs?: number;
+  } = {},
+): PelenError {
+  expect(error).toBeInstanceOf(PelenError);
+  const pelenError = error as PelenError;
+  expect(pelenError.code).toBe(code);
+  if (options.route === null) {
+    expect(pelenError.route).toBeUndefined();
+  } else if (options.route !== undefined) {
+    expect(pelenError.route).toEqual(options.route);
+  }
+  if (options.status !== undefined) {
+    expect(pelenError.status).toBe(options.status);
+  }
+  if (options.retryAfterMs !== undefined) {
+    expect(pelenError.retryAfterMs).toBe(options.retryAfterMs);
+  }
+  return pelenError;
 }

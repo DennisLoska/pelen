@@ -9,11 +9,7 @@ import {
 import type { AnyRouter } from "@trpc/server";
 import { collect } from "../helpers/async.js";
 
-/** Default tRPC endpoint used by fetch-based RPC tests. */
-export const TRPC_ENDPOINT = "/api/trpc";
-
-/** Default tRPC client URL used by fetch-based RPC tests. */
-export const TRPC_URL = "http://local/api/trpc";
+const TRPC_ENDPOINT = "/api/trpc";
 
 /** Creates a scripted {@link Transport} that records every request and streams from `onStream`. */
 export function makeScriptedTransport(
@@ -73,17 +69,16 @@ export function makeMockRouter(
 /** Creates a Fetch handler + typed client pair wired in memory. */
 export function makeTrpcPair<TRouter extends AnyRouter>(
   options: Omit<CreatePelenFetchHandlerOptions<TRouter>, "endpoint"> & {
-    endpoint?: string;
     onResponse?: (response: Response) => void | Promise<void>;
   },
 ) {
-  const { endpoint = TRPC_ENDPOINT, onResponse, ...handlerOptions } = options;
+  const { onResponse, ...handlerOptions } = options;
   const handler = createPelenFetchHandler({
     ...(handlerOptions as CreatePelenFetchHandlerOptions<TRouter>),
-    endpoint,
+    endpoint: TRPC_ENDPOINT,
   });
   const client = createPelenClient<TRouter>({
-    url: `http://local${endpoint}`,
+    url: `http://local${TRPC_ENDPOINT}`,
     fetch: async (input, init) => {
       const response = await handler(new Request(input, init));
       if (onResponse !== undefined) {

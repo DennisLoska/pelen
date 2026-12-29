@@ -159,7 +159,7 @@ describe.each([
     expect(created).toHaveBeenCalledTimes(1);
   });
 
-  it("respects an ancestor disabled fieldset", async () => {
+  it("respects an ancestor disabled fieldset and dims the control", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(() => (
@@ -169,6 +169,7 @@ describe.each([
     ));
     const input = screen.getByRole(role, { name: "Accept" });
     expect(input).toBeDisabled();
+    expect(input.nextElementSibling).toHaveClass("peer-disabled:opacity-50");
     await user.click(input);
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -260,6 +261,8 @@ describe("Tabs hardening", () => {
     expect(screen.getByTestId("root")).toHaveClass("min-w-0", "max-w-full");
     const list = screen.getByRole("tablist");
     expect(list).toHaveClass("max-w-full", "overflow-x-auto");
+    // A fixed height would clip the 44px mobile triggers.
+    expect(list).not.toHaveClass("h-9");
     const auto = screen.getByRole("tab", { name: "A" });
     expect(auto).toHaveClass("max-md:min-h-11");
     expect(screen.getByRole("tab", { name: "B" })).not.toHaveClass("max-md:min-h-11");
@@ -1073,7 +1076,7 @@ describe("Select hardening", () => {
     }
   });
 
-  it("applies touch targets and the popup clamp to every size and variant", async () => {
+  it("applies touch targets unless compact and clamps the popup", async () => {
     const user = userEvent.setup();
     render(() => (
       <main>
@@ -1087,6 +1090,7 @@ describe("Select hardening", () => {
     expect(medium.parentElement).toHaveClass("min-w-0", "w-40");
     const tiny = screen.getByRole("combobox", { name: "Tiny" });
     expect(tiny).not.toHaveClass("max-md:min-h-11");
+    expect(screen.getByRole("combobox", { name: "Pill" })).toHaveClass("max-md:min-h-11");
     await user.click(medium);
     expect(await screen.findByRole("option", { name: "Alpha" })).toHaveClass("max-md:min-h-11");
     expect(screen.getByRole("listbox").parentElement).toHaveClass("max-w-[calc(100vw-1rem)]");

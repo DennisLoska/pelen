@@ -386,9 +386,9 @@ describe("createEvalLab", () => {
     });
 
     await lab.cancelActiveRun();
+    expect(observedSignal?.aborted).toBe(true);
     await launchPromise;
 
-    expect(observedSignal?.aborted).toBe(true);
     expect(client.cancelRun).toHaveBeenCalledWith("run-cancel-me", expect.anything());
   });
 

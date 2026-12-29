@@ -160,22 +160,35 @@ const TERMINAL_EVENTS: ReadonlySet<EvalEvent["type"]> = new Set([
   "run_error",
 ]);
 
-/** Waits for the terminal event of a run (replayed when the run already ended), then reads it. */
+/**
+ * Waits for the terminal event of a run (replayed when the run already ended), then reads it.
+ * Rejects for an unknown run, and after 3 seconds without a terminal event.
+ */
 export async function waitForRunCompletion(
   engine: EvalEngine,
   runId: string,
 ): Promise<EvalRunDetail> {
+  await engine.getRun(runId);
   const subscription = new AbortController();
-  await new Promise<void>((resolve) => {
-    engine.subscribeRun(
-      runId,
-      (event) => {
-        if (TERMINAL_EVENTS.has(event.type)) resolve();
-      },
-      subscription.signal,
-    );
-  });
-  subscription.abort();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      deadline = setTimeout(
+        () => reject(new Error(`Timed out waiting for eval run "${runId}" to complete.`)),
+        3_000,
+      );
+      engine.subscribeRun(
+        runId,
+        (event) => {
+          if (TERMINAL_EVENTS.has(event.type)) resolve();
+        },
+        subscription.signal,
+      );
+    });
+  } finally {
+    clearTimeout(deadline);
+    subscription.abort();
+  }
   return engine.getRun(runId);
 }
 
