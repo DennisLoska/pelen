@@ -81,6 +81,7 @@ export type {
   CollapsibleProps,
   CollapsibleTriggerProps,
 } from "./primitives/collapsible.js";
+export type { SettingsCardConfig } from "./ai/settings-card.js";
 export { ColorInput, type ColorInputProps } from "./primitives/color-input.js";
 export { Combobox, type ComboboxOption, type ComboboxProps } from "./primitives/combobox.js";
 export {

@@ -34,17 +34,16 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../primitives/card.js";
 import { ProgressBar } from "../primitives/progress-bar.js";
 import { Select } from "../primitives/select.js";
+import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
 import { Switch } from "../primitives/switch.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
+import {
+  matchesProviderModelQuery,
+  ProviderModelTabs,
+  type ProviderModelTabItem,
+} from "../ai/provider-model-tabs.js";
 import { formatCooldownTime } from "../ai/provider-status-list.js";
 import {
   checkMicrophonePermission,
@@ -104,7 +103,7 @@ export const DEFAULT_VOICE_LANGUAGES: readonly VoiceLanguageOption[] = Object.fr
 ]);
 
 /** Props for {@link VoiceSettingsCard}. */
-export interface VoiceSettingsCardProps {
+export interface VoiceSettingsCardProps extends SettingsCardConfig {
   /** Shared {@link VoiceController} to synchronize mode, language, on-device SODA, and active local model. */
   controller?: VoiceController;
   /** Controlled active voice mode; overrides `controller` and uncontrolled internal state when set. */
@@ -166,8 +165,10 @@ export interface VoiceSettingsCardProps {
     model: LocalVoiceModel,
     options?: DownloadLocalModelOptions,
   ) => Promise<Record<string, Uint8Array>>;
-  /** Additional classes merged onto the root `<Card>`. */
-  class?: string;
+  /** Shows the search input above the server STT provider tabs in Option 2. @default true */
+  searchable?: boolean;
+  /** Shows the active voice mode badge in the card header. @default true */
+  showModeBadge?: boolean;
 }
 
 function isVoiceMode(value: unknown): value is VoiceMode {
@@ -437,9 +438,107 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
   });
 
   const [selectedRoute, setSelectedRoute] = createSignal<AiVoiceOverride | null>(null);
+  const [voiceModelQuery, setVoiceModelQuery] = createSignal("");
+  const [selectedVoiceProvider, setSelectedVoiceProvider] = createSignal<string | undefined>(undefined);
   const [providerSaving, setProviderSaving] = createSignal(false);
   const [providerError, setProviderError] = createSignal(false);
   let activeVoiceAbort: AbortController | undefined;
+
+  const effectiveVoiceQuery = (): string =>
+    props.searchable === false ? "" : voiceModelQuery();
+
+  const providerLabelById = createMemo(() => {
+    const map = new Map<string, string>();
+    for (const provider of props.allProviders ?? []) {
+      if (provider.label) {
+        map.set(provider.id, provider.label);
+      }
+    }
+    return map;
+  });
+
+  const voiceProviderName = (providerId: string): string =>
+    providerLabelById().get(providerId) ?? providerId;
+
+  const voiceCatalogByProvider = createMemo(() => {
+    const vs = props.voiceSettings;
+    const grouped = new Map<string, AiVoiceCatalogModel[]>();
+    if (!vs) return grouped;
+    for (const entry of vs.catalog) {
+      const list = grouped.get(entry.provider);
+      if (list) {
+        list.push(entry);
+      } else {
+        grouped.set(entry.provider, [entry]);
+      }
+    }
+    return grouped;
+  });
+
+  const voiceProviderOrder = createMemo(() => {
+    const vs = props.voiceSettings;
+    if (!vs) return [];
+    const grouped = voiceCatalogByProvider();
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const provider of vs.providers) {
+      if (grouped.has(provider.id) && !seen.has(provider.id)) {
+        seen.add(provider.id);
+        order.push(provider.id);
+      }
+    }
+    for (const providerId of grouped.keys()) {
+      if (!seen.has(providerId)) {
+        seen.add(providerId);
+        order.push(providerId);
+      }
+    }
+    return order;
+  });
+
+  const voiceProviderTabs = createMemo<ProviderModelTabItem[]>(() => {
+    const needle = effectiveVoiceQuery().trim().toLowerCase();
+    const grouped = voiceCatalogByProvider();
+    return voiceProviderOrder().map((providerId) => {
+      const label = voiceProviderName(providerId);
+      const items = grouped.get(providerId) ?? [];
+      const matchedCount = needle === ""
+        ? items.length
+        : items.filter((entry) =>
+            matchesProviderModelQuery(
+              [label, entry.provider, entry.model, entry.label, entry.description],
+              needle,
+            ),
+          ).length;
+      return {
+        id: providerId,
+        label,
+        countText: String(items.length),
+        matchedCount,
+      };
+    });
+  });
+
+  const defaultVoiceProvider = createMemo(() => {
+    const order = voiceProviderOrder();
+    const preferred =
+      selectedRoute()?.provider ??
+      props.voiceSettings?.override?.provider ??
+      props.voiceSettings?.effective?.provider;
+    if (preferred && order.includes(preferred)) {
+      return preferred;
+    }
+    return order[0];
+  });
+
+  const activeVoiceProvider = createMemo(() => {
+    const current = selectedVoiceProvider();
+    const order = voiceProviderOrder();
+    if (current !== undefined && order.includes(current)) {
+      return current;
+    }
+    return defaultVoiceProvider() ?? "";
+  });
 
   createEffect(
     on(
@@ -823,10 +922,22 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
   };
 
   return (
-    <Card class={cn("min-w-0", props.class)}>
-      <CardHeader>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>{t().title}</CardTitle>
+    <SettingsCard
+      defaultTitle={t().title}
+      defaultDescription={t().description}
+      defaultClass="min-w-0"
+      defaultContentClass="flex flex-col gap-5"
+      collapsible={props.collapsible}
+      defaultOpen={props.defaultOpen}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      title={props.title}
+      description={props.description}
+      headerActions={props.headerActions}
+      class={props.class}
+      contentClass={props.contentClass}
+      builtInActions={
+        <Show when={props.showModeBadge !== false}>
           <Badge variant="outline">
             {activeMode() === "browser"
               ? t().modeBrowserShort
@@ -834,10 +945,9 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                 ? t().modeProviderShort
                 : t().modeLocalShort}
           </Badge>
-        </div>
-        <CardDescription>{t().description}</CardDescription>
-      </CardHeader>
-      <CardContent class="flex flex-col gap-5">
+        </Show>
+      }
+    >
         <Show when={props.controller?.fallbackReason()}>
           {(reason) => (
             <Alert variant="default" class="border-warning/50 text-warning">
@@ -1091,86 +1201,178 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                         <p class="text-sm text-muted-foreground">{t().noSttModels}</p>
                       }
                     >
-                      <div
-                        role="radiogroup"
-                        aria-label={t().sttModelsLabel}
-                        class="grid gap-2 sm:grid-cols-2"
-                        onKeyDown={(e) => {
-                          const list = vs().catalog;
-                          if (!canSelectRoute() || providerSaving() || list.length === 0) return;
-                          const forward = e.key === "ArrowRight" || e.key === "ArrowDown";
-                          const backward = e.key === "ArrowLeft" || e.key === "ArrowUp";
-                          if (!forward && !backward) return;
-                          e.preventDefault();
-                          const currentIndex = list.findIndex((item) => isCatalogEntryChecked(item));
-                          const baseIndex = currentIndex >= 0 ? currentIndex : 0;
-                          const nextIndex =
-                            (baseIndex + (forward ? 1 : -1) + list.length) % list.length;
-                          const nextItem = list[nextIndex];
-                          if (!nextItem) return;
-                          setSelectedRoute({
-                            provider: nextItem.provider,
-                            model: nextItem.model,
+                      <ProviderModelTabs
+                        tabs={voiceProviderTabs()}
+                        query={effectiveVoiceQuery()}
+                        onQueryChange={setVoiceModelQuery}
+                        activeProvider={activeVoiceProvider()}
+                        onActiveProviderChange={setSelectedVoiceProvider}
+                        searchable={props.searchable}
+                        searchLabel={t().searchSttModels}
+                        searchPlaceholder={t().filterSttModelsPlaceholder}
+                        tabsLabel={t().sttProvidersTabsLabel}
+                        defaultProvider={defaultVoiceProvider()}
+                        renderPanel={(providerId, activeQuery) => {
+                          const providerName = () => voiceProviderName(providerId);
+                          const providerInfo = () => providerStatusById().get(providerId);
+                          const shownItems = createMemo(() => {
+                            const needle = activeQuery().trim().toLowerCase();
+                            const label = providerName();
+                            const items = voiceCatalogByProvider().get(providerId) ?? [];
+                            return items.filter((entry) =>
+                              matchesProviderModelQuery(
+                                [label, entry.provider, entry.model, entry.label, entry.description],
+                                needle,
+                              ),
+                            );
                           });
-                          const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                            '[role="radio"]',
-                          );
-                          buttons[nextIndex]?.focus();
-                        }}
-                      >
-                        <For each={vs().catalog}>
-                          {(entry) => {
-                            const checked = () => isCatalogEntryChecked(entry);
-                            const providerInfo = () => providerStatusById().get(entry.provider);
-                            return (
-                              <button
-                                type="button"
-                                role="radio"
-                                aria-checked={checked()}
-                                disabled={providerSaving() || !canSelectRoute()}
-                                onClick={() =>
-                                  setSelectedRoute({
-                                    provider: entry.provider,
-                                    model: entry.model,
-                                  })
-                                }
-                                data-voice-model={routeKey(entry)}
-                                class={cn(
-                                  "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-                                  checked()
-                                    ? "border-primary bg-primary/5"
-                                    : "border-border bg-card hover:bg-muted/40",
-                                )}
-                              >
-                                <div class="flex items-start justify-between gap-2">
-                                  <span class="text-sm font-medium text-foreground">
-                                    {entry.label}
-                                  </span>
-                                  <div class="flex shrink-0 items-center gap-1">
-                                    <Show when={entry.default}>
-                                      <Badge variant="secondary">{t().defaultModelBadge}</Badge>
-                                    </Show>
-                                    <Show when={checked()}>
-                                      <IconCheck size={14} class="text-primary" />
-                                    </Show>
-                                  </div>
-                                </div>
-                                <span class="font-mono text-xs text-muted-foreground">
-                                  {entry.provider} / {entry.model}
-                                </span>
-                                <Show when={entry.description}>
-                                  {(desc) => (
-                                    <span class="text-xs text-muted-foreground">{desc()}</span>
+
+                          return (
+                            <div class="grid min-w-0 gap-2">
+                              <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                                <span>{t().sttModelsCount(shownItems().length)}</span>
+                                <Show when={providerInfo()}>
+                                  {(info) => (
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                      <Badge variant={providerStateVariant(info().state)}>
+                                        {providerStateLabel(info().state)}
+                                      </Badge>
+                                    </div>
                                   )}
                                 </Show>
-                                <Show when={providerInfo() && !providerInfo()!.configured}>
-                                  <span class="text-xs text-warning">{t().notConfiguredBadge}</span>
-                                </Show>
-                              </button>
-                            );
-                          }}
-                        </For>
-                      </div>
+                              </div>
+                              <Show
+                                when={shownItems().length > 0}
+                                fallback={
+                                  <p class="text-sm text-muted-foreground">{t().noSttModelsMatch}</p>
+                                }
+                              >
+                                <div
+                                  role="radiogroup"
+                                  aria-label={t().sttModelsLabel}
+                                  tabIndex={canSelectRoute() ? undefined : 0}
+                                  class="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring"
+                                  onKeyDown={(e) => {
+                                    const list = shownItems();
+                                    if (!canSelectRoute() || providerSaving() || list.length === 0) return;
+                                    const forward = e.key === "ArrowRight" || e.key === "ArrowDown";
+                                    const backward = e.key === "ArrowLeft" || e.key === "ArrowUp";
+                                    const isHome = e.key === "Home";
+                                    const isEnd = e.key === "End";
+                                    if (!forward && !backward && !isHome && !isEnd) return;
+                                    e.preventDefault();
+                                    let nextIndex: number;
+                                    if (isHome) {
+                                      nextIndex = 0;
+                                    } else if (isEnd) {
+                                      nextIndex = list.length - 1;
+                                    } else {
+                                      const currentIndex = list.findIndex((item) =>
+                                        isCatalogEntryChecked(item),
+                                      );
+                                      const baseIndex =
+                                        currentIndex >= 0 ? currentIndex : forward ? -1 : 0;
+                                      nextIndex =
+                                        (baseIndex + (forward ? 1 : -1) + list.length) % list.length;
+                                    }
+                                    const nextItem = list[nextIndex];
+                                    if (!nextItem) return;
+                                    setSelectedRoute({
+                                      provider: nextItem.provider,
+                                      model: nextItem.model,
+                                    });
+                                    const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                                      '[role="radio"]',
+                                    );
+                                    buttons[nextIndex]?.focus();
+                                  }}
+                                >
+                                  <For each={shownItems()}>
+                                    {(entry) => {
+                                      const checked = () => isCatalogEntryChecked(entry);
+                                      const isUnconfigured = () => {
+                                        const info = providerInfo();
+                                        return info !== undefined && !info.configured;
+                                      };
+                                      return (
+                                        <button
+                                          type="button"
+                                          role="radio"
+                                          aria-checked={checked()}
+                                          disabled={providerSaving() || !canSelectRoute()}
+                                          onClick={() =>
+                                            setSelectedRoute({
+                                              provider: entry.provider,
+                                              model: entry.model,
+                                            })
+                                          }
+                                          data-voice-model={routeKey(entry)}
+                                          class={cn(
+                                            "flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+                                            checked()
+                                              ? "bg-primary/5"
+                                              : "bg-card hover:bg-muted/40",
+                                          )}
+                                        >
+                                          <span class="grid min-w-0 gap-0.5">
+                                            <span class="flex flex-wrap items-center gap-1.5">
+                                              <span class="text-sm font-medium text-foreground">
+                                                {entry.label}
+                                              </span>
+                                              <Show when={entry.default}>
+                                                {" "}
+                                                <Badge variant="secondary">
+                                                  {t().defaultModelBadge}
+                                                </Badge>
+                                              </Show>
+                                              <Show when={isUnconfigured()}>
+                                                {" "}
+                                                <Badge
+                                                  variant="outline"
+                                                  class="border-warning/50 text-warning"
+                                                >
+                                                  {t().notConfiguredBadge}
+                                                </Badge>
+                                              </Show>
+                                            </span>
+                                            {" "}
+                                            <span class="break-all font-mono text-xs text-muted-foreground">
+                                              {entry.model}
+                                            </span>
+                                            <Show when={entry.description}>
+                                              {(desc) => (
+                                                <>
+                                                  {" "}
+                                                  <span class="text-xs text-muted-foreground">
+                                                    {desc()}
+                                                  </span>
+                                                </>
+                                              )}
+                                            </Show>
+                                          </span>
+                                          <span
+                                            aria-hidden="true"
+                                            class={cn(
+                                              "flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors motion-reduce:transition-none",
+                                              checked()
+                                                ? "border-primary bg-primary text-primary-foreground"
+                                                : "border-input bg-background",
+                                            )}
+                                          >
+                                            <Show when={checked()}>
+                                              <IconCheck size={12} />
+                                            </Show>
+                                          </span>
+                                        </button>
+                                      );
+                                    }}
+                                  </For>
+                                </div>
+                              </Show>
+                            </div>
+                          );
+                        }}
+                      />
                     </Show>
                   </div>
 
@@ -1383,7 +1585,6 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
             </div>
           </TabsContent>
         </Tabs>
-      </CardContent>
-    </Card>
+    </SettingsCard>
   );
 }

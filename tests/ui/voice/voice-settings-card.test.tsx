@@ -861,4 +861,218 @@ describe("VoiceSettingsCard", () => {
     expect(await within(installedCard).findByText("Active")).toBeInTheDocument();
     expect(installedCard.className).toContain("border-primary/60");
   });
+
+  it("groups 30+ Option 2 STT models under provider tabs with search, auto-switch, scrollable radiogroup, keyboard nav, and cross-tab save/reset", async () => {
+    const user = userEvent.setup();
+    const largeCatalog = [
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        provider: "openai",
+        model: `openai-stt-${idx + 1}`,
+        label: `OpenAI Transcribe ${idx + 1}`,
+        description: idx === 0 ? "Fast default OpenAI STT." : `OpenAI variant ${idx + 1}.`,
+        ...(idx === 0 ? { default: true } : {}),
+      })),
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        provider: "gemini",
+        model: `gemini-audio-${idx + 1}`,
+        label: `Gemini Audio ${idx + 1}`,
+        description: idx === 2 ? "Ultra-accurate multilingual speech." : `Gemini variant ${idx + 1}.`,
+        ...(idx === 0 ? { default: true } : {}),
+      })),
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        provider: "groq",
+        model: `groq-whisper-${idx + 1}`,
+        label: `Groq Whisper ${idx + 1}`,
+        description: `Low-latency Groq model ${idx + 1}.`,
+        ...(idx === 0 ? { default: true } : {}),
+      })),
+    ];
+
+    const initialLargeVoice: AiVoiceSettingsSnapshot = {
+      source: "defaults",
+      editable: true,
+      effective: { provider: "gemini", model: "gemini-audio-1" },
+      effectiveStatus: { state: "ready" },
+      override: null,
+      providers: [
+        { id: "openai", kind: "openai", configured: true, state: "ready", defaultModel: "openai-stt-1" },
+        { id: "gemini", kind: "gemini", configured: true, state: "ready", defaultModel: "gemini-audio-1" },
+        { id: "groq", kind: "openai-compatible", configured: false, state: "unconfigured", defaultModel: "groq-whisper-1" },
+      ],
+      catalog: largeCatalog,
+      routes: [
+        { provider: "gemini", model: "gemini-audio-1" },
+        { provider: "openai", model: "openai-stt-1" },
+      ],
+    };
+
+    const providersMeta: AiProviderStatus[] = [
+      { id: "openai", label: "OpenAI", state: "ready", ladderIndex: 0 },
+      { id: "gemini", label: "Google Gemini", state: "ready", ladderIndex: 1 },
+      { id: "groq", label: "Groq Cloud", state: "unconfigured", ladderIndex: 2 },
+    ];
+
+    const [voiceSettings, setVoiceSettings] = createSignal(initialLargeVoice);
+    const voiceClient: AiVoiceSettingsClient = {
+      save: vi.fn(async (override) => {
+        const next: AiVoiceSettingsSnapshot = {
+          ...voiceSettings(),
+          source: "override",
+          override,
+          effective: override,
+        };
+        setVoiceSettings(next);
+        return { ...defaultsSnapshot, voiceSettings: next };
+      }),
+      reset: vi.fn(async () => {
+        setVoiceSettings(initialLargeVoice);
+        return { ...defaultsSnapshot, voiceSettings: initialLargeVoice };
+      }),
+    };
+
+    const { container } = render(() => (
+      <main>
+        <VoiceSettingsCard
+          defaultMode="provider"
+          persistMode={false}
+          voiceSettings={voiceSettings()}
+          allProviders={providersMeta}
+          voiceClient={voiceClient}
+          modelStore={createMemoryModelStore()}
+          detectLocalRuntime={wasmRuntime()}
+        />
+      </main>
+    ));
+
+    // Defaults to the effective route's provider tab (Google Gemini), showing only its 12 models in a scrollable radiogroup.
+    const providerTabs = screen.getByRole("tablist", { name: "Transcription providers" });
+    const tabs = within(providerTabs).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    expect(tabs[0]).toHaveAccessibleName("OpenAI");
+    expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveTextContent("12");
+    expect(tabs[1]).toHaveAccessibleName("Google Gemini");
+    expect(tabs[1]!.querySelector("[data-tab-count]")).toHaveTextContent("12");
+    expect(tabs[2]).toHaveAccessibleName("Groq Cloud");
+    expect(tabs[2]!.querySelector("[data-tab-count]")).toHaveTextContent("10");
+
+    const radiogroup = screen.getByRole("radiogroup", { name: "Transcription model" });
+    expect(radiogroup).toHaveClass("max-h-80", "overflow-y-auto");
+    expect(within(radiogroup).getAllByRole("radio")).toHaveLength(12);
+    expect(within(radiogroup).getByRole("radio", { name: /gemini-audio-1\b/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("radio", { name: /openai-stt-1\b/ })).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+
+    // Keyboard navigation within the visible list (ArrowDown, ArrowUp, End, Home)
+    const firstRadio = within(radiogroup).getByRole("radio", { name: /gemini-audio-1\b/ });
+    firstRadio.focus();
+    await user.keyboard("{ArrowDown}");
+    const secondRadio = within(radiogroup).getByRole("radio", { name: /gemini-audio-2\b/ });
+    expect(secondRadio).toHaveAttribute("aria-checked", "true");
+    expect(secondRadio).toHaveFocus();
+    await user.keyboard("{End}");
+    const lastRadio = within(radiogroup).getByRole("radio", { name: /gemini-audio-12\b/ });
+    expect(lastRadio).toHaveAttribute("aria-checked", "true");
+    expect(lastRadio).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(firstRadio).toHaveAttribute("aria-checked", "true");
+
+    // Search matching a Groq model auto-switches to Groq Cloud tab and updates count pills.
+    const searchInput = screen.getByLabelText("Search transcription models");
+    await user.type(searchInput, "groq-whisper-7");
+    expect(tabs[2]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[2]!.querySelector("[data-tab-count]")).toHaveTextContent("1");
+    expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveTextContent("0");
+    expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveClass("opacity-50");
+    const groqRadio = screen.getByRole("radio", { name: /Groq Whisper 7/ });
+    expect(groqRadio).toHaveAttribute("data-voice-model", "groq\0groq-whisper-7");
+
+    // Manual tab click back to a 0-match tab stays there and shows the empty match message.
+    await user.click(tabs[0]!);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("No transcription models match")).toBeInTheDocument();
+
+    // Clear search, select a Groq model, switch back to OpenAI tab, and verify Save still persists the Groq route.
+    await user.clear(searchInput);
+    await user.click(tabs[2]!);
+    await user.click(screen.getByRole("radio", { name: /Groq Whisper 5/ }));
+    await user.click(tabs[0]!);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    const saveBtn = screen.getByRole("button", { name: /Save Voice Override/i });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    expect(voiceClient.save).toHaveBeenCalledWith(
+      { provider: "groq", model: "groq-whisper-5" },
+      expect.any(AbortSignal),
+    );
+    expect(await screen.findByText("Voice Override")).toBeInTheDocument();
+
+    // Reset works even while viewing a different provider tab.
+    await user.click(screen.getByRole("button", { name: /Reset Voice Override/i }));
+    expect(voiceClient.reset).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Deployment Defaults")).toBeInTheDocument();
+  });
+
+  it("supports searchable=false, showModeBadge=false, and German Option 2 search labels", () => {
+    const { unmount } = render(() => (
+      <VoiceSettingsCard
+        defaultMode="provider"
+        persistMode={false}
+        voiceSettings={sampleVoiceSettings}
+        searchable={false}
+        showModeBadge={false}
+      />
+    ));
+
+    expect(screen.queryByLabelText("Search transcription models")).toBeNull();
+    expect(screen.queryByText("Provider", { exact: true })).toBeNull();
+    expect(screen.getByRole("radiogroup", { name: "Transcription model" })).toBeInTheDocument();
+    unmount();
+
+    render(() => (
+      <PelenUiProvider locale="de">
+        <VoiceSettingsCard
+          defaultMode="provider"
+          persistMode={false}
+          voiceSettings={sampleVoiceSettings}
+        />
+      </PelenUiProvider>
+    ));
+
+    expect(screen.getByLabelText("Transkriptionsmodelle suchen")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Transkriptionsanbieter" })).toBeInTheDocument();
+  });
+
+  it("preserves both search query and auto-switched provider tab across Voice mode switches", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <VoiceSettingsCard
+        defaultMode="provider"
+        persistMode={false}
+        voiceSettings={sampleVoiceSettings}
+        allProviders={allProvidersWithAnthropic}
+        browserEnv={makeChromeSodaEnv()}
+        modelStore={createMemoryModelStore()}
+        detectLocalRuntime={wasmRuntime()}
+      />
+    ));
+
+    // Search a term matching only the second provider (Google Gemini)
+    const searchInput = screen.getByLabelText("Search transcription models");
+    await user.type(searchInput, "gemini-2.5");
+    expect(screen.getByRole("tab", { name: "Google Gemini" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("radio", { name: /gemini-2\.5-flash/i })).toBeVisible();
+    expect(screen.queryByText("No transcription models match")).toBeNull();
+
+    // Switch Voice mode Browser -> Provider -> Browser -> Provider
+    await user.click(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i }));
+    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
+    await user.click(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i }));
+    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
+
+    // Both the query and Google Gemini tab stay active with the matching radio visible
+    expect(screen.getByLabelText("Search transcription models")).toHaveValue("gemini-2.5");
+    expect(screen.getByRole("tab", { name: "Google Gemini" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("radio", { name: /gemini-2\.5-flash/i })).toBeVisible();
+    expect(screen.queryByText("No transcription models match")).toBeNull();
+  });
 });

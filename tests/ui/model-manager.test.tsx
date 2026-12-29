@@ -233,4 +233,144 @@ describe("ModelManager", () => {
       .getAllByRole("switch").map((item) => item.getAttribute("aria-label"));
     expect(names.at(-1)).toBe("Enable gpt-new from OpenAI");
   });
+
+  it("supports searchable=false, showRefreshButton=false, custom header props, and collapsible disclosure", async () => {
+    const user = userEvent.setup();
+    const onCustomAction = vi.fn();
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+
+    const { container } = render(() => (
+      <main>
+        <ModelManager
+          providers={providers}
+          catalog={[]}
+          modelSettings={settings}
+          models={models}
+          searchable={false}
+          showRefreshButton={false}
+          collapsible
+          defaultOpen
+          title="Eligible catalog"
+          description={null}
+          headerActions={<button type="button" onClick={onCustomAction}>Export list</button>}
+        />
+      </main>
+    ));
+
+    expect(screen.queryByLabelText("Search models")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh models" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/New models are enabled automatically/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Eligible catalog" })).toBeInTheDocument();
+
+    const trigger = screen.getByRole("button", { name: "Eligible catalog" });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("list", { name: "OpenAI model list" })).toBeVisible();
+
+    // Header action button must not toggle collapse
+    await user.click(screen.getByRole("button", { name: "Export list" }));
+    expect(onCustomAction).toHaveBeenCalledOnce();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    // Collapsing hides the body cleanly
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "OpenAI model list" })).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("preserves search query and auto-switched provider tab across collapse and expand", async () => {
+    const user = userEvent.setup();
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+
+    render(() => (
+      <ModelManager
+        providers={providers}
+        catalog={[]}
+        modelSettings={settings}
+        models={models}
+        collapsible
+      />
+    ));
+
+    const search = screen.getByLabelText("Search models");
+    await user.type(search, "sonnet");
+    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("claude-sonnet-5-5")).toBeVisible();
+
+    const trigger = screen.getByRole("button", { name: "Models" });
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("claude-sonnet-5-5")).not.toBeVisible();
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Search models")).toHaveValue("sonnet");
+    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("claude-sonnet-5-5")).toBeVisible();
+    expect(screen.queryByText("No models match")).toBeNull();
+  });
+
+  it("announces Refresh models into a non-hidden live region even while collapsed", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn(async () => {});
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh,
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+
+    render(() => (
+      <ModelManager
+        providers={providers}
+        catalog={[]}
+        modelSettings={settings}
+        models={models}
+        collapsible
+        defaultOpen={false}
+      />
+    ));
+
+    const trigger = screen.getByRole("button", { name: "Models" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    const liveStatus = await screen.findByText("Models refreshed.");
+    expect(liveStatus).toHaveAttribute("aria-live", "polite");
+    expect(liveStatus.closest("[hidden]")).toBeNull();
+  });
 });

@@ -1,5 +1,6 @@
 import * as ui from "../../dist/ui/index.js";
 import type {
+  AiSettingsPanelProps,
   AiSettingsPanelSections,
   AppShellProps,
   AudioPlayerLayout,
@@ -25,6 +26,7 @@ import type {
   CreateChatSettingsOptions,
   DropdownMenuContentProps,
   FallbackLadderEditorProps,
+  ModelManagerProps,
   PelenUiChatSettingsMessages,
   PelenUiMessagesOverrides,
   PelenUiProviderProps,
@@ -33,6 +35,7 @@ import type {
   ProgressSize,
   ProgressValueFormat,
   ProgressValuePosition,
+  SettingsCardConfig,
   SidebarNavProps,
   VoiceSettingsCardProps,
 } from "../../dist/ui/index.js";
@@ -137,5 +140,37 @@ describe("UI public API", () => {
 
   it("publishes AudioPlayer layout prop contract", () => {
     expectTypeOf<AudioPlayerProps["layout"]>().toEqualTypeOf<AudioPlayerLayout | undefined>();
+  });
+
+  it("publishes SettingsCardConfig and collapsible settings card prop contracts", () => {
+    expectTypeOf<SettingsCardConfig["collapsible"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SettingsCardConfig["defaultOpen"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SettingsCardConfig["open"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SettingsCardConfig["onOpenChange"]>().toEqualTypeOf<((open: boolean) => void) | undefined>();
+    expectTypeOf<SettingsCardConfig>().toHaveProperty("title");
+    expectTypeOf<SettingsCardConfig>().toHaveProperty("description");
+    expectTypeOf<SettingsCardConfig>().toHaveProperty("headerActions");
+    expectTypeOf<SettingsCardConfig>().toHaveProperty("class");
+    expectTypeOf<SettingsCardConfig>().toHaveProperty("contentClass");
+
+    expectTypeOf<ModelManagerProps>().toExtend<SettingsCardConfig>();
+    expectTypeOf<ModelManagerProps["searchable"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ModelManagerProps["showRefreshButton"]>().toEqualTypeOf<boolean | undefined>();
+
+    expectTypeOf<FallbackLadderEditorProps>().toExtend<SettingsCardConfig>();
+
+    expectTypeOf<VoiceSettingsCardProps>().toExtend<SettingsCardConfig>();
+    expectTypeOf<VoiceSettingsCardProps["searchable"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<VoiceSettingsCardProps["showModeBadge"]>().toEqualTypeOf<boolean | undefined>();
+
+    expectTypeOf<AiSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("defaultOpen");
+    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("cards");
+    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("modelManagerProps");
+    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("fallbackLadderProps");
+
+    expectTypeOf<ChatSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("defaultOpen");
+    expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("cards");
   });
 });

@@ -636,7 +636,7 @@ _Considered_: Chat preferences context, chat config provider.
 
 ### Voice Settings Card
 
-The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone; `<AiSettingsPanel>` manages AI providers, model overrides, fallback ladders, and model discovery separately) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (Server STT providers and Voice Overrides), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management).
+The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone; `<AiSettingsPanel>` manages AI providers, model overrides, fallback ladders, and model discovery separately) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT models and Voice Overrides), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management), plus optional collapsible card disclosure via `SettingsCardConfig`.
 
 _Considered_: Speech settings panel, STT configuration card.
 

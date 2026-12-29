@@ -4,20 +4,22 @@ import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../primitives/card.js";
-import { Input } from "../primitives/input.js";
-import { Label } from "../primitives/label.js";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
+import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
 import {
   getModelsControllerErrorKind,
   type AiModelsController,
 } from "./create-models-controller.js";
 import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
 import { keepOrder, managedModels, routeKey, type SelectableModel } from "./merge-models.js";
+import {
+  matchesProviderModelQuery,
+  ProviderModelTabs,
+  type ProviderModelTabItem,
+} from "./provider-model-tabs.js";
 import { formatCooldownTime } from "./provider-status-list.js";
 
 /** Props for {@link ModelManager}. */
-export interface ModelManagerProps {
+export interface ModelManagerProps extends SettingsCardConfig {
   /** Registered providers, in display order. */
   providers: readonly AiProviderStatus[];
   /** Selectable models from the AI Settings Snapshot. */
@@ -26,24 +28,19 @@ export interface ModelManagerProps {
   modelSettings: AiModelSettings;
   /** Shared model discovery and change controller. */
   models: AiModelsController;
-  /** Additional classes merged onto the card. */
-  class?: string;
+  /** Shows the search input above the provider tabs. @default true */
+  searchable?: boolean;
+  /** Shows the "Refresh models" button in the card header. @default true */
+  showRefreshButton?: boolean;
 }
 
-function matchesModelQuery(
-  providerName: string,
-  row: SelectableModel,
-  needle: string,
-): boolean {
-  if (needle === "") return true;
-  return [providerName, row.provider, row.model, row.label ?? ""]
-    .some((text) => text.toLowerCase().includes(needle));
-}
-
-interface ProviderSectionProps extends Omit<ModelManagerProps, "providers" | "class"> {
+interface ProviderSectionProps {
   provider: string;
   name: string;
   query: string;
+  catalog: readonly AiCatalogModel[];
+  modelSettings: AiModelSettings;
+  models: AiModelsController;
   announce(message: string): void;
 }
 
@@ -63,7 +60,9 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
   const shown = createMemo(() => {
     const needle = props.query.trim().toLowerCase();
     return rows()
-      .filter((row) => matchesModelQuery(props.name, row, needle))
+      .filter((row) =>
+        matchesProviderModelQuery([props.name, row.provider, row.model, row.label], needle),
+      )
       .map(routeKey);
   });
   const enabledCount = () => rows().filter((row) => !disabled().has(routeKey(row))).length;
@@ -240,23 +239,28 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
 export function ModelManager(props: ModelManagerProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
-  const searchId = createUniqueId();
   const [query, setQuery] = createSignal("");
-  const [selectedProvider, setSelectedProvider] = createSignal(props.providers[0]?.id ?? "");
+  const [selectedProvider, setSelectedProvider] = createSignal<string | undefined>(undefined);
   const [refreshing, setRefreshing] = createSignal(false);
   const [announcement, setAnnouncement] = createSignal("");
   let disposed = false;
   onCleanup(() => { disposed = true; });
 
+  const effectiveQuery = (): string => (props.searchable === false ? "" : query());
   const providerIds = createMemo(() => props.providers.map((provider) => provider.id));
   const activeProvider = createMemo(() => {
     const current = selectedProvider();
-    if (props.providers.some((provider) => provider.id === current)) return current;
-    return props.providers[0]?.id ?? "";
+    const ids = providerIds();
+    if (current !== undefined && ids.includes(current)) {
+      return current;
+    }
+    return ids[0] ?? "";
   });
   const disabled = createMemo(() => new Set(props.modelSettings.disabled.map(routeKey)));
-  const providerSummaries = createMemo(() => {
-    const needle = query().trim().toLowerCase();
+  const nameOf = (id: string) => props.providers.find((provider) => provider.id === id)?.label ?? id;
+
+  const providerTabs = createMemo<ProviderModelTabItem[]>(() => {
+    const needle = effectiveQuery().trim().toLowerCase();
     const disabledSet = disabled();
     return props.providers.map((provider) => {
       const name = provider.label ?? provider.id;
@@ -267,32 +271,19 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
         props.models.entry(provider.id).result,
       );
       const enabled = rows.filter((row) => !disabledSet.has(routeKey(row))).length;
-      const matched = needle === ""
+      const matchedCount = needle === ""
         ? rows.length
-        : rows.filter((row) => matchesModelQuery(name, row, needle)).length;
-      return { id: provider.id, name, total: rows.length, enabled, matched };
+        : rows.filter((row) =>
+            matchesProviderModelQuery([name, row.provider, row.model, row.label], needle),
+          ).length;
+      return {
+        id: provider.id,
+        label: name,
+        countText: `${enabled}/${rows.length}`,
+        matchedCount,
+      };
     });
   });
-
-  const providerSummaryById = createMemo(() => {
-    const map = new Map<string, { id: string; name: string; total: number; enabled: number; matched: number }>();
-    for (const item of providerSummaries()) {
-      map.set(item.id, item);
-    }
-    return map;
-  });
-  const nameOf = (id: string) => props.providers.find((provider) => provider.id === id)?.label ?? id;
-
-  const handleSearchInput = (value: string): void => {
-    setQuery(value);
-    const needle = value.trim().toLowerCase();
-    if (needle === "") return;
-    const summaries = providerSummaries();
-    const current = summaries.find((item) => item.id === activeProvider());
-    if (current && current.matched > 0) return;
-    const firstMatch = summaries.find((item) => item.matched > 0);
-    if (firstMatch) setSelectedProvider(firstMatch.id);
-  };
 
   const refresh = async (): Promise<void> => {
     const ids = providerIds();
@@ -307,85 +298,50 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
   };
 
   return (
-    <Card class={props.class}>
-      <CardHeader>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>{t().modelsTitle}</CardTitle>
+    <SettingsCard
+      defaultTitle={t().modelsTitle}
+      defaultDescription={t().modelsDescription}
+      defaultContentClass="@container grid gap-4"
+      collapsible={props.collapsible}
+      defaultOpen={props.defaultOpen}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      title={props.title}
+      description={props.description}
+      headerActions={props.headerActions}
+      class={props.class}
+      contentClass={props.contentClass}
+      builtInActions={
+        <Show when={props.showRefreshButton !== false}>
           <Button variant="outline" size="sm" loading={refreshing()} onClick={() => void refresh()}>
             {t().refreshModels}
           </Button>
-        </div>
-        <CardDescription>{t().modelsDescription}</CardDescription>
-      </CardHeader>
-      <CardContent class="@container grid gap-4">
-        <div class="grid gap-1.5">
-          <Label for={searchId}>{t().searchModels}</Label>
-          <Input
-            id={searchId}
-            type="text"
-            placeholder={t().filterModelsPlaceholder}
-            value={query()}
-            onInput={(event) => handleSearchInput(event.currentTarget.value)}
-          />
-        </div>
-        <Show when={providerIds().length > 0}>
-          <Tabs
-            value={activeProvider()}
-            onChange={setSelectedProvider}
-            class="gap-3"
-          >
-            <TabsList aria-label={t().providerLabel} class="w-fit max-w-full">
-              <For each={providerIds()}>
-                {(id) => {
-                  const summary = () => providerSummaryById().get(id);
-                  const isSearching = () => query().trim() !== "";
-                  const isSelected = () => activeProvider() === id;
-                  const countText = () => {
-                    const item = summary();
-                    if (!item) return "0/0";
-                    return isSearching() ? String(item.matched) : `${item.enabled}/${item.total}`;
-                  };
-                  const dimmed = () => isSearching() && (summary()?.matched ?? 0) === 0;
-                  return (
-                    <TabsTrigger value={id} class="gap-1.5">
-                      <span>{nameOf(id)}</span>
-                      <span
-                        aria-hidden="true"
-                        data-tab-count=""
-                        class={cn(
-                          "rounded-full px-1.5 py-0.5 text-[11px] leading-none font-normal tabular-nums",
-                          isSelected()
-                            ? "bg-muted text-foreground"
-                            : "bg-background/70 text-muted-foreground",
-                          dimmed() && "opacity-50",
-                        )}
-                      >
-                        {countText()}
-                      </span>
-                    </TabsTrigger>
-                  );
-                }}
-              </For>
-            </TabsList>
-            <For each={providerIds()}>
-              {(id) => (
-                <TabsContent value={id} class="mt-0">
-                  <ProviderSection
-                    provider={id}
-                    name={nameOf(id)}
-                    query={query()}
-                    catalog={props.catalog}
-                    modelSettings={props.modelSettings}
-                    models={props.models}
-                    announce={setAnnouncement}
-                  />
-                </TabsContent>
-              )}
-            </For>
-          </Tabs>
         </Show>
-        <div class="sr-only" aria-live="polite">{announcement()}</div>
-      </CardContent>
-    </Card>
+      }
+      liveRegion={<div class="sr-only" aria-live="polite">{announcement()}</div>}
+    >
+      <ProviderModelTabs
+        tabs={providerTabs()}
+        query={effectiveQuery()}
+        onQueryChange={setQuery}
+        activeProvider={activeProvider()}
+        onActiveProviderChange={setSelectedProvider}
+        searchable={props.searchable}
+        searchLabel={t().searchModels}
+        searchPlaceholder={t().filterModelsPlaceholder}
+        tabsLabel={t().providerLabel}
+        renderPanel={(id, activeQuery) => (
+          <ProviderSection
+            provider={id}
+            name={nameOf(id)}
+            query={activeQuery()}
+            catalog={props.catalog}
+            modelSettings={props.modelSettings}
+            models={props.models}
+            announce={setAnnouncement}
+          />
+        )}
+      />
+    </SettingsCard>
   );
 }

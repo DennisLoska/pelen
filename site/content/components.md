@@ -123,7 +123,7 @@ Wrap your workspace in `<ChatSettingsProvider>` (or pass a shared `createChatSet
 
 - **Floating chat button (`showFloatingButton`):** hides or shows `<ChatLauncher>` across pages.
 - **File uploads (`allowAttachments`):** enables or disables file attachment controls in `<ChatPanel>` and `<ChatComposer>`.
-- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled.
+- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled. Pass `collapsible`, `defaultOpen`, or per-card `SettingsCardConfig` overrides (`cards`) on `<AiSettingsPanel>`, `<ChatSettingsPanel>`, `<ModelManager>`, `<FallbackLadderEditor>`, or `<VoiceSettingsCard>` to make settings cards expandable and collapsible.
 
 ```tsx
 import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider, createVoiceController } from "@pelen/kit/ui";
