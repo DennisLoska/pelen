@@ -19,6 +19,7 @@ import {
   type PreparedChatTurn,
 } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
+import { jsonResponse } from "./http-internal.js";
 import { readBody, TOO_LARGE } from "./read-body.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
@@ -197,11 +198,8 @@ const HTTP_MESSAGES = {
   invalidRequest: "Invalid chat request.",
 } as const;
 
-function jsonError(status: number, error: SafeChatError, headers: HeadersInit = {}): Response {
-  const h = new Headers(headers);
-  h.set("content-type", "application/json; charset=utf-8");
-  h.set("cache-control", "no-store");
-  return new Response(JSON.stringify({ error }), { status, headers: h });
+function jsonError(status: number, error: SafeChatError, headers?: HeadersInit): Response {
+  return jsonResponse(status, { error }, headers);
 }
 
 function badRequest(status: number, message: string, headers?: HeadersInit): Response {

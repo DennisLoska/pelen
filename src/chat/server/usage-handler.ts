@@ -3,6 +3,7 @@ import {
   MAX_USAGE_SCOPE_LEN,
   type UsageSnapshotQuery,
 } from "../usage.js";
+import { jsonResponse } from "./http-internal.js";
 import {
   USAGE_SERVICE_ERROR_MESSAGES,
   UsageServiceError,
@@ -60,13 +61,6 @@ export interface CreateUsageHandlerOptions<Ctx = undefined> {
 
 /** Fetch-standard Usage Handler: answers `GET` requests with a JSON Usage Snapshot `Response`. */
 export type UsageHandler = (req: Request) => Promise<Response>;
-
-function jsonResponse(status: number, body: unknown, headers: HeadersInit = {}): Response {
-  const h = new Headers(headers);
-  h.set("content-type", "application/json; charset=utf-8");
-  h.set("cache-control", "no-store");
-  return new Response(JSON.stringify(body), { status, headers: h });
-}
 
 function jsonError(
   status: number,

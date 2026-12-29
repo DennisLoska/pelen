@@ -1,6 +1,7 @@
 import { normalizeChatSessionTitle } from "../session-title.js";
 import { ChatEngineError, type ChatEngine } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
+import { cancelBodyQuietly, jsonResponse } from "./http-internal.js";
 import { storedToUiMessages } from "./message-mapper.js";
 import { readBody, TOO_LARGE } from "./read-body.js";
 import type { ChatSessionStore } from "./types.js";
@@ -88,13 +89,6 @@ const SESSION_MESSAGES = {
   renameUnsupported: "Session renaming is not supported by the configured store.",
 } as const;
 
-function jsonResponse(status: number, body: unknown, headers: HeadersInit = {}): Response {
-  const h = new Headers(headers);
-  h.set("content-type", "application/json; charset=utf-8");
-  h.set("cache-control", "no-store");
-  return new Response(JSON.stringify(body), { status, headers: h });
-}
-
 function jsonError(status: number, error: SafeChatError, headers?: HeadersInit): Response {
   return jsonResponse(status, { error }, headers);
 }
@@ -110,7 +104,7 @@ function internalError(): SafeChatError {
 async function readRenameTitle(req: Request): Promise<string | Response> {
   const mediaType = req.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
-    await req.body?.cancel().catch(() => {});
+    cancelBodyQuietly(req);
     return badRequest(415, SESSION_MESSAGES.unsupportedMediaType);
   }
   let raw: string | typeof TOO_LARGE;

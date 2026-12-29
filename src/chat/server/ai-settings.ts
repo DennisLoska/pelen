@@ -13,7 +13,8 @@ import {
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
 } from "./ai-settings-service.js";
-import { isAbortError } from "./tool-loop.js";
+import { jsonResponse, requestCancelled } from "./http-internal.js";
+import { readBody, TOO_LARGE } from "./read-body.js";
 
 export { buildAiSettingsSnapshot, type BuildAiSettingsSnapshotOptions };
 
@@ -101,7 +102,6 @@ export interface AiSettingsLadderHandlers {
 }
 
 const MAX_BODY_BYTES = 16_384;
-const TOO_LARGE = Symbol("too-large");
 
 const ERROR_MESSAGES = {
   methodNotAllowed: "Method not allowed.",
@@ -119,13 +119,6 @@ function stripModelSettings(snapshot: AiSettingsSnapshot): AiSettingsSnapshot {
   return copy;
 }
 
-function jsonResponse(status: number, body: unknown, headers: HeadersInit = {}): Response {
-  const h = new Headers(headers);
-  h.set("content-type", "application/json; charset=utf-8");
-  h.set("cache-control", "no-store");
-  return new Response(JSON.stringify(body), { status, headers: h });
-}
-
 function jsonError(
   status: number,
   code: ChatErrorCode,
@@ -135,62 +128,8 @@ function jsonError(
   return jsonResponse(status, { error: { code, message, retryable: code === "unavailable" } }, headers);
 }
 
-function requestCancelled(req: Request, error: unknown): boolean {
-  return req.signal.aborted && (isAbortError(error) || error === req.signal.reason);
-}
-
 function cancelledResponse(): Response {
   return jsonError(499, "bad_request", "Request cancelled.");
-}
-
-async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
-  const declared = req.headers.get("content-length");
-  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > maxBytes) {
-    if (req.body !== null) {
-      try {
-        void req.body.cancel().catch(() => {});
-      } catch {
-        // Stream may already be locked or disturbed.
-      }
-    }
-    return TOO_LARGE;
-  }
-  if (req.body === null) {
-    return "";
-  }
-  const reader = req.body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let text = "";
-  let complete = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        complete = true;
-        break;
-      }
-      total += value.byteLength;
-      if (total > maxBytes) {
-        return TOO_LARGE;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    if (!complete) {
-      try {
-        void reader.cancel().catch(() => {});
-      } catch {
-        // Ignore cancel errors during cleanup.
-      }
-    }
-    try {
-      reader.releaseLock();
-    } catch {
-      // Lock already released.
-    }
-  }
-  return text + decoder.decode();
 }
 
 async function readJsonBody(req: Request, maxBytes: number, report: (err: unknown) => void): Promise<unknown> {
