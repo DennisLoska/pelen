@@ -7,6 +7,7 @@ import type {
   ToolDefinition,
   TransportRequest,
 } from "../types.js";
+import { isRecord } from "./http-shared.js";
 
 const MODELS_PREFIX = "models/";
 const UNSAFE_MODEL_CHARS_RE = /[/?#\\\s]/;
@@ -84,9 +85,6 @@ interface PendingAssistantCall {
   readonly wireId?: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") {

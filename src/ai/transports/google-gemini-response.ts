@@ -11,6 +11,7 @@ import type {
   TransportRequest,
   Usage,
 } from "../types.js";
+import { isRecord } from "./http-shared.js";
 
 const CONTENT_FILTER_FINISH_REASONS = new Set([
   "SAFETY",
@@ -23,9 +24,6 @@ const CONTENT_FILTER_FINISH_REASONS = new Set([
   "IMAGE_RECITATION",
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") {

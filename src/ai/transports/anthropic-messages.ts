@@ -28,6 +28,17 @@ import type {
 import { CapabilityMemo } from "./cache-memo.js";
 import { classifyHttpFailure, isOpenCodeGoMissingSession } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
+import {
+  fetchMessageRule,
+  isAbortLikeError,
+  isNetworkError,
+  isRecord,
+  isRedirectResponse,
+  readBoundedErrorBody,
+  readJsonResponse,
+  rejectIfRedirect,
+  sanitizeHeaders,
+} from "./http-shared.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 import { parseSse } from "./sse.js";
@@ -67,38 +78,6 @@ const REQUEST_BLOCKED_HEADERS = new Set([
   "anthropic-version",
   "x-opencode-session",
   "__proto__",
-]);
-
-const NETWORK_ERROR_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ECONNABORTED",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EPIPE",
-  "ETIMEDOUT",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENETDOWN",
-  "EHOSTDOWN",
-  "ESOCKETTIMEDOUT",
-  "ERR_SOCKET_CLOSED",
-  "ERR_STREAM_PREMATURE_CLOSE",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT",
-  "UND_ERR_SOCKET",
-  "UND_ERR_CLOSED",
-  "UND_ERR_DESTROYED",
-  "UND_ERR_RESET",
-]);
-
-const FETCH_NETWORK_ERROR_MESSAGES = new Set([
-  "fetch failed",
-  "failed to fetch",
-  "load failed",
-  "networkerror when attempting to fetch resource.",
-  "network request failed",
 ]);
 
 interface AnthropicCacheControl {
@@ -229,63 +208,11 @@ interface ToolBlockStreamState {
   initialInput: unknown;
 }
 
-function setSanitizedHeader(
-  target: Record<string, string>,
-  rawKey: string,
-  value: string,
-  blocked: ReadonlySet<string>,
-): void {
-  const key = rawKey.trim().toLowerCase();
-  if (key.length === 0 || blocked.has(key)) {
-    return;
-  }
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function sanitizeHeaders(
-  source: HeadersInit | undefined,
-  blocked: ReadonlySet<string>,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (source === undefined) {
-    return result;
-  }
-
-  if (source instanceof Headers) {
-    source.forEach((value, key) => {
-      setSanitizedHeader(result, key, value, blocked);
-    });
-    return result;
-  }
-
-  if (Array.isArray(source)) {
-    for (const [key, value] of source) {
-      setSanitizedHeader(result, key, value, blocked);
-    }
-    return result;
-  }
-
-  for (const [key, value] of Object.entries(source)) {
-    setSanitizedHeader(result, key, value, blocked);
-  }
-
-  return result;
-}
-
 function snapshotModel(model: ModelDefinition): ModelDefinition {
   return {
     ...model,
     ...(model.capabilities !== undefined ? { capabilities: { ...model.capabilities } } : {}),
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -298,59 +225,6 @@ function nonEmptyString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function isNetworkErrorCode(code: unknown): boolean {
-  if (typeof code !== "string") {
-    return false;
-  }
-  return NETWORK_ERROR_CODES.has(code.trim().toUpperCase());
-}
-
-function isConfirmedNetworkError(error: unknown): boolean {
-  const queue: unknown[] = [error];
-  const visited = new Set<unknown>();
-
-  while (queue.length > 0 && visited.size < 16) {
-    const current = queue.shift();
-    if (typeof current !== "object" || current === null || visited.has(current)) {
-      continue;
-    }
-    visited.add(current);
-
-    const record = current as { code?: unknown; cause?: unknown; errors?: unknown };
-    if (isNetworkErrorCode(record.code)) {
-      return true;
-    }
-
-    if (
-      current instanceof TypeError &&
-      record.code === undefined &&
-      record.cause === undefined &&
-      FETCH_NETWORK_ERROR_MESSAGES.has(current.message.trim().toLowerCase())
-    ) {
-      return true;
-    }
-
-    if (record.cause !== undefined) {
-      queue.push(record.cause);
-    }
-
-    if (Array.isArray(record.errors)) {
-      for (const nested of record.errors) {
-        queue.push(nested);
-      }
-    }
-  }
-
-  return false;
-}
-
-function isAbortLikeError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) {
-    return false;
-  }
-  return (error as { name?: unknown }).name === "AbortError";
 }
 
 function mapTransportError(
@@ -376,7 +250,7 @@ function mapTransportError(
     return new PelenError("aborted", route !== undefined ? { route } : undefined);
   }
 
-  if (isConfirmedNetworkError(error)) {
+  if (isNetworkError(error, fetchMessageRule)) {
     return classifyHttpFailure({ route, networkFailure: true, signal });
   }
 
@@ -404,77 +278,18 @@ function classifyAnthropicSseError(
   });
 }
 
-function isRedirectResponse(response: Response): boolean {
-  return (
-    response.type === "opaqueredirect" ||
-    (response.status >= 300 && response.status < 400)
-  );
-}
-
-async function rejectIfRedirect(
-  response: Response,
-  route: Route | undefined,
-): Promise<void> {
-  if (!isRedirectResponse(response)) {
-    return;
-  }
-  await response.body?.cancel().catch(() => undefined);
-  throw new PelenError("invalid_request", {
-    ...(route !== undefined ? { route } : {}),
-    ...(response.status > 0 ? { status: response.status } : {}),
-  });
-}
-
-async function readJsonResponse(
-  response: Response,
-  route: Route | undefined,
-  signal: AbortSignal,
-): Promise<unknown> {
-  let rawText: string;
-  try {
-    rawText = await response.text();
-  } catch (error) {
-    if (
-      error instanceof PelenError ||
-      signal.aborted ||
-      isAbortLikeError(error) ||
-      isConfirmedNetworkError(error)
-    ) {
-      throw mapTransportError(error, route, signal);
-    }
-    throw new PelenError("invalid_output", route !== undefined ? { route } : undefined);
-  }
-
-  try {
-    return JSON.parse(rawText) as unknown;
-  } catch {
-    throw new PelenError("invalid_output", route !== undefined ? { route } : undefined);
-  }
-}
-
 async function readErrorDetails(response: Response): Promise<AnthropicErrorDetails> {
   const retryAfter = response.headers.get("retry-after");
-  let providerCode: string | undefined;
-  let parameter: string | undefined;
-  let message: string | undefined;
-  let errorPayload: unknown;
-
-  try {
-    const parsed: unknown = await response.json();
-    errorPayload = parsed;
-    if (isRecord(parsed)) {
-      const nestedError = isRecord(parsed.error) ? parsed.error : undefined;
-      providerCode =
-        nonEmptyString(nestedError?.code) ??
-        nonEmptyString(nestedError?.type) ??
-        nonEmptyString(parsed.code) ??
-        nonEmptyString(parsed.type);
-      parameter = nonEmptyString(nestedError?.param) ?? nonEmptyString(parsed.param);
-      message = nonEmptyString(nestedError?.message) ?? nonEmptyString(parsed.message);
-    }
-  } catch {
-    // Non-JSON error bodies still classify cleanly by HTTP status.
-  }
+  const errorPayload = await readBoundedErrorBody(response);
+  const payload = isRecord(errorPayload) ? errorPayload : undefined;
+  const nestedError = isRecord(payload?.error) ? payload.error : undefined;
+  const providerCode =
+    nonEmptyString(nestedError?.code) ??
+    nonEmptyString(nestedError?.type) ??
+    nonEmptyString(payload?.code) ??
+    nonEmptyString(payload?.type);
+  const parameter = nonEmptyString(nestedError?.param) ?? nonEmptyString(payload?.param);
+  const message = nonEmptyString(nestedError?.message) ?? nonEmptyString(payload?.message);
 
   return {
     ...(providerCode !== undefined ? { providerCode } : {}),
@@ -1241,7 +1056,9 @@ export class AnthropicMessagesTransport implements Transport {
       signal,
     );
 
-    const payload = await readJsonResponse(response, route, signal);
+    const payload = await readJsonResponse(response, route, (error) =>
+      mapTransportError(error, route, signal),
+    );
 
     return this.normalizeCompletion(payload, route, request.reasoning ?? "preserve");
   }
@@ -1531,7 +1348,9 @@ export class AnthropicMessagesTransport implements Transport {
         throw await classifyResponseFailure(response, undefined, signal, this.providerKind);
       }
 
-      const payload = await readJsonResponse(response, undefined, signal);
+      const payload = await readJsonResponse(response, undefined, (error) =>
+        mapTransportError(error, undefined, signal),
+      );
       if (!isRecord(payload) || !Array.isArray(payload.data)) {
         throw new PelenError("invalid_output");
       }

@@ -69,6 +69,15 @@ import {
 } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
 import {
+  fetchMessageRule,
+  isNetworkError,
+  isRedirectResponse,
+  isRedirectStatus,
+  redirectError,
+  sanitizeHeaders,
+} from "./http-shared.js";
+import type { NetworkErrorVerdict } from "./http-shared.js";
+import {
   hasOpenCodeGoMissingSessionEnvelope,
   hasOpenCodeGoUsageLimitEnvelope,
   withOpenCodeGoEnvelopeInspection,
@@ -104,54 +113,6 @@ const REQUEST_BLOCKED_HEADERS = new Set([
   "x-opencode-session",
   "__proto__",
 ]);
-
-function setSanitizedHeader(
-  target: Record<string, string>,
-  rawKey: string,
-  value: string,
-  blocked: ReadonlySet<string>,
-): void {
-  const key = rawKey.trim().toLowerCase();
-  if (key.length === 0 || blocked.has(key)) {
-    return;
-  }
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function sanitizeHeaders(
-  source: HeadersInit | undefined,
-  blocked: ReadonlySet<string>,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (source === undefined) {
-    return result;
-  }
-
-  if (source instanceof Headers) {
-    source.forEach((value, key) => {
-      setSanitizedHeader(result, key, value, blocked);
-    });
-    return result;
-  }
-
-  if (Array.isArray(source)) {
-    for (const [key, value] of source) {
-      setSanitizedHeader(result, key, value, blocked);
-    }
-    return result;
-  }
-
-  for (const [key, value] of Object.entries(source)) {
-    setSanitizedHeader(result, key, value, blocked);
-  }
-
-  return result;
-}
 
 function snapshotModel(model: ModelDefinition): ModelDefinition {
   return {
@@ -423,91 +384,12 @@ function extractApiErrorType(error: APIError): string | undefined {
   return nonEmptyString(error.type) ?? nonEmptyString(readStringProperty(error.error, "type"));
 }
 
-const NETWORK_ERROR_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ECONNABORTED",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EPIPE",
-  "ETIMEDOUT",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENETDOWN",
-  "EHOSTDOWN",
-  "ESOCKETTIMEDOUT",
-  "ERR_SOCKET_CLOSED",
-  "ERR_STREAM_PREMATURE_CLOSE",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT",
-  "UND_ERR_SOCKET",
-  "UND_ERR_CLOSED",
-  "UND_ERR_DESTROYED",
-  "UND_ERR_RESET",
-]);
-
-const FETCH_NETWORK_ERROR_MESSAGES = new Set([
-  "fetch failed",
-  "failed to fetch",
-  "load failed",
-  "networkerror when attempting to fetch resource.",
-  "network request failed",
-]);
-
-function isNetworkErrorCode(code: unknown): boolean {
-  if (typeof code !== "string") {
-    return false;
+/** An SDK connection error stands for its cause, and for a network failure without one. */
+function openAINetworkRule(current: object): NetworkErrorVerdict {
+  if (current instanceof APIConnectionError) {
+    return current.cause === undefined ? "network" : "cause-only";
   }
-  const normalized = code.trim().toUpperCase();
-  return NETWORK_ERROR_CODES.has(normalized);
-}
-
-function isConfirmedNetworkError(error: unknown): boolean {
-  const queue: unknown[] = [error];
-  const visited = new Set<unknown>();
-
-  while (queue.length > 0 && visited.size < 16) {
-    const current = queue.shift();
-    if (typeof current !== "object" || current === null || visited.has(current)) {
-      continue;
-    }
-    visited.add(current);
-
-    if (current instanceof APIConnectionError) {
-      if (current.cause === undefined) {
-        return true;
-      }
-      queue.push(current.cause);
-      continue;
-    }
-
-    const record = current as { code?: unknown; cause?: unknown; errors?: unknown };
-    if (isNetworkErrorCode(record.code)) {
-      return true;
-    }
-
-    if (
-      current instanceof TypeError &&
-      record.code === undefined &&
-      record.cause === undefined &&
-      FETCH_NETWORK_ERROR_MESSAGES.has(current.message.trim().toLowerCase())
-    ) {
-      return true;
-    }
-
-    if (record.cause !== undefined) {
-      queue.push(record.cause);
-    }
-
-    if (Array.isArray(record.errors)) {
-      for (const nested of record.errors) {
-        queue.push(nested);
-      }
-    }
-  }
-
-  return false;
+  return fetchMessageRule(current);
 }
 
 function isAbortLikeError(error: unknown): boolean {
@@ -677,7 +559,10 @@ function mapTransportError(
     if (error.cause instanceof PelenError) {
       return error.cause;
     }
-    if (error.cause === undefined || isConfirmedNetworkError(error.cause)) {
+    if (error.cause instanceof OpaqueRedirectError) {
+      return redirectError(0, route);
+    }
+    if (error.cause === undefined || isNetworkError(error.cause, openAINetworkRule)) {
       return classifyHttpFailure({ route, networkFailure: true, signal });
     }
     return new PelenError("internal", route !== undefined ? { route } : undefined);
@@ -685,6 +570,9 @@ function mapTransportError(
 
   if (error instanceof APIError) {
     const status = typeof error.status === "number" ? error.status : undefined;
+    if (status !== undefined && isRedirectStatus(status)) {
+      return redirectError(status, route);
+    }
     const streamEvent = status === undefined;
     const providerCode = extractApiErrorCode(error);
     const providerType = extractApiErrorType(error);
@@ -706,7 +594,7 @@ function mapTransportError(
     });
   }
 
-  if (isConfirmedNetworkError(error)) {
+  if (isNetworkError(error, openAINetworkRule)) {
     return classifyHttpFailure({ route, networkFailure: true, signal });
   }
 
@@ -739,16 +627,37 @@ function createIsolatedOpenAIClient(options: ClientOptions, apiKey: string): Ope
   return withProcessEnvMasked("OPENAI_CUSTOM_HEADERS", () => new IsolatedOpenAI(options, apiKey));
 }
 
+/** Survives the SDK as the `cause` of an `APIConnectionError`; see {@link withRedirectRejection}. */
+class OpaqueRedirectError extends Error {}
+
+/**
+ * Drops the body of a redirect, which the SDK would otherwise read in full, and
+ * leaves the 3xx status for `mapTransportError`. A browser's opaque redirect has
+ * status 0, which the SDK reports like a failed connection, so it is marked here.
+ */
+function withRedirectRejection(
+  customFetch: typeof globalThis.fetch | undefined,
+): typeof globalThis.fetch {
+  return async (input, init) => {
+    const response = await (customFetch ?? globalThis.fetch)(input, init);
+    if (!isRedirectResponse(response)) {
+      return response;
+    }
+    await response.body?.cancel().catch(() => undefined);
+    if (!isRedirectStatus(response.status)) {
+      throw new OpaqueRedirectError();
+    }
+    return new Response(null, { status: response.status, headers: response.headers });
+  };
+}
+
 /**
  * Exposes `Response` on the fetch function passed to the OpenAI SDK so its multipart
  * FormData capability check inspects `globalThis.Response` directly instead of issuing
  * a synthetic `fetch("data:,")` probe against caller-provided or mocked `fetch` functions.
  */
-function withOpenAIFormDataFetch(
-  customFetch: typeof globalThis.fetch | undefined,
-): typeof globalThis.fetch {
-  const fetchFn: typeof globalThis.fetch = (input, init) =>
-    customFetch !== undefined ? customFetch(input, init) : globalThis.fetch(input, init);
+function withOpenAIFormDataFetch(baseFetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  const fetchFn: typeof globalThis.fetch = (input, init) => baseFetch(input, init);
   Object.defineProperty(fetchFn, "Response", {
     get: () => globalThis.Response,
     enumerable: false,
@@ -773,14 +682,16 @@ export class OpenAIChatTransport implements Transport {
     );
     this.cacheMemo = options.cacheMemo ?? new CapabilityMemo<OpenAICacheMemoEntry>();
 
+    const fetchImpl = withRedirectRejection(options.fetch);
     this.client = createIsolatedOpenAIClient(
       {
         apiKey: options.apiKey,
         baseURL: options.baseURL,
         fetch:
           options.providerKind === "opencode-go"
-            ? withOpenCodeGoEnvelopeInspection(options.fetch)
-            : withOpenAIFormDataFetch(options.fetch),
+            ? withOpenCodeGoEnvelopeInspection(fetchImpl)
+            : withOpenAIFormDataFetch(fetchImpl),
+        fetchOptions: { redirect: "manual" },
         maxRetries: 0,
         dangerouslyAllowBrowser: false,
         organization: null,
@@ -948,7 +859,7 @@ export class OpenAIChatTransport implements Transport {
   }
 
   private reportErrorRateLimits(error: unknown): void {
-    if (error instanceof APIError) {
+    if (error instanceof APIError && !isRedirectStatus(error.status ?? 0)) {
       this.reportRateLimits(error.headers);
     }
   }
