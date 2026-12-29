@@ -15,19 +15,10 @@ import {
   createStructuredTarget,
   type EvalTargetContext,
 } from "../../src/eval/server/targets.js";
+import { makeCase } from "./helpers.js";
 
-function makeCase(overrides: Partial<EvalCase> = {}): EvalCase {
-  const now = "2026-12-13T10:00:00.000Z";
-  return {
-    id: "case-target-1",
-    datasetId: "ds-targets",
-    input: { prompt: "Summarize the release notes." },
-    expected: { text: "A short summary." },
-    createdAt: now,
-    updatedAt: now,
-    ...overrides,
-  };
-}
+const targetCase = (overrides: Partial<EvalCase> = {}): EvalCase =>
+  makeCase({ id: "case-target-1", input: { prompt: "Summarize the release notes." }, ...overrides });
 
 function makeCtx(overrides: Partial<EvalTargetContext> = {}): EvalTargetContext {
   return {
@@ -132,7 +123,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       model: "gpt-4o",
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.provider).toBe("openai");
     expect(output.model).toBe("gpt-4.1");
@@ -166,7 +157,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       pricing: { "gpt-4o": { inputPerMillionUsd: 100, outputPerMillionUsd: 100 } },
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBeCloseTo(0.2, 12);
     expect(estimate).not.toHaveBeenCalled();
@@ -182,7 +173,7 @@ describe("createRouterPromptTarget usage accounting", () => {
     });
 
     const target = createRouterPromptTarget({ id: "router-priced", name: "Router priced", router });
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBeCloseTo(0.42, 12);
     expect(estimate).toHaveBeenCalledWith(
@@ -202,7 +193,7 @@ describe("createRouterPromptTarget usage accounting", () => {
     expect("usage" in router).toBe(false);
 
     const target = createRouterPromptTarget({ id: "default-priced", name: "Default priced", router });
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(complete).toHaveBeenCalledTimes(1);
     // gpt-4o: 1000 input at $2.5/M plus 500 output at $10/M.
@@ -224,7 +215,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       pricing: { "zero-model": { inputPerMillionUsd: 0, outputPerMillionUsd: 0 } },
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBe(0);
     expect(output.costIncomplete).toBeUndefined();
@@ -247,7 +238,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       pricing: { "gemini-4-hydrogen": { inputPerMillionUsd: 0, outputPerMillionUsd: 0 } },
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBe(0);
     expect(output.costIncomplete).toBeUndefined();
@@ -266,7 +257,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       name: "Partial zero",
       router: partialZero.router,
     });
-    const partialOut = await partialZeroTarget.execute(makeCase(), makeCtx());
+    const partialOut = await partialZeroTarget.execute(targetCase(), makeCtx());
     expect(partialOut.inputTokens).toBe(0);
     expect(partialOut.outputTokens).toBeUndefined();
     expect(partialOut.costUsd).toBeUndefined();
@@ -283,7 +274,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       name: "Unpriced zero",
       router: unpricedZero.router,
     });
-    const unpricedOut = await unpricedZeroTarget.execute(makeCase(), makeCtx());
+    const unpricedOut = await unpricedZeroTarget.execute(targetCase(), makeCtx());
     expect(unpricedOut.inputTokens).toBe(0);
     expect(unpricedOut.outputTokens).toBe(0);
     expect(unpricedOut.costUsd).toBeUndefined();
@@ -299,7 +290,7 @@ describe("createRouterPromptTarget usage accounting", () => {
     });
 
     const target = createRouterPromptTarget({ id: "unknown-priced", name: "Unknown priced", router });
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBeUndefined();
     expect(output.inputTokens).toBe(500);
@@ -310,7 +301,7 @@ describe("createRouterPromptTarget usage accounting", () => {
     const { router } = makePromptRouter({ completion: makeCompletion({ model: "gpt-4o" }) });
 
     const target = createRouterPromptTarget({ id: "no-usage", name: "No usage", router });
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.inputTokens).toBeUndefined();
     expect(output.outputTokens).toBeUndefined();
@@ -333,7 +324,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       pricing: { "gpt-4o": { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } },
     });
 
-    const outputOnly = await outputOnlyTarget.execute(makeCase(), makeCtx());
+    const outputOnly = await outputOnlyTarget.execute(targetCase(), makeCtx());
     expect(outputOnly.inputTokens).toBeUndefined();
     expect(outputOnly.outputTokens).toBe(500);
     expect(outputOnly.costUsd).toBeUndefined();
@@ -352,7 +343,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       router: inputOnlyRouter.router,
     });
 
-    const inputOnly = await inputOnlyTarget.execute(makeCase(), makeCtx());
+    const inputOnly = await inputOnlyTarget.execute(targetCase(), makeCtx());
     expect(inputOnly.inputTokens).toBe(1000);
     expect(inputOnly.outputTokens).toBeUndefined();
     expect(inputOnly.costUsd).toBeUndefined();
@@ -374,7 +365,7 @@ describe("createRouterPromptTarget usage accounting", () => {
       pricing: { "gpt-4o": { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } },
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
     expect(output.inputTokens).toBe(1000);
     expect(output.outputTokens).toBe(500);
     expect(output.cachedInputTokens).toBeUndefined();
@@ -403,7 +394,7 @@ describe("createStructuredTarget usage accounting", () => {
       jsonSchema: JSON_SCHEMA,
     });
 
-    const output: EvalTargetOutput = await target.execute(makeCase(), makeCtx());
+    const output: EvalTargetOutput = await target.execute(targetCase(), makeCtx());
 
     expect(output.json).toEqual({ label: "billing" });
     expect(output.provider).toBe("anthropic");
@@ -445,7 +436,7 @@ describe("createStructuredTarget usage accounting", () => {
       jsonSchema: JSON_SCHEMA,
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(completeObject).toHaveBeenCalledTimes(1);
     expect(output.costUsd).toBeCloseTo(0.0075, 12);
@@ -479,9 +470,9 @@ describe("createStructuredTarget usage accounting", () => {
       jsonSchema: JSON_SCHEMA,
     });
 
-    expect((await unknownTarget.execute(makeCase(), makeCtx())).costUsd).toBeUndefined();
+    expect((await unknownTarget.execute(targetCase(), makeCtx())).costUsd).toBeUndefined();
     expect(unknown.estimate).toHaveBeenCalledTimes(1);
-    expect((await pricedTarget.execute(makeCase(), makeCtx())).costUsd).toBeCloseTo(0.002, 12);
+    expect((await pricedTarget.execute(targetCase(), makeCtx())).costUsd).toBeCloseTo(0.002, 12);
     expect(priced.estimate).not.toHaveBeenCalled();
   });
 
@@ -503,7 +494,7 @@ describe("createStructuredTarget usage accounting", () => {
       jsonSchema: JSON_SCHEMA,
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBeCloseTo(0.015, 12);
     expect(output.cachedInputTokens).toBe(25);
@@ -533,7 +524,7 @@ describe("createStructuredTarget usage accounting", () => {
       jsonSchema: JSON_SCHEMA,
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.costUsd).toBe(0);
     expect(output.costIncomplete).toBeUndefined();
@@ -557,7 +548,7 @@ describe("createStructuredTarget usage accounting", () => {
       jsonSchema: JSON_SCHEMA,
     });
 
-    const output = await target.execute(makeCase(), makeCtx());
+    const output = await target.execute(targetCase(), makeCtx());
 
     expect(output.inputTokens).toBe(0);
     expect(output.outputTokens).toBeUndefined();
@@ -571,7 +562,7 @@ describe("createPassthroughTarget cachedInputTokens sanitization", () => {
     const target = createPassthroughTarget({ id: "passthrough-usage", name: "Passthrough usage" });
 
     const validOutput = await target.execute(
-      makeCase({
+      targetCase({
         input: {
           prompt: "p",
           variables: {
@@ -591,7 +582,7 @@ describe("createPassthroughTarget cachedInputTokens sanitization", () => {
     expect(validOutput.cachedInputTokens).toBe(30);
 
     const invalidOutput = await target.execute(
-      makeCase({
+      targetCase({
         input: {
           prompt: "p",
           variables: {
@@ -608,7 +599,7 @@ describe("createPassthroughTarget cachedInputTokens sanitization", () => {
     expect(invalidOutput.cachedInputTokens).toBeUndefined();
 
     const incompleteOutput = await target.execute(
-      makeCase({
+      targetCase({
         input: {
           prompt: "p",
           variables: {

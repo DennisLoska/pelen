@@ -10,13 +10,15 @@ import type {
   ContentPart,
   ModelCapabilities,
   Route,
-  StreamEvent,
   StructuredSchema,
   Transport,
   TransportRequest,
 } from "../../src/ai/types.js";
 import { createRecordingFetch, sseData } from "./helpers/fetch.js";
-import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "./helpers/fetch.js";
+import type { RecordingFetch, SyntheticResponse } from "./helpers/fetch.js";
+import { captureRejection, openaiSseChunk } from "./helpers/router.js";
+import { collect } from "../helpers/async.js";
+import { bodyOf, messagesOf, requestAt } from "./helpers/transport.js";
 
 const API_KEY = "synthetic-key";
 const OPENAI_BASE_URL = "https://provider.invalid/v1";
@@ -95,29 +97,6 @@ function requestFor(request: CompletionRequest, route: Route): TransportRequest 
   };
 }
 
-function requestAt(requests: readonly RecordedRequest[], index: number): RecordedRequest {
-  const request = requests[index];
-  if (request === undefined) {
-    throw new Error(`missing recorded request at index ${index}`);
-  }
-  return request;
-}
-
-function bodyOf(request: RecordedRequest): Record<string, unknown> {
-  if (typeof request.body !== "object" || request.body === null) {
-    throw new Error(`request body was not a JSON object: ${request.rawBody ?? "<empty>"}`);
-  }
-  return request.body as Record<string, unknown>;
-}
-
-function messagesOf(body: Record<string, unknown>): readonly Record<string, unknown>[] {
-  const messages = body.messages;
-  if (!Array.isArray(messages)) {
-    throw new Error("request body has no messages array");
-  }
-  return messages as readonly Record<string, unknown>[];
-}
-
 function userParts(recording: RecordingFetch, index = 0): readonly Record<string, unknown>[] {
   const message = messagesOf(bodyOf(requestAt(recording.requests, index)))[0];
   if (message === undefined) {
@@ -152,31 +131,11 @@ function openaiCompletionResponse(text = "Hello"): SyntheticResponse {
 function openaiStreamResponse(text = "Hello"): SyntheticResponse {
   return {
     sse: [
-      sseData({
-        id: "chatcmpl-stream",
-        object: "chat.completion.chunk",
-        created: 1,
-        model: "gpt-4.1",
-        choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
-      }),
-      sseData({
-        id: "chatcmpl-stream",
-        object: "chat.completion.chunk",
-        created: 1,
-        model: "gpt-4.1",
-        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-      }),
+      openaiSseChunk({ role: "assistant", content: text }, { id: "chatcmpl-stream" }),
+      openaiSseChunk({}, { id: "chatcmpl-stream", finishReason: "stop" }),
       sseData("[DONE]"),
     ],
   };
-}
-
-async function collectStream(events: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
-  const collected: StreamEvent[] = [];
-  for await (const event of events) {
-    collected.push(event);
-  }
-  return collected;
 }
 
 function anthropicMessageResponse(): SyntheticResponse {
@@ -202,15 +161,7 @@ function base64File(mediaType: string, data = "QUJD", filename?: string): Conten
   };
 }
 
-async function capture(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-
-  throw new Error("expected the promise to reject");
-}
+const capture = captureRejection;
 
 describe("OpenAIChatTransport multimodal audio mapping", () => {
   it("maps base64 audio/wav to an input_audio part", async () => {
@@ -336,7 +287,7 @@ describe("OpenAIChatTransport multimodal audio mapping", () => {
       openaiStreamResponse("mp3 ok"),
     ]);
 
-    const wavEvents = await collectStream(
+    const wavEvents = await collect(
       transport.stream(
         requestFor(
           {
@@ -346,7 +297,7 @@ describe("OpenAIChatTransport multimodal audio mapping", () => {
         ),
       ),
     );
-    const mp3Events = await collectStream(
+    const mp3Events = await collect(
       transport.stream(
         requestFor(
           {
@@ -416,7 +367,7 @@ describe("OpenAIChatTransport rejects unsupported audio and video before fetch",
       const { transport, recording } = openaiSetup([]);
 
       const error = await capture(
-        collectStream(
+        collect(
           transport.stream(
             requestFor({ messages: [{ role: "user", content: [part] }] }, openaiRoute),
           ),
@@ -576,7 +527,7 @@ describe("AnthropicMessagesTransport multimodal attachments", () => {
       const { transport, recording } = anthropicSetup([]);
 
       const error = await capture(
-        collectStream(
+        collect(
           transport.stream(
             requestFor({ messages: [{ role: "user", content: [part] }] }, anthropicRoute),
           ),
@@ -782,7 +733,7 @@ describe("GoogleGeminiTransport audioInput and videoInput capability guards", ()
       const { transport, recording } = geminiSetup([], capabilities);
 
       const error = await capture(
-        collectStream(
+        collect(
           transport.stream(
             requestFor({ messages: [{ role: "user", content: [part] }] }, geminiRoute),
           ),

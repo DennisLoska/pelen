@@ -1,18 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type {
-  StructuredCompletion,
-  StructuredRequest,
-} from "../../src/ai/index.js";
 import {
   createEvalClient,
-  createEvalSSEParser,
   EVAL_PROTOCOL_HEADER,
   EVAL_PROTOCOL_VERSION,
   EvalClientError,
   type EvalCaseDraft,
   type EvalEvent,
-  type EvalRunDetail,
   type EvalScorerSpec,
 } from "../../src/eval/index.js";
 import {
@@ -27,119 +21,46 @@ import {
   EvalEngineError,
   memoryEvalStore,
   type EvalEngine,
-  type EvalJudgeRouter,
   type EvalStore,
 } from "../../src/eval/server/index.js";
 import { createRunStreamHub } from "../../src/eval/server/run-streams.js";
 import { validateStartRunRequest } from "../../src/eval/server/validation.js";
+import { deferred } from "../helpers/async.js";
+import {
+  collectSSEEvents,
+  createFetchFromHandler,
+  hangUntilAborted,
+  makeCaseResult,
+  makeDataset,
+  makeJudgeRouter,
+  makeRun,
+  makeScorerResult,
+  makeSpec,
+  requestTo,
+  runToCompletion,
+  waitForRunCompletion,
+} from "./helpers.js";
 
+/** A soft `contains` scorer; each test overrides the fields it depends on. */
 function makeScorer(overrides: Partial<EvalScorerSpec> = {}): EvalScorerSpec {
-  return {
-    id: "scorer-contains",
-    name: "Contains Expected",
-    kind: "contains",
-    weight: 1,
-    threshold: 0.7,
-    hardFail: false,
-    enabled: true,
-    config: {},
-    ...overrides,
-  };
+  return makeSpec("contains", { id: "scorer-contains", name: "Contains Expected", ...overrides });
 }
 
-function makeJudgeRouter(
-  handler: (req: StructuredRequest<unknown>) => Promise<{ score: number; reason: string }>,
-): EvalJudgeRouter & { completeObject: ReturnType<typeof vi.fn> } {
-  const completeObject = vi.fn(
-    async (req: StructuredRequest<unknown>): Promise<StructuredCompletion<unknown>> => {
-      const verdict = await handler(req);
-      const validated = await req.schema.validate(verdict);
-      return {
-        value: validated,
-        mode: "json_schema",
-        completion: {
-          text: JSON.stringify(validated),
-          toolCalls: [],
-          finishReason: "stop",
-          route: {
-            provider: req.provider ?? "openai",
-            model: req.model ?? "gpt-4o-mini",
-          },
-          usage: {
-            inputTokens: 100,
-            outputTokens: 30,
-          },
-        },
-      };
-    },
-  );
-  return {
-    completeObject: completeObject as unknown as EvalJudgeRouter["completeObject"] &
-      ReturnType<typeof vi.fn>,
-  };
+const passTarget = () => createPassthroughTarget({ id: "pass", name: "Pass" });
+
+/** One case whose passthrough output matches its expected text. */
+function echoCase(text: string, overrides: Partial<EvalCaseDraft> = {}): EvalCaseDraft {
+  return { input: { prompt: "p", variables: { output: text } }, expected: { text }, ...overrides };
 }
 
-async function waitForRunCompletion(
-  engine: EvalEngine,
-  runId: string,
-  timeoutMs = 3_000,
-): Promise<EvalRunDetail> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const detail = await engine.getRun(runId);
-    if (
-      detail.run.status === "completed" ||
-      detail.run.status === "failed" ||
-      detail.run.status === "cancelled"
-    ) {
-      return detail;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`Timed out waiting for eval run "${runId}" to complete.`);
-}
-
-async function collectSSEEvents(response: Response): Promise<EvalEvent[]> {
-  expect(response.body).not.toBeNull();
-  const reader = response.body!.getReader();
-  const events: EvalEvent[] = [];
-  let parseErr: Error | undefined;
-  const parser = createEvalSSEParser({
-    onEvent: (event) => {
-      events.push(event);
-    },
-    onError: (err) => {
-      parseErr = err;
-    },
-  });
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      if (value) {
-        parser.feed(value);
-      }
-    }
-    parser.flush();
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (parseErr !== undefined) {
-    throw parseErr;
-  }
-  return events;
-}
-
-function createFetchFromHandler(handler: (req: Request) => Promise<Response>): typeof fetch {
-  return (input, init) => {
-    const req =
-      input instanceof Request ? new Request(input, init) : new Request(String(input), init);
-    return handler(req);
-  };
+/** Engine with the passthrough target, one echo case and one exact-match scorer. */
+async function echoSuite(scorerId: string, store: EvalStore = memoryEvalStore()) {
+  const engine = createEvalEngine({ store, targets: [passTarget()] });
+  const ds = await engine.createDataset({ name: "Echo Suite" });
+  await engine.upsertCases(ds.id, [echoCase("hi", { id: "c1", externalId: "c1" })]);
+  await engine.saveScorer(makeScorer({ id: scorerId, kind: "exact_match" }));
+  const startRequest = { datasetId: ds.id, targetId: "pass", scorerIds: [scorerId] };
+  return { engine, ds, startRequest };
 }
 
 describe("createEvalEngine", () => {
@@ -231,31 +152,21 @@ describe("createEvalEngine", () => {
   it("pins immutable datasetRevision/scorerIds/targetId/config, clamps concurrency 1..16, and enforces maxActiveRuns with 429", async () => {
     let activeNow = 0;
     let peakActive = 0;
-    const releaseGates: Array<() => void> = [];
+    let executions = 0;
+    const started = Array.from({ length: 4 }, () => deferred());
+    const gates = Array.from({ length: 4 }, () => deferred());
 
     const gatedTarget = createFunctionTarget({
       id: "gated-target",
       name: "Gated Target",
-      execute: async (evalCase, ctx) => {
+      execute: async (evalCase) => {
+        const index = executions++;
         activeNow += 1;
         peakActive = Math.max(peakActive, activeNow);
-        try {
-          await new Promise<void>((resolve, reject) => {
-            if (ctx.signal.aborted) {
-              reject(new Error("aborted"));
-              return;
-            }
-            const onAbort = () => reject(new Error("aborted"));
-            ctx.signal.addEventListener("abort", onAbort, { once: true });
-            releaseGates.push(() => {
-              ctx.signal.removeEventListener("abort", onAbort);
-              resolve();
-            });
-          });
-          return { text: evalCase.expected?.text ?? "ok", latencyMs: 5 };
-        } finally {
-          activeNow -= 1;
-        }
+        started[index]!.resolve();
+        await gates[index]!.promise;
+        activeNow -= 1;
+        return { text: evalCase.expected?.text ?? "ok", latencyMs: 5 };
       },
     });
 
@@ -312,13 +223,9 @@ describe("createEvalEngine", () => {
     expect((overflowErr as EvalEngineError).code).toBe("rate_limited");
 
     // Release all gated cases one by one.
-    while ((await engine.getRun(run1.id)).run.status === "running" || (await engine.getRun(run1.id)).run.status === "queued") {
-      const next = releaseGates.shift();
-      if (next) {
-        next();
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+    for (const [index, gate] of gates.entries()) {
+      await started[index]!.promise;
+      gate.resolve();
     }
 
     const detail1 = await waitForRunCompletion(engine, run1.id);
@@ -363,16 +270,12 @@ describe("createEvalEngine", () => {
         "det-gate": ({ spec, output }) => {
           order.push("det-gate");
           const ok = output.text?.includes("REQUIRED_TOKEN") ?? false;
-          return {
-            scorerId: spec.id,
-            scorerName: spec.name,
-            kind: spec.kind,
+          return makeScorerResult(spec, {
             score: ok ? 1 : 0,
             passed: ok,
             hardFail: spec.hardFail,
             reason: ok ? "Token present." : "Missing REQUIRED_TOKEN.",
-            latencyMs: 1,
-          };
+          });
         },
       },
     });
@@ -421,12 +324,11 @@ describe("createEvalEngine", () => {
       }),
     );
 
-    const runSkip = await engineSkip.startRun({
+    const detailSkip = await runToCompletion(engineSkip, {
       datasetId: ds1.id,
       targetId: "offline",
       scorerIds: ["judge-1", "det-gate"],
     });
-    const detailSkip = await waitForRunCompletion(engineSkip, runSkip.id);
     const resSkip = detailSkip.results[0]!;
     expect(resSkip.hardFailed).toBe(true);
     expect(resSkip.status).toBe("failed");
@@ -446,16 +348,12 @@ describe("createEvalEngine", () => {
       customScorers: {
         "det-gate": ({ spec }) => {
           orderNoSkip.push("det-gate");
-          return {
-            scorerId: spec.id,
-            scorerName: spec.name,
-            kind: spec.kind,
+          return makeScorerResult(spec, {
             score: 0,
             passed: false,
             hardFail: true,
             reason: "Hard-fail deterministic violation.",
-            latencyMs: 1,
-          };
+          });
         },
       },
     });
@@ -497,12 +395,11 @@ describe("createEvalEngine", () => {
       }),
     );
 
-    const runNoSkip = await engineNoSkip.startRun({
+    const detailNoSkip = await runToCompletion(engineNoSkip, {
       datasetId: ds2.id,
       targetId: "offline",
       scorerIds: ["judge-1", "det-gate"],
     });
-    const detailNoSkip = await waitForRunCompletion(engineNoSkip, runNoSkip.id);
     const resNoSkip = detailNoSkip.results[0]!;
     expect(orderNoSkip).toEqual(["det-gate", "llm_judge"]);
     expect(judgeRouterNoSkip.completeObject).toHaveBeenCalledTimes(1);
@@ -519,14 +416,7 @@ describe("createEvalEngine", () => {
       name: "Mixed Speed Target",
       execute: async (evalCase, ctx) => {
         if (evalCase.externalId === "slow-case") {
-          await new Promise<void>((_, reject) => {
-            const onAbort = () => reject(new Error("timed out"));
-            if (ctx.signal.aborted) {
-              onAbort();
-              return;
-            }
-            ctx.signal.addEventListener("abort", onAbort, { once: true });
-          });
+          await hangUntilAborted(ctx.signal);
         }
         return { text: "fast ok", latencyMs: 2 };
       },
@@ -543,14 +433,12 @@ describe("createEvalEngine", () => {
     ]);
     await engine.saveScorer(makeScorer({ id: "exact", kind: "exact_match" }));
 
-    const run = await engine.startRun({
+    const detail = await runToCompletion(engine, {
       datasetId: ds.id,
       targetId: "mixed-speed",
       scorerIds: ["exact"],
       config: { caseTimeoutMs: 40, concurrency: 2 },
     });
-
-    const detail = await waitForRunCompletion(engine, run.id);
     expect(detail.run.status).toBe("completed");
     expect(detail.results).toHaveLength(2);
 
@@ -566,26 +454,15 @@ describe("createEvalEngine", () => {
 
   it("cancels active runs via cancelRun, aborts workers, emits run_aborted, and marks status cancelled", async () => {
     let workerAborted = false;
-    let workerStartedResolve: (() => void) | undefined;
-    const workerStarted = new Promise<void>((resolve) => {
-      workerStartedResolve = resolve;
-    });
+    const workerStarted = deferred();
 
     const slowTarget = createFunctionTarget({
       id: "hang-target",
       name: "Hang Target",
       execute: async (_evalCase, ctx) => {
-        workerStartedResolve?.();
-        await new Promise<void>((_, reject) => {
-          const onAbort = () => {
-            workerAborted = true;
-            reject(new Error("cancelled"));
-          };
-          if (ctx.signal.aborted) {
-            onAbort();
-            return;
-          }
-          ctx.signal.addEventListener("abort", onAbort, { once: true });
+        workerStarted.resolve();
+        await hangUntilAborted(ctx.signal, () => {
+          workerAborted = true;
         });
         return { text: "never", latencyMs: 1 };
       },
@@ -614,7 +491,7 @@ describe("createEvalEngine", () => {
       events.push(ev);
     });
 
-    await workerStarted;
+    await workerStarted.promise;
     const cancelledRun = await engine.cancelRun(run.id);
     expect(cancelledRun.status).toBe("cancelled");
 
@@ -627,10 +504,9 @@ describe("createEvalEngine", () => {
   });
 
   it("replays already-completed events for late subscribeRun listeners and streams live events until terminal", async () => {
-    const target = createPassthroughTarget({ id: "pass", name: "Pass" });
     const engine = createEvalEngine({
       store: memoryEvalStore(),
-      targets: [target],
+      targets: [passTarget()],
     });
 
     const ds = await engine.createDataset({ name: "Replay Suite" });
@@ -828,14 +704,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       id: "demo-slow",
       name: "Demo Slow",
       execute: async (_evalCase, ctx) => {
-        await new Promise<void>((_, reject) => {
-          const onAbort = () => reject(new Error("aborted"));
-          if (ctx.signal.aborted) {
-            onAbort();
-            return;
-          }
-          ctx.signal.addEventListener("abort", onAbort, { once: true });
-        });
+        await hangUntilAborted(ctx.signal);
         return { text: "never", latencyMs: 1 };
       },
     });
@@ -1005,7 +874,6 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   });
 
   it("enforces cache-control, SSE headers, 401/403 authorization, 413 body cap, 404 unknown IDs, and sanitized error JSON", async () => {
-    const target = createPassthroughTarget({ id: "pass", name: "Pass" });
     const baseStore = memoryEvalStore();
     const throwingStore: EvalStore = {
       ...baseStore,
@@ -1017,7 +885,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     };
 
     // Auth rejections (401 + 403)
-    const engine = createEvalEngine({ store: baseStore, targets: [target] });
+    const engine = createEvalEngine({ store: baseStore, targets: [passTarget()] });
     const authHandler = createEvalHandler({
       engine,
       basePath: "/api/eval",
@@ -1034,55 +902,40 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
         return false;
       },
     });
+    const request = requestTo(authHandler);
 
-    const unauthRes = await authHandler(new Request("http://local/api/eval/datasets"));
+    const unauthRes = await request("/datasets");
     expect(unauthRes.status).toBe(401);
     expect(unauthRes.headers.get("cache-control")).toContain("no-store");
 
-    const forbiddenRes = await authHandler(
-      new Request("http://local/api/eval/datasets", {
-        headers: { authorization: "Bearer viewer" },
-      }),
-    );
+    const forbiddenRes = await request("/datasets", {
+      headers: { authorization: "Bearer viewer" },
+    });
     expect(forbiddenRes.status).toBe(403);
     expect(forbiddenRes.headers.get("cache-control")).toContain("no-store");
 
     // JSON response carries cache-control: no-store
-    const okRes = await authHandler(
-      new Request("http://local/api/eval/datasets", {
-        headers: { authorization: "Bearer admin" },
-      }),
-    );
+    const okRes = await request("/datasets", { headers: { authorization: "Bearer admin" } });
     expect(okRes.status).toBe(200);
     expect(okRes.headers.get("cache-control")).toContain("no-store");
 
     // 413 oversized body (> 1024 bytes)
-    const oversizedRes = await authHandler(
-      new Request("http://local/api/eval/datasets", {
-        method: "POST",
-        headers: {
-          authorization: "Bearer admin",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ name: "Too Big", description: "x".repeat(4_096) }),
-      }),
-    );
+    const oversizedRes = await request("/datasets", {
+      headers: { authorization: "Bearer admin" },
+      json: { name: "Too Big", description: "x".repeat(4_096) },
+    });
     expect(oversizedRes.status).toBe(413);
     expect(oversizedRes.headers.get("cache-control")).toContain("no-store");
 
     // 404 unknown IDs
-    const notFoundDs = await authHandler(
-      new Request("http://local/api/eval/datasets/nonexistent-id", {
-        headers: { authorization: "Bearer admin" },
-      }),
-    );
+    const notFoundDs = await request("/datasets/nonexistent-id", {
+      headers: { authorization: "Bearer admin" },
+    });
     expect(notFoundDs.status).toBe(404);
 
-    const notFoundRun = await authHandler(
-      new Request("http://local/api/eval/runs/nonexistent-run", {
-        headers: { authorization: "Bearer admin" },
-      }),
-    );
+    const notFoundRun = await request("/runs/nonexistent-run", {
+      headers: { authorization: "Bearer admin" },
+    });
     expect(notFoundRun.status).toBe(404);
 
     // SSE response carries x-pelen-eval: 1 and content-type: text/event-stream
@@ -1096,11 +949,9 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       targetId: "pass",
       scorerIds: ["s1"],
     });
-    const sseRes = await authHandler(
-      new Request(`http://local/api/eval/runs/${run.id}/stream`, {
-        headers: { authorization: "Bearer admin" },
-      }),
-    );
+    const sseRes = await request(`/runs/${run.id}/stream`, {
+      headers: { authorization: "Bearer admin" },
+    });
     expect(sseRes.status).toBe(200);
     expect(sseRes.headers.get(EVAL_PROTOCOL_HEADER)).toBe(String(EVAL_PROTOCOL_VERSION));
     expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
@@ -1110,7 +961,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     // Sanitized error JSON: zero stack traces or secret leaks
     const leakyEngine = createEvalEngine({ store: throwingStore });
     const leakyHandler = createEvalHandler({ engine: leakyEngine, basePath: "/api/eval" });
-    const errRes = await leakyHandler(new Request("http://local/api/eval/datasets"));
+    const errRes = await requestTo(leakyHandler)("/datasets");
     expect(errRes.status).toBe(500);
     expect(errRes.headers.get("cache-control")).toContain("no-store");
     const rawBody = await errRes.text();
@@ -1123,19 +974,9 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   });
 
   it("supports standalone createEvalSSEHandler directly with auth, protocol headers, 404/405, and abort cleanup", async () => {
-    const target = createPassthroughTarget({ id: "pass", name: "Pass" });
-    const engine = createEvalEngine({ store: memoryEvalStore(), targets: [target] });
-    const ds = await engine.createDataset({ name: "Standalone SSE" });
-    await engine.upsertCases(ds.id, [
-      { input: { prompt: "Hi", variables: { output: "Hi" } }, expected: { text: "Hi" } },
-    ]);
-    await engine.saveScorer(makeScorer({ id: "s1", kind: "exact_match" }));
+    const { engine, startRequest } = await echoSuite("s1");
 
-    const run = await engine.startRun({
-      datasetId: ds.id,
-      targetId: "pass",
-      scorerIds: ["s1"],
-    });
+    const run = await engine.startRun(startRequest);
     await waitForRunCompletion(engine, run.id);
 
     const sseHandler = createEvalSSEHandler({
@@ -1182,14 +1023,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       id: "hang-sse",
       name: "Hang SSE",
       execute: async (_c, ctx) => {
-        await new Promise<void>((_, reject) => {
-          const onAbort = () => reject(new Error("aborted"));
-          if (ctx.signal.aborted) {
-            onAbort();
-            return;
-          }
-          ctx.signal.addEventListener("abort", onAbort, { once: true });
-        });
+        await hangUntilAborted(ctx.signal);
         return { text: "never", latencyMs: 1 };
       },
     });
@@ -1237,7 +1071,6 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
         return { text: "done", latencyMs: 1 };
       },
     });
-    const passTarget = createPassthroughTarget({ id: "pass", name: "Pass" });
     const nullAdapter = createRecordMapperAdapter<{ skip: boolean }>({
       id: "null-adapter",
       name: "Null Adapter",
@@ -1255,7 +1088,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
 
     const engine = createEvalEngine({
       store: memoryEvalStore(),
-      targets: [slowTarget, passTarget],
+      targets: [slowTarget, passTarget()],
       adapters: [nullAdapter],
       scorerRegistry: registry,
       onError,
@@ -1430,33 +1263,18 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     ).rejects.toMatchObject({ status: 400 });
 
     // Orphaned persisted "running" run (not in activeRuns) can still be cancelled cleanly
-    const nowIso = new Date().toISOString();
     const orphanStore = memoryEvalStore({
-      datasets: [
-        {
-          id: "orphan-ds",
-          name: "Orphan",
-          revision: 1,
-          caseCount: 1,
-          baselineRunId: null,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-      ],
+      datasets: [makeDataset({ id: "orphan-ds", name: "Orphan" })],
       runs: [
-        {
+        makeRun({
           id: "orphan-run",
           datasetId: "orphan-ds",
-          datasetRevision: 1,
           targetId: "pass",
-          scorerIds: [],
           status: "running",
-          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5000 },
-          createdAt: nowIso,
-        },
+        }),
       ],
     });
-    const orphanEngine = createEvalEngine({ store: orphanStore, targets: [passTarget] });
+    const orphanEngine = createEvalEngine({ store: orphanStore, targets: [passTarget()] });
     const cancelledOrphan = await orphanEngine.cancelRun("orphan-run");
     expect(cancelledOrphan.status).toBe("cancelled");
 
@@ -1476,7 +1294,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     };
     const fatalEngine = createEvalEngine({
       store: fatalStore,
-      targets: [passTarget],
+      targets: [passTarget()],
       onError: fatalOnError,
     });
     const fatalDs = await fatalEngine.createDataset({ name: "Fatal Run" });
@@ -1499,26 +1317,15 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   it("covers HTTP route edge cases, filters, 405s, body errors, cold SSE replay, and SSE heartbeats", async () => {
     const seededNow = new Date().toISOString();
     const seededStore = memoryEvalStore({
-      datasets: [
-        {
-          id: "seed-ds",
-          name: "Seeded",
-          revision: 2,
-          caseCount: 1,
-          baselineRunId: null,
-          createdAt: seededNow,
-          updatedAt: seededNow,
-        },
-      ],
+      datasets: [makeDataset({ id: "seed-ds", name: "Seeded", revision: 2 })],
       runs: [
-        {
+        makeRun({
           id: "cold-done",
           datasetId: "seed-ds",
           datasetRevision: 2,
           targetId: "pass",
-          scorerIds: [],
-          status: "completed",
-          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5000 },
+          startedAt: seededNow,
+          completedAt: seededNow,
           metrics: {
             totalCases: 1,
             passCount: 1,
@@ -1532,46 +1339,26 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
             costUsd: 0,
             byScorer: {},
           },
-          createdAt: seededNow,
-          startedAt: seededNow,
-          completedAt: seededNow,
-        },
-        {
+        }),
+        makeRun({
           id: "cold-cancelled",
           datasetId: "seed-ds",
           datasetRevision: 2,
           targetId: "pass",
-          scorerIds: [],
           status: "cancelled",
-          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5000 },
-          createdAt: seededNow,
           completedAt: seededNow,
-        },
-        {
+        }),
+        makeRun({
           id: "cold-failed",
           datasetId: "seed-ds",
           datasetRevision: 2,
           targetId: "pass",
-          scorerIds: [],
           status: "failed",
           error: "Store boom",
-          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5000 },
-          createdAt: seededNow,
           completedAt: seededNow,
-        },
+        }),
       ],
-      caseResults: [
-        {
-          runId: "cold-done",
-          caseId: "c-1",
-          status: "passed",
-          score: 1,
-          hardFailed: false,
-          scorerResults: [],
-          latencyMs: 5,
-          completedAt: seededNow,
-        },
-      ],
+      caseResults: [makeCaseResult({ runId: "cold-done", caseId: "c-1" })],
     });
 
     const hangTarget = createFunctionTarget({
@@ -1597,11 +1384,12 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       maxBodyBytes: 512,
       heartbeatMs: 15,
     });
+    const request = requestTo(handler);
 
     // Outside basePath -> 404; unknown route under basePath -> 404; malformed URI -> 400
     expect((await handler(new Request("http://local/other"))).status).toBe(404);
-    expect((await handler(new Request("http://local/api/eval/unknown/path"))).status).toBe(404);
-    expect((await handler(new Request("http://local/api/eval/datasets/%E0%A4%A"))).status).toBe(400);
+    expect((await request("/unknown/path")).status).toBe(404);
+    expect((await request("/datasets/%E0%A4%A")).status).toBe(400);
 
     // Method not allowed (405) across route groups
     for (const [method, path] of [
@@ -1631,118 +1419,33 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     }
 
     // Body parsing validation: empty, invalid JSON, non-object, declared content-length > maxBodyBytes
-    expect(
-      (await handler(new Request("http://local/api/eval/datasets", { method: "POST" }))).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets", {
-            method: "POST",
-            body: "{not-json",
-          }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets", {
-            method: "POST",
-            body: "[]",
-          }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets", {
-            method: "POST",
-            headers: { "content-length": "9999" },
-            body: "{}",
-          }),
-        )
-      ).status,
-    ).toBe(413);
+    expect((await request("/datasets", { method: "POST" })).status).toBe(400);
+    expect((await request("/datasets", { method: "POST", body: "{not-json" })).status).toBe(400);
+    expect((await request("/datasets", { method: "POST", body: "[]" })).status).toBe(400);
+    const oversized = await request("/datasets", {
+      method: "POST",
+      headers: { "content-length": "9999" },
+      body: "{}",
+    });
+    expect(oversized.status).toBe(413);
 
     // Invalid route payloads & query filters
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets/seed-ds/cases", {
-            method: "POST",
-            body: JSON.stringify({ wrong: true }),
-          }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets/seed-ds/cases?modality=invalid"),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets/seed-ds/cases?limit=-1"),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request(
-            "http://local/api/eval/datasets/seed-ds/cases?tag=a&tags=b&modality=text&search=hi&limit=5",
-          ),
-        )
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets/seed-ds/import.jsonl", {
-            method: "POST",
-            headers: { "content-type": "text/plain" },
-            body: JSON.stringify({ input: { prompt: "raw text jsonl" } }),
-          }),
-        )
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets/seed-ds/import.jsonl", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ jsonl: 123 }),
-          }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/datasets/seed-ds/baseline", {
-            method: "PUT",
-            body: JSON.stringify({ runId: 123 }),
-          }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await handler(
-          new Request("http://local/api/eval/compare?baseline=cold-done"),
-        )
-      ).status,
-    ).toBe(400);
+    expect((await request("/datasets/seed-ds/cases", { json: { wrong: true } })).status).toBe(400);
+    expect((await request("/datasets/seed-ds/cases?modality=invalid")).status).toBe(400);
+    expect((await request("/datasets/seed-ds/cases?limit=-1")).status).toBe(400);
+    expect((await request("/datasets/seed-ds/cases?tag=a&tags=b&modality=text&search=hi&limit=5")).status).toBe(200);
+    const rawImport = await request("/datasets/seed-ds/import.jsonl", {
+      headers: { "content-type": "text/plain" },
+      json: { input: { prompt: "raw text jsonl" } },
+    });
+    expect(rawImport.status).toBe(200);
+    expect((await request("/datasets/seed-ds/import.jsonl", { json: { jsonl: 123 } })).status).toBe(400);
+    expect((await request("/datasets/seed-ds/baseline", { method: "PUT", json: { runId: 123 } })).status).toBe(400);
+    expect((await request("/compare?baseline=cold-done")).status).toBe(400);
 
     // GET /scorers/:scorerId works
     await engine.saveScorer(makeScorer({ id: "get-me", kind: "exact_match" }));
-    const getScorerRes = await handler(new Request("http://local/api/eval/scorers/get-me"));
+    const getScorerRes = await request("/scorers/get-me");
     expect(getScorerRes.status).toBe(200);
 
     // Cold-store SSE replay for completed, cancelled, and failed runs + query param ?runId=...
@@ -1777,7 +1480,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       targetId: "hb-target",
       scorerIds: ["get-me"],
     });
-    const hbRes = await handler(new Request(`http://local/api/eval/runs/${hbRun.id}/stream`));
+    const hbRes = await request(`/runs/${hbRun.id}/stream`);
     const hbText = await hbRes.text();
     expect(hbText).toContain(": keepalive");
     expect(hbText).toContain("event: run_done");
@@ -1882,16 +1585,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
               timers.push(setTimeout(resolve, 2_000));
             });
           }
-          return {
-            scorerId: spec.id,
-            scorerName: spec.name,
-            kind: spec.kind,
-            score: 1,
-            passed: true,
-            hardFail: false,
-            reason: "ok",
-            latencyMs: 1,
-          };
+          return makeScorerResult(spec);
         },
       },
     });
@@ -1919,7 +1613,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     });
 
     try {
-      const detail = await waitForRunCompletion(engine, run.id, 1_000);
+      const detail = await waitForRunCompletion(engine, run.id);
       const elapsed = Date.now() - startedAt;
       expect(elapsed).toBeLessThan(800);
       expect(detail.run.status).toBe("completed");
@@ -1938,10 +1632,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   it("guards terminal state transitions between executeRun and cancelRun", async () => {
     const baseStore = memoryEvalStore();
     let releaseCompletedSave: (() => void) | undefined;
-    let completedSaveStartedResolve: (() => void) | undefined;
-    const completedSaveStarted = new Promise<void>((resolve) => {
-      completedSaveStartedResolve = resolve;
-    });
+    const completedSaveStarted = deferred();
     const savedStatuses: string[] = [];
 
     const pausedSaveStore: EvalStore = {
@@ -1949,7 +1640,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       saveRun: async (run) => {
         savedStatuses.push(run.status);
         if (run.status === "completed") {
-          completedSaveStartedResolve?.();
+          completedSaveStarted.resolve();
           await new Promise<void>((resolve) => {
             releaseCompletedSave = resolve;
           });
@@ -1958,23 +1649,13 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       },
     };
 
-    const target = createPassthroughTarget({ id: "pass", name: "Pass" });
-    const engine = createEvalEngine({ store: pausedSaveStore, targets: [target] });
-    const ds = await engine.createDataset({ name: "Finalize Race Suite" });
-    await engine.upsertCases(ds.id, [
-      { input: { prompt: "p", variables: { output: "ok" } }, expected: { text: "ok" } },
-    ]);
-    await engine.saveScorer(makeScorer({ id: "s-fin", kind: "exact_match" }));
+    const { engine, startRequest } = await echoSuite("s-fin", pausedSaveStore);
 
-    const run = await engine.startRun({
-      datasetId: ds.id,
-      targetId: "pass",
-      scorerIds: ["s-fin"],
-    });
+    const run = await engine.startRun(startRequest);
     const events: EvalEvent[] = [];
     const unsub = engine.subscribeRun(run.id, (ev) => events.push(ev));
 
-    await completedSaveStarted;
+    await completedSaveStarted.promise;
     const cancelResult = await engine.cancelRun(run.id);
     expect(cancelResult.status).toBe("completed");
 
@@ -1991,10 +1672,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   it("preserves concurrent pinBaseline updates when bumpDatasetRevision saves", async () => {
     const baseStore = memoryEvalStore();
     let pauseNextUpsert = false;
-    let upsertPausedResolve: (() => void) | undefined;
-    const upsertPaused = new Promise<void>((resolve) => {
-      upsertPausedResolve = resolve;
-    });
+    const upsertPaused = deferred();
     let releaseUpsert: (() => void) | undefined;
 
     const raceStore: EvalStore = {
@@ -2003,7 +1681,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
         const res = await baseStore.upsertCases(datasetId, drafts);
         if (pauseNextUpsert) {
           pauseNextUpsert = false;
-          upsertPausedResolve?.();
+          upsertPaused.resolve();
           await new Promise<void>((resolve) => {
             releaseUpsert = resolve;
           });
@@ -2012,19 +1690,9 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       },
     };
 
-    const target = createPassthroughTarget({ id: "pass", name: "Pass" });
-    const engine = createEvalEngine({ store: raceStore, targets: [target] });
-    const ds = await engine.createDataset({ name: "Bump Revision Race" });
-    await engine.upsertCases(ds.id, [
-      { externalId: "c1", input: { prompt: "hi", variables: { output: "hi" } }, expected: { text: "hi" } },
-    ]);
-    await engine.saveScorer(makeScorer({ id: "s-rev", kind: "exact_match" }));
+    const { engine, ds, startRequest } = await echoSuite("s-rev", raceStore);
 
-    const run = await engine.startRun({
-      datasetId: ds.id,
-      targetId: "pass",
-      scorerIds: ["s-rev"],
-    });
+    const run = await engine.startRun(startRequest);
     await waitForRunCompletion(engine, run.id);
 
     pauseNextUpsert = true;
@@ -2032,7 +1700,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       { externalId: "c2", input: { prompt: "two" }, expected: { text: "two" } },
     ]);
 
-    await upsertPaused;
+    await upsertPaused.promise;
     const pinPromise = engine.pinBaseline(ds.id, run.id);
 
     releaseUpsert?.();
@@ -2046,178 +1714,113 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   });
 
   it("returns HTTP 400 bad_request for malformed nested request body fields instead of 500", async () => {
-    const target = createPassthroughTarget({ id: "pass", name: "Pass" });
-    const engine = createEvalEngine({ store: memoryEvalStore(), targets: [target] });
-    const ds = await engine.createDataset({ name: "Validation Suite" });
-    await engine.upsertCases(ds.id, [
-      { id: "c1", input: { prompt: "hi", variables: { output: "hi" } }, expected: { text: "hi" } },
-    ]);
-    await engine.saveScorer(makeScorer({ id: "s-val", kind: "exact_match" }));
-    const run = await engine.startRun({
-      datasetId: ds.id,
-      targetId: "pass",
-      scorerIds: ["s-val"],
-    });
+    const { engine, ds, startRequest } = await echoSuite("s-val");
+    const run = await engine.startRun(startRequest);
     await waitForRunCompletion(engine, run.id);
 
     const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+    const request = requestTo(handler);
 
-    const invalidRequests: Array<{ label: string; path: string; body: unknown }> = [
+    const invalidRequests: Array<[label: string, path: string, body: unknown]> = [
       // POST /datasets
-      {
-        label: "dataset tags non-array string",
-        path: "/api/eval/datasets",
-        body: { name: "Bad Tags", tags: "not-an-array" },
-      },
-      {
-        label: "dataset tags non-iterable number",
-        path: "/api/eval/datasets",
-        body: { name: "Bad Tags Num", tags: 123 },
-      },
-      {
-        label: "dataset tags non-string element",
-        path: "/api/eval/datasets",
-        body: { name: "Bad Tag Element", tags: ["ok", 42] },
-      },
-      {
-        label: "dataset description non-string",
-        path: "/api/eval/datasets",
-        body: { name: "Bad Desc", description: 123 },
-      },
-      {
-        label: "dataset metadata non-object",
-        path: "/api/eval/datasets",
-        body: { name: "Bad Meta", metadata: "nope" },
-      },
+      ["dataset tags non-array string", "/datasets", { name: "Bad Tags", tags: "not-an-array" }],
+      ["dataset tags non-iterable number", "/datasets", { name: "Bad Tags Num", tags: 123 }],
+      [
+        "dataset tags non-string element",
+        "/datasets",
+        { name: "Bad Tag Element", tags: ["ok", 42] },
+      ],
+      ["dataset description non-string", "/datasets", { name: "Bad Desc", description: 123 }],
+      ["dataset metadata non-object", "/datasets", { name: "Bad Meta", metadata: "nope" }],
       // POST /datasets/:id/cases
-      {
-        label: "cases element non-object",
-        path: `/api/eval/datasets/${ds.id}/cases`,
-        body: { cases: [null] },
-      },
-      {
-        label: "cases[i].input missing",
-        path: `/api/eval/datasets/${ds.id}/cases`,
-        body: { cases: [{ externalId: "x" }] },
-      },
-      {
-        label: "cases[i].input non-object",
-        path: `/api/eval/datasets/${ds.id}/cases`,
-        body: { cases: [{ input: "not-an-object" }] },
-      },
-      {
-        label: "cases[i].tags non-array",
-        path: `/api/eval/datasets/${ds.id}/cases`,
-        body: { cases: [{ input: { prompt: "p" }, tags: 123 }] },
-      },
-      {
-        label: "direct cases array malformed input",
-        path: `/api/eval/datasets/${ds.id}/cases`,
-        body: [{ input: null }],
-      },
+      ["cases element non-object", `/datasets/${ds.id}/cases`, { cases: [null] }],
+      ["cases[i].input missing", `/datasets/${ds.id}/cases`, { cases: [{ externalId: "x" }] }],
+      [
+        "cases[i].input non-object",
+        `/datasets/${ds.id}/cases`,
+        { cases: [{ input: "not-an-object" }] },
+      ],
+      [
+        "cases[i].tags non-array",
+        `/datasets/${ds.id}/cases`,
+        { cases: [{ input: { prompt: "p" }, tags: 123 }] },
+      ],
+      ["direct cases array malformed input", `/datasets/${ds.id}/cases`, [{ input: null }]],
       // POST /runs
-      {
-        label: "runs datasetId non-string",
-        path: "/api/eval/runs",
-        body: { datasetId: 123, targetId: "pass" },
-      },
-      {
-        label: "runs scorerIds non-array string",
-        path: "/api/eval/runs",
-        body: { datasetId: ds.id, targetId: "pass", scorerIds: "s-val" },
-      },
-      {
-        label: "runs scorerIds non-iterable number",
-        path: "/api/eval/runs",
-        body: { datasetId: ds.id, targetId: "pass", scorerIds: 123 },
-      },
-      {
-        label: "runs scorerIds non-string element",
-        path: "/api/eval/runs",
-        body: { datasetId: ds.id, targetId: "pass", scorerIds: [123] },
-      },
-      {
-        label: "runs config non-object",
-        path: "/api/eval/runs",
-        body: { datasetId: ds.id, targetId: "pass", config: "bad" },
-      },
-      {
-        label: "runs config.caseIds non-array",
-        path: "/api/eval/runs",
-        body: { datasetId: ds.id, targetId: "pass", config: { caseIds: 123 } },
-      },
-      {
-        label: "runs config.tags non-array",
-        path: "/api/eval/runs",
-        body: { datasetId: ds.id, targetId: "pass", config: { tags: 42 } },
-      },
+      ["runs datasetId non-string", "/runs", { datasetId: 123, targetId: "pass" }],
+      [
+        "runs scorerIds non-array string",
+        "/runs",
+        { datasetId: ds.id, targetId: "pass", scorerIds: "s-val" },
+      ],
+      [
+        "runs scorerIds non-iterable number",
+        "/runs",
+        { datasetId: ds.id, targetId: "pass", scorerIds: 123 },
+      ],
+      [
+        "runs scorerIds non-string element",
+        "/runs",
+        { datasetId: ds.id, targetId: "pass", scorerIds: [123] },
+      ],
+      ["runs config non-object", "/runs", { datasetId: ds.id, targetId: "pass", config: "bad" }],
+      [
+        "runs config.caseIds non-array",
+        "/runs",
+        { datasetId: ds.id, targetId: "pass", config: { caseIds: 123 } },
+      ],
+      [
+        "runs config.tags non-array",
+        "/runs",
+        { datasetId: ds.id, targetId: "pass", config: { tags: 42 } },
+      ],
       // POST /runs/:id/reviews
-      {
-        label: "reviews verdict invalid",
-        path: `/api/eval/runs/${run.id}/reviews`,
-        body: { caseId: "c1", verdict: "invalid" },
-      },
-      {
-        label: "reviews verdict non-string",
-        path: `/api/eval/runs/${run.id}/reviews`,
-        body: { caseId: "c1", verdict: 123 },
-      },
-      {
-        label: "reviews defectTags non-iterable number",
-        path: `/api/eval/runs/${run.id}/reviews`,
-        body: { caseId: "c1", verdict: "fail", defectTags: 123 },
-      },
-      {
-        label: "reviews defectTags non-array string",
-        path: `/api/eval/runs/${run.id}/reviews`,
-        body: { caseId: "c1", verdict: "fail", defectTags: "hallucination" },
-      },
-      {
-        label: "reviews defectTags non-string element",
-        path: `/api/eval/runs/${run.id}/reviews`,
-        body: { caseId: "c1", verdict: "fail", defectTags: [123] },
-      },
+      ["reviews verdict invalid", `/runs/${run.id}/reviews`, { caseId: "c1", verdict: "invalid" }],
+      ["reviews verdict non-string", `/runs/${run.id}/reviews`, { caseId: "c1", verdict: 123 }],
+      [
+        "reviews defectTags non-iterable number",
+        `/runs/${run.id}/reviews`,
+        { caseId: "c1", verdict: "fail", defectTags: 123 },
+      ],
+      [
+        "reviews defectTags non-array string",
+        `/runs/${run.id}/reviews`,
+        { caseId: "c1", verdict: "fail", defectTags: "hallucination" },
+      ],
+      [
+        "reviews defectTags non-string element",
+        `/runs/${run.id}/reviews`,
+        { caseId: "c1", verdict: "fail", defectTags: [123] },
+      ],
       // POST /scorers/preview
-      {
-        label: "scorer preview missing scorer object",
-        path: "/api/eval/scorers/preview",
-        body: { caseDraft: { input: { prompt: "p" } }, output: { text: "ok", latencyMs: 1 } },
-      },
-      {
-        label: "scorer preview caseDraft.tags non-array",
-        path: "/api/eval/scorers/preview",
-        body: {
+      [
+        "scorer preview missing scorer object",
+        "/scorers/preview",
+        { caseDraft: { input: { prompt: "p" } }, output: { text: "ok", latencyMs: 1 } },
+      ],
+      [
+        "scorer preview caseDraft.tags non-array",
+        "/scorers/preview",
+        {
           scorer: makeScorer({ id: "p1", kind: "exact_match" }),
           caseDraft: { input: { prompt: "p" }, tags: "bad" },
           output: { text: "ok", latencyMs: 1 },
         },
-      },
+      ],
     ];
 
-    for (const tc of invalidRequests) {
-      const res = await handler(
-        new Request(`http://local${tc.path}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(tc.body),
-        }),
-      );
-      expect(res.status, tc.label).toBe(400);
+    for (const [label, path, body] of invalidRequests) {
+      const res = await request(path, { json: body });
+      expect(res.status, label).toBe(400);
       const payload = (await res.json()) as { error: { code: string; message: string } };
-      expect(payload.error.code, tc.label).toBe("bad_request");
+      expect(payload.error.code, label).toBe("bad_request");
     }
   });
 
   it("aborts sibling workers and waits for them to settle when store.saveCaseResult throws on case 1", async () => {
     const baseStore = memoryEvalStore();
-    let siblingStartedResolve: (() => void) | undefined;
-    const siblingStarted = new Promise<void>((resolve) => {
-      siblingStartedResolve = resolve;
-    });
-    let siblingSaveStartedResolve: (() => void) | undefined;
-    const siblingSaveStarted = new Promise<void>((resolve) => {
-      siblingSaveStartedResolve = resolve;
-    });
+    const siblingStarted = deferred();
+    const siblingSaveStarted = deferred();
     let siblingAborted = false;
     let siblingSaveSettled = false;
 
@@ -2226,23 +1829,15 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       name: "Parallel Fail Target",
       execute: async (evalCase, ctx) => {
         if (evalCase.externalId === "case-1") {
-          await Promise.all([siblingStarted, siblingSaveStarted]);
+          await Promise.all([siblingStarted.promise, siblingSaveStarted.promise]);
           return { text: "fast-1", latencyMs: 1 };
         }
         if (evalCase.externalId === "case-2") {
           return { text: "slow-save-2", latencyMs: 1 };
         }
-        siblingStartedResolve?.();
-        await new Promise<void>((_, reject) => {
-          const onAbort = () => {
-            siblingAborted = true;
-            reject(new Error("sibling aborted"));
-          };
-          if (ctx.signal.aborted) {
-            onAbort();
-            return;
-          }
-          ctx.signal.addEventListener("abort", onAbort, { once: true });
+        siblingStarted.resolve();
+        await hangUntilAborted(ctx.signal, () => {
+          siblingAborted = true;
         });
         return { text: "never", latencyMs: 1 };
       },
@@ -2253,7 +1848,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       ...baseStore,
       saveCaseResult: async (result) => {
         if (result.externalId === "case-2") {
-          siblingSaveStartedResolve?.();
+          siblingSaveStarted.resolve();
           await new Promise((resolve) => setTimeout(resolve, 25));
           siblingSaveSettled = true;
           return baseStore.saveCaseResult(result);
@@ -2316,47 +1911,25 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   it("emits terminal stream_unavailable run_error for cold non-terminal SSE runs and unsubscribes on synchronous replay", async () => {
     const now = new Date().toISOString();
     const coldStore = memoryEvalStore({
-      datasets: [
-        {
-          id: "cold-ds",
-          name: "Cold DS",
-          revision: 1,
-          caseCount: 1,
-          baselineRunId: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
+      datasets: [makeDataset({ id: "cold-ds", name: "Cold DS" })],
       runs: [
-        {
+        makeRun({
           id: "cold-running",
           datasetId: "cold-ds",
-          datasetRevision: 1,
           targetId: "t1",
-          scorerIds: [],
           status: "running",
-          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5_000 },
-          createdAt: now,
           startedAt: now,
-        },
-        {
-          id: "cold-queued",
-          datasetId: "cold-ds",
-          datasetRevision: 1,
-          targetId: "t1",
-          scorerIds: [],
-          status: "queued",
-          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5_000 },
-          createdAt: now,
-        },
+        }),
+        makeRun({ id: "cold-queued", datasetId: "cold-ds", targetId: "t1", status: "queued" }),
       ],
     });
 
     const engine = createEvalEngine({ store: coldStore });
     const handler = createEvalHandler({ engine, basePath: "/api/eval", heartbeatMs: 10 });
+    const request = requestTo(handler);
 
     for (const runId of ["cold-running", "cold-queued"]) {
-      const res = await handler(new Request(`http://local/api/eval/runs/${runId}/stream`));
+      const res = await request(`/runs/${runId}/stream`);
       expect(res.status).toBe(200);
       const events = await collectSSEEvents(res);
       expect(events).toHaveLength(1);
@@ -2392,25 +1965,14 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
 
   it("supports PUT /datasets/:id, PUT /scorers/:id, DELETE /runs/:id (including active run abort), and strict nested validation", async () => {
     let activeRunAborted = false;
-    let startedResolve: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      startedResolve = resolve;
-    });
+    const started = deferred();
     const slowTarget = createFunctionTarget({
       id: "slow-delete-run",
       name: "Slow Delete Run",
       execute: async (_c, ctx) => {
-        startedResolve?.();
-        await new Promise<void>((_, reject) => {
-          const onAbort = () => {
-            activeRunAborted = true;
-            reject(new Error("aborted"));
-          };
-          if (ctx.signal.aborted) {
-            onAbort();
-            return;
-          }
-          ctx.signal.addEventListener("abort", onAbort, { once: true });
+        started.resolve();
+        await hangUntilAborted(ctx.signal, () => {
+          activeRunAborted = true;
         });
         return { text: "never", latencyMs: 1 };
       },
@@ -2419,6 +1981,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     // Optional store defaults to memoryEvalStore()
     const engine = createEvalEngine({ targets: [slowTarget] });
     const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+    const request = requestTo(handler);
 
     // Create & update dataset via PUT /datasets/:id
     const ds = await engine.createDataset({
@@ -2426,18 +1989,15 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       description: "Old desc",
       tags: ["v1"],
     });
-    const putDsRes = await handler(
-      new Request(`http://local/api/eval/datasets/${ds.id}`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: "  Updated Name  ",
-          description: "New desc",
-          tags: ["v2", "curated"],
-          metadata: { owner: "eval-team" },
-        }),
-      }),
-    );
+    const putDsRes = await request(`/datasets/${ds.id}`, {
+      method: "PUT",
+      json: {
+        name: "  Updated Name  ",
+        description: "New desc",
+        tags: ["v2", "curated"],
+        metadata: { owner: "eval-team" },
+      },
+    });
     expect(putDsRes.status).toBe(200);
     const updatedDs = (await putDsRes.json()) as {
       id: string;
@@ -2455,39 +2015,27 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     expect(updatedDs.revision).toBe(1);
 
     // PUT /datasets/:id validation & 404
-    const badPutDs = await handler(
-      new Request(`http://local/api/eval/datasets/${ds.id}`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: "   " }),
-      }),
-    );
+    const badPutDs = await request(`/datasets/${ds.id}`, { method: "PUT", json: { name: "   " } });
     expect(badPutDs.status).toBe(400);
-    const missingPutDs = await handler(
-      new Request("http://local/api/eval/datasets/does-not-exist", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: "New" }),
-      }),
-    );
+    const missingPutDs = await request("/datasets/does-not-exist", {
+      method: "PUT",
+      json: { name: "New" },
+    });
     expect(missingPutDs.status).toBe(404);
 
     // PUT /scorers/:id upserts scorer using path :id
-    const putScorerRes = await handler(
-      new Request("http://local/api/eval/scorers/custom-path-id", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: "Path Upserted Scorer",
-          kind: "contains",
-          weight: 2,
-          threshold: 0.8,
-          hardFail: false,
-          enabled: true,
-          config: { substrings: ["hello"] },
-        }),
-      }),
-    );
+    const putScorerRes = await request("/scorers/custom-path-id", {
+      method: "PUT",
+      json: {
+        name: "Path Upserted Scorer",
+        kind: "contains",
+        weight: 2,
+        threshold: 0.8,
+        hardFail: false,
+        enabled: true,
+        config: { substrings: ["hello"] },
+      },
+    });
     expect(putScorerRes.status).toBe(200);
     const upsertedScorer = (await putScorerRes.json()) as EvalScorerSpec;
     expect(upsertedScorer.id).toBe("custom-path-id");
@@ -2504,20 +2052,16 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     });
     const activeEvents: EvalEvent[] = [];
     const unsubActive = engine.subscribeRun(activeRun.id, (ev) => activeEvents.push(ev));
-    await started;
+    await started.promise;
 
-    const deleteRunRes = await handler(
-      new Request(`http://local/api/eval/runs/${activeRun.id}`, { method: "DELETE" }),
-    );
+    const deleteRunRes = await request(`/runs/${activeRun.id}`, { method: "DELETE" });
     unsubActive();
     expect(deleteRunRes.status).toBe(204);
     expect(activeRunAborted).toBe(true);
     expect(activeEvents.some((ev) => ev.type === "run_aborted")).toBe(true);
     await expect(engine.getRun(activeRun.id)).rejects.toMatchObject({ status: 404 });
 
-    const deleteMissingRun = await handler(
-      new Request("http://local/api/eval/runs/missing-run", { method: "DELETE" }),
-    );
+    const deleteMissingRun = await request("/runs/missing-run", { method: "DELETE" });
     expect(deleteMissingRun.status).toBe(404);
 
     // Strict nested validation for cases and scorer preview output
@@ -2532,13 +2076,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       { input: { prompt: "hi" }, expected: { artifacts: [{ kind: "audio" }] } },
     ];
     for (const draft of strictInvalidCases) {
-      const res = await handler(
-        new Request(`http://local/api/eval/datasets/${ds.id}/cases`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cases: [draft] }),
-        }),
-      );
+      const res = await request(`/datasets/${ds.id}/cases`, { json: { cases: [draft] } });
       expect(res.status, JSON.stringify(draft)).toBe(400);
       const errBody = (await res.json()) as { error: { code: string } };
       expect(errBody.error.code).toBe("bad_request");
@@ -2551,17 +2089,9 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       { text: "ok", latencyMs: 5, toolCalls: [{ name: "" }] },
     ];
     for (const output of strictInvalidOutputs) {
-      const res = await handler(
-        new Request("http://local/api/eval/scorers/preview", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            scorer: upsertedScorer,
-            caseDraft: { input: { prompt: "hi" } },
-            output,
-          }),
-        }),
-      );
+      const res = await request("/scorers/preview", {
+        json: { scorer: upsertedScorer, caseDraft: { input: { prompt: "hi" } }, output },
+      });
       expect(res.status, JSON.stringify(output)).toBe(400);
     }
   });
@@ -2580,18 +2110,13 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
         return baseCancelStore.saveRun(run);
       },
     };
-    let cancelStartResolve: (() => void) | undefined;
-    const cancelStart = new Promise<void>((resolve) => {
-      cancelStartResolve = resolve;
-    });
+    const cancelStart = deferred();
     const hangTarget = createFunctionTarget({
       id: "cancel-hang",
       name: "Cancel Hang",
       execute: async (_c, ctx) => {
-        cancelStartResolve?.();
-        await new Promise<void>((_, reject) => {
-          ctx.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-        });
+        cancelStart.resolve();
+        await hangUntilAborted(ctx.signal);
         return { text: "never", latencyMs: 1 };
       },
     });
@@ -2606,7 +2131,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     const cancelSseRes = await createEvalSSEHandler({ engine: cancelEngine })(
       new Request(`http://local/runs/${cancelRun.id}/stream`),
     );
-    await cancelStart;
+    await cancelStart.promise;
     await expect(cancelEngine.cancelRun(cancelRun.id)).rejects.toThrow("saveRun failed on cancel");
     const cancelSseEvents = await collectSSEEvents(cancelSseRes);
     expect(cancelSseEvents.some((ev) => ev.type === "run_aborted")).toBe(true);
@@ -2772,10 +2297,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     hub.delete("run-active");
 
     // 2. run-executor edge cases: EvalEngineError from target, sparse scorer output, throwing onError, mid-scoring cancel
-    let scorerStartedResolve: (() => void) | undefined;
-    const scorerStarted = new Promise<void>((resolve) => {
-      scorerStartedResolve = resolve;
-    });
+    const scorerStarted = deferred();
 
     const registry = createDefaultScorerRegistry({
       customScorers: {
@@ -2790,20 +2312,9 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
           latencyMs: -1,
         }),
         "hang-cancel-scorer": async ({ signal, spec }) => {
-          scorerStartedResolve?.();
-          await new Promise<void>((_, reject) => {
-            signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-          });
-          return {
-            scorerId: spec.id,
-            scorerName: spec.name,
-            kind: spec.kind,
-            score: 1,
-            passed: true,
-            hardFail: false,
-            reason: "never",
-            latencyMs: 1,
-          };
+          scorerStarted.resolve();
+          await hangUntilAborted(signal);
+          return makeScorerResult(spec, { reason: "never" });
         },
       },
     });
@@ -2861,7 +2372,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       scorerIds: ["hang-cancel-scorer"],
       config: { caseTimeoutMs: 10_000, concurrency: 1 },
     });
-    await scorerStarted;
+    await scorerStarted.promise;
     const cancelled = await engine.cancelRun(rCancel.id);
     expect(cancelled.status).toBe("cancelled");
   });
@@ -2869,6 +2380,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   it("treats Content-Type: application/jsonl on POST /datasets/:id/import.jsonl as raw JSONL rather than a JSON envelope", async () => {
     const engine = createEvalEngine({ store: memoryEvalStore() });
     const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+    const request = requestTo(handler);
 
     const ds = await engine.createDataset({ name: "JSONL Media Type Suite" });
     const rawJsonl = [
@@ -2876,28 +2388,21 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       JSON.stringify({ externalId: "line-2", input: { prompt: "Second case" } }),
     ].join("\n");
 
-    const res = await handler(
-      new Request(`http://local/api/eval/datasets/${ds.id}/import.jsonl`, {
-        method: "POST",
-        headers: { "content-type": "application/jsonl; charset=utf-8" },
-        body: rawJsonl,
-      }),
-    );
+    const res = await request(`/datasets/${ds.id}/import.jsonl`, {
+      method: "POST",
+      headers: { "content-type": "application/jsonl; charset=utf-8" },
+      body: rawJsonl,
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { imported: number; dataset: { caseCount: number } };
     expect(body.imported).toBe(2);
     expect(body.dataset.caseCount).toBe(2);
 
     // JSON envelope still works when media type is strictly application/json
-    const envelopeRes = await handler(
-      new Request(`http://local/api/eval/datasets/${ds.id}/import.jsonl`, {
-        method: "POST",
-        headers: { "content-type": "application/json; charset=utf-8" },
-        body: JSON.stringify({
-          jsonl: JSON.stringify({ externalId: "line-3", input: { prompt: "Third case" } }),
-        }),
-      }),
-    );
+    const envelopeRes = await request(`/datasets/${ds.id}/import.jsonl`, {
+      headers: { "content-type": "application/json; charset=utf-8" },
+      json: { jsonl: JSON.stringify({ externalId: "line-3", input: { prompt: "Third case" } }) },
+    });
     expect(envelopeRes.status).toBe(200);
     const envelopeBody = (await envelopeRes.json()) as {
       imported: number;
@@ -2924,6 +2429,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       adapters: [badAdapter as never],
     });
     const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+    const request = requestTo(handler);
     const ds = await engine.createDataset({ name: "Security & Validation Suite" });
 
     // Unsafe artifact URLs & mismatched MIME prefixes rejected by engine & HTTP
@@ -3013,13 +2519,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
         JSON.stringify(badCase),
       ).rejects.toMatchObject({ code: "bad_request", status: 400 });
 
-      const res = await handler(
-        new Request(`http://local/api/eval/datasets/${ds.id}/cases`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cases: [badCase] }),
-        }),
-      );
+      const res = await request(`/datasets/${ds.id}/cases`, { json: { cases: [badCase] } });
       expect(res.status, JSON.stringify(badCase)).toBe(400);
     }
 
@@ -3125,10 +2625,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
   it("serializes upsertCases and ingest mutations against concurrent ingest and deleteDataset (F8)", async () => {
     const baseStore = memoryEvalStore();
     let releaseFirstUpsert!: () => void;
-    let firstUpsertStartedResolve!: () => void;
-    const firstUpsertStarted = new Promise<void>((resolve) => {
-      firstUpsertStartedResolve = resolve;
-    });
+    const firstUpsertStarted = deferred();
     let upsertCallCount = 0;
 
     const delayedStore: EvalStore = {
@@ -3136,7 +2633,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       upsertCases: async (datasetId, drafts) => {
         upsertCallCount += 1;
         if (upsertCallCount === 1) {
-          firstUpsertStartedResolve();
+          firstUpsertStarted.resolve();
           await new Promise<void>((resolve) => {
             releaseFirstUpsert = resolve;
           });
@@ -3164,7 +2661,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     const firstIngest = engine.ingest(ds.id, "rec-adapter", [
       { key: "k-1", prompt: "First version" },
     ]);
-    await firstUpsertStarted;
+    await firstUpsertStarted.promise;
 
     // Launch a second overlapping ingest with the same externalId; wait a tick so its adapter finishes
     // and queues on serializeDatasetMutation right behind firstIngest
@@ -3315,7 +2812,7 @@ describe("custom scorer discovery and validation", () => {
     const store = memoryEvalStore();
     const engine = createEvalEngine({
       store,
-      targets: [createPassthroughTarget({ id: "pass", name: "Pass" })],
+      targets: [passTarget()],
       scorerRegistry: createDefaultScorerRegistry({ customScorers: { limited } }),
     });
     const handler = createEvalHandler({ engine, basePath: "/api/eval", authorize: (req) => req.headers.get("x-deny") === null });

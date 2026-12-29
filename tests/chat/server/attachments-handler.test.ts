@@ -851,15 +851,16 @@ describe("download streaming", () => {
     };
   }
 
-  it("cancels the store reader when the response body is cancelled", async () => {
-    const png = validAttachmentFixture("image/png");
+  function repeatingPngStore(bytes: Uint8Array) {
+    let pulls = 0;
     let cancelled = 0;
     const store = staticStore({
       read: async () =>
         new ReadableStream<Uint8Array>(
           {
             pull(controller) {
-              controller.enqueue(png.bytes.slice(0, 8));
+              pulls += 1;
+              controller.enqueue(bytes.slice(0, 8));
             },
             cancel() {
               cancelled += 1;
@@ -868,14 +869,23 @@ describe("download streaming", () => {
           { highWaterMark: 0 },
         ),
     });
-    const handler = makeHandler({ principal: (ctx) => ctx.user, store }, { onError: () => undefined });
+    return { store, getPulls: () => pulls, getCancelled: () => cancelled };
+  }
+
+  it("cancels the store reader when the response body is cancelled", async () => {
+    const png = validAttachmentFixture("image/png");
+    const { store, getCancelled } = repeatingPngStore(png.bytes);
+    const handler = makeHandler(
+      { principal: (ctx) => ctx.user, store },
+      { onError: () => undefined },
+    );
     const res = await handler(get(`${BASE}/${meta.id}`));
     expect(res.status).toBe(200);
 
     const reader = res.body!.getReader();
     await reader.read();
     await reader.cancel();
-    await vi.waitFor(() => expect(cancelled).toBe(1));
+    await vi.waitFor(() => expect(getCancelled()).toBe(1));
   });
 
   it("reports an unexpected read failure as a sanitized 500", async () => {
@@ -897,49 +907,19 @@ describe("download streaming", () => {
 
   it("cancels the upstream reader immediately after the requested range end byte", async () => {
     const png = validAttachmentFixture("image/png");
-    let pulls = 0;
-    let cancelled = 0;
-    const store = staticStore({
-      read: async () =>
-        new ReadableStream<Uint8Array>(
-          {
-            pull(controller) {
-              pulls += 1;
-              controller.enqueue(png.bytes.slice(0, 8));
-            },
-            cancel() {
-              cancelled += 1;
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-    });
+    const { store, getPulls, getCancelled } = repeatingPngStore(png.bytes);
     const handler = makeHandler({ principal: (ctx) => ctx.user, store });
     const res = await handler(get(`${BASE}/${meta.id}`, { range: "bytes=0-3" }));
     expect(res.status).toBe(206);
     expect(res.headers.get("content-range")).toBe(`bytes 0-3/${meta.size}`);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(png.bytes.slice(0, 4));
-    expect(pulls).toBe(1);
-    expect(cancelled).toBe(1);
+    expect(getPulls()).toBe(1);
+    expect(getCancelled()).toBe(1);
   });
 
   it("cancels the upstream reader when the request signal aborts mid-stream", async () => {
     const png = validAttachmentFixture("image/png");
-    let cancelled = 0;
-    const store = staticStore({
-      read: async () =>
-        new ReadableStream<Uint8Array>(
-          {
-            pull(controller) {
-              controller.enqueue(png.bytes.slice(0, 8));
-            },
-            cancel() {
-              cancelled += 1;
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-    });
+    const { store, getCancelled } = repeatingPngStore(png.bytes);
     const controller = new AbortController();
     const handler = makeHandler({ principal: (ctx) => ctx.user, store });
     const res = await handler(
@@ -949,7 +929,7 @@ describe("download streaming", () => {
     const reader = res.body!.getReader();
     await reader.read();
     controller.abort();
-    await vi.waitFor(() => expect(cancelled).toBe(1));
+    await vi.waitFor(() => expect(getCancelled()).toBe(1));
   });
 
   it("rejects declared Content-Length: 0 with 400 and non-safe-integer ranges with 416", async () => {

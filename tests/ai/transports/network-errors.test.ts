@@ -5,6 +5,9 @@ import { AnthropicMessagesTransport } from "../../../src/ai/transports/anthropic
 import { GoogleGeminiTransport } from "../../../src/ai/transports/google-gemini.js";
 import { OpenAIChatTransport } from "../../../src/ai/transports/openai-chat.js";
 import type { ErrorCode, Transport } from "../../../src/ai/types.js";
+import { TEST_BASE_URL, hiRequest, makeRequestFor } from "../helpers/transport.js";
+
+const requestFor = makeRequestFor({ provider: "custom", model: "model-1" });
 
 /**
  * The transports share one error walk but not one rule. The router falls back on
@@ -12,11 +15,11 @@ import type { ErrorCode, Transport } from "../../../src/ai/types.js";
  */
 const transports = {
   openai: (fetch: typeof globalThis.fetch): Transport =>
-    new OpenAIChatTransport({ apiKey: "k", baseURL: "https://provider.invalid/v1", fetch }),
+    new OpenAIChatTransport({ apiKey: "k", baseURL: TEST_BASE_URL, fetch }),
   anthropic: (fetch: typeof globalThis.fetch): Transport =>
-    new AnthropicMessagesTransport({ apiKey: "k", baseURL: "https://provider.invalid/v1", fetch }),
+    new AnthropicMessagesTransport({ apiKey: "k", baseURL: TEST_BASE_URL, fetch }),
   gemini: (fetch: typeof globalThis.fetch): Transport =>
-    new GoogleGeminiTransport({ apiKey: "k", baseURL: "https://provider.invalid/v1", fetch }),
+    new GoogleGeminiTransport({ apiKey: "k", baseURL: TEST_BASE_URL, fetch }),
 };
 
 const withProps = (error: Error, props: Record<string, unknown>): Error => Object.assign(error, props);
@@ -80,17 +83,10 @@ function all(code: ErrorCode): Record<keyof typeof transports, ErrorCode> {
 }
 
 async function codeFor(transport: Transport): Promise<unknown> {
-  return transport
-    .complete({
-      route: { provider: "custom", model: "model-1" },
-      request: { messages: [{ role: "user", content: "hi" }] },
-      signal: new AbortController().signal,
-      headers: {},
-    })
-    .then(
-      () => undefined,
-      (error: unknown) => (error as { code?: unknown }).code,
-    );
+  return transport.complete(requestFor(hiRequest())).then(
+    () => undefined,
+    (error: unknown) => (error as { code?: unknown }).code,
+  );
 }
 
 describe("per-transport network failure rules", () => {

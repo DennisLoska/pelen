@@ -32,6 +32,7 @@ import {
 } from "../../src/rpc/server/index.js";
 import { createSystemSampler } from "../../src/system/server/index.js";
 import type { SystemSnapshot } from "../../src/system/types.js";
+import { drainChat, makeIdleTransport, makeMockRouter, makeTrpcPair } from "./trpc-fixtures.js";
 
 function makeSnapshot(timestamp: number): SystemSnapshot {
   return {
@@ -49,18 +50,6 @@ function makeSnapshot(timestamp: number): SystemSnapshot {
     },
     gpus: [],
     disks: [],
-  };
-}
-
-function makeIdleTransport(): Transport {
-  return {
-    async complete(req) {
-      return { route: req.route, text: "ok", toolCalls: [], finishReason: "stop" };
-    },
-    async *stream(req) {
-      yield { type: "start", route: req.route };
-      yield { type: "finish", route: req.route, reason: "stop" };
-    },
   };
 }
 
@@ -138,11 +127,7 @@ describe("pelen/rpc edge cases", () => {
     const roRouter = createPelenRouter({
       aiSettings: createAiSettingsTrpcRouter({ service: readOnlyService }),
     });
-    const roHandler = createPelenFetchHandler({ router: roRouter, endpoint: "/api/trpc" });
-    const roClient = createPelenClient<typeof roRouter>({
-      url: "http://local/api/trpc",
-      fetch: (input, init) => roHandler(new Request(input, init)),
-    });
+    const { client: roClient } = makeTrpcPair<typeof roRouter>({ router: roRouter });
     const roAiClient = trpcAiSettingsClient(roClient);
 
     await expect(roAiClient.save({ provider: "mock", model: "mock-1" })).rejects.toMatchObject({
@@ -155,17 +140,11 @@ describe("pelen/rpc edge cases", () => {
     const unavailRouter = createPelenRouter({
       aiSettings: createAiSettingsTrpcRouter({ service: unavailableService }),
     });
-    const unavailHandler = createPelenFetchHandler({
-      router: unavailRouter,
-      endpoint: "/api/trpc",
-    });
     const unavailRaw: string[] = [];
-    const unavailClient = createPelenClient<typeof unavailRouter>({
-      url: "http://local/api/trpc",
-      fetch: async (input, init) => {
-        const res = await unavailHandler(new Request(input, init));
+    const { client: unavailClient } = makeTrpcPair<typeof unavailRouter>({
+      router: unavailRouter,
+      onResponse: async (res) => {
         unavailRaw.push(await res.clone().text());
-        return res;
       },
     });
     await expect(trpcAiSettingsClient(unavailClient).get()).rejects.toMatchObject({
@@ -188,11 +167,7 @@ describe("pelen/rpc edge cases", () => {
     const wRouter = createPelenRouter({
       aiSettings: createAiSettingsTrpcRouter({ service: writableService }),
     });
-    const wHandler = createPelenFetchHandler({ router: wRouter, endpoint: "/api/trpc" });
-    const wClient = createPelenClient<typeof wRouter>({
-      url: "http://local/api/trpc",
-      fetch: (input, init) => wHandler(new Request(input, init)),
-    });
+    const { client: wClient } = makeTrpcPair<typeof wRouter>({ router: wRouter });
     const wAiClient = trpcAiSettingsClient(wClient);
 
     await expect(wAiClient.save({ provider: "mock", model: "nonexistent" })).rejects.toMatchObject({
@@ -204,9 +179,7 @@ describe("pelen/rpc edge cases", () => {
   });
 
   it("handles pre-aborted signals, ChatEngineError mapping, StoredChatMessageSchema, and zodChatTool validation", async () => {
-    const router = createRouter({
-      providers: [custom({ id: "mock", defaultModel: "mock-1", transport: makeIdleTransport() })],
-    });
+    const router = makeMockRouter(makeIdleTransport());
     const engine = createChatEngine({ router, store: memorySessionStore() });
     const sampler = createSystemSampler({
       minIntervalMs: 0,
@@ -217,32 +190,23 @@ describe("pelen/rpc edge cases", () => {
       chat: createChatTrpcRouter({ engine }),
       system: createSystemTrpcRouter({ sampler, intervalMs: 10 }),
     });
-    const handler = createPelenFetchHandler({ router: appRouter, endpoint: "/api/trpc" });
-    const client = createPelenClient<typeof appRouter>({
-      url: "http://local/api/trpc",
-      fetch: (input, init) => handler(new Request(input, init)),
-    });
+    const { client } = makeTrpcPair<typeof appRouter>({ router: appRouter });
 
     // Pre-aborted chat transport yields aborted event cleanly
     const aborted = new AbortController();
     aborted.abort();
-    const abortedEvents: ChatEvent[] = [];
-    for await (const ev of trpcChatTransport(client)(
+    const abortedEvents = await drainChat(
+      trpcChatTransport(client),
       { message: { content: "hi" } },
       aborted.signal,
-    )) {
-      abortedEvents.push(ev);
-    }
+    );
     expect(abortedEvents).toEqual([{ type: "aborted" }]);
 
     // Unknown session maps ChatEngineError(not_found) to ChatEvent error
-    const errEvents: ChatEvent[] = [];
-    for await (const ev of trpcChatTransport(client)(
+    const errEvents = await drainChat(
+      trpcChatTransport(client),
       { sessionId: "does-not-exist", message: { content: "hi" } },
-      new AbortController().signal,
-    )) {
-      errEvents.push(ev);
-    }
+    );
     expect(errEvents).toHaveLength(1);
     expect(errEvents[0]).toMatchObject({ type: "error", code: "bad_request" });
     expect(ChatEventSchema.safeParse(errEvents[0]).success).toBe(true);
@@ -319,18 +283,12 @@ describe("pelen/rpc edge cases", () => {
       },
     };
 
-    const router = createRouter({
-      providers: [custom({ id: "mock", defaultModel: "mock-1", transport })],
-    });
+    const router = makeMockRouter(transport);
     const engine = createChatEngine({ router, store: memorySessionStore() });
     const appRouter = createPelenRouter({
       chat: createChatTrpcRouter({ engine }),
     });
-    const handler = createPelenFetchHandler({ router: appRouter, endpoint: "/api/trpc" });
-    const client = createPelenClient<typeof appRouter>({
-      url: "http://local/api/trpc",
-      fetch: (input, init) => handler(new Request(input, init)),
-    });
+    const { client } = makeTrpcPair<typeof appRouter>({ router: appRouter });
     const chatTransport = trpcChatTransport(client);
 
     // Turn 1: abort mid-stream after receiving the first delta
@@ -370,23 +328,15 @@ describe("pelen/rpc edge cases", () => {
         },
       },
     });
-    const cleanCloseEvents: ChatEvent[] = [];
-    for await (const ev of cleanCloseTransport(
+    const cleanCloseEvents = await drainChat(
+      cleanCloseTransport,
       { message: { content: "clean close" } },
       cleanCloseAbort.signal,
-    )) {
-      cleanCloseEvents.push(ev);
-    }
+    );
     expect(cleanCloseEvents).toEqual([{ type: "delta", text: "hello" }, { type: "aborted" }]);
 
     // Turn 2 on the same session must succeed (lock released, no 409 CONFLICT)
-    const events2: ChatEvent[] = [];
-    for await (const ev of chatTransport(
-      { sessionId, message: { content: "turn 2" } },
-      new AbortController().signal,
-    )) {
-      events2.push(ev);
-    }
+    const events2 = await drainChat(chatTransport, { sessionId, message: { content: "turn 2" } });
     expect(events2.some((e) => e.type === "error")).toBe(false);
     expect(
       events2
@@ -516,40 +466,29 @@ describe("pelen/rpc edge cases", () => {
   });
 
   it("maps ChatEngineError(superseded) to non-retryable PRECONDITION_FAILED matching sseTransport parity", async () => {
-    const router = createRouter({
-      providers: [custom({ id: "mock", defaultModel: "mock-1", transport: makeIdleTransport() })],
-    });
+    const router = makeMockRouter(makeIdleTransport());
     const engine = createChatEngine({ router, store: memorySessionStore() });
     const appRouter = createPelenRouter({
       chat: createChatTrpcRouter({ engine }),
     });
-    const handler = createPelenFetchHandler({ router: appRouter, endpoint: "/api/trpc" });
-    const client = createPelenClient<typeof appRouter>({
-      url: "http://local/api/trpc",
-      fetch: (input, init) => handler(new Request(input, init)),
-    });
+    const { client } = makeTrpcPair<typeof appRouter>({ router: appRouter });
     const chatTransport = trpcChatTransport(client);
 
     // Turn 1 with clientMessageId "msg-1"
-    const turn1: ChatEvent[] = [];
-    for await (const ev of chatTransport(
-      { message: { content: "first" }, clientMessageId: "msg-1" },
-      new AbortController().signal,
-    )) {
-      turn1.push(ev);
-    }
+    const turn1 = await drainChat(chatTransport, {
+      message: { content: "first" },
+      clientMessageId: "msg-1",
+    });
     const sessionId = turn1.find(
       (e): e is Extract<ChatEvent, { type: "session" }> => e.type === "session",
     )!.sessionId;
 
     // Turn 2 supersedes "msg-1" with "msg-2"
-    const turn2: ChatEvent[] = [];
-    for await (const ev of chatTransport(
-      { sessionId, message: { content: "second" }, clientMessageId: "msg-2" },
-      new AbortController().signal,
-    )) {
-      turn2.push(ev);
-    }
+    const turn2 = await drainChat(chatTransport, {
+      sessionId,
+      message: { content: "second" },
+      clientMessageId: "msg-2",
+    });
     expect(turn2.some((e) => e.type === "done")).toBe(true);
 
     // Raw tRPC call throws PRECONDITION_FAILED (HTTP 412), not CONFLICT (409)
@@ -570,18 +509,12 @@ describe("pelen/rpc edge cases", () => {
     });
 
     // trpcChatTransport maps PRECONDITION_FAILED to non-retryable bad_request matching sseTransport
-    const supersededEvents: ChatEvent[] = [];
-    for await (const ev of chatTransport(
-      {
-        sessionId,
-        message: { content: "first" },
-        regenerate: true,
-        clientMessageId: "msg-1",
-      },
-      new AbortController().signal,
-    )) {
-      supersededEvents.push(ev);
-    }
+    const supersededEvents = await drainChat(chatTransport, {
+      sessionId,
+      message: { content: "first" },
+      regenerate: true,
+      clientMessageId: "msg-1",
+    });
     expect(supersededEvents).toEqual([
       {
         type: "error",
@@ -780,11 +713,7 @@ describe("pelen/rpc edge cases", () => {
 
     const restHandler = createChatHandler({ engine, heartbeatMs: 0 });
     const trpcRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
-    const trpcHandler = createPelenFetchHandler({ router: trpcRouter, endpoint: "/api/trpc" });
-    const trpcClient = createPelenClient<typeof trpcRouter>({
-      url: "http://local/api/trpc",
-      fetch: (input, init) => trpcHandler(new Request(input, init)),
-    });
+    const { client: trpcClient } = makeTrpcPair<typeof trpcRouter>({ router: trpcRouter });
 
     const restRes = await restHandler(
       new Request("http://local/api/chat", {
@@ -796,13 +725,10 @@ describe("pelen/rpc edge cases", () => {
     expect(restRes.status).toBe(200);
     await inTurn;
 
-    const trpcEvents: ChatEvent[] = [];
-    for await (const ev of trpcChatTransport(trpcClient)(
-      { sessionId, message: { content: "trpc turn" } },
-      new AbortController().signal,
-    )) {
-      trpcEvents.push(ev);
-    }
+    const trpcEvents = await drainChat(trpcChatTransport(trpcClient), {
+      sessionId,
+      message: { content: "trpc turn" },
+    });
     expect(trpcEvents).toEqual([
       {
         type: "error",
@@ -818,21 +744,15 @@ describe("pelen/rpc edge cases", () => {
     // After REST finishes, tRPC can send a valid raster data:image/* attachment on the same session
     const validPngUrl =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
-    const afterEvents: ChatEvent[] = [];
-    for await (const ev of trpcChatTransport(trpcClient)(
-      {
-        sessionId,
-        message: {
-          content: "with image",
-          attachments: [
-            { id: "img-1", name: "dot.png", mimeType: "image/png", size: 68, url: validPngUrl },
-          ],
-        },
+    const afterEvents = await drainChat(trpcChatTransport(trpcClient), {
+      sessionId,
+      message: {
+        content: "with image",
+        attachments: [
+          { id: "img-1", name: "dot.png", mimeType: "image/png", size: 68, url: validPngUrl },
+        ],
       },
-      new AbortController().signal,
-    )) {
-      afterEvents.push(ev);
-    }
+    });
     expect(afterEvents.some((e) => e.type === "done")).toBe(true);
   });
 });

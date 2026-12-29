@@ -22,50 +22,7 @@ import {
   type NavItem,
   type NavSection,
 } from "../../src/ui/index.js";
-
-const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
-
-function mockDesktopMediaQuery(initialMatches: boolean) {
-  const original = window.matchMedia;
-  let matches = initialMatches;
-  const listeners = new Set<(event: MediaQueryListEvent) => void>();
-
-  window.matchMedia = ((query: string) => {
-    return {
-      get matches() {
-        return query === DESKTOP_MEDIA_QUERY ? matches : false;
-      },
-      media: query,
-      addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-        if (typeof listener === "function") {
-          listeners.add(listener as (event: MediaQueryListEvent) => void);
-        }
-      },
-      removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-        if (typeof listener === "function") {
-          listeners.delete(listener as (event: MediaQueryListEvent) => void);
-        }
-      },
-      addListener() {},
-      removeListener() {},
-      onchange: null,
-      dispatchEvent: () => false,
-    } as unknown as MediaQueryList;
-  }) as typeof window.matchMedia;
-
-  return {
-    setMatches(next: boolean) {
-      matches = next;
-      const event = { matches: next, media: DESKTOP_MEDIA_QUERY } as MediaQueryListEvent;
-      for (const listener of [...listeners]) {
-        listener(event);
-      }
-    },
-    restore() {
-      window.matchMedia = original;
-    },
-  };
-}
+import { mockDesktopMediaQuery } from "./helpers/match-media.js";
 
 afterEach(() => {
   document.documentElement.style.removeProperty("--pelen-bottom-nav-inset");

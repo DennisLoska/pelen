@@ -24,53 +24,29 @@ import {
 } from "../../src/eval/server/scorers/llm-judge.js";
 import type { EvalScorerContext } from "../../src/eval/server/scorers/types.js";
 import { fail, scriptedJudge } from "../../src/testing/index.js";
+import { makeCase as baseCase, makeSpec } from "./helpers.js";
 
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const TINY_PNG_DATA_URI = `data:image/png;base64,${TINY_PNG_BASE64}`;
 
-function makeCase(overrides: Partial<EvalCase> = {}): EvalCase {
-  const now = "2026-12-07T12:00:00.000Z";
-  return {
+const makeCase = (overrides: Partial<EvalCase> = {}): EvalCase =>
+  baseCase({
     id: "case-judge-1",
     datasetId: "ds-judge",
-    input: {
-      prompt: "Create a chill jazz playlist for a rainy evening.",
-    },
+    input: { prompt: "Create a chill jazz playlist for a rainy evening." },
     expected: {
       text: "A curated list of calm jazz tracks fitting a rainy mood.",
       rubric: "Reward coherent mood matching and accurate artist names.",
     },
-    createdAt: now,
-    updatedAt: now,
     ...overrides,
-  };
-}
+  });
 
-function makeOutput(overrides: Partial<EvalTargetOutput> = {}): EvalTargetOutput {
-  return {
-    text: "1. Bill Evans - Waltz for Debby\n2. Miles Davis - Blue in Green",
-    latencyMs: 210,
-    ...overrides,
-  };
-}
-
-function makeSpec(
-  kind: "llm_judge" | "judge_panel",
-  overrides: Partial<EvalScorerSpec> = {},
-): EvalScorerSpec {
-  return {
-    id: `scorer-${kind}`,
-    name: kind === "llm_judge" ? "LLM Judge" : "Judge Panel",
-    kind,
-    weight: 1,
-    threshold: 0.7,
-    hardFail: false,
-    enabled: true,
-    config: {},
-    ...overrides,
-  };
-}
+const makeOutput = (overrides: Partial<EvalTargetOutput> = {}): EvalTargetOutput => ({
+  text: "1. Bill Evans - Waltz for Debby\n2. Miles Davis - Blue in Green",
+  latencyMs: 210,
+  ...overrides,
+});
 
 function makeCtx(
   spec: EvalScorerSpec,

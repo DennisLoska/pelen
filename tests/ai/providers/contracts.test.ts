@@ -12,6 +12,7 @@ import { GoogleGeminiTransport } from "../../../src/ai/transports/google-gemini.
 import type { Transport } from "../../../src/ai/types.js";
 import { createRecordingFetch, sseData } from "../helpers/fetch.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import { collect } from "../../helpers/async.js";
 
 const CHAT_MODEL = "deepseek-v4.1-flash";
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] };
@@ -31,12 +32,6 @@ const CHAT_RESPONSE = {
 
 function customTransport(id: string, transport: Transport) {
   return custom({ id, defaultModel: `${id}-model`, transport });
-}
-
-async function collect(stream: AsyncIterable<{ type: string }>): Promise<{ type: string }[]> {
-  const events: { type: string }[] = [];
-  for await (const event of stream) events.push(event);
-  return events;
 }
 
 afterEach(() => vi.useRealTimers());

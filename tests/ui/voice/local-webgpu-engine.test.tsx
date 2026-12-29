@@ -37,6 +37,66 @@ const createTensor = (
   dims: readonly number[],
 ) => new FakeTensor(dtype, data, dims);
 
+const WHISPER_OK_TOKENIZER = JSON.stringify({
+  model: { vocab: { "Ġok": 7 } },
+  added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
+});
+
+const webGpuRuntime = async () => ({
+  webgpuSupported: true,
+  webgpuAdapterAvailable: true,
+  wasmSupported: true,
+  executionProvider: "webgpu" as const,
+  statusMessage: "WebGPU ready",
+});
+
+const wasmRuntime = async (statusMessage = "WASM") => ({
+  webgpuSupported: false,
+  webgpuAdapterAvailable: false,
+  wasmSupported: true,
+  executionProvider: "wasm" as const,
+  statusMessage,
+});
+
+async function seedParakeet(
+  store: ReturnType<typeof createMemoryModelStore>,
+  model: NonNullable<ReturnType<typeof getLocalVoiceModel>>,
+  vocabText = "<unk> 0\n▁Hi 1\n<blk> 2\n",
+) {
+  const enc = new TextEncoder();
+  for (const file of model.files) {
+    const bytes =
+      file.role === "encoder"
+        ? new Uint8Array([1])
+        : file.role === "decoder_joint"
+          ? new Uint8Array([2])
+          : file.role === "vocab"
+            ? enc.encode(vocabText)
+            : enc.encode("{}");
+    await store.put(file.url, bytes);
+  }
+}
+
+async function seedWhisper(
+  store: ReturnType<typeof createMemoryModelStore>,
+  model: NonNullable<ReturnType<typeof getLocalVoiceModel>>,
+  encByte = 1,
+  decByte = 2,
+) {
+  const enc = new TextEncoder();
+  for (const file of model.files) {
+    const bytes =
+      file.role === "encoder"
+        ? new Uint8Array([encByte])
+        : file.role === "decoder"
+          ? new Uint8Array([decByte])
+          : file.role === "tokenizer"
+            ? enc.encode(WHISPER_OK_TOKENIZER)
+            : enc.encode("{}");
+    await store.put(file.url, bytes);
+  }
+}
+
 describe("Parakeet vocab and Whisper tokenizer decoding", () => {
   it("parses NeMo vocab.txt and removes spaces before punctuation", () => {
     const vocab = parseParakeetVocab(
@@ -240,34 +300,8 @@ describe("createLocalWebGpuEngine", () => {
     const store = createMemoryModelStore();
     const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
     const whisperBase = getLocalVoiceModel("whisper-base-int8")!;
-    const encoderBytes = new Uint8Array([1]);
-    const decoderBytes = new Uint8Array([2]);
-    const vocabBytes = new TextEncoder().encode("<unk> 0\n▁Hi 1\n! 2\n<blk> 3\n");
-    const cfgBytes = new TextEncoder().encode("{}");
-
-    for (const file of parakeet.files) {
-      if (file.role === "encoder") await store.put(file.url, encoderBytes);
-      else if (file.role === "decoder_joint") await store.put(file.url, decoderBytes);
-      else if (file.role === "vocab") await store.put(file.url, vocabBytes);
-      else await store.put(file.url, cfgBytes);
-    }
-    for (const file of whisperBase.files) {
-      if (file.role === "encoder") await store.put(file.url, new Uint8Array([3]));
-      else if (file.role === "decoder") await store.put(file.url, new Uint8Array([4]));
-      else if (file.role === "tokenizer") {
-        await store.put(
-          file.url,
-          new TextEncoder().encode(
-            JSON.stringify({
-              model: { vocab: { "Ġok": 7 } },
-              added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
-            }),
-          ),
-        );
-      } else {
-        await store.put(file.url, cfgBytes);
-      }
-    }
+    await seedParakeet(store, parakeet, "<unk> 0\n▁Hi 1\n! 2\n<blk> 3\n");
+    await seedWhisper(store, whisperBase, 3, 4);
 
     const encRelease = vi.fn();
     const decRelease = vi.fn();
@@ -339,14 +373,6 @@ describe("createLocalWebGpuEngine", () => {
       },
     };
 
-    const webGpuRuntime = async () => ({
-      webgpuSupported: true,
-      webgpuAdapterAvailable: true,
-      wasmSupported: true,
-      executionProvider: "webgpu" as const,
-      statusMessage: "WebGPU ready",
-    });
-
     const engine = createLocalWebGpuEngine({
       model: parakeet,
       store,
@@ -394,15 +420,7 @@ describe("createLocalWebGpuEngine", () => {
       supportsWebGpu: true,
       supportsWasm: true,
     };
-    for (const file of fp16Model.files) {
-      if (file.role === "encoder") await store.put(file.url, new Uint8Array([1]));
-      else if (file.role === "decoder_joint") await store.put(file.url, new Uint8Array([2]));
-      else if (file.role === "vocab") {
-        await store.put(file.url, new TextEncoder().encode("<unk> 0\n▁Hi 1\n<blk> 2\n"));
-      } else {
-        await store.put(file.url, new TextEncoder().encode("{}"));
-      }
-    }
+    await seedParakeet(store, fp16Model);
 
     const providersTried: string[][] = [];
     let failWebGpu = false;
@@ -438,14 +456,6 @@ describe("createLocalWebGpuEngine", () => {
         },
       },
     };
-
-    const webGpuRuntime = async () => ({
-      webgpuSupported: true,
-      webgpuAdapterAvailable: true,
-      wasmSupported: true,
-      executionProvider: "webgpu" as const,
-      statusMessage: "WebGPU ready",
-    });
 
     // 1. Float/FP16 model uses WebGPU when healthy.
     const okEngine = createLocalWebGpuEngine({
@@ -497,21 +507,11 @@ describe("createLocalWebGpuEngine", () => {
   it("transcribes with Whisper and reports clear error when model is missing or onnxruntime-web absent", async () => {
     const store = createMemoryModelStore();
     const whisper = getLocalVoiceModel("whisper-tiny-int8")!;
-    const tokJson = JSON.stringify({
-      model: { vocab: { "Ġok": 7 } },
-      added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
-    });
 
     const engineMissing = createLocalWebGpuEngine({ model: whisper, store });
     await expect(engineMissing.transcribe(new Float32Array(1600))).rejects.toThrow("not downloaded");
 
-    for (const file of whisper.files) {
-      if (file.role === "encoder") await store.put(file.url, new Uint8Array([1]));
-      else if (file.role === "decoder") await store.put(file.url, new Uint8Array([2]));
-      else if (file.role === "tokenizer")
-        await store.put(file.url, new TextEncoder().encode(tokJson));
-      else await store.put(file.url, new TextEncoder().encode("{}"));
-    }
+    await seedWhisper(store, whisper);
 
     let step = 0;
     const fakeOrt: OnnxRuntimeWebLike = {
@@ -542,13 +542,7 @@ describe("createLocalWebGpuEngine", () => {
       model: whisper,
       store,
       ort: fakeOrt,
-      detectRuntime: async () => ({
-        webgpuSupported: false,
-        webgpuAdapterAvailable: false,
-        wasmSupported: true,
-        executionProvider: "wasm",
-        statusMessage: "WASM fallback",
-      }),
+      detectRuntime: () => wasmRuntime("WASM fallback"),
     });
 
     expect(await whisperEngine.transcribe(new Float32Array(1600), { language: "en-US" })).toEqual({
@@ -562,15 +556,7 @@ describe("createLocalWebGpuEngine", () => {
   it("supports array inputMetadata for int64 targets, skips <1-hop Parakeet audio, deduplicates concurrent loads, and defers release during active decode", async () => {
     const store = createMemoryModelStore();
     const model = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
-    for (const file of model.files) {
-      if (file.role === "encoder") await store.put(file.url, new Uint8Array([1]));
-      else if (file.role === "decoder_joint") await store.put(file.url, new Uint8Array([2]));
-      else if (file.role === "vocab") {
-        await store.put(file.url, new TextEncoder().encode("<unk> 0\n▁Hi 1\n<blk> 2\n"));
-      } else {
-        await store.put(file.url, new TextEncoder().encode("{}"));
-      }
-    }
+    await seedParakeet(store, model);
 
     let createCalls = 0;
     let encRuns = 0;
@@ -626,13 +612,7 @@ describe("createLocalWebGpuEngine", () => {
       model,
       store,
       ort: fakeOrt,
-      detectRuntime: async () => ({
-        webgpuSupported: false,
-        webgpuAdapterAvailable: false,
-        wasmSupported: true,
-        executionProvider: "wasm",
-        statusMessage: "WASM",
-      }),
+      detectRuntime: wasmRuntime,
     });
 
     // Sub-hop audio (<160 samples) must return empty without running encoderSession.run().
@@ -665,35 +645,8 @@ describe("createLocalWebGpuEngine", () => {
     const store = createMemoryModelStore();
     const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
     const whisper = getLocalVoiceModel("whisper-tiny-int8")!;
-    for (const file of parakeet.files) {
-      await store.put(
-        file.url,
-        file.role === "vocab"
-          ? new TextEncoder().encode("<unk> 0\n▁Hi 1\n<blk> 2\n")
-          : file.role === "encoder"
-            ? new Uint8Array([1])
-            : file.role === "decoder_joint"
-              ? new Uint8Array([2])
-              : new TextEncoder().encode("{}"),
-      );
-    }
-    for (const file of whisper.files) {
-      await store.put(
-        file.url,
-        file.role === "tokenizer"
-          ? new TextEncoder().encode(
-              JSON.stringify({
-                model: { vocab: { "Ġok": 7 } },
-                added_tokens: [{ id: 50257, content: "<|endoftext|>", special: true }],
-              }),
-            )
-          : file.role === "encoder"
-            ? new Uint8Array([3])
-            : file.role === "decoder"
-              ? new Uint8Array([4])
-              : new TextEncoder().encode("{}"),
-      );
-    }
+    await seedParakeet(store, parakeet);
+    await seedWhisper(store, whisper, 3, 4);
 
     let parakeetReleased = false;
     const pendingReleases: Array<() => void> = [];
@@ -764,13 +717,7 @@ describe("createLocalWebGpuEngine", () => {
       model: parakeet,
       store,
       ort: fakeOrt,
-      detectRuntime: async () => ({
-        webgpuSupported: false,
-        webgpuAdapterAvailable: false,
-        wasmSupported: true,
-        executionProvider: "wasm",
-        statusMessage: "WASM",
-      }),
+      detectRuntime: wasmRuntime,
     });
 
     // Warm up Parakeet.

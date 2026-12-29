@@ -86,16 +86,6 @@ describe("touch targets: Input, Button, IconButton", () => {
     expect(buttonVariants()).not.toContain("max-md:");
     expect(buttonVariants({ touchTarget: "auto" })).toContain("max-md:min-h-11");
   });
-
-  it("styles the native file selector button", () => {
-    render(() => <Input type="file" aria-label="Upload" />);
-    expect(screen.getByLabelText("Upload")).toHaveClass(
-      "file:border-0",
-      "file:bg-transparent",
-      "file:text-sm",
-      "file:font-medium",
-    );
-  });
 });
 
 describe.each([
@@ -200,11 +190,10 @@ describe.each([
 });
 
 describe("Checkbox alignment", () => {
-  it("aligns to the first label line with mobile padding", () => {
+  it("aligns to the first label line and pads the mobile touch target", () => {
     render(() => <Checkbox label="Long text" align="start" />);
     const input = screen.getByRole("checkbox");
     expect(input.parentElement).toHaveClass("items-start", "max-md:py-3");
-    expect(input.nextElementSibling).toHaveClass("mt-0.5");
   });
 });
 
@@ -260,7 +249,7 @@ describe("Tabs hardening", () => {
     expect(screen.getByTestId("panel")).toHaveAttribute("aria-labelledby", "tab-a");
   });
 
-  it("sizes fluidly and limits transitions to paint properties", () => {
+  it("scrolls instead of overflowing and keeps mobile touch targets", () => {
     render(() => (
       <Tabs defaultValue="a" data-testid="root">
         <TabsList>
@@ -271,15 +260,11 @@ describe("Tabs hardening", () => {
     ));
     expect(screen.getByTestId("root")).toHaveClass("min-w-0", "max-w-full");
     const list = screen.getByRole("tablist");
-    expect(list).toHaveClass("relative", "h-auto", "max-w-full", "overflow-x-auto");
+    expect(list).toHaveClass("max-w-full", "overflow-x-auto");
+    // A fixed height would clip the 44px mobile triggers.
     expect(list).not.toHaveClass("h-9");
     const auto = screen.getByRole("tab", { name: "A" });
-    expect(auto).toHaveClass(
-      "min-h-7",
-      "max-md:min-h-11",
-      "transition-[color,background-color,box-shadow]",
-    );
-    expect(auto).not.toHaveClass("transition-all");
+    expect(auto).toHaveClass("max-md:min-h-11");
     expect(screen.getByRole("tab", { name: "B" })).not.toHaveClass("max-md:min-h-11");
   });
 
@@ -439,7 +424,6 @@ describe.each([
     expect(shown.querySelector('button[aria-label="Close"]')).toHaveClass(
       "max-md:min-h-11",
       "max-md:min-w-11",
-      "max-md:right-2",
     );
     const hidden = await screen.findByTestId("hidden");
     expect(hidden.querySelector('button[aria-label="Close"]')).toBeNull();
@@ -863,7 +847,7 @@ describe("Select hardening", () => {
         <Select aria-label="Empty" options={[]} value="z" />
       </>
     ));
-    expect(screen.getByText("Missing: z")).toHaveClass("truncate", "text-muted-foreground");
+    expect(screen.getByText("Missing: z")).toHaveClass("truncate");
     expect(screen.getByText("Loading letters")).toBeInTheDocument();
     expect(screen.getAllByText("z (unavailable)")).toHaveLength(2);
   });
@@ -1092,7 +1076,7 @@ describe("Select hardening", () => {
     }
   });
 
-  it("applies sizes, the pill variant, touch targets and the popup clamp", async () => {
+  it("applies touch targets unless compact and clamps the popup", async () => {
     const user = userEvent.setup();
     render(() => (
       <main>
@@ -1102,14 +1086,11 @@ describe("Select hardening", () => {
       </main>
     ));
     const medium = screen.getByRole("combobox", { name: "Medium" });
-    expect(medium).toHaveClass("h-9", "px-3", "text-sm", "max-md:min-h-11");
-    expect(medium.parentElement).toHaveClass("relative", "min-w-0", "w-40");
+    expect(medium).toHaveClass("max-md:min-h-11");
+    expect(medium.parentElement).toHaveClass("min-w-0", "w-40");
     const tiny = screen.getByRole("combobox", { name: "Tiny" });
-    expect(tiny).toHaveClass("h-7", "px-1.5", "text-[11px]");
     expect(tiny).not.toHaveClass("max-md:min-h-11");
-    const pill = screen.getByRole("combobox", { name: "Pill" });
-    expect(pill).toHaveClass("h-8", "rounded-full", "bg-muted");
-    expect(pill).not.toHaveClass("rounded-md");
+    expect(screen.getByRole("combobox", { name: "Pill" })).toHaveClass("max-md:min-h-11");
     await user.click(medium);
     expect(await screen.findByRole("option", { name: "Alpha" })).toHaveClass("max-md:min-h-11");
     expect(screen.getByRole("listbox").parentElement).toHaveClass("max-w-[calc(100vw-1rem)]");

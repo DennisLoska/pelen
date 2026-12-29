@@ -8,7 +8,9 @@ import {
   RoutesExhaustedError,
 } from "../../src/ai/index.js";
 import type { ProviderRateLimits } from "../../src/ai/index.js";
-import { createRecordingFetch } from "./helpers/fetch.js";
+import { createRecordingFetch, sseData } from "./helpers/fetch.js";
+import type { SyntheticResponse } from "./helpers/fetch.js";
+import { anthropicSseEvent, openaiSseChunk } from "./helpers/router.js";
 
 const ALLOWED_RATE_LIMIT_KEYS: ReadonlySet<string> = new Set<keyof ProviderRateLimits>([
   "limitRequests",
@@ -63,6 +65,55 @@ const ANTHROPIC_429_BODY = {
     message: "Rate limit exceeded",
   },
 };
+
+function makeOpenaiRouter(
+  responses: readonly SyntheticResponse[],
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+) {
+  const recording = createRecordingFetch(responses);
+  const router = createRouter({
+    providers: [
+      openai({ id: "openai", apiKey: "test-oai-key", defaultModel: "gpt-4.1", fetch: recording.fetch }),
+    ],
+    ...routerOptions,
+  });
+  return { router, recording };
+}
+
+function makeAnthropicRouter(
+  responses: readonly SyntheticResponse[],
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+) {
+  const recording = createRecordingFetch(responses);
+  const router = createRouter({
+    providers: [
+      anthropic({
+        id: "anthropic",
+        apiKey: "test-ant-key",
+        defaultModel: "claude-sonnet-4-5",
+        fetch: recording.fetch,
+      }),
+    ],
+    ...routerOptions,
+  });
+  return { router, recording };
+}
+
+function makeDualRouter(responses: readonly SyntheticResponse[]) {
+  const recording = createRecordingFetch(responses);
+  const router = createRouter({
+    providers: [
+      openai({ id: "openai", apiKey: "test-oai-key", defaultModel: "gpt-4.1", fetch: recording.fetch }),
+      anthropic({
+        id: "anthropic",
+        apiKey: "test-ant-key",
+        defaultModel: "claude-sonnet-4-5",
+        fetch: recording.fetch,
+      }),
+    ],
+  });
+  return { router, recording };
+}
 
 describe("parseRateLimitHeaders", () => {
   it("parses allowlisted OpenAI rate-limit and credit headers from Headers and ignores secrets", () => {
@@ -264,7 +315,7 @@ describe("parseRateLimitHeaders", () => {
 
 describe("transport rate-limit header capture into router.status()", () => {
   it("surfaces OpenAI response rate-limit headers on successful completions", async () => {
-    const recording = createRecordingFetch([
+    const { router, recording } = makeOpenaiRouter([
       {
         json: OPENAI_OK_BODY,
         headers: {
@@ -278,17 +329,6 @@ describe("transport rate-limit header capture into router.status()", () => {
         },
       },
     ]);
-
-    const router = createRouter({
-      providers: [
-        openai({
-          id: "openai",
-          apiKey: "test-oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: recording.fetch,
-        }),
-      ],
-    });
 
     await router.complete({ messages: [{ role: "user", content: "hi" }] });
     const status = await router.status();
@@ -307,32 +347,21 @@ describe("transport rate-limit header capture into router.status()", () => {
   });
 
   it("surfaces OpenAI rate-limit headers even on 429 error responses", async () => {
-    const recording = createRecordingFetch([
-      {
-        status: 429,
-        json: OPENAI_429_BODY,
-        headers: {
-          "retry-after": "30",
-          "x-ratelimit-limit-requests": "100",
-          "x-ratelimit-remaining-requests": "0",
-          "x-ratelimit-reset-requests": "30s",
+    const { router, recording } = makeOpenaiRouter(
+      [
+        {
+          status: 429,
+          json: OPENAI_429_BODY,
+          headers: {
+            "retry-after": "30",
+            "x-ratelimit-limit-requests": "100",
+            "x-ratelimit-remaining-requests": "0",
+            "x-ratelimit-reset-requests": "30s",
+          },
         },
-      },
-    ]);
-
-    const router = createRouter({
-      providers: [
-        openai({
-          id: "openai",
-          apiKey: "test-oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: recording.fetch,
-        }),
       ],
-      policy: {
-        retry: { maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 },
-      },
-    });
+      { policy: { retry: { maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 } } },
+    );
 
     await expect(
       router.complete({ messages: [{ role: "user", content: "hi" }] }),
@@ -349,7 +378,7 @@ describe("transport rate-limit header capture into router.status()", () => {
   });
 
   it("surfaces Anthropic response rate-limit headers on successful completions", async () => {
-    const recording = createRecordingFetch([
+    const { router, recording } = makeAnthropicRouter([
       {
         json: ANTHROPIC_OK_BODY,
         headers: {
@@ -362,17 +391,6 @@ describe("transport rate-limit header capture into router.status()", () => {
         },
       },
     ]);
-
-    const router = createRouter({
-      providers: [
-        anthropic({
-          id: "anthropic",
-          apiKey: "test-ant-key",
-          defaultModel: "claude-sonnet-4-5",
-          fetch: recording.fetch,
-        }),
-      ],
-    });
 
     await router.complete({ messages: [{ role: "user", content: "hi" }] });
     const status = await router.status();
@@ -390,32 +408,21 @@ describe("transport rate-limit header capture into router.status()", () => {
   });
 
   it("surfaces Anthropic rate-limit headers even on 429 error responses", async () => {
-    const recording = createRecordingFetch([
-      {
-        status: 429,
-        json: ANTHROPIC_429_BODY,
-        headers: {
-          "retry-after": "60",
-          "anthropic-ratelimit-requests-limit": "50",
-          "anthropic-ratelimit-requests-remaining": "0",
-          "anthropic-ratelimit-requests-reset": "2026-12-07T12:05:00Z",
+    const { router, recording } = makeAnthropicRouter(
+      [
+        {
+          status: 429,
+          json: ANTHROPIC_429_BODY,
+          headers: {
+            "retry-after": "60",
+            "anthropic-ratelimit-requests-limit": "50",
+            "anthropic-ratelimit-requests-remaining": "0",
+            "anthropic-ratelimit-requests-reset": "2026-12-07T12:05:00Z",
+          },
         },
-      },
-    ]);
-
-    const router = createRouter({
-      providers: [
-        anthropic({
-          id: "anthropic",
-          apiKey: "test-ant-key",
-          defaultModel: "claude-sonnet-4-5",
-          fetch: recording.fetch,
-        }),
       ],
-      policy: {
-        retry: { maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 },
-      },
-    });
+      { policy: { retry: { maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 } } },
+    );
 
     await expect(
       router.complete({ messages: [{ role: "user", content: "hi" }] }),
@@ -439,72 +446,44 @@ describe("transport rate-limit header capture into router.status()", () => {
       }),
     ).toBeUndefined();
 
-    const recording = createRecordingFetch([
+    const { router, recording } = makeDualRouter([
       {
-        text: [
-          `data: ${JSON.stringify({
-            id: "chatcmpl-s1",
-            object: "chat.completion.chunk",
-            created: 1_700_000_000,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }],
-          })}\n\n`,
-          "data: [DONE]\n\n",
-        ].join(""),
+        sse: [
+          openaiSseChunk({ content: "hi" }, { id: "chatcmpl-s1", finishReason: "stop" }),
+          sseData("[DONE]"),
+        ],
         headers: {
-          "content-type": "text/event-stream",
           "x-ratelimit-limit-requests": "250",
           "x-ratelimit-remaining-requests": "249",
           "x-ratelimit-reset-requests": "5s",
         },
       },
       {
-        text: [
-          `event: message_start\ndata: ${JSON.stringify({
+        sse: [
+          anthropicSseEvent("message_start", {
             type: "message_start",
             message: { id: "msg_s1", usage: { input_tokens: 4, output_tokens: 1 } },
-          })}\n\n`,
-          `event: content_block_start\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("content_block_start", {
             type: "content_block_start",
             index: 0,
             content_block: { type: "text", text: "ok" },
-          })}\n\n`,
-          `event: content_block_stop\ndata: ${JSON.stringify({
-            type: "content_block_stop",
-            index: 0,
-          })}\n\n`,
-          `event: message_delta\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+          anthropicSseEvent("message_delta", {
             type: "message_delta",
             delta: { stop_reason: "end_turn" },
             usage: { output_tokens: 2 },
-          })}\n\n`,
-          `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
-        ].join(""),
+          }),
+          anthropicSseEvent("message_stop", { type: "message_stop" }),
+        ],
         headers: {
-          "content-type": "text/event-stream",
           "anthropic-ratelimit-requests-limit": "40",
           "anthropic-ratelimit-requests-remaining": "39",
           "anthropic-ratelimit-requests-reset": "2026-12-07T12:10:00Z",
         },
       },
     ]);
-
-    const router = createRouter({
-      providers: [
-        openai({
-          id: "openai",
-          apiKey: "test-oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: recording.fetch,
-        }),
-        anthropic({
-          id: "anthropic",
-          apiKey: "test-ant-key",
-          defaultModel: "claude-sonnet-4-5",
-          fetch: recording.fetch,
-        }),
-      ],
-    });
 
     for await (const event of router.stream({
       provider: "openai",
@@ -538,7 +517,7 @@ describe("transport rate-limit header capture into router.status()", () => {
   });
 
   it("does not fail complete() when OpenAI or Anthropic returns out-of-range reset headers", async () => {
-    const recording = createRecordingFetch([
+    const { router, recording } = makeDualRouter([
       {
         json: OPENAI_OK_BODY,
         headers: {
@@ -556,23 +535,6 @@ describe("transport rate-limit header capture into router.status()", () => {
         },
       },
     ]);
-
-    const router = createRouter({
-      providers: [
-        openai({
-          id: "openai",
-          apiKey: "test-oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: recording.fetch,
-        }),
-        anthropic({
-          id: "anthropic",
-          apiKey: "test-ant-key",
-          defaultModel: "claude-sonnet-4-5",
-          fetch: recording.fetch,
-        }),
-      ],
-    });
 
     const oaiRes = await router.complete({
       provider: "openai",

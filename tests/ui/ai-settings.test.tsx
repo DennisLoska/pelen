@@ -1583,6 +1583,58 @@ function ladderClientStub(overrides: Partial<AiLadderClient> = {}) {
   return { client, save, models, refreshModels };
 }
 
+function revSnapshot(
+  base: AiSettingsSnapshot,
+  revision: string,
+  updatedAt?: string,
+): AiSettingsSnapshot {
+  return {
+    ...base,
+    ladderSettings: { ...ladderSettings, revision },
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+  };
+}
+
+function reconcileSnapshots() {
+  return {
+    initialOverrideSnapshot: revSnapshot(overrideSnapshot, "base"),
+    committedOverrideSnapshot: revSnapshot(overrideSnapshot, "base", "2026-12-13T10:01:00.000Z"),
+    committedLadderSnapshot: revSnapshot(ladderSnapshot, "committed"),
+    authoritativeSnapshot: revSnapshot(overrideSnapshot, "committed", "2026-12-13T10:02:00.000Z"),
+  };
+}
+
+function createDeferredEndpoint(
+  baseUrl: string,
+  onGet: (count: number, init?: RequestInit) => Response | Promise<Response>,
+) {
+  let getCount = 0;
+  const ladderResolvers: Array<(response: Response) => void> = [];
+  const overrideResolvers: Array<(response: Response) => void> = [];
+  const resetResolvers: Array<(response: Response) => void> = [];
+  const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url === `${baseUrl}/ladder` && method === "PUT") {
+      return new Promise<Response>((resolve) => {
+        ladderResolvers.push(resolve);
+      });
+    }
+    if (url === baseUrl && method === "PUT") {
+      return new Promise<Response>((resolve) => {
+        overrideResolvers.push(resolve);
+      });
+    }
+    if (url === baseUrl && method === "DELETE") {
+      return new Promise<Response>((resolve) => {
+        resetResolvers.push(resolve);
+      });
+    }
+    return Promise.resolve(onGet(getCount++, init));
+  });
+  return { f, ladderResolvers, overrideResolvers, resetResolvers };
+}
+
 describe("isAiSettingsSnapshot ladderSettings validation", () => {
   it("validates optional ladderSettings, unique provider and model pairs, route shapes, and policy-drift routes", () => {
     expect(isAiSettingsSnapshot(ladderSnapshot)).toBe(true);
@@ -1999,46 +2051,17 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("reconciles an accepted override that predates the ladder commit", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-    const authoritativeSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-      updatedAt: "2026-12-13T10:02:00.000Z",
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const overrideResolvers: Array<(response: Response) => void> = [];
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/ladder" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
-        });
-      }
-      if (url === "/api/ai/settings" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          overrideResolvers.push(resolve);
-        });
-      }
-      // The first GET loads the initial snapshot, later GETs are the reconciliation read.
-      return Promise.resolve(
-        Response.json(getCount++ === 0 ? initialOverrideSnapshot : authoritativeSnapshot),
-      );
-    });
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+      authoritativeSnapshot,
+    } = reconcileSnapshots();
+    // The first GET loads the initial snapshot, later GETs are the reconciliation read.
+    const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+      "/api/ai/settings",
+      (count) => Response.json(count === 0 ? initialOverrideSnapshot : authoritativeSnapshot),
+    );
 
     const controller = createAiSettings(
       ladderOptions("/api/ai/settings", f),
@@ -2064,41 +2087,16 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("rejects when reconciling an accepted override that predates the ladder commit fails", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const overrideResolvers: Array<(response: Response) => void> = [];
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/ladder" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
-        });
-      }
-      if (url === "/api/ai/settings" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          overrideResolvers.push(resolve);
-        });
-      }
-      if (getCount++ === 0) {
-        return Promise.resolve(Response.json(initialOverrideSnapshot));
-      }
-      return Promise.resolve(new Response(null, { status: 500 }));
-    });
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+    } = reconcileSnapshots();
+    const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+      "/api/ai/settings",
+      (count) =>
+        count === 0 ? Response.json(initialOverrideSnapshot) : new Response(null, { status: 500 }),
+    );
 
     const controller = createAiSettings(
       ladderOptions("/api/ai/settings", f),
@@ -2120,51 +2118,24 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("does not abort ladder reconciliation when a concurrent refresh starts and keeps the reconciled snapshot", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-    const authoritativeSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-      updatedAt: "2026-12-13T10:02:00.000Z",
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const overrideResolvers: Array<(response: Response) => void> = [];
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+      authoritativeSnapshot,
+    } = reconcileSnapshots();
     const getSignals: Array<AbortSignal | undefined> = [];
     const getResolvers: Array<(response: Response) => void> = [];
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+    const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+      "/api/ai/settings",
+      (count, init) => {
+        if (count === 0) return Response.json(initialOverrideSnapshot);
+        getSignals.push(init?.signal ?? undefined);
         return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
+          getResolvers.push(resolve);
         });
-      }
-      if (url === "/api/ai/settings" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          overrideResolvers.push(resolve);
-        });
-      }
-      if (getCount++ === 0) {
-        return Promise.resolve(Response.json(initialOverrideSnapshot));
-      }
-      getSignals.push(init?.signal ?? undefined);
-      return new Promise<Response>((resolve) => {
-        getResolvers.push(resolve);
-      });
-    });
+      },
+    );
 
     const controller = createAiSettings(
       ladderOptions("/api/ai/settings", f),
@@ -2204,43 +2175,20 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("aborts the in-flight reconciliation GET when ladder.save callerSignal aborts without setting controller error", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const overrideResolvers: Array<(response: Response) => void> = [];
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+    } = reconcileSnapshots();
     let reconcileSignal: AbortSignal | undefined;
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/ladder" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
-        });
-      }
-      if (url === "/api/ai/settings" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          overrideResolvers.push(resolve);
-        });
-      }
-      if (getCount++ === 0) {
-        return Promise.resolve(Response.json(initialOverrideSnapshot));
-      }
-      reconcileSignal = init?.signal ?? undefined;
-      return new Promise<Response>(() => {});
-    });
+    const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+      "/api/ai/settings",
+      (count, init) => {
+        if (count === 0) return Response.json(initialOverrideSnapshot);
+        reconcileSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      },
+    );
 
     const controller = createAiSettings(
       ladderOptions("/api/ai/settings", f),
@@ -2270,41 +2218,18 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("leaves controller error false when a ladder reconciliation GET fails", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const overrideResolvers: Array<(response: Response) => void> = [];
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/ladder" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
-        });
-      }
-      if (url === "/api/ai/settings" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          overrideResolvers.push(resolve);
-        });
-      }
-      if (getCount++ === 0) {
-        return Promise.resolve(Response.json(initialOverrideSnapshot));
-      }
-      return Promise.resolve(new Response("RECONCILE_SECRET_ERR", { status: 500 }));
-    });
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+    } = reconcileSnapshots();
+    const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+      "/api/ai/settings",
+      (count) =>
+        count === 0
+          ? Response.json(initialOverrideSnapshot)
+          : new Response("RECONCILE_SECRET_ERR", { status: 500 }),
+    );
 
     const controller = createAiSettings(
       ladderOptions("/api/ai/settings", f),
@@ -2327,24 +2252,12 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("avoids returning stale expectedRevision when an override commits in the same microtask turn as ladder.save", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-    const authoritativeSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-      updatedAt: "2026-12-13T10:02:00.000Z",
-    };
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+      authoritativeSnapshot,
+    } = reconcileSnapshots();
 
     let getCount = 0;
     let resolveLadder!: (snapshot: AiSettingsSnapshot) => void;
@@ -2392,46 +2305,14 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("reconciles a concurrent override reset that settles with a stale pre-commit ladder revision after ladder.save commits", async () => {
-    const initialSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const staleResetSnapshot: AiSettingsSnapshot = {
-      ...defaultsSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:30.000Z",
-    };
-    const authoritativeResetSnapshot: AiSettingsSnapshot = {
-      ...defaultsSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-      updatedAt: "2026-12-13T10:02:00.000Z",
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const resetResolvers: Array<(response: Response) => void> = [];
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/ladder" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
-        });
-      }
-      if (url === "/api/ai/settings" && method === "DELETE") {
-        return new Promise<Response>((resolve) => {
-          resetResolvers.push(resolve);
-        });
-      }
-      return Promise.resolve(
-        Response.json(getCount++ === 0 ? initialSnapshot : authoritativeResetSnapshot),
-      );
-    });
+    const initialSnapshot = revSnapshot(overrideSnapshot, "base");
+    const committedLadderSnapshot = revSnapshot(overrideSnapshot, "committed", "2026-12-13T10:01:00.000Z");
+    const staleResetSnapshot = revSnapshot(defaultsSnapshot, "base", "2026-12-13T10:01:30.000Z");
+    const authoritativeResetSnapshot = revSnapshot(defaultsSnapshot, "committed", "2026-12-13T10:02:00.000Z");
+    const { f, ladderResolvers, resetResolvers } = createDeferredEndpoint(
+      "/api/ai/settings",
+      (count) => Response.json(count === 0 ? initialSnapshot : authoritativeResetSnapshot),
+    );
 
     const controller = createAiSettings(
       ladderOptions("/api/ai/settings", f),
@@ -2460,44 +2341,18 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("preserves the committed ladder revision and reports mutate failure if override reconciliation fails or remains stale", async () => {
-    const initialSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-    const staleOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
+    const initialSnapshot = revSnapshot(overrideSnapshot, "base");
+    const committedLadderSnapshot = revSnapshot(ladderSnapshot, "committed");
+    const staleOverrideSnapshot = revSnapshot(overrideSnapshot, "base", "2026-12-13T10:01:00.000Z");
 
     for (const reconcileResponse of [
       () => new Response(null, { status: 500 }),
       () => Response.json(staleOverrideSnapshot),
     ]) {
-      let getCount = 0;
-      const ladderResolvers: Array<(response: Response) => void> = [];
-      const overrideResolvers: Array<(response: Response) => void> = [];
-      const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = init?.method ?? "GET";
-        if (url === "/api/ai/settings/ladder" && method === "PUT") {
-          return new Promise<Response>((resolve) => {
-            ladderResolvers.push(resolve);
-          });
-        }
-        if (url === "/api/ai/settings" && method === "PUT") {
-          return new Promise<Response>((resolve) => {
-            overrideResolvers.push(resolve);
-          });
-        }
-        return Promise.resolve(
-          getCount++ === 0 ? Response.json(initialSnapshot) : reconcileResponse(),
-        );
-      });
+      const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+        "/api/ai/settings",
+        (count) => (count === 0 ? Response.json(initialSnapshot) : reconcileResponse()),
+      );
 
       const controller = createAiSettings(
         ladderOptions("/api/ai/settings", f),
@@ -2525,10 +2380,7 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("resolves ladder.save when a synchronous createEffect watching snapshot disposes the root on commit", async () => {
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderResetSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "rev-2" },
-    };
+    const committedLadderSnapshot = revSnapshot(ladderResetSnapshot, "rev-2");
     const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -2565,46 +2417,16 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
   });
 
   it("resolves ladder.save when a synchronous createEffect watching snapshot switches target on reconciled commit", async () => {
-    const initialOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-    };
-    const committedOverrideSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "base" },
-      updatedAt: "2026-12-13T10:01:00.000Z",
-    };
-    const committedLadderSnapshot: AiSettingsSnapshot = {
-      ...ladderSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-    };
-    const authoritativeSnapshot: AiSettingsSnapshot = {
-      ...overrideSnapshot,
-      ladderSettings: { ...ladderSettings, revision: "committed" },
-      updatedAt: "2026-12-13T10:02:00.000Z",
-    };
-
-    let getCount = 0;
-    const ladderResolvers: Array<(response: Response) => void> = [];
-    const overrideResolvers: Array<(response: Response) => void> = [];
-    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/v1/ladder" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          ladderResolvers.push(resolve);
-        });
-      }
-      if (url === "/api/ai/v1" && method === "PUT") {
-        return new Promise<Response>((resolve) => {
-          overrideResolvers.push(resolve);
-        });
-      }
-      if (getCount++ === 0) {
-        return Promise.resolve(Response.json(initialOverrideSnapshot));
-      }
-      return Promise.resolve(Response.json(authoritativeSnapshot));
-    });
+    const {
+      initialOverrideSnapshot,
+      committedOverrideSnapshot,
+      committedLadderSnapshot,
+      authoritativeSnapshot,
+    } = reconcileSnapshots();
+    const { f, ladderResolvers, overrideResolvers } = createDeferredEndpoint(
+      "/api/ai/v1",
+      (count) => Response.json(count === 0 ? initialOverrideSnapshot : authoritativeSnapshot),
+    );
 
     const [endpoint, setEndpoint] = createSignal("/api/ai/v1");
     let switchedByEffect = false;

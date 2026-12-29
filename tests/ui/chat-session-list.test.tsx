@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatSessionSummary } from "../../src/chat/index.js";
 import { ChatSessionList, type ChatSessionAction } from "../../src/ui/chat/chat-session-list.js";
 import { ChatSidebar } from "../../src/ui/chat/chat-sidebar.js";
+import { deferred } from "../helpers/async.js";
 
 const SESSIONS: ChatSessionSummary[] = [
   { id: "s1", title: "Telemetry chat", updatedAt: Date.UTC(2026, 11, 7), messageCount: 4 },
@@ -615,13 +616,6 @@ describe("ChatSessionList actions menu", () => {
 });
 
 describe("ChatSessionList inline rename", () => {
-  function deferred() {
-    let resolve!: () => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
-    return { promise, resolve, reject };
-  }
-
   async function startRename(onRename: (id: string, title: string) => void | Promise<void>) {
     const user = userEvent.setup();
     const [sessions, setSessions] = createSignal(SESSIONS);

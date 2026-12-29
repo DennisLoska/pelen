@@ -7,48 +7,7 @@ import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
 import { ChatSessionList, type ChatSessionAction } from "../../src/ui/chat/chat-session-list.js";
 import { ChatSidebar, clampChatWidth, type ChatSidebarMode } from "../../src/ui/chat/chat-sidebar.js";
-
-const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
-
-function mockDesktopMediaQuery(initialMatches: boolean) {
-  const original = window.matchMedia;
-  let matches = initialMatches;
-  const listeners = new Set<(event: MediaQueryListEvent) => void>();
-
-  window.matchMedia = ((query: string) => ({
-    get matches() {
-      return query === DESKTOP_MEDIA_QUERY ? matches : false;
-    },
-    media: query,
-    addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-      if (typeof listener === "function") {
-        listeners.add(listener as (event: MediaQueryListEvent) => void);
-      }
-    },
-    removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-      if (typeof listener === "function") {
-        listeners.delete(listener as (event: MediaQueryListEvent) => void);
-      }
-    },
-    addListener() {},
-    removeListener() {},
-    onchange: null,
-    dispatchEvent: () => false,
-  }) as unknown as MediaQueryList) as typeof window.matchMedia;
-
-  return {
-    setMatches(next: boolean) {
-      matches = next;
-      const event = { matches: next, media: DESKTOP_MEDIA_QUERY } as MediaQueryListEvent;
-      for (const listener of [...listeners]) {
-        listener(event);
-      }
-    },
-    restore() {
-      window.matchMedia = original;
-    },
-  };
-}
+import { mockDesktopMediaQuery } from "./helpers/match-media.js";
 
 describe("ChatLauncher", () => {
   it("renders the fixed launcher with an accessible label and opens", async () => {
@@ -190,19 +149,30 @@ describe("ChatSidebar", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("stays open when Escape closes a session menu or an inline rename", async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(() => (
-      <ChatSidebar open onClose={onClose}>
+  function renderSidebarWithSession(props: {
+    onClose: () => void;
+    loading?: () => boolean;
+    onRename?: () => void;
+    sessionActions?: () => readonly ChatSessionAction[];
+  }) {
+    return render(() => (
+      <ChatSidebar open onClose={props.onClose}>
         <ChatSessionList
           sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
+          loading={props.loading?.()}
           onSelect={() => {}}
           onNew={() => {}}
-          onRename={() => {}}
+          onRename={props.onRename}
+          sessionActions={props.sessionActions}
         />
       </ChatSidebar>
     ));
+  }
+
+  it("stays open when Escape closes a session menu or an inline rename", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderSidebarWithSession({ onClose, onRename: () => {} });
     const trigger = () => screen.getByRole("button", { name: "Actions for First" });
 
     await user.click(trigger());
@@ -227,16 +197,7 @@ describe("ChatSidebar", () => {
   it("keeps both the inline rename editor and sidebar open on Escape during IME composition", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(() => (
-      <ChatSidebar open onClose={onClose}>
-        <ChatSessionList
-          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
-          onSelect={() => {}}
-          onNew={() => {}}
-          onRename={() => {}}
-        />
-      </ChatSidebar>
-    ));
+    renderSidebarWithSession({ onClose, onRename: () => {} });
 
     await user.click(screen.getByRole("button", { name: "Actions for First" }));
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
@@ -260,17 +221,7 @@ describe("ChatSidebar", () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const [loading, setLoading] = createSignal(false);
-    render(() => (
-      <ChatSidebar open onClose={onClose}>
-        <ChatSessionList
-          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
-          loading={loading()}
-          onSelect={() => {}}
-          onNew={() => {}}
-          onRename={() => {}}
-        />
-      </ChatSidebar>
-    ));
+    renderSidebarWithSession({ onClose, loading, onRename: () => {} });
 
     await user.click(screen.getByRole("button", { name: "Actions for First" }));
     await screen.findByRole("menu");
@@ -289,16 +240,7 @@ describe("ChatSidebar", () => {
       { id: "export", label: "Export", onSelect: vi.fn() },
     ];
     const [actions, setActions] = createSignal<readonly ChatSessionAction[]>(initialActions);
-    render(() => (
-      <ChatSidebar open onClose={onClose}>
-        <ChatSessionList
-          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
-          onSelect={() => {}}
-          onNew={() => {}}
-          sessionActions={() => actions()}
-        />
-      </ChatSidebar>
-    ));
+    renderSidebarWithSession({ onClose, sessionActions: () => actions() });
 
     await user.click(screen.getByRole("button", { name: "Actions for First" }));
     await screen.findByRole("menu");

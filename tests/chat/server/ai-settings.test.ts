@@ -31,16 +31,31 @@ const catalog: Catalog = {
   ],
 };
 
-function makeRouter(): Router {
-  const providerEntry = Object.assign({}, ready, { apiKey: "sk-SECRET" });
+const noopTransport: Transport = {
+  complete: async () => { throw new Error("unused"); },
+  stream: () => { throw new Error("unused"); },
+};
+
+function stubRouter(
+  statusFn: Router["status"],
+  listModelsFn: Router["listModels"],
+): Router {
   return {
-    status: async (): Promise<RouterStatus> => ({ providers: [providerEntry, ...status.providers.slice(1)] }),
-    listModels: async () => catalog,
+    status: statusFn,
+    listModels: listModelsFn,
     complete: async () => { throw new Error("unused"); },
     stream: () => { throw new Error("unused"); },
     completeObject: async () => { throw new Error("unused"); },
     transcribe: async () => { throw new Error("unused"); },
   };
+}
+
+function makeRouter(): Router {
+  const providerEntry = Object.assign({}, ready, { apiKey: "sk-SECRET" });
+  return stubRouter(
+    async (): Promise<RouterStatus> => ({ providers: [providerEntry, ...status.providers.slice(1)] }),
+    async () => catalog,
+  );
 }
 
 const fixedNow = () => new Date("2025-02-03T04:05:06.000Z");
@@ -247,14 +262,10 @@ describe("createAiSettingsHandler", () => {
   });
 
   it("returns sanitized 500 responses when callbacks or router throw", async () => {
-    const throwingRouter = (): Router => ({
-      status: async () => { throw new Error("sk-ROUTER-SECRET"); },
-      listModels: async () => { throw new Error("sk-CATALOG-SECRET"); },
-      complete: async () => { throw new Error("unused"); },
-      stream: () => { throw new Error("unused"); },
-      completeObject: async () => { throw new Error("unused"); },
-      transcribe: async () => { throw new Error("unused"); },
-    });
+    const throwingRouter = (): Router => stubRouter(
+      async () => { throw new Error("sk-ROUTER-SECRET"); },
+      async () => { throw new Error("sk-CATALOG-SECRET"); },
+    );
 
     const authThrows = createAiSettingsHandler({
       router: makeRouter(),
@@ -297,14 +308,10 @@ describe("createAiSettingsHandler", () => {
   it("does not call setOverride and returns 500 when router.status() rejects during PUT or DELETE, and calls listModels once on PUT", async () => {
     const setOverride = vi.fn();
     const listModels = vi.fn(async () => catalog);
-    const statusFailsRouter: Router = {
-      status: async () => { throw new Error("sk-STATUS-FAILURE"); },
+    const statusFailsRouter = stubRouter(
+      async () => { throw new Error("sk-STATUS-FAILURE"); },
       listModels,
-      complete: async () => { throw new Error("unused"); },
-      stream: () => { throw new Error("unused"); },
-      completeObject: async () => { throw new Error("unused"); },
-      transcribe: async () => { throw new Error("unused"); },
-    };
+    );
     const handler = createAiSettingsHandler({
       router: statusFailsRouter,
       getOverride: () => null,
@@ -562,10 +569,6 @@ describe("createAiSettingsHandler", () => {
 
 describe("buildAiSettingsSnapshot", () => {
   it("uses router.status().ladder for ladder order, ladderIndex, excluded providers, and default effective route", async () => {
-    const noopTransport: Transport = {
-      complete: async () => { throw new Error("unused"); },
-      stream: () => { throw new Error("unused"); },
-    };
     const router = pelen()
       .use(custom({
         id: "alpha",
@@ -601,8 +604,8 @@ describe("buildAiSettingsSnapshot", () => {
   });
 
   it("picks the next ready provider in ladder order when the first ladder provider is unavailable and ignores excluded ready providers", async () => {
-    const router: Router = {
-      status: async () => ({
+    const router = stubRouter(
+      async () => ({
         ladder: ["anthropic", "openai"],
         providers: [
           { provider: "excluded", configured: true, defaultModel: "ex-1", cooldowns: [], health: "ready" },
@@ -610,18 +613,14 @@ describe("buildAiSettingsSnapshot", () => {
           cooling,
         ],
       }),
-      listModels: async () => ({
+      async () => ({
         models: [
           { provider: "excluded", id: "ex-1", allowed: true },
           { provider: "openai", id: "gpt-x", allowed: true },
           { provider: "anthropic", id: "claude-x", allowed: true },
         ],
       }),
-      complete: async () => { throw new Error("unused"); },
-      stream: () => { throw new Error("unused"); },
-      completeObject: async () => { throw new Error("unused"); },
-      transcribe: async () => { throw new Error("unused"); },
-    };
+    );
 
     const snapshot = await buildAiSettingsSnapshot(router, null, { now: fixedNow });
     expect(snapshot.ladder).toEqual(["anthropic", "openai"]);
@@ -636,8 +635,8 @@ describe("buildAiSettingsSnapshot", () => {
   it("handles multiple cooldowns, missing capabilities, quick pick descriptions, and no ready models", async () => {
     const later = Date.parse("2025-01-03T00:00:00.000Z");
     const earlier = Date.parse("2025-01-01T00:00:00.000Z");
-    const router: Router = {
-      status: async () => ({
+    const router = stubRouter(
+      async () => ({
         providers: [
           {
             provider: "anthropic",
@@ -653,16 +652,12 @@ describe("buildAiSettingsSnapshot", () => {
           { provider: "local", configured: false, defaultModel: "local-x", cooldowns: [], health: "unknown" },
         ],
       }),
-      listModels: async () => ({
+      async () => ({
         models: [
           { provider: "anthropic", id: "claude-bare", allowed: true },
         ],
       }),
-      complete: async () => { throw new Error("unused"); },
-      stream: () => { throw new Error("unused"); },
-      completeObject: async () => { throw new Error("unused"); },
-      transcribe: async () => { throw new Error("unused"); },
-    };
+    );
 
     const snapshot = await buildAiSettingsSnapshot(router, null, {
       quickPicks: [{ id: "q1", label: "Q1", description: "Desc", provider: "anthropic", model: "claude-bare" }],
@@ -684,10 +679,6 @@ describe("buildAiSettingsSnapshot", () => {
   });
 
   it("omits modelSettings while preserving discovered-override readiness for real routers", async () => {
-    const noopTransport: Transport = {
-      complete: async () => { throw new Error("unused"); },
-      stream: () => { throw new Error("unused"); },
-    };
     const router = pelen()
       .use(custom({
         id: "alpha",
@@ -719,10 +710,6 @@ describe("buildAiSettingsSnapshot", () => {
 
 it("uses the default model and evaluates cooldowns in the route quota scope", async () => {
   const cooldowns = memoryCooldownStore();
-  const noopTransport: Transport = {
-    complete: async () => { throw new Error("unused"); },
-    stream: () => { throw new Error("unused"); },
-  };
   const router = pelen().use(custom({
     id: "openai",
     defaultModel: "model-a",
@@ -752,7 +739,7 @@ it("does not inherit the default route's provider-named cooldown in a different 
     defaultModel: "model-a",
     models: [{ id: "model-a" }, { id: "model-b" }],
     quotaScope: route => route.model === "model-a" ? route.provider : `${route.provider}/${route.model}`,
-    transport: { complete: async () => { throw new Error("unused"); }, stream: () => { throw new Error("unused"); } },
+    transport: noopTransport,
   })).cooldowns(cooldowns).build();
   const b = { provider: "openai", model: "model-b" };
   const until = Date.now() + 60_000;

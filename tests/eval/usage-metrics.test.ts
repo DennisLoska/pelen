@@ -6,45 +6,15 @@ import {
   mergeEvalUsage,
   type EvalCaseResult,
   type EvalScorerResult,
-  type EvalTargetOutput,
   type EvalUsageMetrics,
 } from "../../src/eval/index.js";
+import { makeCaseResult, makeOutput, makeScorerResult as resultOf } from "./helpers.js";
 
-function makeScorerResult(overrides: Partial<EvalScorerResult> = {}): EvalScorerResult {
-  return {
-    scorerId: "scorer-a",
-    scorerName: "Scorer A",
-    kind: "llm_judge",
-    score: 1,
-    passed: true,
-    hardFail: false,
-    reason: "Scored.",
-    latencyMs: 5,
-    ...overrides,
-  };
-}
+const makeScorerResult = (overrides: Partial<EvalScorerResult> = {}): EvalScorerResult =>
+  resultOf({ id: "scorer-a", name: "Scorer A", kind: "llm_judge" }, overrides);
 
-function makeOutput(overrides: Partial<EvalTargetOutput> = {}): EvalTargetOutput {
-  return {
-    text: "answer",
-    latencyMs: 10,
-    ...overrides,
-  };
-}
-
-function makeResult(overrides: Partial<EvalCaseResult> = {}): EvalCaseResult {
-  return {
-    runId: "run-usage-1",
-    caseId: "case-usage-1",
-    status: "passed",
-    score: 1,
-    hardFailed: false,
-    scorerResults: [],
-    latencyMs: 10,
-    completedAt: "2026-12-13T10:00:00.000Z",
-    ...overrides,
-  };
-}
+const makeResult = (overrides: Partial<EvalCaseResult> = {}): EvalCaseResult =>
+  makeCaseResult({ runId: "run-usage-1", caseId: "case-usage-1", ...overrides });
 
 /**
  * Contract shared by every usage value this module emits: no NaN, no Infinity and no negative

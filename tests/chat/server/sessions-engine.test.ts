@@ -2,23 +2,17 @@ import { describe, expect, it } from "vitest";
 import { createChatEngine } from "../../../src/chat/server/chat-engine.js";
 import { createChatSessionsHandler } from "../../../src/chat/server/sessions-handler.js";
 import { memorySessionStore } from "../../../src/chat/server/stores/memory.js";
-import type { ChatEvent } from "../../../src/chat/protocol.js";
 import type { ChatSessionStore } from "../../../src/chat/server/types.js";
 import { fakeAdapter, fakeRouter } from "./fakes.js";
+import { collect } from "../../helpers/async.js";
 
 const turn = { text: "hello back", reasoning: "", toolCalls: [], finish: "stop" as const };
-
-async function drain(gen: AsyncGenerator<ChatEvent>): Promise<ChatEvent[]> {
-  const out: ChatEvent[] = [];
-  for await (const e of gen) out.push(e);
-  return out;
-}
 
 describe("createChatSessionsHandler({ engine })", () => {
   it("lists, loads, and deletes sessions through the Chat Engine", async () => {
     const { adapter } = fakeAdapter([turn]);
     const engine = createChatEngine({ router: fakeRouter, streamAdapter: adapter, store: memorySessionStore() });
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const sessionId = (events.find((e) => e.type === "session") as { sessionId: string }).sessionId;
     const handler = createChatSessionsHandler({ engine, basePath: "/api/chat/sessions" });
 
@@ -56,7 +50,7 @@ describe("createChatSessionsHandler({ engine })", () => {
     const handler = createChatSessionsHandler({ engine });
     const del = await handler(new Request(`http://x/${sessionId}`, { method: "DELETE" }));
     expect(del.status).toBe(200);
-    const rest = await drain(gen);
+    const rest = await collect(gen);
     release();
     expect(sawAbort).toBe(true);
     expect(rest.some((e) => e.type === "aborted")).toBe(true);

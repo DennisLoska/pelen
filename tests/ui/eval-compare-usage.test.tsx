@@ -1,9 +1,8 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import type { EvalBaselineComparison, EvalClient, EvalRun } from "../../src/eval/index.js";
-import { createEvalLab } from "../../src/ui/eval/create-eval-lab.js";
+import type { EvalClient, EvalRun } from "../../src/eval/index.js";
 import { EvalCompareView } from "../../src/ui/eval/eval-compare-view.js";
+import { loadLab, runComparison } from "./helpers/eval-fixtures.js";
 
 function run(id: string, label: string): EvalRun {
   return {
@@ -21,23 +20,6 @@ function run(id: string, label: string): EvalRun {
   };
 }
 
-function comparison(costUsdDelta: number): EvalBaselineComparison {
-  return {
-    baselineRunId: "run-base",
-    candidateRunId: "run-cand",
-    passRateDelta: 0.1,
-    averageScoreDelta: 0.07,
-    latencyP50DeltaMs: -40,
-    costUsdDelta,
-    regressions: [],
-    improvements: [],
-    unchanged: [],
-    onlyInBaseline: [],
-    onlyInCandidate: [],
-    scorerDeltas: [],
-  };
-}
-
 function createCompareClient(costUsdDelta: number) {
   const base = run("run-base", "Baseline");
   const candidate = run("run-cand", "Candidate");
@@ -51,22 +33,14 @@ function createCompareClient(costUsdDelta: number) {
       run: runId === "run-cand" ? candidate : base,
       results: [],
     })),
-    compareRuns: vi.fn(async () => comparison(costUsdDelta)),
+    compareRuns: vi.fn(async () => runComparison({ costUsdDelta, improvements: [] })),
   } as unknown as EvalClient;
   return client;
 }
 
-async function renderCostDelta(costUsdDelta: number): Promise<{
-  text: string;
-  dispose: () => void;
-}> {
+async function renderCostDelta(costUsdDelta: number): Promise<string> {
   const client = createCompareClient(costUsdDelta);
-  let dispose!: () => void;
-  const lab = createRoot((d) => {
-    dispose = d;
-    return createEvalLab({ client });
-  });
-  await lab.refresh();
+  const lab = await loadLab({ client });
   await lab.compareSelectedRuns("run-base", "run-cand");
 
   const { container } = render(() => <EvalCompareView controller={lab} />);
@@ -78,7 +52,7 @@ async function renderCostDelta(costUsdDelta: number): Promise<{
   if (bar === null) {
     throw new Error("expected a Total Cost CompareBar");
   }
-  return { text: bar.textContent ?? "", dispose };
+  return bar.textContent ?? "";
 }
 
 const POSITIVE_CASES: ReadonlyArray<readonly [number, string]> = [
@@ -94,34 +68,30 @@ const TINY_CASES: ReadonlyArray<readonly [number, string]> = [
 
 describe("EvalCompareView cost deltas", () => {
   it.each(POSITIVE_CASES)("renders a positive signed cost delta for %s", async (delta, expected) => {
-    const { text, dispose } = await renderCostDelta(delta);
+    const text = await renderCostDelta(delta);
 
     expect(text).toContain(expected);
     expect(text).not.toContain("$-");
-    dispose();
   });
 
   it("renders a negative signed cost delta", async () => {
-    const { text, dispose } = await renderCostDelta(-0.025);
+    const text = await renderCostDelta(-0.025);
 
     expect(text).toContain("-$0.025");
     expect(text).not.toContain("$-");
-    dispose();
   });
 
   it.each(TINY_CASES)("renders a tiny signed cost delta for %s", async (delta, expected) => {
-    const { text, dispose } = await renderCostDelta(delta);
+    const text = await renderCostDelta(delta);
 
     expect(text).toContain(expected);
-    dispose();
   });
 
   it("renders an unsigned cost for a zero delta", async () => {
-    const { text, dispose } = await renderCostDelta(0);
+    const text = await renderCostDelta(0);
 
     expect(text).toContain("$0.00");
     expect(text).not.toContain("+$");
     expect(text).not.toContain("-$");
-    dispose();
   });
 });

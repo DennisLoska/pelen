@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createRoot, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
@@ -9,6 +9,7 @@ import {
   sampleAnalyserAmplitude,
   sampleSimulatedLevels,
 } from "../../src/ui/voice/audio-levels.js";
+import { installMediaGlobals, runInRoot } from "./helpers/voice-fakes.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -324,60 +325,38 @@ describe("createVoiceRecorder", () => {
   it("falls back cleanly to simulated levels and elapsed timer when MediaRecorder/AnalyserNode are absent", async () => {
     vi.useFakeTimers();
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            const recorder = createVoiceRecorder({ onAudio: vi.fn() });
-            expect(recorder.state()).toBe("idle");
-            expect(recorder.elapsedMs()).toBe(0);
+    await runInRoot(async () => {
+      const recorder = createVoiceRecorder({ onAudio: vi.fn() });
+      expect(recorder.state()).toBe("idle");
+      expect(recorder.elapsedMs()).toBe(0);
 
-            await recorder.start();
-            expect(recorder.state()).toBe("recording");
+      await recorder.start();
+      expect(recorder.state()).toBe("recording");
 
-            vi.advanceTimersByTime(1200);
-            expect(recorder.elapsedMs()).toBeGreaterThanOrEqual(1000);
-            const sampled = recorder.levels();
-            expect(sampled.length).toBeGreaterThan(0);
-            for (const level of sampled) {
-              expect(level).toBeGreaterThanOrEqual(0);
-              expect(level).toBeLessThanOrEqual(1);
-            }
+      vi.advanceTimersByTime(1200);
+      expect(recorder.elapsedMs()).toBeGreaterThanOrEqual(1000);
+      const sampled = recorder.levels();
+      expect(sampled.length).toBeGreaterThan(0);
+      for (const level of sampled) {
+        expect(level).toBeGreaterThanOrEqual(0);
+        expect(level).toBeLessThanOrEqual(1);
+      }
 
-            recorder.cancel();
-            expect(recorder.state()).toBe("idle");
-            expect(recorder.elapsedMs()).toBe(0);
+      recorder.cancel();
+      expect(recorder.state()).toBe("idle");
+      expect(recorder.elapsedMs()).toBe(0);
 
-            await recorder.start();
-            expect(recorder.state()).toBe("recording");
-            const stopping = recorder.stop();
-            // Simulated mode has no audio to transcribe, so stop() transitions straight to idle.
-            expect(recorder.state()).toBe("idle");
-            await stopping;
-            expect(recorder.state()).toBe("idle");
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
-      });
+      await recorder.start();
+      expect(recorder.state()).toBe("recording");
+      const stopping = recorder.stop();
+      // Simulated mode has no audio to transcribe, so stop() transitions straight to idle.
+      expect(recorder.state()).toBe("idle");
+      await stopping;
+      expect(recorder.state()).toBe("idle");
     });
   });
 
   it("uses MediaRecorder + AudioContext/AnalyserNode when available and disposes tracks and context on cancel/cleanup", async () => {
-    const trackStop = vi.fn();
-    const fakeStream = {
-      getTracks: () => [{ stop: trackStop }],
-    } as unknown as MediaStream;
-
-    const getUserMedia = vi.fn().mockResolvedValue(fakeStream);
-    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-    const originalMediaRecorder = globalThis.MediaRecorder;
-    const originalAudioContext = globalThis.AudioContext;
-
     const closeAudioContext = vi.fn().mockResolvedValue(undefined);
     const recorderStop = vi.fn();
     const recorderStart = vi.fn();
@@ -419,58 +398,29 @@ describe("createVoiceRecorder", () => {
       close = closeAudioContext;
     }
 
+    const media = installMediaGlobals({
+      mediaRecorder: FakeMediaRecorder,
+      audioContext: FakeAudioContext,
+    });
     try {
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: { getUserMedia },
-      });
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = FakeAudioContext;
+      await runInRoot(async (dispose) => {
+        const recorder = createVoiceRecorder();
+        await recorder.start();
+        expect(media.getUserMedia).toHaveBeenCalledWith({ audio: true });
+        expect(recorderStart).toHaveBeenCalledTimes(1);
+        expect(recorder.state()).toBe("recording");
 
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              const recorder = createVoiceRecorder();
-              await recorder.start();
-              expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
-              expect(recorderStart).toHaveBeenCalledTimes(1);
-              expect(recorder.state()).toBe("recording");
-
-              // Disposing the owner cleans up tracks and AudioContext
-              dispose();
-              expect(trackStop).toHaveBeenCalled();
-              expect(closeAudioContext).toHaveBeenCalled();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
-        });
+        // Disposing the owner cleans up tracks and AudioContext
+        dispose();
+        expect(media.trackStop).toHaveBeenCalled();
+        expect(closeAudioContext).toHaveBeenCalled();
       });
     } finally {
-      if (originalMediaDevices) {
-        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
-      } else {
-        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
-      }
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+      media.restore();
     }
   });
 
   it("deduplicates re-entrant concurrent stop() calls and resolves cancel() cleanly during pending stop", async () => {
-    const trackStop = vi.fn();
-    const fakeStream = {
-      getTracks: () => [{ stop: trackStop }],
-    } as unknown as MediaStream;
-
-    const getUserMedia = vi.fn().mockResolvedValue(fakeStream);
-    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-    const originalMediaRecorder = globalThis.MediaRecorder;
-    const originalAudioContext = globalThis.AudioContext;
-
     let flushActiveStop: ((payload: string) => void) | undefined;
     const recorderStop = vi.fn();
 
@@ -491,82 +441,51 @@ describe("createVoiceRecorder", () => {
       }
     }
 
+    const media = installMediaGlobals({
+      mediaRecorder: DeferredMediaRecorder,
+      audioContext: undefined,
+    });
     try {
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: { getUserMedia },
-      });
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = DeferredMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
+      await runInRoot(async () => {
+        const onAudio = vi.fn();
+        const recorder = createVoiceRecorder({ onAudio });
 
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              const onAudio = vi.fn();
-              const recorder = createVoiceRecorder({ onAudio });
+        // Concurrent stop() calls share the same in-flight promise and preserve the recorded Blob
+        await recorder.start();
+        expect(recorder.state()).toBe("recording");
 
-              // Concurrent stop() calls share the same in-flight promise and preserve the recorded Blob
-              await recorder.start();
-              expect(recorder.state()).toBe("recording");
+        const p1 = recorder.stop();
+        // Transitions synchronously to transcribing so the floating recording card disappears immediately
+        expect(recorder.state()).toBe("transcribing");
+        const p2 = recorder.stop();
+        expect(p2).toBe(p1);
+        expect(recorderStop).toHaveBeenCalledTimes(1);
 
-              const p1 = recorder.stop();
-              // Transitions synchronously to transcribing so the floating recording card disappears immediately
-              expect(recorder.state()).toBe("transcribing");
-              const p2 = recorder.stop();
-              expect(p2).toBe(p1);
-              expect(recorderStop).toHaveBeenCalledTimes(1);
+        flushActiveStop?.("hello-audio");
+        const [b1, b2] = await Promise.all([p1, p2]);
+        expect(b1).toBeInstanceOf(Blob);
+        expect(b1?.size).toBeGreaterThan(0);
+        expect(b2).toBe(b1);
+        expect(onAudio).toHaveBeenCalledTimes(1);
+        expect(onAudio).toHaveBeenCalledWith(b1);
+        expect(recorder.state()).toBe("idle");
 
-              flushActiveStop?.("hello-audio");
-              const [b1, b2] = await Promise.all([p1, p2]);
-              expect(b1).toBeInstanceOf(Blob);
-              expect(b1?.size).toBeGreaterThan(0);
-              expect(b2).toBe(b1);
-              expect(onAudio).toHaveBeenCalledTimes(1);
-              expect(onAudio).toHaveBeenCalledWith(b1);
-              expect(recorder.state()).toBe("idle");
-
-              // cancel() cleanly supersedes an in-flight pendingStop without hanging
-              await recorder.start();
-              expect(recorder.state()).toBe("recording");
-              const pendingCancelled = recorder.stop();
-              recorder.cancel();
-              const cancelledResult = await pendingCancelled;
-              expect(cancelledResult).toBeNull();
-              expect(recorder.state()).toBe("idle");
-              expect(onAudio).toHaveBeenCalledTimes(1);
-
-              dispose();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
-        });
+        // cancel() cleanly supersedes an in-flight pendingStop without hanging
+        await recorder.start();
+        expect(recorder.state()).toBe("recording");
+        const pendingCancelled = recorder.stop();
+        recorder.cancel();
+        const cancelledResult = await pendingCancelled;
+        expect(cancelledResult).toBeNull();
+        expect(recorder.state()).toBe("idle");
+        expect(onAudio).toHaveBeenCalledTimes(1);
       });
     } finally {
-      if (originalMediaDevices) {
-        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
-      } else {
-        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
-      }
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+      media.restore();
     }
   });
 
   it("resumes suspended AudioContext and handles recorder.onerror and unexpected onstop cleanly", async () => {
-    const trackStop = vi.fn();
-    const fakeStream = {
-      getTracks: () => [{ stop: trackStop }],
-    } as unknown as MediaStream;
-
-    const getUserMedia = vi.fn().mockResolvedValue(fakeStream);
-    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-    const originalMediaRecorder = globalThis.MediaRecorder;
-    const originalAudioContext = globalThis.AudioContext;
-
     const resumeAudioContext = vi.fn().mockResolvedValue(undefined);
     const closeAudioContext = vi.fn().mockResolvedValue(undefined);
     let triggerError: ((ev: Event) => void) | undefined;
@@ -609,70 +528,49 @@ describe("createVoiceRecorder", () => {
       }
     }
 
+    const media = installMediaGlobals({
+      mediaRecorder: ErrorableMediaRecorder,
+      audioContext: SuspendedAudioContext,
+    });
     try {
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: { getUserMedia },
-      });
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = ErrorableMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = SuspendedAudioContext;
+      await runInRoot(async () => {
+        const onError = vi.fn();
+        const onAudio = vi.fn();
+        const recorder = createVoiceRecorder({ onError, onAudio });
 
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              const onError = vi.fn();
-              const onAudio = vi.fn();
-              const recorder = createVoiceRecorder({ onError, onAudio });
+        // 1. Suspended AudioContext is resumed after getUserMedia; recorder.onerror during pendingStop settles cleanly
+        await recorder.start();
+        expect(resumeAudioContext).toHaveBeenCalledTimes(1);
+        expect(recorder.state()).toBe("recording");
 
-              // 1. Suspended AudioContext is resumed after getUserMedia; recorder.onerror during pendingStop settles cleanly
-              await recorder.start();
-              expect(resumeAudioContext).toHaveBeenCalledTimes(1);
-              expect(recorder.state()).toBe("recording");
+        const pending = recorder.stop();
+        const boom = new Error("encoding failed");
+        triggerError?.({ error: boom } as unknown as Event);
 
-              const pending = recorder.stop();
-              const boom = new Error("encoding failed");
-              triggerError?.({ error: boom } as unknown as Event);
+        expect(await pending).toBeNull();
+        expect(recorder.state()).toBe("idle");
+        expect(recorder.elapsedMs()).toBe(0);
+        expect(recorder.levels()).toEqual([]);
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledWith(boom);
+        expect(onAudio).not.toHaveBeenCalled();
+        expect(media.trackStop).toHaveBeenCalledTimes(1);
+        expect(closeAudioContext).toHaveBeenCalledTimes(1);
 
-              expect(await pending).toBeNull();
-              expect(recorder.state()).toBe("idle");
-              expect(recorder.elapsedMs()).toBe(0);
-              expect(recorder.levels()).toEqual([]);
-              expect(onError).toHaveBeenCalledTimes(1);
-              expect(onError).toHaveBeenCalledWith(boom);
-              expect(onAudio).not.toHaveBeenCalled();
-              expect(trackStop).toHaveBeenCalledTimes(1);
-              expect(closeAudioContext).toHaveBeenCalledTimes(1);
+        // 2. Unexpected onstop mid-recording tears down resources, resets to idle, and calls onError
+        await recorder.start();
+        expect(recorder.state()).toBe("recording");
+        triggerUnexpectedStop?.();
 
-              // 2. Unexpected onstop mid-recording tears down resources, resets to idle, and calls onError
-              await recorder.start();
-              expect(recorder.state()).toBe("recording");
-              triggerUnexpectedStop?.();
-
-              expect(recorder.state()).toBe("idle");
-              expect(recorder.elapsedMs()).toBe(0);
-              expect(recorder.levels()).toEqual([]);
-              expect(onError).toHaveBeenCalledTimes(2);
-              expect(trackStop).toHaveBeenCalledTimes(2);
-              expect(closeAudioContext).toHaveBeenCalledTimes(2);
-
-              dispose();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
-        });
+        expect(recorder.state()).toBe("idle");
+        expect(recorder.elapsedMs()).toBe(0);
+        expect(recorder.levels()).toEqual([]);
+        expect(onError).toHaveBeenCalledTimes(2);
+        expect(media.trackStop).toHaveBeenCalledTimes(2);
+        expect(closeAudioContext).toHaveBeenCalledTimes(2);
       });
     } finally {
-      if (originalMediaDevices) {
-        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
-      } else {
-        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
-      }
-      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+      media.restore();
     }
   });
 });

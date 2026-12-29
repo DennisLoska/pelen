@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { isNonResponseFormatCapabilityError, PelenError } from "../../../src/ai/errors.js";
 import { AnthropicMessagesTransport } from "../../../src/ai/transports/anthropic-messages.js";
+import type { TransportProviderKind } from "../../../src/ai/transports/http-errors.js";
 import type {
   CompletionRequest,
   ContentPart,
@@ -9,87 +10,62 @@ import type {
   Route,
   StreamEvent,
   ToolChoice,
-  TransportRequest,
 } from "../../../src/ai/types.js";
-import type { TransportProviderKind } from "../../../src/ai/transports/http-errors.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
-import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
+import type { RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
+import {
+  TEST_API_KEY as API_KEY,
+  TEST_BASE_URL as BASE_URL,
+  bodyOf,
+  caught,
+  drain,
+  expectPelenError,
+  hiRequest,
+  makeRequestFor,
+  messagesOf,
+  pathOf,
+  reasoningOf,
+  requestAt,
+  textOf,
+  toolCallsOf,
+} from "../helpers/transport.js";
+import { collect } from "../../helpers/async.js";
 
-const API_KEY = "synthetic-key";
-const BASE_URL = "https://provider.invalid/v1";
 const DEFAULT_VERSION = "2023-06-01";
 const ANTHROPIC_MODEL = "claude-sonnet-5-5";
-
 const route: Route = { provider: "anthropic", model: ANTHROPIC_MODEL };
+const requestFor = makeRequestFor(route);
 
 interface Frame {
   event: string;
   data: unknown;
 }
 
+interface SetupOptions {
+  readonly anthropicVersion?: string;
+  readonly models?: readonly ModelDefinition[];
+  readonly providerKind?: TransportProviderKind;
+  readonly headers?: ConstructorParameters<typeof AnthropicMessagesTransport>[0]["headers"];
+  readonly fetch?: typeof globalThis.fetch;
+}
+
 function setup(
   responses: readonly SyntheticResponse[],
-  options: {
-    anthropicVersion?: string;
-    models?: readonly ModelDefinition[];
-    providerKind?: TransportProviderKind;
-  } = {},
+  options: SetupOptions = {},
 ): { transport: AnthropicMessagesTransport; recording: RecordingFetch } {
   const recording = createRecordingFetch(responses);
   const transport = new AnthropicMessagesTransport({
     apiKey: API_KEY,
     baseURL: BASE_URL,
-    fetch: recording.fetch,
+    fetch: options.fetch ?? recording.fetch,
     ...(options.anthropicVersion !== undefined
       ? { anthropicVersion: options.anthropicVersion }
       : {}),
     ...(options.models !== undefined ? { models: options.models } : {}),
     ...(options.providerKind !== undefined ? { providerKind: options.providerKind } : {}),
+    ...(options.headers !== undefined ? { headers: options.headers } : {}),
   });
   return { transport, recording };
-}
-
-function requestFor(
-  request: CompletionRequest,
-  options: {
-    route?: Route;
-    signal?: AbortSignal;
-    headers?: Readonly<Record<string, string>>;
-  } = {},
-): TransportRequest {
-  return {
-    route: options.route ?? route,
-    request,
-    signal: options.signal ?? new AbortController().signal,
-    headers: options.headers ?? {},
-  };
-}
-
-function requestAt(requests: readonly RecordedRequest[], index: number): RecordedRequest {
-  const request = requests[index];
-  if (request === undefined) {
-    throw new Error(`missing recorded request at index ${index}`);
-  }
-  return request;
-}
-
-function bodyOf(request: RecordedRequest): Record<string, unknown> {
-  if (typeof request.body !== "object" || request.body === null) {
-    throw new Error(`request body was not a JSON object: ${request.rawBody ?? "<empty>"}`);
-  }
-  return request.body as Record<string, unknown>;
-}
-
-function pathOf(request: RecordedRequest): string {
-  return new URL(request.url).pathname;
-}
-
-function messagesOf(body: Record<string, unknown>): readonly Record<string, unknown>[] {
-  const messages = body.messages;
-  if (!Array.isArray(messages)) {
-    throw new Error("request body has no messages array");
-  }
-  return messages as readonly Record<string, unknown>[];
 }
 
 function contentBlocksOf(message: Record<string, unknown>): readonly Record<string, unknown>[] {
@@ -111,23 +87,40 @@ function textOfContent(message: Record<string, unknown>): string {
     .join("");
 }
 
+/** `usage: null` leaves the field out of the payload. */
 function messageResponse(
   options: {
-    content?: readonly Record<string, unknown>[];
+    id?: string;
+    content?: readonly unknown[];
     stopReason?: string;
-    usage?: Record<string, unknown>;
+    usage?: Record<string, unknown> | null;
   } = {},
 ): SyntheticResponse {
   return {
     json: {
-      id: "msg_test",
+      id: options.id ?? "msg_test",
       type: "message",
       role: "assistant",
       model: ANTHROPIC_MODEL,
       content: options.content ?? [{ type: "text", text: "Hello" }],
       stop_reason: options.stopReason ?? "end_turn",
-      usage: options.usage ?? { input_tokens: 3, output_tokens: 2 },
+      ...(options.usage !== null
+        ? { usage: options.usage ?? { input_tokens: 3, output_tokens: 2 } }
+        : {}),
     },
+  };
+}
+
+function anthropicError(
+  status: number,
+  error: Record<string, unknown>,
+  headers?: Readonly<Record<string, string>>,
+  topLevel: Record<string, unknown> = { type: "error" },
+): SyntheticResponse {
+  return {
+    status,
+    ...(headers !== undefined ? { headers } : {}),
+    json: { ...topLevel, error },
   };
 }
 
@@ -137,214 +130,104 @@ function sseResponse(frames: readonly Frame[]): SyntheticResponse {
   };
 }
 
-function sseErrorResponse(errorType: string): SyntheticResponse {
-  return sseResponse([
-    {
-      event: "error",
-      data: { type: "error", error: { type: errorType, message: "synthetic failure" } },
-    },
-  ]);
+function sseErrorFrame(error: Record<string, unknown>): Frame {
+  return { event: "error", data: { type: "error", error } };
 }
+
+function sseErrorResponse(errorType: string, message = "synthetic failure"): SyntheticResponse {
+  return sseResponse([sseErrorFrame({ type: errorType, message })]);
+}
+
+function messageStartFrame(id: string, usage: Record<string, unknown>): Frame {
+  return {
+    event: "message_start",
+    data: {
+      type: "message_start",
+      message: {
+        id,
+        type: "message",
+        role: "assistant",
+        model: ANTHROPIC_MODEL,
+        content: [],
+        stop_reason: null,
+        usage,
+      },
+    },
+  };
+}
+
+function blockStartFrame(index: number, contentBlock: Record<string, unknown>): Frame {
+  return {
+    event: "content_block_start",
+    data: { type: "content_block_start", index, content_block: contentBlock },
+  };
+}
+
+function blockDeltaFrame(index: number, delta: Record<string, unknown>): Frame {
+  return {
+    event: "content_block_delta",
+    data: { type: "content_block_delta", index, delta },
+  };
+}
+
+function blockStopFrame(index: number): Frame {
+  return { event: "content_block_stop", data: { type: "content_block_stop", index } };
+}
+
+function messageDeltaFrame(stopReason: string, outputTokens: number): Frame {
+  return {
+    event: "message_delta",
+    data: {
+      type: "message_delta",
+      delta: { stop_reason: stopReason },
+      usage: { output_tokens: outputTokens },
+    },
+  };
+}
+
+const messageStopFrame: Frame = { event: "message_stop", data: { type: "message_stop" } };
+const pingFrame: Frame = { event: "ping", data: { type: "ping" } };
 
 function textStreamFrames(textDeltas: readonly string[]): readonly Frame[] {
   return [
-    {
-      event: "message_start",
-      data: {
-        type: "message_start",
-        message: {
-          id: "msg_stream",
-          type: "message",
-          role: "assistant",
-          model: ANTHROPIC_MODEL,
-          content: [],
-          stop_reason: null,
-          usage: { input_tokens: 10, cache_read_input_tokens: 3 },
-        },
-      },
-    },
-    {
-      event: "content_block_start",
-      data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    },
-    ...textDeltas.map<Frame>((text) => ({
-      event: "content_block_delta",
-      data: {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "text_delta", text },
-      },
-    })),
-    {
-      event: "content_block_stop",
-      data: { type: "content_block_stop", index: 0 },
-    },
-    {
-      event: "message_delta",
-      data: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { output_tokens: 5 },
-      },
-    },
-    { event: "message_stop", data: { type: "message_stop" } },
+    messageStartFrame("msg_stream", { input_tokens: 10, cache_read_input_tokens: 3 }),
+    blockStartFrame(0, { type: "text", text: "" }),
+    ...textDeltas.map((text) => blockDeltaFrame(0, { type: "text_delta", text })),
+    blockStopFrame(0),
+    messageDeltaFrame("end_turn", 5),
+    messageStopFrame,
   ];
 }
 
 function thinkingStreamFrames(): readonly Frame[] {
   return [
-    {
-      event: "message_start",
-      data: {
-        type: "message_start",
-        message: {
-          id: "msg_thinking",
-          type: "message",
-          role: "assistant",
-          model: ANTHROPIC_MODEL,
-          content: [],
-          stop_reason: null,
-          usage: { input_tokens: 6 },
-        },
-      },
-    },
-    {
-      event: "content_block_start",
-      data: {
-        type: "content_block_start",
-        index: 0,
-        content_block: { type: "thinking", thinking: "" },
-      },
-    },
-    {
-      event: "content_block_delta",
-      data: {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "thinking_delta", thinking: "Let me think" },
-      },
-    },
-    { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
-    {
-      event: "content_block_start",
-      data: { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
-    },
-    {
-      event: "content_block_delta",
-      data: {
-        type: "content_block_delta",
-        index: 1,
-        delta: { type: "text_delta", text: "Answer" },
-      },
-    },
-    { event: "content_block_stop", data: { type: "content_block_stop", index: 1 } },
-    {
-      event: "message_delta",
-      data: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { output_tokens: 3 },
-      },
-    },
-    { event: "message_stop", data: { type: "message_stop" } },
+    messageStartFrame("msg_thinking", { input_tokens: 6 }),
+    blockStartFrame(0, { type: "thinking", thinking: "" }),
+    blockDeltaFrame(0, { type: "thinking_delta", thinking: "Let me think" }),
+    blockStopFrame(0),
+    blockStartFrame(1, { type: "text", text: "" }),
+    blockDeltaFrame(1, { type: "text_delta", text: "Answer" }),
+    blockStopFrame(1),
+    messageDeltaFrame("end_turn", 3),
+    messageStopFrame,
   ];
 }
 
 function toolStreamFrames(): readonly Frame[] {
   return [
-    {
-      event: "message_start",
-      data: {
-        type: "message_start",
-        message: {
-          id: "msg_tool",
-          type: "message",
-          role: "assistant",
-          model: ANTHROPIC_MODEL,
-          content: [],
-          stop_reason: null,
-          usage: { input_tokens: 4 },
-        },
-      },
-    },
-    {
-      event: "content_block_start",
-      data: {
-        type: "content_block_start",
-        index: 0,
-        content_block: {
-          type: "tool_use",
-          id: "toolu_1",
-          name: "get_weather",
-          input: {},
-        },
-      },
-    },
-    {
-      event: "content_block_delta",
-      data: {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "input_json_delta", partial_json: '{"city":' },
-      },
-    },
-    {
-      event: "content_block_delta",
-      data: {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "input_json_delta", partial_json: '"Paris"}' },
-      },
-    },
-    { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
-    {
-      event: "message_delta",
-      data: {
-        type: "message_delta",
-        delta: { stop_reason: "tool_use" },
-        usage: { output_tokens: 2 },
-      },
-    },
-    { event: "message_stop", data: { type: "message_stop" } },
+    messageStartFrame("msg_tool", { input_tokens: 4 }),
+    blockStartFrame(0, { type: "tool_use", id: "toolu_1", name: "get_weather", input: {} }),
+    blockDeltaFrame(0, { type: "input_json_delta", partial_json: '{"city":' }),
+    blockDeltaFrame(0, { type: "input_json_delta", partial_json: '"Paris"}' }),
+    blockStopFrame(0),
+    messageDeltaFrame("tool_use", 2),
+    messageStopFrame,
   ];
 }
 
-async function collect(events: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
-  const collected: StreamEvent[] = [];
-  for await (const event of events) {
-    collected.push(event);
-  }
-  return collected;
-}
-
-async function drain(
-  events: AsyncIterable<StreamEvent>,
-): Promise<{ collected: StreamEvent[]; error: unknown }> {
-  const collected: StreamEvent[] = [];
-  try {
-    for await (const event of events) {
-      collected.push(event);
-    }
-    return { collected, error: undefined };
-  } catch (error) {
-    return { collected, error };
-  }
-}
-
-function textOf(events: readonly StreamEvent[]): string {
-  return events
-    .flatMap((event) => (event.type === "text-delta" ? [event.text] : []))
-    .join("");
-}
-
-function reasoningOf(events: readonly StreamEvent[]): string {
-  return events
-    .flatMap((event) => (event.type === "reasoning-delta" ? [event.text] : []))
-    .join("");
-}
-
-function toolCallsOf(events: readonly StreamEvent[]): readonly unknown[] {
-  return events.flatMap((event) => (event.type === "tool-call" ? [event.toolCall] : []));
+function serializedError(error: unknown): string {
+  const pelenError = error as PelenError;
+  return [pelenError.message, String(pelenError), JSON.stringify(pelenError), pelenError.stack ?? ""].join("\n");
 }
 
 describe("AnthropicMessagesTransport.complete", () => {
@@ -378,7 +261,7 @@ describe("AnthropicMessagesTransport.complete", () => {
   it("defaults max_tokens to 4096 and anthropic-version to 2023-06-01", async () => {
     const { transport, recording } = setup([messageResponse()]);
 
-    await transport.complete(requestFor({ messages: [{ role: "user", content: "hi" }] }));
+    await transport.complete(requestFor(hiRequest()));
 
     const sent = requestAt(recording.requests, 0);
     expect(bodyOf(sent).max_tokens).toBe(4096);
@@ -387,11 +270,9 @@ describe("AnthropicMessagesTransport.complete", () => {
   });
 
   it("honors a configured anthropicVersion", async () => {
-    const { transport, recording } = setup([messageResponse()], {
-      anthropicVersion: "2024-11-01",
-    });
+    const { transport, recording } = setup([messageResponse()], { anthropicVersion: "2024-11-01" });
 
-    await transport.complete(requestFor({ messages: [{ role: "user", content: "hi" }] }));
+    await transport.complete(requestFor(hiRequest()));
 
     expect(requestAt(recording.requests, 0).headers["anthropic-version"]).toBe("2024-11-01");
   });
@@ -400,15 +281,12 @@ describe("AnthropicMessagesTransport.complete", () => {
     const { transport, recording } = setup([messageResponse()]);
 
     await transport.complete(
-      requestFor(
-        { messages: [{ role: "user", content: "hi" }] },
-        {
-          headers: {
-            authorization: "Bearer attacker",
-            "x-api-key": "attacker",
-          },
+      requestFor(hiRequest(), {
+        headers: {
+          authorization: "Bearer attacker",
+          "x-api-key": "attacker",
         },
-      ),
+      }),
     );
 
     const headers = requestAt(recording.requests, 0).headers;
@@ -466,20 +344,12 @@ describe("AnthropicMessagesTransport.complete", () => {
       const { transport, recording } = setup([messageResponse()]);
 
       await transport.complete(
-        requestFor({
-          messages: [{ role: "user", content: "hi" }],
-          tools: [weatherTool],
-          toolChoice: choice,
-        }),
+        requestFor({ ...hiRequest(), tools: [weatherTool], toolChoice: choice }),
       );
 
       const body = bodyOf(requestAt(recording.requests, 0));
       expect(body.tools, JSON.stringify(choice)).toEqual([
-        {
-          name: "get_weather",
-          description: "Get the weather",
-          input_schema: weatherSchema,
-        },
+        { name: "get_weather", description: "Get the weather", input_schema: weatherSchema },
       ]);
       expect(body.tool_choice, JSON.stringify(choice)).toEqual(expected);
     }
@@ -519,23 +389,23 @@ describe("AnthropicMessagesTransport.complete", () => {
   it("rejects malformed assistant tool arguments before making any HTTP request", async () => {
     const { transport, recording } = setup([]);
 
-    const error = await transport
-      .complete(
-        requestFor({
-          messages: [
-            { role: "user", content: "weather?" },
-            {
-              role: "assistant",
-              toolCalls: [{ id: "call_1", name: "get_weather", arguments: '{"city":' }],
-            },
-          ],
-        }),
-      )
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_request");
-    expect((error as PelenError).route).toEqual(route);
+    expectPelenError(
+      await caught(
+        transport.complete(
+          requestFor({
+            messages: [
+              { role: "user", content: "weather?" },
+              {
+                role: "assistant",
+                toolCalls: [{ id: "call_1", name: "get_weather", arguments: '{"city":' }],
+              },
+            ],
+          }),
+        ),
+      ),
+      "invalid_request",
+      { route },
+    );
     expect(recording.requests).toHaveLength(0);
   });
 
@@ -544,23 +414,23 @@ describe("AnthropicMessagesTransport.complete", () => {
     async (rawArgs) => {
       const { transport, recording } = setup([]);
 
-      const error = await transport
-        .complete(
-          requestFor({
-            messages: [
-              { role: "user", content: "weather?" },
-              {
-                role: "assistant",
-                toolCalls: [{ id: "call_1", name: "get_weather", arguments: rawArgs }],
-              },
-            ],
-          }),
-        )
-        .catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(PelenError);
-      expect((error as PelenError).code).toBe("invalid_request");
-      expect((error as PelenError).route).toEqual(route);
+      expectPelenError(
+        await caught(
+          transport.complete(
+            requestFor({
+              messages: [
+                { role: "user", content: "weather?" },
+                {
+                  role: "assistant",
+                  toolCalls: [{ id: "call_1", name: "get_weather", arguments: rawArgs }],
+                },
+              ],
+            }),
+          ),
+        ),
+        "invalid_request",
+        { route },
+      );
       expect(recording.requests).toHaveLength(0);
     },
   );
@@ -575,8 +445,7 @@ describe("AnthropicMessagesTransport.complete", () => {
 
     await transport.complete(requestFor({ messages: [{ role: "user", content }] }));
 
-    const messages = messagesOf(bodyOf(requestAt(recording.requests, 0)));
-    const user = messages[0];
+    const user = messagesOf(bodyOf(requestAt(recording.requests, 0)))[0];
     if (user === undefined) {
       throw new Error("missing user message");
     }
@@ -606,8 +475,7 @@ describe("AnthropicMessagesTransport.complete", () => {
 
     await transport.complete(requestFor({ messages: [{ role: "user", content }] }));
 
-    const messages = messagesOf(bodyOf(requestAt(recording.requests, 0)));
-    const user = messages[0];
+    const user = messagesOf(bodyOf(requestAt(recording.requests, 0)))[0];
     if (user === undefined) {
       throw new Error("missing user message");
     }
@@ -634,23 +502,18 @@ describe("AnthropicMessagesTransport.complete", () => {
     ];
 
     const completeSetup = setup([]);
-    const completeError = await completeSetup.transport
-      .complete(requestFor({ messages: [{ role: "user", content }] }))
-      .catch((caught: unknown) => caught);
-
-    expect(completeError).toBeInstanceOf(PelenError);
-    expect((completeError as PelenError).code).toBe("unsupported_capability");
-    expect((completeError as PelenError).route).toEqual(route);
+    expectPelenError(
+      await caught(completeSetup.transport.complete(requestFor({ messages: [{ role: "user", content }] }))),
+      "unsupported_capability",
+      { route },
+    );
     expect(completeSetup.recording.requests).toHaveLength(0);
 
     const streamSetup = setup([]);
     const streamResult = await drain(
       streamSetup.transport.stream(requestFor({ messages: [{ role: "user", content }] })),
     );
-
-    expect(streamResult.error).toBeInstanceOf(PelenError);
-    expect((streamResult.error as PelenError).code).toBe("unsupported_capability");
-    expect((streamResult.error as PelenError).route).toEqual(route);
+    expectPelenError(streamResult.error, "unsupported_capability", { route });
     expect(streamSetup.recording.requests).toHaveLength(0);
   });
 
@@ -669,18 +532,11 @@ describe("AnthropicMessagesTransport.complete", () => {
     async ({ format }) => {
       const { transport, recording } = setup([]);
 
-      const error = await transport
-        .complete(
-          requestFor({
-            messages: [{ role: "user", content: "hi" }],
-            responseFormat: format,
-          }),
-        )
-        .catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(PelenError);
-      expect((error as PelenError).code).toBe("unsupported_capability");
-      expect((error as PelenError).route).toEqual(route);
+      expectPelenError(
+        await caught(transport.complete(requestFor({ ...hiRequest(), responseFormat: format }))),
+        "unsupported_capability",
+        { route },
+      );
       expect(recording.requests).toHaveLength(0);
     },
   );
@@ -689,10 +545,7 @@ describe("AnthropicMessagesTransport.complete", () => {
     const { transport, recording } = setup([messageResponse()]);
 
     const result = await transport.complete(
-      requestFor({
-        messages: [{ role: "user", content: "hi" }],
-        responseFormat: { type: "text" },
-      }),
+      requestFor({ ...hiRequest(), responseFormat: { type: "text" } }),
     );
 
     expect(result.text).toBe("Hello");
@@ -707,9 +560,7 @@ describe("AnthropicMessagesTransport.complete", () => {
   ])("maps stop reason $stopReason to $expected", async ({ stopReason, expected }) => {
     const { transport } = setup([messageResponse({ stopReason })]);
 
-    const result = await transport.complete(
-      requestFor({ messages: [{ role: "user", content: "hi" }] }),
-    );
+    const result = await transport.complete(requestFor(hiRequest()));
 
     expect(result.finishReason).toBe(expected);
   });
@@ -725,7 +576,7 @@ describe("AnthropicMessagesTransport.complete", () => {
     ]);
 
     const result = await transport.complete(
-      requestFor({ messages: [{ role: "user", content: "hi" }], reasoning: "preserve" }),
+      requestFor({ ...hiRequest(), reasoning: "preserve" }),
     );
 
     expect(result.text).toBe("Answer");
@@ -743,7 +594,7 @@ describe("AnthropicMessagesTransport.complete", () => {
     ]);
 
     const result = await transport.complete(
-      requestFor({ messages: [{ role: "user", content: "hi" }], reasoning: "strip" }),
+      requestFor({ ...hiRequest(), reasoning: "strip" }),
     );
 
     expect(result.text).toBe("Answer");
@@ -763,9 +614,7 @@ describe("AnthropicMessagesTransport.complete", () => {
       }),
     ]);
 
-    const result = await transport.complete(
-      requestFor({ messages: [{ role: "user", content: "hi" }] }),
-    );
+    const result = await transport.complete(requestFor(hiRequest()));
 
     expect(result.usage).toEqual({
       inputTokens: 15,
@@ -778,90 +627,64 @@ describe("AnthropicMessagesTransport.complete", () => {
 
   it("makes exactly one request for HTTP 429 and preserves delta-seconds Retry-After", async () => {
     const { transport, recording } = setup([
-      {
-        status: 429,
-        headers: { "retry-after": "2" },
-        json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
-      },
+      anthropicError(429, { type: "rate_limit_error", message: "slow down" }, { "retry-after": "2" }),
     ]);
 
-    const error = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("rate_limited");
-    expect((error as PelenError).retryAfterMs).toBe(2_000);
+    expectPelenError(await caught(transport.complete(requestFor(hiRequest()))), "rate_limited", {
+      retryAfterMs: 2_000,
+    });
     expect(recording.requests).toHaveLength(1);
   });
 
   it("preserves an HTTP-date Retry-After on HTTP 429", async () => {
     const retryAt = new Date(Date.now() + 5_000).toUTCString();
     const { transport, recording } = setup([
-      {
-        status: 429,
-        headers: { "retry-after": retryAt },
-        json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
-      },
+      anthropicError(
+        429,
+        { type: "rate_limit_error", message: "slow down" },
+        { "retry-after": retryAt },
+      ),
     ]);
 
-    const error = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("rate_limited");
-    expect((error as PelenError).retryAfterMs).toBeGreaterThanOrEqual(4_000);
-    expect((error as PelenError).retryAfterMs).toBeLessThanOrEqual(5_000);
+    const error = expectPelenError(
+      await caught(transport.complete(requestFor(hiRequest()))),
+      "rate_limited",
+    );
+    expect(error.retryAfterMs).toBeGreaterThanOrEqual(4_000);
+    expect(error.retryAfterMs).toBeLessThanOrEqual(5_000);
     expect(recording.requests).toHaveLength(1);
   });
 
   it("sends redirect: manual on all requests and rejects 302 redirects cleanly", async () => {
     const redirects: (RequestRedirect | undefined)[] = [];
-    const fetchImpl: typeof globalThis.fetch = (_input, init) => {
-      redirects.push(init?.redirect);
-      return Promise.resolve(
-        new Response(null, {
-          status: 302,
-          headers: { location: "https://other-origin.invalid/v1/messages" },
-        }),
-      );
-    };
-
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: fetchImpl,
+    const { transport } = setup([], {
+      fetch: (_input, init) => {
+        redirects.push(init?.redirect);
+        return Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://other-origin.invalid/v1/messages" },
+          }),
+        );
+      },
     });
 
-    const completeError = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-    expect(completeError).toBeInstanceOf(PelenError);
-    expect((completeError as PelenError).code).toBe("invalid_request");
-    expect((completeError as PelenError).status).toBe(302);
-    expect((completeError as PelenError).route).toEqual(route);
+    expectPelenError(await caught(transport.complete(requestFor(hiRequest()))), "invalid_request", {
+      status: 302,
+      route,
+    });
 
-    const streamResult = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const streamResult = await drain(transport.stream(requestFor(hiRequest())));
     expect(streamResult.collected).toEqual([]);
-    expect(streamResult.error).toBeInstanceOf(PelenError);
-    expect((streamResult.error as PelenError).code).toBe("invalid_request");
-    expect((streamResult.error as PelenError).status).toBe(302);
-    expect((streamResult.error as PelenError).route).toEqual(route);
+    expectPelenError(streamResult.error, "invalid_request", { status: 302, route });
 
-    const listError = await transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((caught: unknown) => caught);
-    expect(listError).toBeInstanceOf(PelenError);
-    expect((listError as PelenError).code).toBe("invalid_request");
-    expect((listError as PelenError).status).toBe(302);
-    expect((listError as PelenError).route).toBeUndefined();
+    expectPelenError(
+      await caught(transport.listModels({ signal: new AbortController().signal })),
+      "invalid_request",
+      { status: 302, route: null },
+    );
 
-    const probeResult = await transport.probe({ signal: new AbortController().signal });
-    expect(probeResult).toBe("unreachable");
-
+    expect(await transport.probe({ signal: new AbortController().signal })).toBe("unreachable");
     expect(redirects).toEqual(["manual", "manual", "manual", "manual"]);
   });
 
@@ -874,82 +697,63 @@ describe("AnthropicMessagesTransport.complete", () => {
       fetch: recording.fetch,
     });
 
-    const assertNoLeak = (caught: unknown): void => {
-      expect(caught).toBeInstanceOf(PelenError);
-      const pelenError = caught as PelenError;
-      const serialized = [
-        pelenError.message,
-        String(pelenError),
-        JSON.stringify(pelenError),
-        pelenError.stack ?? "",
-      ].join("\n");
+    const assertNoLeak = (error: unknown): PelenError => {
+      expect(error).toBeInstanceOf(PelenError);
+      const serialized = serializedError(error);
       expect(serialized).not.toContain(secret);
       expect(serialized).not.toContain("X-Injected");
+      return error as PelenError;
     };
 
-    const completeError = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-    assertNoLeak(completeError);
-    expect((completeError as PelenError).code).toBe("invalid_request");
-    expect((completeError as PelenError).route).toEqual(route);
+    const completeError = assertNoLeak(await caught(transport.complete(requestFor(hiRequest()))));
+    expect(completeError.code).toBe("invalid_request");
+    expect(completeError.route).toEqual(route);
 
-    const streamResult = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    const streamResult = await drain(transport.stream(requestFor(hiRequest())));
+    const streamError = assertNoLeak(streamResult.error);
+    expect(streamError.code).toBe("invalid_request");
+    expect(streamError.route).toEqual(route);
+
+    const listError = assertNoLeak(
+      await caught(transport.listModels({ signal: new AbortController().signal })),
     );
-    assertNoLeak(streamResult.error);
-    expect((streamResult.error as PelenError).code).toBe("invalid_request");
-    expect((streamResult.error as PelenError).route).toEqual(route);
+    expect(listError.code).toBe("configuration");
+    expect(listError.route).toBeUndefined();
 
-    const listError = await transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((caught: unknown) => caught);
-    assertNoLeak(listError);
-    expect((listError as PelenError).code).toBe("configuration");
-    expect((listError as PelenError).route).toBeUndefined();
-
-    const probeResult = await transport.probe({ signal: new AbortController().signal });
-    expect(probeResult).toBe("unreachable");
+    expect(await transport.probe({ signal: new AbortController().signal })).toBe("unreachable");
     expect(recording.requests).toHaveLength(0);
   });
 
   it("classifies a confirmed network error while reading response.text() as provider_unavailable", async () => {
     const networkFailure = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
-    const failingResponse = (): Response => {
-      const response = new Response("{}", {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-      response.text = () => Promise.reject(networkFailure);
-      return response;
-    };
-
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: () => Promise.resolve(failingResponse()),
+    const { transport } = setup([], {
+      fetch: () => {
+        const response = new Response("{}", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+        response.text = () => Promise.reject(networkFailure);
+        return Promise.resolve(response);
+      },
     });
 
-    const completeError = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-    expect(completeError).toBeInstanceOf(PelenError);
-    expect((completeError as PelenError).code).toBe("provider_unavailable");
-    expect((completeError as PelenError).route).toEqual(route);
+    expectPelenError(
+      await caught(transport.complete(requestFor(hiRequest()))),
+      "provider_unavailable",
+      { route },
+    );
 
-    const listError = await transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((caught: unknown) => caught);
-    expect(listError).toBeInstanceOf(PelenError);
-    expect((listError as PelenError).code).toBe("provider_unavailable");
+    expectPelenError(
+      await caught(transport.listModels({ signal: new AbortController().signal })),
+      "provider_unavailable",
+    );
 
     const malformedSetup = setup([{ text: "{not valid json" }]);
-    const malformedError = await malformedSetup.transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-    expect(malformedError).toBeInstanceOf(PelenError);
-    expect((malformedError as PelenError).code).toBe("invalid_output");
-    expect((malformedError as PelenError).route).toEqual(route);
+    expectPelenError(
+      await caught(malformedSetup.transport.complete(requestFor(hiRequest()))),
+      "invalid_output",
+      { route },
+    );
   });
 });
 
@@ -957,9 +761,7 @@ describe("AnthropicMessagesTransport.stream", () => {
   it("streams text deltas, usage, and one finish event", async () => {
     const { transport, recording } = setup([sseResponse(textStreamFrames(["Hel", "lo"]))]);
 
-    const events = await collect(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const events = await collect(transport.stream(requestFor(hiRequest())));
 
     expect(events[0]).toEqual({ type: "start", route });
     expect(textOf(events)).toBe("Hello");
@@ -970,12 +772,7 @@ describe("AnthropicMessagesTransport.stream", () => {
       type: "finish",
       route,
       reason: "stop",
-      usage: {
-        inputTokens: 13,
-        outputTokens: 5,
-        totalTokens: 18,
-        cachedInputTokens: 3,
-      },
+      usage: { inputTokens: 13, outputTokens: 5, totalTokens: 18, cachedInputTokens: 3 },
     });
 
     const body = bodyOf(requestAt(recording.requests, 0));
@@ -988,9 +785,7 @@ describe("AnthropicMessagesTransport.stream", () => {
   it("assembles streamed tool call JSON fragments into one tool call", async () => {
     const { transport } = setup([sseResponse(toolStreamFrames())]);
 
-    const events = await collect(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const events = await collect(transport.stream(requestFor(hiRequest())));
 
     const deltas = events.filter(
       (event): event is Extract<StreamEvent, { type: "tool-call-delta" }> =>
@@ -1017,33 +812,25 @@ describe("AnthropicMessagesTransport.stream", () => {
     const { transport } = setup([sseResponse(thinkingStreamFrames())]);
 
     const events = await collect(
-      transport.stream(
-        requestFor({ messages: [{ role: "user", content: "hi" }], reasoning: "preserve" }),
-      ),
+      transport.stream(requestFor({ ...hiRequest(), reasoning: "preserve" })),
     );
 
     expect(reasoningOf(events)).toBe("Let me think");
     expect(textOf(events)).toBe("Answer");
-    expect(
-      events.some((event) => event.type === "reasoning-activity" && event.active),
-    ).toBe(true);
+    expect(events.some((event) => event.type === "reasoning-activity" && event.active)).toBe(true);
   });
 
   it("strips streamed thinking text while still emitting reasoning activity", async () => {
     const { transport } = setup([sseResponse(thinkingStreamFrames())]);
 
     const events = await collect(
-      transport.stream(
-        requestFor({ messages: [{ role: "user", content: "hi" }], reasoning: "strip" }),
-      ),
+      transport.stream(requestFor({ ...hiRequest(), reasoning: "strip" })),
     );
 
     expect(reasoningOf(events)).toBe("");
     expect(textOf(events)).toBe("Answer");
     expect(textOf(events)).not.toContain("Let me think");
-    expect(
-      events.some((event) => event.type === "reasoning-activity" && event.active),
-    ).toBe(true);
+    expect(events.some((event) => event.type === "reasoning-activity" && event.active)).toBe(true);
   });
 
   it.each([
@@ -1053,107 +840,52 @@ describe("AnthropicMessagesTransport.stream", () => {
   ])("classifies an SSE $errorType frame as $code without emitting start", async ({ errorType, code }) => {
     const { transport, recording } = setup([sseErrorResponse(errorType)]);
 
-    const { collected, error } = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const { collected, error } = await drain(transport.stream(requestFor(hiRequest())));
 
     expect(collected).toEqual([]);
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe(code);
+    expectPelenError(error, code as PelenError["code"]);
     expect(collected.some((event) => event.type === "finish")).toBe(false);
     expect(recording.requests).toHaveLength(1);
   });
 
   it("does not emit start when ping precedes an initial SSE error frame", async () => {
     const { transport, recording } = setup([
-      sseResponse([
-        { event: "ping", data: { type: "ping" } },
-        {
-          event: "error",
-          data: { type: "error", error: { type: "overloaded_error", message: "busy" } },
-        },
-      ]),
+      sseResponse([pingFrame, sseErrorFrame({ type: "overloaded_error", message: "busy" })]),
     ]);
 
-    const { collected, error } = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const { collected, error } = await drain(transport.stream(requestFor(hiRequest())));
 
     expect(collected).toEqual([]);
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("provider_unavailable");
+    expectPelenError(error, "provider_unavailable");
     expect(recording.requests).toHaveLength(1);
   });
 
   it("does not emit start when message_start and ping precede an SSE error frame", async () => {
     const { transport, recording } = setup([
       sseResponse([
-        {
-          event: "message_start",
-          data: {
-            type: "message_start",
-            message: {
-              id: "msg_pre_output_err",
-              type: "message",
-              role: "assistant",
-              model: ANTHROPIC_MODEL,
-              content: [],
-              stop_reason: null,
-              usage: { input_tokens: 12 },
-            },
-          },
-        },
-        { event: "ping", data: { type: "ping" } },
-        {
-          event: "error",
-          data: { type: "error", error: { type: "overloaded_error", message: "overloaded" } },
-        },
+        messageStartFrame("msg_pre_output_err", { input_tokens: 12 }),
+        pingFrame,
+        sseErrorFrame({ type: "overloaded_error", message: "overloaded" }),
       ]),
     ]);
 
-    const { collected, error } = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const { collected, error } = await drain(transport.stream(requestFor(hiRequest())));
 
     expect(collected).toEqual([]);
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("provider_unavailable");
+    expectPelenError(error, "provider_unavailable");
     expect(recording.requests).toHaveLength(1);
   });
 
   it("emits start followed by finish for a valid empty stream with zero content deltas", async () => {
     const { transport, recording } = setup([
       sseResponse([
-        {
-          event: "message_start",
-          data: {
-            type: "message_start",
-            message: {
-              id: "msg_empty",
-              type: "message",
-              role: "assistant",
-              model: ANTHROPIC_MODEL,
-              content: [],
-              stop_reason: null,
-              usage: { input_tokens: 7 },
-            },
-          },
-        },
-        {
-          event: "message_delta",
-          data: {
-            type: "message_delta",
-            delta: { stop_reason: "end_turn" },
-            usage: { output_tokens: 0 },
-          },
-        },
-        { event: "message_stop", data: { type: "message_stop" } },
+        messageStartFrame("msg_empty", { input_tokens: 7 }),
+        messageDeltaFrame("end_turn", 0),
+        messageStopFrame,
       ]),
     ]);
 
-    const events = await collect(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const events = await collect(transport.stream(requestFor(hiRequest())));
 
     expect(events).toEqual([
       { type: "start", route },
@@ -1174,40 +906,30 @@ describe("AnthropicMessagesTransport.stream", () => {
       sseResponse(toolStreamFrames()),
     ]);
 
-    const textEvents = await collect(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const textEvents = await collect(transport.stream(requestFor(hiRequest())));
     expect(textEvents[0]).toEqual({ type: "start", route });
     expect(textEvents[1]?.type).toBe("text-delta");
     expect(textEvents.filter((event) => event.type === "start")).toHaveLength(1);
 
     const thinkingEvents = await collect(
-      transport.stream(
-        requestFor({ messages: [{ role: "user", content: "hi" }], reasoning: "preserve" }),
-      ),
+      transport.stream(requestFor({ ...hiRequest(), reasoning: "preserve" })),
     );
     expect(thinkingEvents[0]).toEqual({ type: "start", route });
     expect(thinkingEvents.findIndex((event) => event.type === "reasoning-delta")).toBeGreaterThan(0);
     expect(thinkingEvents.filter((event) => event.type === "start")).toHaveLength(1);
 
-    const toolEvents = await collect(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const toolEvents = await collect(transport.stream(requestFor(hiRequest())));
     expect(toolEvents[0]).toEqual({ type: "start", route });
     expect(toolEvents[1]?.type).toBe("tool-call-delta");
     expect(toolEvents.filter((event) => event.type === "start")).toHaveLength(1);
   });
 
   it("rejects a truncated stream that never sends message_stop", async () => {
-    const frames = textStreamFrames(["Hi"]).slice(0, -1);
-    const { transport, recording } = setup([sseResponse(frames)]);
+    const { transport, recording } = setup([sseResponse(textStreamFrames(["Hi"]).slice(0, -1))]);
 
-    const { collected, error } = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const { collected, error } = await drain(transport.stream(requestFor(hiRequest())));
 
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_output");
+    expectPelenError(error, "invalid_output");
     expect(collected.some((event) => event.type === "finish")).toBe(false);
     expect(recording.requests).toHaveLength(1);
   });
@@ -1216,90 +938,53 @@ describe("AnthropicMessagesTransport.stream", () => {
     const frames = textStreamFrames(["Hi"]).filter((frame) => frame.event !== "content_block_stop");
     const { transport, recording } = setup([sseResponse(frames)]);
 
-    const { collected, error } = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const { collected, error } = await drain(transport.stream(requestFor(hiRequest())));
 
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_output");
-    expect((error as PelenError).route).toEqual(route);
+    expectPelenError(error, "invalid_output", { route });
     expect(collected.some((event) => event.type === "finish")).toBe(false);
     expect(recording.requests).toHaveLength(1);
   });
 
   it("does not emit start when the streaming HTTP response fails", async () => {
     const { transport, recording } = setup([
-      {
-        status: 429,
-        headers: { "retry-after": "3" },
-        json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
-      },
+      anthropicError(429, { type: "rate_limit_error", message: "slow down" }, { "retry-after": "3" }),
     ]);
 
-    const { collected, error } = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const { collected, error } = await drain(transport.stream(requestFor(hiRequest())));
 
     expect(collected).toEqual([]);
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("rate_limited");
-    expect((error as PelenError).retryAfterMs).toBe(3_000);
+    expectPelenError(error, "rate_limited", { retryAfterMs: 3_000 });
     expect(recording.requests).toHaveLength(1);
   });
 
   it("cancels the response body stream when the caller breaks on the start event", async () => {
     let cancelled = false;
+    const wire = [
+      messageStartFrame("msg_cancel", { input_tokens: 1 }),
+      blockStartFrame(0, { type: "text", text: "" }),
+      blockDeltaFrame(0, { type: "text_delta", text: "Hi" }),
+    ]
+      .map((frame) => `event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`)
+      .join("");
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         // Emit message_start plus first text delta so the transport yields start, then keep the stream open until cancelled.
-        controller.enqueue(
-          new TextEncoder().encode(
-            `event: message_start\ndata: ${JSON.stringify({
-              type: "message_start",
-              message: {
-                id: "msg_cancel",
-                type: "message",
-                role: "assistant",
-                model: ANTHROPIC_MODEL,
-                content: [],
-                stop_reason: null,
-                usage: { input_tokens: 1 },
-              },
-            })}\n\n` +
-              `event: content_block_start\ndata: ${JSON.stringify({
-                type: "content_block_start",
-                index: 0,
-                content_block: { type: "text", text: "" },
-              })}\n\n` +
-              `event: content_block_delta\ndata: ${JSON.stringify({
-                type: "content_block_delta",
-                index: 0,
-                delta: { type: "text_delta", text: "Hi" },
-              })}\n\n`,
-          ),
-        );
+        controller.enqueue(new TextEncoder().encode(wire));
       },
       cancel() {
         cancelled = true;
       },
     });
 
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
+    const { transport } = setup([], {
       fetch: () =>
         Promise.resolve(
-          new Response(body, {
-            status: 200,
-            headers: { "content-type": "text/event-stream" },
-          }),
+          new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
         ),
     });
 
     const seen: StreamEvent[] = [];
-    for await (const event of transport.stream(
-      requestFor({ messages: [{ role: "user", content: "hi" }] }),
-    )) {
+    for await (const event of transport.stream(requestFor(hiRequest()))) {
       seen.push(event);
       if (event.type === "start") {
         break;
@@ -1312,24 +997,15 @@ describe("AnthropicMessagesTransport.stream", () => {
 
   it("classifies confirmed network errors as provider_unavailable and unknown errors as internal", async () => {
     const networkSetup = setup([{ networkError: "fetch failed" }]);
-    const networkError = await networkSetup.transport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
+    expectPelenError(
+      await caught(networkSetup.transport.complete(requestFor(hiRequest()))),
+      "provider_unavailable",
+    );
 
-    expect(networkError).toBeInstanceOf(PelenError);
-    expect((networkError as PelenError).code).toBe("provider_unavailable");
-
-    const bugTransport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
+    const bugSetup = setup([], {
       fetch: () => Promise.reject(new Error("unexpected internal bug")),
     });
-    const internalError = await bugTransport
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-
-    expect(internalError).toBeInstanceOf(PelenError);
-    expect((internalError as PelenError).code).toBe("internal");
+    expectPelenError(await caught(bugSetup.transport.complete(requestFor(hiRequest()))), "internal");
   });
 });
 
@@ -1383,10 +1059,7 @@ describe("AnthropicMessagesTransport catalog and health", () => {
 
   it("reports unreachable when the probe fails", async () => {
     const { transport, recording } = setup([
-      {
-        status: 503,
-        json: { type: "error", error: { type: "overloaded_error", message: "unavailable" } },
-      },
+      anthropicError(503, { type: "overloaded_error", message: "unavailable" }),
     ]);
 
     const health = await transport.probe({ signal: new AbortController().signal });
@@ -1400,43 +1073,28 @@ describe("AnthropicMessagesTransport catalog and health", () => {
 describe("AnthropicMessagesTransport edge cases and abort paths", () => {
   it("normalizes Headers/tuple headers, structured parts, coalesced tool results, refusal/unknown finish reasons, and tool_use blocks", async () => {
     const recording = createRecordingFetch([
-      {
-        json: {
-          id: "msg-edge-1",
-          type: "message",
-          role: "assistant",
-          model: "claude-sonnet-5-5",
-          content: [
-            null,
-            { type: "tool_use", id: "toolu_abc", name: "lookup", input: { q: "pelen" } },
-          ],
-          stop_reason: "refusal",
-          usage: { input_tokens: 10, output_tokens: 4 },
-        },
-      },
-      {
-        json: {
-          id: "msg-edge-2",
-          type: "message",
-          role: "assistant",
-          model: "claude-sonnet-5-5",
-          content: [{ type: "text", text: "ok" }],
-          stop_reason: "future_reason",
-        },
-      },
-      {
-        json: {
-          id: "msg-edge-bad-tool",
-          type: "message",
-          role: "assistant",
-          model: "claude-sonnet-5-5",
-          content: [{ type: "tool_use", id: "", name: "lookup", input: {} }],
-          stop_reason: "tool_use",
-        },
-      },
-      {
-        json: { id: "msg-malformed", content: "not-an-array" },
-      },
+      messageResponse({
+        id: "msg-edge-1",
+        content: [
+          null,
+          { type: "tool_use", id: "toolu_abc", name: "lookup", input: { q: "pelen" } },
+        ],
+        stopReason: "refusal",
+        usage: { input_tokens: 10, output_tokens: 4 },
+      }),
+      messageResponse({
+        id: "msg-edge-2",
+        content: [{ type: "text", text: "ok" }],
+        stopReason: "future_reason",
+        usage: null,
+      }),
+      messageResponse({
+        id: "msg-edge-bad-tool",
+        content: [{ type: "tool_use", id: "", name: "lookup", input: {} }],
+        stopReason: "tool_use",
+        usage: null,
+      }),
+      { json: { id: "msg-malformed", content: "not-an-array" } },
     ]);
 
     const transportWithHeaders = new AnthropicMessagesTransport({
@@ -1463,8 +1121,7 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
     expect(first.toolCalls).toEqual([{ id: "toolu_abc", name: "lookup", arguments: '{"q":"pelen"}' }]);
     expect(requestAt(recording.requests, 0).headers["x-custom-ant"]).toBe("from-headers");
     expect(requestAt(recording.requests, 0).headers["x-api-key"]).toBe(API_KEY);
-    const body0 = bodyOf(requestAt(recording.requests, 0));
-    expect(body0.system).toBe("System instructions");
+    expect(bodyOf(requestAt(recording.requests, 0)).system).toBe("System instructions");
 
     const transportWithTuples = new AnthropicMessagesTransport({
       apiKey: API_KEY,
@@ -1476,50 +1133,24 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
       fetch: recording.fetch,
     });
 
-    const second = await transportWithTuples.complete(
-      requestFor({ messages: [{ role: "user", content: "hi" }] }),
-    );
+    const second = await transportWithTuples.complete(requestFor(hiRequest()));
     expect(second.finishReason).toBe("unknown");
     expect(requestAt(recording.requests, 1).headers["x-tuple-ant"]).toBe("tuple-ok");
 
-    const badToolErr = await transportWithTuples
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-    expect((badToolErr as PelenError).code).toBe("invalid_output");
-
-    const malformedErr = await transportWithTuples
-      .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }))
-      .catch((caught: unknown) => caught);
-    expect((malformedErr as PelenError).code).toBe("invalid_output");
+    expect((await caught(transportWithTuples.complete(requestFor(hiRequest()))) as PelenError).code).toBe("invalid_output");
+    expect((await caught(transportWithTuples.complete(requestFor(hiRequest()))) as PelenError).code).toBe("invalid_output");
 
     // Non-text content parts in system/assistant messages throw invalid_request
-    const badSysErr = await transportWithTuples
-      .complete(
-        requestFor({
-          messages: [
-            {
-              role: "system",
-              content: [{ type: "image", source: { type: "url", url: "https://example.test/i.png" } }],
-            },
-          ],
-        }),
-      )
-      .catch((caught: unknown) => caught);
-    expect((badSysErr as PelenError).code).toBe("invalid_request");
-
-    const badAsstErr = await transportWithTuples
-      .complete(
-        requestFor({
-          messages: [
-            {
-              role: "assistant",
-              content: [{ type: "image", source: { type: "url", url: "https://example.test/i.png" } }],
-            },
-          ],
-        }),
-      )
-      .catch((caught: unknown) => caught);
-    expect((badAsstErr as PelenError).code).toBe("invalid_request");
+    const imagePart: ContentPart = {
+      type: "image",
+      source: { type: "url", url: "https://example.test/i.png" },
+    };
+    for (const role of ["system", "assistant"] as const) {
+      const err = await caught(
+        transportWithTuples.complete(requestFor({ messages: [{ role, content: [imagePart] }] })),
+      );
+      expect((err as PelenError).code).toBe("invalid_request");
+    }
 
     recording.assertExhausted();
   });
@@ -1531,51 +1162,36 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
       sseErrorResponse("invalid_request_error"),
       sseErrorResponse("mystery_error"),
       sseResponse([
-        { event: "ping", data: { type: "ping" } },
+        pingFrame,
         {
           event: "message_start",
           data: { type: "message_start", message: { stop_reason: "end_turn", usage: { input_tokens: 2 } } },
         },
-        {
-          event: "content_block_start",
-          data: { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "hmm" } },
-        },
-        { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
-        {
-          event: "content_block_start",
-          data: { type: "content_block_start", index: 1, content_block: { type: "text", text: "Initial " } },
-        },
-        { event: "content_block_stop", data: { type: "content_block_stop", index: 1 } },
-        {
-          event: "content_block_start",
-          data: {
-            type: "content_block_start",
-            index: 2,
-            content_block: { type: "tool_use", id: "toolu_no_delta", name: "ping_tool", input: { ok: true } },
-          },
-        },
-        { event: "content_block_stop", data: { type: "content_block_stop", index: 2 } },
-        { event: "message_stop", data: { type: "message_stop" } },
+        blockStartFrame(0, { type: "thinking", thinking: "hmm" }),
+        blockStopFrame(0),
+        blockStartFrame(1, { type: "text", text: "Initial " }),
+        blockStopFrame(1),
+        blockStartFrame(2, {
+          type: "tool_use",
+          id: "toolu_no_delta",
+          name: "ping_tool",
+          input: { ok: true },
+        }),
+        blockStopFrame(2),
+        messageStopFrame,
       ]),
       { sse: ["data: {invalid-json\n\n"] },
       { sse: ["data: [1,2,3]\n\n"] },
-      sseResponse([
-        {
-          event: "content_block_start",
-          data: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "", name: "" } },
-        },
-      ]),
+      sseResponse([blockStartFrame(0, { type: "tool_use", id: "", name: "" })]),
     ]);
 
     for (const expected of ["timeout", "auth", "invalid_request", "internal"] as const) {
-      const { error } = await drain(
-        transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-      );
+      const { error } = await drain(transport.stream(requestFor(hiRequest())));
       expect((error as PelenError).code).toBe(expected);
     }
 
     const events = await collect(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }], reasoning: "preserve" })),
+      transport.stream(requestFor({ ...hiRequest(), reasoning: "preserve" })),
     );
     expect(reasoningOf(events)).toBe("hmm");
     expect(textOf(events)).toBe("Initial ");
@@ -1584,9 +1200,7 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
     ]);
 
     for (let i = 0; i < 3; i += 1) {
-      const { error } = await drain(
-        transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-      );
+      const { error } = await drain(transport.stream(requestFor(hiRequest())));
       expect((error as PelenError).code).toBe("invalid_output");
     }
   });
@@ -1596,92 +1210,56 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
     aborted.abort();
     const { transport } = setup([]);
 
-    expect(
-      (
-        (await transport
-          .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }, { signal: aborted.signal }))
-          .catch((e: unknown) => e)) as PelenError
-      ).code,
-    ).toBe("aborted");
-
-    expect(
-      (
-        (await drain(
-          transport.stream(
-            requestFor({ messages: [{ role: "user", content: "hi" }] }, { signal: aborted.signal }),
-          ),
-        )).error as PelenError
-      ).code,
-    ).toBe("aborted");
-
-    expect(
-      (
-        (await transport.listModels({ signal: aborted.signal }).catch((e: unknown) => e)) as PelenError
-      ).code,
-    ).toBe("aborted");
-
+    expect((await caught(transport.complete(requestFor(hiRequest(), { signal: aborted.signal }))) as PelenError).code).toBe("aborted");
+    expect(((await drain(transport.stream(requestFor(hiRequest(), { signal: aborted.signal })))).error as PelenError).code).toBe("aborted");
+    expect((await caught(transport.listModels({ signal: aborted.signal })) as PelenError).code).toBe("aborted");
     expect(await transport.probe({ signal: aborted.signal })).toBe("unreachable");
 
-    const nullBodyTransport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: async () => new Response(null, { status: 200 }),
-    });
-    const nullBodyRes = await drain(
-      nullBodyTransport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
-    expect((nullBodyRes.error as PelenError).code).toBe("invalid_output");
+    const nullBody = setup([], { fetch: async () => new Response(null, { status: 200 }) });
+    expect(((await drain(nullBody.transport.stream(requestFor(hiRequest())))).error as PelenError).code).toBe("invalid_output");
 
     const listSetup = setup([
       { json: { data: [null, { id: "" }, { id: "claude-opus-5-5", display_name: "Opus" }] } },
-      { status: 500, json: { error: { type: "api_error" } } },
+      anthropicError(500, { type: "api_error" }, undefined, {}),
       { networkError: "fetch failed" },
     ]);
     const listed = await listSetup.transport.listModels({ signal: new AbortController().signal });
     expect(listed.map((m) => m.id)).toEqual(["claude-opus-5-5"]);
 
-    const list500 = await listSetup.transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((e: unknown) => e);
-    expect((list500 as PelenError).code).toBe("provider_unavailable");
-
-    const listNet = await listSetup.transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((e: unknown) => e);
-    expect((listNet as PelenError).code).toBe("provider_unavailable");
+    expect((await caught(listSetup.transport.listModels({ signal: new AbortController().signal })) as PelenError).code).toBe("provider_unavailable");
+    expect((await caught(listSetup.transport.listModels({ signal: new AbortController().signal })) as PelenError).code).toBe("provider_unavailable");
   });
 });
 
 describe("AnthropicMessagesTransport.listModels pagination", () => {
   it("follows has_more cursors with an encoded after_id and preserves metadata and auth headers", async () => {
-    const recording = createRecordingFetch([
-      {
-        json: {
-          data: [{ id: "claude-sonnet-5-5", type: "model", display_name: "Claude Sonnet 5.5" }],
-          has_more: true,
-          last_id: "page two/id",
-        },
-      },
-      {
-        json: {
-          data: [{ id: "claude-haiku-5-5", type: "model", display_name: "Claude Haiku 5.5" }],
-          has_more: false,
-        },
-      },
-    ]);
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      anthropicVersion: "2024-11-01",
-      models: [
+    const { transport, recording } = setup(
+      [
         {
-          id: "claude-sonnet-5-5",
-          name: "Configured Sonnet",
-          capabilities: { tools: true },
+          json: {
+            data: [{ id: "claude-sonnet-5-5", type: "model", display_name: "Claude Sonnet 5.5" }],
+            has_more: true,
+            last_id: "page two/id",
+          },
+        },
+        {
+          json: {
+            data: [{ id: "claude-haiku-5-5", type: "model", display_name: "Claude Haiku 5.5" }],
+            has_more: false,
+          },
         },
       ],
-      fetch: recording.fetch,
-    });
+      {
+        anthropicVersion: "2024-11-01",
+        models: [
+          {
+            id: "claude-sonnet-5-5",
+            name: "Configured Sonnet",
+            capabilities: { tools: true },
+          },
+        ],
+      },
+    );
 
     const models = await transport.listModels({ signal: new AbortController().signal });
 
@@ -1715,7 +1293,7 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
   });
 
   it("caps cursor pagination at 10 pages", async () => {
-    const recording = createRecordingFetch(
+    const { transport, recording } = setup(
       Array.from({ length: 10 }, (_, index) => ({
         json: {
           data: [{ id: `claude-page-${index}`, type: "model" }],
@@ -1724,11 +1302,6 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
         },
       })),
     );
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: recording.fetch,
-    });
 
     const models = await transport.listModels({ signal: new AbortController().signal });
 
@@ -1751,12 +1324,7 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
         last_id: `cursor-${pageIndex}`,
       },
     });
-    const recording = createRecordingFetch([page(0), page(1), page(2), page(3)]);
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: recording.fetch,
-    });
+    const { transport, recording } = setup([page(0), page(1), page(2), page(3)]);
 
     const models = await transport.listModels({ signal: new AbortController().signal });
 
@@ -1774,20 +1342,12 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
   ])("rejects a malformed $label envelope with a sanitized PelenError", async ({ response }) => {
     const { transport, recording } = setup([response]);
 
-    const error = await transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_output");
-    expect((error as PelenError).route).toBeUndefined();
-    const serialized = [
-      (error as PelenError).message,
-      String(error),
-      JSON.stringify(error),
-      (error as PelenError).stack ?? "",
-    ].join("\n");
-    expect(serialized).not.toContain(API_KEY);
+    const error = expectPelenError(
+      await caught(transport.listModels({ signal: new AbortController().signal })),
+      "invalid_output",
+      { route: null },
+    );
+    expect(serializedError(error)).not.toContain(API_KEY);
     expect(recording.requests).toHaveLength(1);
     recording.assertExhausted();
   });
@@ -1797,12 +1357,10 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
       { json: { data: [{ id: "claude-sonnet-5-5", type: "model" }], has_more: true } },
     ]);
 
-    const error = await transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_output");
+    expectPelenError(
+      await caught(transport.listModels({ signal: new AbortController().signal })),
+      "invalid_output",
+    );
     expect(recording.requests).toHaveLength(1);
     recording.assertExhausted();
   });
@@ -1825,12 +1383,10 @@ describe("AnthropicMessagesTransport.listModels pagination", () => {
       },
     ]);
 
-    const error = await transport
-      .listModels({ signal: new AbortController().signal })
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_output");
+    expectPelenError(
+      await caught(transport.listModels({ signal: new AbortController().signal })),
+      "invalid_output",
+    );
     expect(recording.requests).toHaveLength(2);
     recording.assertExhausted();
   });
@@ -1857,6 +1413,25 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     },
   } as const;
 
+  function expectNoCacheControl(recording: RecordingFetch, indices: readonly number[]): void {
+    for (const index of indices) {
+      const body = bodyOf(requestAt(recording.requests, index));
+      expect(body.cache_control).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain("cache_control");
+    }
+  }
+
+  const invalidRequest = (
+    status: number,
+    message: string,
+    param?: string,
+  ): SyntheticResponse =>
+    anthropicError(status, {
+      type: "invalid_request_error",
+      ...(param !== undefined ? { param } : {}),
+      message,
+    });
+
   it("enables top-level ephemeral cache_control by default for complete and stream without mutating system, tools, or messages", async () => {
     const { transport, recording } = setup([
       messageResponse(),
@@ -1875,21 +1450,15 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     await collect(transport.stream(requestFor(req)));
 
     expect(recording.requests).toHaveLength(2);
-
     for (const index of [0, 1]) {
       const body = bodyOf(requestAt(recording.requests, index));
       expect(body.cache_control).toEqual({ type: "ephemeral" });
       expect(body.system).toBe("You are helpful.");
       expect(body.tools).toEqual([
-        {
-          name: "get_weather",
-          description: "Get the weather",
-          input_schema: weatherTool.inputSchema,
-        },
+        { name: "get_weather", description: "Get the weather", input_schema: weatherTool.inputSchema },
       ]);
       expect(body.messages).toEqual([{ role: "user", content: "Hello" }]);
     }
-
     recording.assertExhausted();
   });
 
@@ -1942,25 +1511,14 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     await collect(transport.stream(requestFor(req)));
 
     expect(recording.requests).toHaveLength(2);
-    for (const index of [0, 1]) {
-      const body = bodyOf(requestAt(recording.requests, index));
-      expect(body.cache_control).toBeUndefined();
-      expect(JSON.stringify(body)).not.toContain("cache_control");
-    }
+    expectNoCacheControl(recording, [0, 1]);
     recording.assertExhausted();
   });
 
   it("emits no cache_control anywhere when model capabilities.promptCache is false", async () => {
     const { transport, recording } = setup(
       [messageResponse(), sseResponse(textStreamFrames(["Hi"]))],
-      {
-        models: [
-          {
-            id: ANTHROPIC_MODEL,
-            capabilities: { promptCache: false },
-          },
-        ],
-      },
+      { models: [{ id: ANTHROPIC_MODEL, capabilities: { promptCache: false } }] },
     );
 
     const req: CompletionRequest = {
@@ -1976,83 +1534,43 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     await collect(transport.stream(requestFor(req)));
 
     expect(recording.requests).toHaveLength(2);
-    for (const index of [0, 1]) {
-      const body = bodyOf(requestAt(recording.requests, index));
-      expect(body.cache_control).toBeUndefined();
-      expect(JSON.stringify(body)).not.toContain("cache_control");
-    }
+    expectNoCacheControl(recording, [0, 1]);
     recording.assertExhausted();
   });
 
   it.each([
     {
       label: "HTTP 400 with error.param ttl",
-      rejection: {
-        status: 400,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            param: "ttl",
-            message: "Unsupported parameter",
-          },
-        },
-      } satisfies SyntheticResponse,
+      rejection: invalidRequest(400, "Unsupported parameter", "ttl"),
     },
     {
       label: "HTTP 422 with error.message mentioning ttl without param",
-      rejection: {
-        status: 422,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            message: "Invalid field ttl in cache_control",
-          },
-        },
-      } satisfies SyntheticResponse,
+      rejection: invalidRequest(422, "Invalid field ttl in cache_control"),
     },
   ])("downgrades extended ttl and memoizes per model on $label", async ({ rejection }) => {
     const { transport, recording } = setup([rejection, messageResponse(), messageResponse()]);
-
     const req: CompletionRequest = {
       messages: [{ role: "user", content: "Hello" }],
       promptCache: { mode: "auto", retention: "extended" },
     };
 
-    const first = await transport.complete(requestFor(req));
-    expect(first.text).toBe("Hello");
+    expect((await transport.complete(requestFor(req))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(2);
     expect(bodyOf(requestAt(recording.requests, 0)).cache_control).toEqual({
       type: "ephemeral",
       ttl: "1h",
     });
-    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
-      type: "ephemeral",
-    });
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({ type: "ephemeral" });
 
-    const second = await transport.complete(requestFor(req));
-    expect(second.text).toBe("Hello");
+    expect((await transport.complete(requestFor(req))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(3);
-    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toEqual({
-      type: "ephemeral",
-    });
+    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toEqual({ type: "ephemeral" });
     recording.assertExhausted();
   });
 
   it("falls back from top-level to block-level with up to 3 breakpoints and memoizes", async () => {
     const { transport, recording } = setup([
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            param: "cache_control",
-            message: "Top-level cache_control is not supported",
-          },
-        },
-      },
+      invalidRequest(400, "Top-level cache_control is not supported", "cache_control"),
       messageResponse(),
       messageResponse(),
     ]);
@@ -2070,12 +1588,9 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     const messagesSnapshot = structuredClone(req.messages);
     const toolsSnapshot = structuredClone(req.tools);
 
-    const first = await transport.complete(requestFor(req));
-    expect(first.text).toBe("Hello");
+    expect((await transport.complete(requestFor(req))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(2);
-
-    const firstBody = bodyOf(requestAt(recording.requests, 0));
-    expect(firstBody.cache_control).toEqual({ type: "ephemeral" });
+    expect(bodyOf(requestAt(recording.requests, 0)).cache_control).toEqual({ type: "ephemeral" });
 
     const retryBody = bodyOf(requestAt(recording.requests, 1));
     expect(retryBody.cache_control).toBeUndefined();
@@ -2083,11 +1598,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       { type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } },
     ]);
     expect(retryBody.tools).toEqual([
-      {
-        name: "get_weather",
-        description: "Get the weather",
-        input_schema: weatherTool.inputSchema,
-      },
+      { name: "get_weather", description: "Get the weather", input_schema: weatherTool.inputSchema },
       {
         name: "lookup_doc",
         description: "Lookup a document",
@@ -2111,8 +1622,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     expect(req.tools).toEqual(toolsSnapshot);
 
     // Subsequent call goes straight to block-level in 1 request.
-    const second = await transport.complete(requestFor(req));
-    expect(second.text).toBe("Hello");
+    expect((await transport.complete(requestFor(req))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(3);
     const thirdBody = bodyOf(requestAt(recording.requests, 2));
     expect(thirdBody.cache_control).toBeUndefined();
@@ -2124,16 +1634,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
 
   it("walks messages backward in block-level mode skipping empty text and tool_use blocks", async () => {
     const { transport, recording } = setup([
-      {
-        status: 422,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            message: "Unknown top-level field cache_control",
-          },
-        },
-      },
+      invalidRequest(422, "Unknown top-level field cache_control"),
       messageResponse(),
       messageResponse(),
       messageResponse(),
@@ -2196,8 +1697,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       }),
     );
 
-    const bodyB = bodyOf(requestAt(recording.requests, 2));
-    expect(messagesOf(bodyB)[0]).toEqual({
+    expect(messagesOf(bodyOf(requestAt(recording.requests, 2)))[0]).toEqual({
       role: "user",
       content: [
         {
@@ -2228,8 +1728,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       }),
     );
 
-    const bodyC = bodyOf(requestAt(recording.requests, 3));
-    expect(messagesOf(bodyC)[0]).toEqual({
+    expect(messagesOf(bodyOf(requestAt(recording.requests, 3)))[0]).toEqual({
       role: "user",
       content: [
         {
@@ -2246,34 +1745,9 @@ describe("AnthropicMessagesTransport prompt caching", () => {
 
   it("falls back from block-level to none and caps worst-case extended chain at 4 HTTP requests", async () => {
     const { transport, recording } = setup([
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: { type: "invalid_request_error", param: "ttl", message: "ttl not supported" },
-        },
-      },
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            param: "cache_control",
-            message: "top-level cache_control not supported",
-          },
-        },
-      },
-      {
-        status: 422,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            message: "block-level cache_control not supported",
-          },
-        },
-      },
+      invalidRequest(400, "ttl not supported", "ttl"),
+      invalidRequest(400, "top-level cache_control not supported", "cache_control"),
+      invalidRequest(422, "block-level cache_control not supported"),
       messageResponse(),
       messageResponse(),
     ]);
@@ -2287,8 +1761,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       promptCache: { mode: "auto", retention: "extended" },
     };
 
-    const first = await transport.complete(requestFor(req));
-    expect(first.text).toBe("Hello");
+    expect((await transport.complete(requestFor(req))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(4);
 
     // Attempt 0: top-level with ttl
@@ -2297,51 +1770,34 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       ttl: "1h",
     });
     // Attempt 1: top-level without ttl
-    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
-      type: "ephemeral",
-    });
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({ type: "ephemeral" });
     // Attempt 2: block-level without ttl
     const blockBody = bodyOf(requestAt(recording.requests, 2));
     expect(blockBody.cache_control).toBeUndefined();
     expect(JSON.stringify(blockBody)).toContain('"cache_control":{"type":"ephemeral"}');
     // Attempt 3: none (no cache_control anywhere)
-    const noneBody = bodyOf(requestAt(recording.requests, 3));
-    expect(noneBody.cache_control).toBeUndefined();
-    expect(JSON.stringify(noneBody)).not.toContain("cache_control");
+    expectNoCacheControl(recording, [3]);
 
     // Subsequent call goes straight to none in 1 request.
-    const second = await transport.complete(requestFor(req));
-    expect(second.text).toBe("Hello");
+    expect((await transport.complete(requestFor(req))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(5);
-    const futureBody = bodyOf(requestAt(recording.requests, 4));
-    expect(futureBody.cache_control).toBeUndefined();
-    expect(JSON.stringify(futureBody)).not.toContain("cache_control");
+    expectNoCacheControl(recording, [4]);
 
     recording.assertExhausted();
   });
 
   it("fast-fails on a generic non-cache HTTP 400 without retrying or mutating the memo", async () => {
     const { transport, recording } = setup([
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            param: "max_tokens",
-            message: "max_tokens must be positive",
-          },
-        },
-      },
+      invalidRequest(400, "max_tokens must be positive", "max_tokens"),
       messageResponse(),
     ]);
 
-    const error = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "Hello" }], maxTokens: 0 }))
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("invalid_request");
+    expectPelenError(
+      await caught(
+        transport.complete(requestFor({ messages: [{ role: "user", content: "Hello" }], maxTokens: 0 })),
+      ),
+      "invalid_request",
+    );
     expect(recording.requests).toHaveLength(1);
 
     // Next valid call still uses top-level cache_control.
@@ -2350,55 +1806,36 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     );
     expect(next.text).toBe("Hello");
     expect(recording.requests).toHaveLength(2);
-    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({
-      type: "ephemeral",
-    });
+    expect(bodyOf(requestAt(recording.requests, 1)).cache_control).toEqual({ type: "ephemeral" });
     recording.assertExhausted();
   });
 
   it("preserves OpenCode Go MissingSessionID precedence over cache_control rejection in complete and stream", async () => {
-    const missingSessionResponse: SyntheticResponse = {
-      status: 400,
-      json: {
-        type: "MissingSessionID",
-        error: {
-          type: "invalid_request_error",
-          param: "cache_control",
-          message: "cache_control unsupported",
-        },
-      },
-    };
+    const missingSessionResponse = anthropicError(
+      400,
+      { type: "invalid_request_error", param: "cache_control", message: "cache_control unsupported" },
+      undefined,
+      { type: "MissingSessionID" },
+    );
 
     const { transport, recording } = setup(
       [missingSessionResponse, missingSessionResponse, messageResponse()],
       { providerKind: "opencode-go" },
     );
+    const hello = { messages: [{ role: "user" as const, content: "Hello" }] };
 
-    const completeError = await transport
-      .complete(requestFor({ messages: [{ role: "user", content: "Hello" }] }))
-      .catch((caught: unknown) => caught);
-
-    expect(completeError).toBeInstanceOf(PelenError);
-    expect((completeError as PelenError).code).toBe("configuration");
+    expectPelenError(await caught(transport.complete(requestFor(hello))), "configuration");
     expect(recording.requests).toHaveLength(1);
 
-    const streamResult = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
-    );
+    const streamResult = await drain(transport.stream(requestFor(hello)));
     expect(streamResult.collected).toEqual([]);
-    expect(streamResult.error).toBeInstanceOf(PelenError);
-    expect((streamResult.error as PelenError).code).toBe("configuration");
+    expectPelenError(streamResult.error, "configuration");
     expect(recording.requests).toHaveLength(2);
 
     // Neither call wrote to the memo: a subsequent call still uses top-level cache_control.
-    const ok = await transport.complete(
-      requestFor({ messages: [{ role: "user", content: "Hello" }] }),
-    );
-    expect(ok.text).toBe("Hello");
+    expect((await transport.complete(requestFor(hello))).text).toBe("Hello");
     expect(recording.requests).toHaveLength(3);
-    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toEqual({
-      type: "ephemeral",
-    });
+    expect(bodyOf(requestAt(recording.requests, 2)).cache_control).toEqual({ type: "ephemeral" });
     recording.assertExhausted();
   });
 
@@ -2406,9 +1843,7 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     const controller = new AbortController();
     let fetchCalls = 0;
 
-    const transport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
+    const { transport } = setup([], {
       fetch: async () => {
         fetchCalls += 1;
         controller.abort();
@@ -2426,30 +1861,20 @@ describe("AnthropicMessagesTransport prompt caching", () => {
       },
     });
 
-    const error = await transport
-      .complete(
-        requestFor({ messages: [{ role: "user", content: "Hello" }] }, { signal: controller.signal }),
-      )
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PelenError);
-    expect((error as PelenError).code).toBe("aborted");
+    expectPelenError(
+      await caught(
+        transport.complete(
+          requestFor({ messages: [{ role: "user", content: "Hello" }] }, { signal: controller.signal }),
+        ),
+      ),
+      "aborted",
+    );
     expect(fetchCalls).toBe(1);
   });
 
   it("supports streaming fallback before any SSE frame is read and never retries after HTTP 200 SSE error", async () => {
     const fallbackSetup = setup([
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            param: "cache_control",
-            message: "top-level cache_control unsupported",
-          },
-        },
-      },
+      invalidRequest(400, "top-level cache_control unsupported", "cache_control"),
       sseResponse(textStreamFrames(["Hi"])),
     ]);
 
@@ -2478,31 +1903,16 @@ describe("AnthropicMessagesTransport prompt caching", () => {
 
     // SSE error after HTTP 200 never triggers a cache retry or memo downgrade.
     const sseErrSetup = setup([
-      sseResponse([
-        {
-          event: "error",
-          data: {
-            type: "error",
-            error: {
-              type: "invalid_request_error",
-              message: "cache_control rejected mid-stream",
-            },
-          },
-        },
-      ]),
+      sseErrorResponse("invalid_request_error", "cache_control rejected mid-stream"),
       sseResponse(textStreamFrames(["Recovered"])),
     ]);
+    const hello = { messages: [{ role: "user" as const, content: "Hello" }] };
 
-    const failed = await drain(
-      sseErrSetup.transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
-    );
-    expect(failed.error).toBeInstanceOf(PelenError);
-    expect((failed.error as PelenError).code).toBe("invalid_request");
+    const failed = await drain(sseErrSetup.transport.stream(requestFor(hello)));
+    expectPelenError(failed.error, "invalid_request");
     expect(sseErrSetup.recording.requests).toHaveLength(1);
 
-    const next = await collect(
-      sseErrSetup.transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
-    );
+    const next = await collect(sseErrSetup.transport.stream(requestFor(hello)));
     expect(textOf(next)).toBe("Recovered");
     expect(sseErrSetup.recording.requests).toHaveLength(2);
     expect(bodyOf(requestAt(sseErrSetup.recording.requests, 1)).cache_control).toEqual({
@@ -2516,24 +1926,8 @@ describe("AnthropicMessagesTransport prompt caching", () => {
     const modelBRoute: Route = { provider: "anthropic", model: "claude-haiku-5-5" };
 
     const { transport, recording } = setup([
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: { type: "invalid_request_error", param: "ttl", message: "ttl unsupported" },
-        },
-      },
-      {
-        status: 400,
-        json: {
-          type: "error",
-          error: {
-            type: "invalid_request_error",
-            param: "cache_control",
-            message: "top-level cache_control unsupported",
-          },
-        },
-      },
+      invalidRequest(400, "ttl unsupported", "ttl"),
+      invalidRequest(400, "top-level cache_control unsupported", "cache_control"),
       messageResponse(),
       messageResponse(),
     ]);
@@ -2561,115 +1955,53 @@ describe("AnthropicMessagesTransport prompt caching", () => {
 describe("AnthropicMessagesTransport OpenCode Go SSE usage limits", () => {
   it("classifies OpenCode Go GoUsageLimitError SSE events as rate_limited only for opencode-go", async () => {
     const goRoute: Route = { provider: "opencode-go", model: "claude-haiku-5-5" };
-    const errorFrame: Frame = {
-      event: "error",
-      data: { type: "error", error: { name: "GoUsageLimitError", message: "quota reached" } },
-    };
+    const errorFrame = sseErrorFrame({ name: "GoUsageLimitError", message: "quota reached" });
 
-    const goRecording = createRecordingFetch([sseResponse([errorFrame])]);
-    const goTransport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: goRecording.fetch,
-      providerKind: "opencode-go",
-    });
-    const goResult = await drain(
-      goTransport.stream(
-        requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: goRoute }),
-      ),
-    );
+    const goSetup = setup([sseResponse([errorFrame])], { providerKind: "opencode-go" });
+    const goResult = await drain(goSetup.transport.stream(requestFor(hiRequest(), { route: goRoute })));
     expect(goResult.collected).toEqual([]);
-    expect(goResult.error).toBeInstanceOf(PelenError);
-    expect((goResult.error as PelenError).code).toBe("rate_limited");
+    expectPelenError(goResult.error, "rate_limited");
 
-    const anthropicRecording = createRecordingFetch([sseResponse([errorFrame])]);
-    const anthropicTransport = new AnthropicMessagesTransport({
-      apiKey: API_KEY,
-      baseURL: BASE_URL,
-      fetch: anthropicRecording.fetch,
-      providerKind: "anthropic",
-    });
-    const anthropicResult = await drain(
-      anthropicTransport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
+    const anthropicSetup = setup([sseResponse([errorFrame])], { providerKind: "anthropic" });
+    const anthropicResult = await drain(anthropicSetup.transport.stream(requestFor(hiRequest())));
     expect(anthropicResult.collected).toEqual([]);
-    expect(anthropicResult.error).toBeInstanceOf(PelenError);
-    expect((anthropicResult.error as PelenError).code).toBe("internal");
+    expectPelenError(anthropicResult.error, "internal");
   });
 
   it("classifies dual-field SSE error events using both code and type and forwards param", async () => {
     const { transport } = setup([
+      sseResponse([sseErrorFrame({ type: "error", code: "rate_limit_error", message: "slow down" })]),
       sseResponse([
-        {
-          event: "error",
-          data: {
-            type: "error",
-            error: { type: "error", code: "rate_limit_error", message: "slow down" },
-          },
-        },
+        sseErrorFrame({ type: "rate_limit_error", code: "vendor_subcode", message: "slow down" }),
       ]),
       sseResponse([
-        {
-          event: "error",
-          data: {
-            type: "error",
-            error: { type: "rate_limit_error", code: "vendor_subcode", message: "slow down" },
-          },
-        },
+        sseErrorFrame({
+          type: "invalid_request_error",
+          code: "unsupported_parameter",
+          param: "prompt_cache_key",
+          message: "unsupported",
+        }),
       ]),
       sseResponse([
-        {
-          event: "error",
-          data: {
-            type: "error",
-            error: {
-              type: "invalid_request_error",
-              code: "unsupported_parameter",
-              param: "prompt_cache_key",
-              message: "unsupported",
-            },
-          },
-        },
-      ]),
-      sseResponse([
-        {
-          event: "error",
-          data: {
-            type: "error",
-            error: {
-              type: "invalid_request_error",
-              code: "unsupported_value",
-              param: "temperature",
-              message: "unsupported temperature",
-            },
-          },
-        },
+        sseErrorFrame({
+          type: "invalid_request_error",
+          code: "unsupported_value",
+          param: "temperature",
+          message: "unsupported temperature",
+        }),
       ]),
     ]);
 
-    const codeRecognized = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
-    expect(codeRecognized.error).toBeInstanceOf(PelenError);
-    expect((codeRecognized.error as PelenError).code).toBe("rate_limited");
+    expectPelenError((await drain(transport.stream(requestFor(hiRequest())))).error, "rate_limited");
+    expectPelenError((await drain(transport.stream(requestFor(hiRequest())))).error, "rate_limited");
 
-    const typeRecognized = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
-    expect(typeRecognized.error).toBeInstanceOf(PelenError);
-    expect((typeRecognized.error as PelenError).code).toBe("rate_limited");
-
-    const paramForwarded = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
-    );
-    expect(paramForwarded.error).toBeInstanceOf(PelenError);
-    expect((paramForwarded.error as PelenError).code).toBe("unsupported_capability");
+    const paramForwarded = await drain(transport.stream(requestFor(hiRequest())));
+    expectPelenError(paramForwarded.error, "unsupported_capability");
     expect(isNonResponseFormatCapabilityError(paramForwarded.error)).toBe(true);
 
-    const unrelatedParam = await drain(
-      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    expectPelenError(
+      (await drain(transport.stream(requestFor(hiRequest())))).error,
+      "invalid_request",
     );
-    expect(unrelatedParam.error).toBeInstanceOf(PelenError);
-    expect((unrelatedParam.error as PelenError).code).toBe("invalid_request");
   });
 });

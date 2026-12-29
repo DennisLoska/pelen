@@ -1,17 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   anthropic,
   createRouter,
-  custom,
   PelenError,
   ModelNotAllowedError,
   openai,
   RoutesExhaustedError,
 } from "../../../src/ai/index.js";
-import type { ModelMatcher, RouterEvent, StreamEvent, Transport } from "../../../src/ai/types.js";
+import type { RouterEvent, StreamEvent, Transport } from "../../../src/ai/types.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import type { FakeTransport, FakeStreamScript } from "../helpers/fake-transport.js";
 import { createRecordingFetch, sseData } from "../helpers/fetch.js";
+import {
+  anthropicSseEvent,
+  captureRejection,
+  installCleanCredentialEnv,
+  openaiSseChunk,
+  providerFor,
+} from "../helpers/router.js";
 import {
   TEST_EPOCH_MS,
   collectStream,
@@ -23,46 +30,54 @@ import {
   scriptedProvider,
   testClock,
 } from "../../../src/testing/index.js";
+import { collect } from "../../helpers/async.js";
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] };
+const capture = (promise: Promise<unknown>): Promise<unknown> =>
+  captureRejection(promise, "expected the stream to reject");
 
-const CREDENTIAL_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "OPENCODE_API_KEY",
-] as const;
+installCleanCredentialEnv();
 
-const savedEnv = new Map<string, string | undefined>();
+afterEach(() => {
+  vi.useRealTimers();
+});
 
-function providerFor(
-  id: string,
-  transport: Transport,
-  options: { allow?: readonly ModelMatcher[] } = {},
-): ReturnType<typeof custom> {
-  return custom({
-    id,
-    defaultModel: `${id}-default`,
-    transport,
-    ...(options.allow !== undefined ? { allow: options.allow } : {}),
+const UNUSED_STREAM: FakeStreamScript = [{ type: "start" }, { type: "text-delta", text: "unused" }, { type: "finish" }];
+const EMPTY_OK_STREAM: FakeStreamScript = [{ type: "start" }, { type: "finish" }];
+
+function pair(
+  primaryScript: FakeStreamScript,
+  secondaryScript: FakeStreamScript = EMPTY_OK_STREAM,
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+): { router: ReturnType<typeof createRouter>; primary: FakeTransport; secondary: FakeTransport } {
+  const primary = fakeTransport({ streamScripts: [primaryScript] });
+  const secondary = fakeTransport({ streamScripts: [secondaryScript] });
+  const router = createRouter({
+    providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    ...routerOptions,
   });
+  return { router, primary, secondary };
 }
 
-async function collect(iterable: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
-  const events: StreamEvent[] = [];
-  for await (const event of iterable) {
-    events.push(event);
-  }
-  return events;
+function textOf(events: readonly StreamEvent[]): string {
+  return events.flatMap((event) => (event.type === "text-delta" ? [event.text] : [])).join("");
 }
 
-async function capture(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
+function openaiFallbackSse(text: string, id = "chatcmpl-fallback", model = "gpt-4.1"): string[] {
+  return [
+    openaiSseChunk({ role: "assistant", content: text }, { id, model }),
+    openaiSseChunk({}, { id, model, finishReason: "stop" }),
+    sseData("[DONE]"),
+  ];
+}
 
-  throw new Error("expected the stream to reject");
+function anthropicToOpenaiRouter(fetch: typeof globalThis.fetch): ReturnType<typeof createRouter> {
+  return createRouter({
+    providers: [
+      anthropic({ apiKey: "ant-key", defaultModel: "claude-sonnet-5-5", fetch }),
+      openai({ apiKey: "oai-key", defaultModel: "gpt-4.1", fetch }),
+    ],
+  });
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {
@@ -77,24 +92,6 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 
   throw new Error("condition was not satisfied in time");
 }
-
-beforeEach(() => {
-  savedEnv.clear();
-  for (const key of CREDENTIAL_ENV_KEYS) {
-    savedEnv.set(key, process.env[key]);
-    delete process.env[key];
-  }
-});
-
-afterEach(() => {
-  for (const [key, value] of savedEnv) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-});
 
 describe("router.stream", () => {
   it("falls back on rate_limited before the first caller-visible event", async () => {
@@ -125,15 +122,10 @@ describe("router.stream", () => {
   });
 
   it("falls back on provider_unavailable before the first caller-visible event", async () => {
-    const primary = fakeTransport({
-      streamScripts: [{ error: new PelenError("provider_unavailable") }],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "ok" }, { type: "finish" }]],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair(
+      { error: new PelenError("provider_unavailable") },
+      [{ type: "start" }, { type: "text-delta", text: "ok" }, { type: "finish" }],
+    );
 
     const events = await collect(router.stream(REQUEST));
 
@@ -155,15 +147,10 @@ describe("router.stream", () => {
     ],
     ["tool-call", [{ type: "tool-call", toolCall: { id: "call_1", name: "lookup", arguments: "{}" } }] as const],
   ] as const)("terminates without fallback after emitting %s", async (type, prefix) => {
-    const primary = fakeTransport({
-      streamScripts: [[...prefix, { type: "throw", error: new PelenError("rate_limited") }]],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "unused" }, { type: "finish" }]],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, secondary } = pair(
+      [...prefix, { type: "throw", error: new PelenError("rate_limited") }],
+      UNUSED_STREAM,
+    );
 
     const iterator = router.stream(REQUEST)[Symbol.asyncIterator]();
     const first = await iterator.next();
@@ -260,16 +247,11 @@ describe("router.stream", () => {
   });
 
   it("honors maxAttempts across pre-output fallbacks", async () => {
-    const primary = fakeTransport({
-      streamScripts: [{ error: new PelenError("rate_limited") }],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "finish" }]],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      policy: { maxAttempts: 1 },
-    });
+    const { router, secondary } = pair(
+      { error: new PelenError("rate_limited") },
+      EMPTY_OK_STREAM,
+      { policy: { maxAttempts: 1 } },
+    );
 
     const error = await capture(collect(router.stream(REQUEST)));
 
@@ -374,58 +356,23 @@ describe("router.stream", () => {
       const recording = createRecordingFetch([
         {
           sse: [
-            `event: error\ndata: ${JSON.stringify({
+            anthropicSseEvent("error", {
               type: "error",
               error: { type: errorType, message: "transient sse error" },
-            })}\n\n`,
+            }),
           ],
         },
-        {
-          sse: [
-            sseData({
-              id: "chatcmpl-fallback",
-              object: "chat.completion.chunk",
-              created: 1,
-              model: "gpt-4.1",
-              choices: [{ index: 0, delta: { role: "assistant", content: "from fallback" }, finish_reason: null }],
-            }),
-            sseData({
-              id: "chatcmpl-fallback",
-              object: "chat.completion.chunk",
-              created: 1,
-              model: "gpt-4.1",
-              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-            }),
-            sseData("[DONE]"),
-          ],
-        },
+        { sse: openaiFallbackSse("from fallback") },
       ]);
 
-      const router = createRouter({
-        providers: [
-          anthropic({
-            apiKey: "ant-key",
-            defaultModel: "claude-sonnet-5-5",
-            fetch: recording.fetch,
-          }),
-          openai({
-            apiKey: "oai-key",
-            defaultModel: "gpt-4.1",
-            fetch: recording.fetch,
-          }),
-        ],
-      });
+      const router = anthropicToOpenaiRouter(recording.fetch);
 
       const events = await collect(router.stream(REQUEST));
 
       expect(events.filter((event) => event.type === "start")).toEqual([
         { type: "start", route: { provider: "openai", model: "gpt-4.1" } },
       ]);
-      expect(
-        events
-          .flatMap((event) => (event.type === "text-delta" ? [event.text] : []))
-          .join(""),
-      ).toBe("from fallback");
+      expect(textOf(events)).toBe("from fallback");
       expect(events.filter((event) => event.type === "finish")).toEqual([
         {
           type: "finish",
@@ -442,7 +389,7 @@ describe("router.stream", () => {
     const recording = createRecordingFetch([
       {
         sse: [
-          `event: message_start\ndata: ${JSON.stringify({
+          anthropicSseEvent("message_start", {
             type: "message_start",
             message: {
               id: "msg_overloaded",
@@ -453,60 +400,25 @@ describe("router.stream", () => {
               stop_reason: null,
               usage: { input_tokens: 10 },
             },
-          })}\n\n`,
-          `event: ping\ndata: ${JSON.stringify({ type: "ping" })}\n\n`,
-          `event: error\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("ping", { type: "ping" }),
+          anthropicSseEvent("error", {
             type: "error",
             error: { type: "overloaded_error", message: "overloaded" },
-          })}\n\n`,
+          }),
         ],
       },
-      {
-        sse: [
-          sseData({
-            id: "chatcmpl-fallback",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: { role: "assistant", content: "from fallback" }, finish_reason: null }],
-          }),
-          sseData({
-            id: "chatcmpl-fallback",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-          }),
-          sseData("[DONE]"),
-        ],
-      },
+      { sse: openaiFallbackSse("from fallback") },
     ]);
 
-    const router = createRouter({
-      providers: [
-        anthropic({
-          apiKey: "ant-key",
-          defaultModel: "claude-sonnet-5-5",
-          fetch: recording.fetch,
-        }),
-        openai({
-          apiKey: "oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: recording.fetch,
-        }),
-      ],
-    });
+    const router = anthropicToOpenaiRouter(recording.fetch);
 
     const events = await collect(router.stream(REQUEST));
 
     expect(events.filter((event) => event.type === "start")).toEqual([
       { type: "start", route: { provider: "openai", model: "gpt-4.1" } },
     ]);
-    expect(
-      events
-        .flatMap((event) => (event.type === "text-delta" ? [event.text] : []))
-        .join(""),
-    ).toBe("from fallback");
+    expect(textOf(events)).toBe("from fallback");
     expect(events.filter((event) => event.type === "finish")).toEqual([
       {
         type: "finish",
@@ -522,13 +434,7 @@ describe("router.stream", () => {
     const fallbackRecording = createRecordingFetch([
       {
         sse: [
-          sseData({
-            id: "chatcmpl-backup",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: { content: "recovered" }, finish_reason: "stop" }],
-          }),
+          openaiSseChunk({ content: "recovered" }, { id: "chatcmpl-backup", finishReason: "stop" }),
           sseData("[DONE]"),
         ],
       },
@@ -570,11 +476,7 @@ describe("router.stream", () => {
     expect(events.filter((event) => event.type === "start")).toEqual([
       { type: "start", route: { provider: "openai-backup", model: "gpt-4.1" } },
     ]);
-    expect(
-      events
-        .flatMap((event) => (event.type === "text-delta" ? [event.text] : []))
-        .join(""),
-    ).toBe("recovered");
+    expect(textOf(events)).toBe("recovered");
     fallbackRecording.assertExhausted();
   });
 
@@ -637,15 +539,10 @@ describe("router.stream", () => {
   });
 
   it("falls over to the edited second model when the first provider fails before output", async () => {
-    const primary = fakeTransport({
-      streamScripts: [{ error: new PelenError("provider_unavailable") }],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "ok" }, { type: "finish" }]],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair(
+      { error: new PelenError("provider_unavailable") },
+      [{ type: "start" }, { type: "text-delta", text: "ok" }, { type: "finish" }],
+    );
 
     const events = await collect(
       router.stream({
@@ -671,21 +568,14 @@ describe("router.stream", () => {
   });
 
   it("stops instead of falling over when the edited first model fails after a text delta", async () => {
-    const primary = fakeTransport({
-      streamScripts: [
-        [
-          { type: "start" },
-          { type: "text-delta", text: "partial" },
-          { type: "throw", error: new PelenError("rate_limited") },
-        ],
+    const { router, primary, secondary } = pair(
+      [
+        { type: "start" },
+        { type: "text-delta", text: "partial" },
+        { type: "throw", error: new PelenError("rate_limited") },
       ],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "unused" }, { type: "finish" }]],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+      UNUSED_STREAM,
+    );
 
     const stream = router.stream({
       ...REQUEST,
@@ -716,26 +606,15 @@ describe("router.stream", () => {
     const openaiFetch = createRecordingFetch([
       {
         sse: [
-          sseData({
-            id: "chatcmpl-prelude",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
-          }),
-          sseData({
-            error: {
-              type: "permission_error",
-              message: "Model access is disabled",
-            },
-          }),
+          openaiSseChunk({ role: "assistant" }, { id: "chatcmpl-prelude" }),
+          sseData({ error: { type: "permission_error", message: "Model access is disabled" } }),
         ],
       },
     ]);
     const anthropicFetch = createRecordingFetch([
       {
         sse: [
-          `event: message_start\ndata: ${JSON.stringify({
+          anthropicSseEvent("message_start", {
             type: "message_start",
             message: {
               id: "msg_backup",
@@ -746,43 +625,35 @@ describe("router.stream", () => {
               stop_reason: null,
               usage: { input_tokens: 5 },
             },
-          })}\n\n`,
-          `event: content_block_start\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("content_block_start", {
             type: "content_block_start",
             index: 0,
             content_block: { type: "text", text: "" },
-          })}\n\n`,
-          `event: content_block_delta\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("content_block_delta", {
             type: "content_block_delta",
             index: 0,
             delta: { type: "text_delta", text: "Hello from Anthropic" },
-          })}\n\n`,
-          `event: content_block_stop\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("content_block_stop", {
             type: "content_block_stop",
             index: 0,
-          })}\n\n`,
-          `event: message_delta\ndata: ${JSON.stringify({
+          }),
+          anthropicSseEvent("message_delta", {
             type: "message_delta",
             delta: { stop_reason: "end_turn" },
             usage: { output_tokens: 3 },
-          })}\n\n`,
-          `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+          }),
+          anthropicSseEvent("message_stop", { type: "message_stop" }),
         ],
       },
     ]);
 
     const router = createRouter({
       providers: [
-        openai({
-          apiKey: "oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: openaiFetch.fetch,
-        }),
-        anthropic({
-          apiKey: "ant-key",
-          defaultModel: "claude-haiku-5-5",
-          fetch: anthropicFetch.fetch,
-        }),
+        openai({ apiKey: "oai-key", defaultModel: "gpt-4.1", fetch: openaiFetch.fetch }),
+        anthropic({ apiKey: "ant-key", defaultModel: "claude-haiku-5-5", fetch: anthropicFetch.fetch }),
       ],
     });
 
@@ -790,11 +661,7 @@ describe("router.stream", () => {
     expect(events.filter((event) => event.type === "start")).toEqual([
       { type: "start", route: { provider: "anthropic", model: "claude-haiku-5-5" } },
     ]);
-    expect(
-      events
-        .flatMap((event) => (event.type === "text-delta" ? [event.text] : []))
-        .join(""),
-    ).toBe("Hello from Anthropic");
+    expect(textOf(events)).toBe("Hello from Anthropic");
     expect(openaiFetch.requests).toHaveLength(1);
     expect(anthropicFetch.requests).toHaveLength(1);
     openaiFetch.assertExhausted();
@@ -805,26 +672,9 @@ describe("router.stream", () => {
     const openaiFetch = createRecordingFetch([
       {
         sse: [
-          sseData({
-            id: "chatcmpl-partial",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
-          }),
-          sseData({
-            id: "chatcmpl-partial",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: "gpt-4.1",
-            choices: [{ index: 0, delta: { content: "partial" }, finish_reason: null }],
-          }),
-          sseData({
-            error: {
-              type: "server_error",
-              message: "boom",
-            },
-          }),
+          openaiSseChunk({ role: "assistant" }, { id: "chatcmpl-partial" }),
+          openaiSseChunk({ content: "partial" }, { id: "chatcmpl-partial" }),
+          sseData({ error: { type: "server_error", message: "boom" } }),
         ],
       },
     ]);
@@ -832,16 +682,8 @@ describe("router.stream", () => {
 
     const router = createRouter({
       providers: [
-        openai({
-          apiKey: "oai-key",
-          defaultModel: "gpt-4.1",
-          fetch: openaiFetch.fetch,
-        }),
-        anthropic({
-          apiKey: "ant-key",
-          defaultModel: "claude-haiku-5-5",
-          fetch: anthropicFetch.fetch,
-        }),
+        openai({ apiKey: "oai-key", defaultModel: "gpt-4.1", fetch: openaiFetch.fetch }),
+        anthropic({ apiKey: "ant-key", defaultModel: "claude-haiku-5-5", fetch: anthropicFetch.fetch }),
       ],
     });
 

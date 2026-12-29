@@ -11,32 +11,27 @@ import { OpenAIChatTransport } from "../../../src/ai/transports/openai-chat.js";
 import type { ProviderRateLimits } from "../../../src/ai/transports/rate-limits.js";
 import { parseSse } from "../../../src/ai/transports/sse.js";
 import type { SseEvent } from "../../../src/ai/transports/sse.js";
-import type { Route, StreamEvent, Transport, TransportRequest } from "../../../src/ai/types.js";
+import type { Route, StreamEvent, Transport } from "../../../src/ai/types.js";
+import {
+  TEST_BASE_URL as BASE_URL,
+  caught,
+  drain,
+  hiRequest,
+  makeRequestFor,
+  streamOfText,
+} from "../helpers/transport.js";
 
 const MAX_ERROR_BODY_BYTES = 65_536;
 const MAX_SSE_EVENT_CHARS = 33_554_432;
-const BASE_URL = "https://provider.invalid/v1";
 const CANARY = "RAW_BODY_CANARY";
 const route: Route = { provider: "custom", model: "model-1" };
 const encoder = new TextEncoder();
+const makeRequest = makeRequestFor(route);
 
 /** A custom `fetch` may return a body whose cleanup hangs; no limit may wait for it. */
 const neverSettles = (): Promise<void> => new Promise(() => undefined);
 
-function requestFor(): TransportRequest {
-  return {
-    route,
-    request: { messages: [{ role: "user", content: "hi" }] },
-    signal: new AbortController().signal,
-    headers: {},
-  };
-}
-
-const caught = (promise: Promise<unknown>): Promise<unknown> =>
-  promise.then(
-    () => undefined,
-    (error: unknown) => error,
-  );
+const requestFor = () => makeRequest(hiRequest());
 
 /** JSON envelope padded with a trailing field to exactly `bytes` ASCII bytes. */
 function paddedEnvelope(envelope: Record<string, unknown>, bytes: number): string {
@@ -213,22 +208,9 @@ function repeating(prefix: string, chunk: string): { body: ReadableStream<Uint8A
 }
 
 async function drainSse(body: ReadableStream<Uint8Array>): Promise<{ events: SseEvent[]; error: unknown }> {
-  const events: SseEvent[] = [];
-  try {
-    for await (const event of parseSse(body)) events.push(event);
-    return { events, error: undefined };
-  } catch (error) {
-    return { events, error };
-  }
+  const { collected, error } = await drain(parseSse(body));
+  return { events: collected, error };
 }
-
-const streamOf = (...parts: string[]): ReadableStream<Uint8Array> =>
-  new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const part of parts) controller.enqueue(encoder.encode(part));
-      controller.close();
-    },
-  });
 
 describe("SSE event limit", () => {
   it.each([
@@ -248,7 +230,7 @@ describe("SSE event limit", () => {
 
   it("yields earlier events from the chunk that carries the oversized one", async () => {
     const { events, error } = await drainSse(
-      streamOf(`data: first\n\ndata: ${"x".repeat(MAX_SSE_EVENT_CHARS)}\n\ndata: never\n\n`),
+      streamOfText(`data: first\n\ndata: ${"x".repeat(MAX_SSE_EVENT_CHARS)}\n\ndata: never\n\n`),
     );
     expect(events).toEqual([{ data: "first" }]);
     expect(error).toMatchObject({ code: "invalid_output" });
@@ -256,18 +238,18 @@ describe("SSE event limit", () => {
 
   it("accepts an event at exactly the limit and rejects one character more", async () => {
     const payload = "x".repeat(MAX_SSE_EVENT_CHARS - "data: ".length);
-    const accepted = await drainSse(streamOf("data: ", payload, "\n\n"));
+    const accepted = await drainSse(streamOfText("data: ", payload, "\n\n"));
     expect(accepted.error).toBeUndefined();
     expect(accepted.events[0]?.data.length).toBe(payload.length);
 
-    const rejected = await drainSse(streamOf("data: ", payload, "x\n\n"));
+    const rejected = await drainSse(streamOfText("data: ", payload, "x\n\n"));
     expect(rejected.events).toEqual([]);
     expect(rejected.error).toMatchObject({ code: "invalid_output" });
   }, 30_000);
 
   it("counts each event separately, so a long stream of normal events passes", async () => {
     const event = `data: ${"x".repeat(MAX_SSE_EVENT_CHARS / 4)}\n\n`;
-    const { events, error } = await drainSse(streamOf(...Array.from({ length: 6 }, () => event)));
+    const { events, error } = await drainSse(streamOfText(...Array.from({ length: 6 }, () => event)));
     expect(error).toBeUndefined();
     expect(events).toHaveLength(6);
   }, 30_000);

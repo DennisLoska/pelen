@@ -81,7 +81,7 @@ describe("createSSEParser event cap", () => {
     expect(() => {
       for (let i = 0; i < 40; i += 1) empty.push(emptyLines);
     }).toThrow(OVER_CAP);
-  });
+  }, 20_000); // Parses millions of lines, which is slow under V8 coverage.
 
   it("never trips on a long stream of small events or comments", () => {
     const parser = createSSEParser();

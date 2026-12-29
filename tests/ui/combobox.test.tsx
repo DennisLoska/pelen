@@ -459,12 +459,10 @@ describe("Combobox", () => {
     unlabeled.unmount();
   });
 
-  it("resets controlled input immediately before blur when clearing input and re-selecting active option via click or Enter", async () => {
-    const user = userEvent.setup();
+  function mountControlledProvider(initial = "anthropic") {
     const onChange = vi.fn();
-    const [value, setValue] = createSignal("anthropic");
-
-    const { unmount } = render(() => (
+    const [value, setValue] = createSignal(initial);
+    const rendered = render(() => (
       <Combobox
         label="Provider"
         options={SAMPLE_OPTIONS}
@@ -475,8 +473,13 @@ describe("Combobox", () => {
         }}
       />
     ));
-
     const input = screen.getByRole("combobox", { name: "Provider" });
+    return { ...rendered, input, value, onChange };
+  }
+
+  it("resets controlled input immediately before blur when clearing input and re-selecting active option via click or Enter", async () => {
+    const user = userEvent.setup();
+    const { input, value, onChange, unmount } = mountControlledProvider();
     expect(input).toHaveValue("Anthropic");
 
     await user.clear(input);
@@ -504,22 +507,7 @@ describe("Combobox", () => {
 
   it("resets controlled input immediately before blur when typing a partial query and re-selecting active option via click or Enter", async () => {
     const user = userEvent.setup();
-    const onChange = vi.fn();
-    const [value, setValue] = createSignal("anthropic");
-
-    const { unmount } = render(() => (
-      <Combobox
-        label="Provider"
-        options={SAMPLE_OPTIONS}
-        value={value()}
-        onChange={(next) => {
-          onChange(next);
-          setValue(next);
-        }}
-      />
-    ));
-
-    const input = screen.getByRole("combobox", { name: "Provider" });
+    const { input, value, onChange, unmount } = mountControlledProvider();
     expect(input).toHaveValue("Anthropic");
 
     await user.clear(input);

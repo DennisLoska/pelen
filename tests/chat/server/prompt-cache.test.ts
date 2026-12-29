@@ -17,6 +17,7 @@ import { memorySessionStore } from "../../../src/chat/server/stores/memory.js";
 import type { ChatTool, StoredChatMessage } from "../../../src/chat/server/types.js";
 import { mergeChatUsage } from "../../../src/chat/usage-aggregation.js";
 import { ChatUsageSchema } from "../../../src/rpc/schemas.js";
+import { collect } from "../../helpers/async.js";
 
 const DERIVED_KEY_RE = /^pelen-chat-[0-9a-f]{32}$/;
 
@@ -27,14 +28,6 @@ const lookupTool: ChatTool<unknown> = {
   execute: () => ({ found: true }),
   summarize: () => "found",
 };
-
-async function drain(gen: AsyncGenerator<ChatEvent>): Promise<ChatEvent[]> {
-  const events: ChatEvent[] = [];
-  for await (const event of gen) {
-    events.push(event);
-  }
-  return events;
-}
 
 function sessionIdOf(events: readonly ChatEvent[]): string {
   const session = events.find(
@@ -148,7 +141,7 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
       tools: [lookupTool],
     });
 
-    await drain(defaultEngine.streamTurn(undefined, { message: { content: "hi" } }));
+    await collect(defaultEngine.streamTurn(undefined, { message: { content: "hi" } }));
 
     expect(defaultRig.requests).toHaveLength(2);
     const firstKey = defaultRig.requests[0]?.promptCacheKey;
@@ -168,7 +161,7 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
     const optOutRig = createCapturingRouter({ promptCache: false });
     const optOutEngine = createChatEngine({ router: optOutRig.router });
 
-    await drain(optOutEngine.streamTurn(undefined, { message: { content: "hi" } }));
+    await collect(optOutEngine.streamTurn(undefined, { message: { content: "hi" } }));
 
     expect(optOutRig.requests).toHaveLength(1);
     expect(optOutRig.requests[0]?.promptCache).toEqual({
@@ -187,7 +180,7 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
     });
     const engine = createChatEngine({ router: rig.router, agent });
 
-    await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
 
     expect(rig.requests).toHaveLength(1);
     const derivedKey = rig.requests[0]?.promptCacheKey;
@@ -214,7 +207,7 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
       agent,
       promptCache: { mode: "auto", retention: "default", key: "custom-static-key" },
     });
-    await drain(
+    await collect(
       staticEngine.streamTurn({ userId: "u1", mode: "static" }, { message: { content: "hi" } }),
     );
     expect(staticRig.requests[0]?.promptCache).toEqual({
@@ -242,7 +235,7 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
     });
 
     // 1. Callback returns explicit option -> overrides agent.promptCache.
-    await drain(
+    await collect(
       cbEngine.streamTurn({ userId: "u1", mode: "override" }, { message: { content: "one" } }),
     );
     const overrideKey = cbRig.requests[0]?.promptCacheKey;
@@ -254,7 +247,7 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
     });
 
     // 2. Callback returns undefined -> falls back to agent.promptCache.
-    await drain(
+    await collect(
       cbEngine.streamTurn({ userId: "u1", mode: "fallback" }, { message: { content: "two" } }),
     );
     const fallbackKey = cbRig.requests[1]?.promptCacheKey;
@@ -266,21 +259,21 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
     });
 
     // 3. Callback returns false -> suppresses derived key.
-    await drain(
+    await collect(
       cbEngine.streamTurn({ userId: "u1", mode: "false" }, { message: { content: "three" } }),
     );
     expect(cbRig.requests[2]?.promptCache).toEqual({ mode: "off", retention: "default" });
     expect(cbRig.requests[2]?.promptCacheKey).toBeUndefined();
 
     // 4. Callback returns "off" -> suppresses derived key.
-    await drain(
+    await collect(
       cbEngine.streamTurn({ userId: "u1", mode: "off" }, { message: { content: "four" } }),
     );
     expect(cbRig.requests[3]?.promptCache).toEqual({ mode: "off", retention: "default" });
     expect(cbRig.requests[3]?.promptCacheKey).toBeUndefined();
 
     // 5. Callback returns custom key -> overrides derived key.
-    await drain(
+    await collect(
       cbEngine.streamTurn({ userId: "u1", mode: "custom" }, { message: { content: "five" } }),
     );
     expect(cbRig.requests[4]?.promptCache).toEqual({
@@ -307,22 +300,22 @@ describe("Chat Engine promptCache precedence and forwarding", () => {
       store,
     });
 
-    const turn1 = await drain(engine.streamTurn({ userId: "alice" }, { message: { content: "t1" } }));
+    const turn1 = await collect(engine.streamTurn({ userId: "alice" }, { message: { content: "t1" } }));
     const aliceSessionId = sessionIdOf(turn1);
-    await drain(
+    await collect(
       engine.streamTurn(
         { userId: "alice" },
         { sessionId: aliceSessionId, message: { content: "t2" } },
       ),
     );
-    await drain(
+    await collect(
       engine.streamTurn(
         { userId: "alice" },
         { sessionId: aliceSessionId, message: { content: "" }, regenerate: true },
       ),
     );
 
-    await drain(engine.streamTurn({ userId: "bob" }, { message: { content: "hello" } }));
+    await collect(engine.streamTurn({ userId: "bob" }, { message: { content: "hello" } }));
 
     expect(rig.requests).toHaveLength(4);
     const aliceKey1 = rig.requests[0]?.promptCacheKey;

@@ -5,27 +5,20 @@ import type {
   StructuredRequest,
   Usage,
 } from "../../src/ai/index.js";
-import type {
-  EvalCase,
-  EvalRunDetail,
-  EvalScorerResult,
-  EvalScorerSpec,
-  EvalTargetOutput,
-} from "../../src/eval/index.js";
+import type { EvalScorerResult } from "../../src/eval/index.js";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
   createEvalEngine,
   createPassthroughTarget,
   memoryEvalStore,
-  type EvalEngine,
   type EvalJudgeRouter,
 } from "../../src/eval/server/index.js";
 import {
   createJudgePanelScorer,
   createLlmJudgeScorer,
 } from "../../src/eval/server/scorers/llm-judge.js";
-import type { EvalScorerContext } from "../../src/eval/server/scorers/types.js";
+import { makeCase, makeCtx as baseCtx, makeSpec, waitForRunCompletion } from "./helpers.js";
 
 interface UsageEstimateArgs {
   inputTokens?: number;
@@ -85,78 +78,22 @@ function makeJudgeRouter(
   };
 }
 
-function makeCase(overrides: Partial<EvalCase> = {}): EvalCase {
-  const now = "2026-12-13T10:00:00.000Z";
-  return {
-    id: "case-judge-usage",
-    datasetId: "ds-judge-usage",
-    input: { prompt: "Rate this answer." },
-    expected: { text: "A rated answer." },
-    createdAt: now,
-    updatedAt: now,
+const makeCtx: typeof baseCtx = (spec, overrides) =>
+  baseCtx(spec, {
+    evalCase: makeCase({
+      id: "case-judge-usage",
+      input: { prompt: "Rate this answer." },
+      expected: { text: "A rated answer." },
+    }),
+    output: { text: "candidate answer", latencyMs: 25 },
     ...overrides,
-  };
-}
-
-function makeOutput(overrides: Partial<EvalTargetOutput> = {}): EvalTargetOutput {
-  return { text: "candidate answer", latencyMs: 25, ...overrides };
-}
-
-function makeSpec(
-  kind: "llm_judge" | "judge_panel",
-  overrides: Partial<EvalScorerSpec> = {},
-): EvalScorerSpec {
-  return {
-    id: `scorer-${kind}-usage`,
-    name: kind === "llm_judge" ? "LLM Judge Usage" : "Judge Panel Usage",
-    kind,
-    weight: 1,
-    threshold: 0.7,
-    hardFail: false,
-    enabled: true,
-    config: {},
-    ...overrides,
-  };
-}
-
-function makeCtx(
-  spec: EvalScorerSpec,
-  overrides: Partial<Omit<EvalScorerContext, "spec">> = {},
-): EvalScorerContext {
-  return {
-    evalCase: makeCase(),
-    output: makeOutput(),
-    spec,
-    signal: new AbortController().signal,
-    ...overrides,
-  };
-}
+  });
 
 const PANEL_ROUTES = [
   { provider: "openai", model: "gpt-4o" },
   { provider: "anthropic", model: "claude-sonnet-4-5" },
   { provider: "google", model: "gemini-2-5-pro" },
 ] as const;
-
-async function waitForRunCompletion(
-  engine: EvalEngine,
-  runId: string,
-  timeoutMs = 5_000,
-): Promise<EvalRunDetail> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const detail = await engine.getRun(runId);
-    if (
-      detail.run.status === "completed" ||
-      detail.run.status === "failed" ||
-      detail.run.status === "cancelled"
-    ) {
-      return detail;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`run ${runId} did not settle within ${timeoutMs}ms`);
-}
 
 describe("createLlmJudgeScorer usage accounting", () => {
   it("tags judge requests and captures input, output, cached and estimated cost usage", async () => {

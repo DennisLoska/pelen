@@ -16,15 +16,8 @@ import type { StreamEvent, Transport } from "../../../src/ai/types.js";
 import type { CompletionRequest, ProviderConfig, Route } from "../../../src/ai/types.js";
 import { GoogleGeminiTransport } from "../../../src/ai/transports/google-gemini.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
-import type { RecordedRequest, SyntheticResponse } from "../helpers/fetch.js";
-
-function requestAt(requests: readonly RecordedRequest[], index: number): RecordedRequest {
-  const request = requests[index];
-  if (request === undefined) {
-    throw new Error(`missing recorded request at index ${index}`);
-  }
-  return request;
-}
+import type { SyntheticResponse } from "../helpers/fetch.js";
+import { requestAt } from "../helpers/transport.js";
 
 function chatCompletionResponse(): SyntheticResponse {
   return {
@@ -107,6 +100,58 @@ function setAmbientOpenAIEnv(overrides: Readonly<Record<string, string>>): void 
   for (const [key, value] of Object.entries(overrides)) {
     process.env[key] = value;
   }
+}
+
+function openAiCompatibleCases(
+  labels: { readonly lmstudio: string; readonly compatible: string; readonly opencode: string },
+): readonly {
+  config: (fetch: typeof globalThis.fetch) => ProviderConfig;
+  route: Route;
+  expectedUrl: string;
+  expectedAuth: string;
+  expectedPelenHeader: string;
+}[] {
+  return [
+    {
+      config: (fetch) =>
+        lmstudio({
+          defaultModel: "local-model",
+          headers: { "X-Pelen-Header": labels.lmstudio },
+          fetch,
+        }),
+      route: { provider: "lmstudio", model: "local-model" },
+      expectedUrl: "http://127.0.0.1:1234/v1/chat/completions",
+      expectedAuth: "Bearer local",
+      expectedPelenHeader: labels.lmstudio,
+    },
+    {
+      config: (fetch) =>
+        openaiCompatible({
+          defaultModel: "compatible-test",
+          baseURL: "https://compatible.invalid/v1",
+          apiKey: "compat-key",
+          headers: { "X-Pelen-Header": labels.compatible },
+          fetch,
+        }),
+      route: { provider: "openai-compatible", model: "compatible-test" },
+      expectedUrl: "https://compatible.invalid/v1/chat/completions",
+      expectedAuth: "Bearer compat-key",
+      expectedPelenHeader: labels.compatible,
+    },
+    {
+      config: (fetch) =>
+        opencodeGo({
+          defaultModel: "deepseek-v4.1-flash",
+          apiKey: "go-key",
+          headers: { "X-Pelen-Header": labels.opencode },
+          fetch,
+        }),
+      route: { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      expectedUrl: "https://opencode.ai/inference/go/openai/v1/chat/completions",
+      expectedAuth: "Bearer go-key",
+      expectedPelenHeader: labels.opencode,
+    },
+  ];
 }
 
 afterEach(() => {
@@ -440,51 +485,11 @@ describe("provider factories", () => {
       OPENAI_WEBHOOK_SECRET: "whsec-ambient",
     });
 
-    const cases: readonly {
-      config: (fetch: typeof globalThis.fetch) => ProviderConfig;
-      route: Route;
-      expectedUrl: string;
-      expectedAuth: string;
-    }[] = [
-      {
-        config: (fetch) =>
-          lmstudio({
-            defaultModel: "local-model",
-            headers: { "X-Pelen-Header": "lmstudio-ok" },
-            fetch,
-          }),
-        route: { provider: "lmstudio", model: "local-model" },
-        expectedUrl: "http://127.0.0.1:1234/v1/chat/completions",
-        expectedAuth: "Bearer local",
-      },
-      {
-        config: (fetch) =>
-          openaiCompatible({
-            defaultModel: "compatible-test",
-            baseURL: "https://compatible.invalid/v1",
-            apiKey: "compat-key",
-            headers: { "X-Pelen-Header": "compat-ok" },
-            fetch,
-          }),
-        route: { provider: "openai-compatible", model: "compatible-test" },
-        expectedUrl: "https://compatible.invalid/v1/chat/completions",
-        expectedAuth: "Bearer compat-key",
-      },
-      {
-        config: (fetch) =>
-          opencodeGo({
-            defaultModel: "deepseek-v4.1-flash",
-            apiKey: "go-key",
-            headers: { "X-Pelen-Header": "go-ok" },
-            fetch,
-          }),
-        route: { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-        expectedUrl: "https://opencode.ai/inference/go/openai/v1/chat/completions",
-        expectedAuth: "Bearer go-key",
-      },
-    ];
-
-    for (const entry of cases) {
+    for (const entry of openAiCompatibleCases({
+      lmstudio: "lmstudio-ok",
+      compatible: "compat-ok",
+      opencode: "go-ok",
+    })) {
       const recording = createRecordingFetch([chatCompletionResponse()]);
       const runtime = createRuntimeProvider(entry.config(recording.fetch));
       const transport = await runtime.transportFor(entry.route);
@@ -518,51 +523,11 @@ describe("provider factories", () => {
       OPENAI_PROJECT_ID: "proj-ambient",
     });
 
-    const cases: readonly {
-      config: (fetch: typeof globalThis.fetch) => ProviderConfig;
-      route: Route;
-      expectedAuth: string;
-      expectedPelenHeader: string;
-    }[] = [
-      {
-        config: (fetch) =>
-          lmstudio({
-            defaultModel: "local-model",
-            headers: { "X-Pelen-Header": "lmstudio-wins" },
-            fetch,
-          }),
-        route: { provider: "lmstudio", model: "local-model" },
-        expectedAuth: "Bearer local",
-        expectedPelenHeader: "lmstudio-wins",
-      },
-      {
-        config: (fetch) =>
-          openaiCompatible({
-            defaultModel: "compatible-test",
-            baseURL: "https://compatible.invalid/v1",
-            apiKey: "compat-key",
-            headers: { "X-Pelen-Header": "compat-wins" },
-            fetch,
-          }),
-        route: { provider: "openai-compatible", model: "compatible-test" },
-        expectedAuth: "Bearer compat-key",
-        expectedPelenHeader: "compat-wins",
-      },
-      {
-        config: (fetch) =>
-          opencodeGo({
-            defaultModel: "deepseek-v4.1-flash",
-            apiKey: "go-key",
-            headers: { "X-Pelen-Header": "go-wins" },
-            fetch,
-          }),
-        route: { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-        expectedAuth: "Bearer go-key",
-        expectedPelenHeader: "go-wins",
-      },
-    ];
-
-    for (const entry of cases) {
+    for (const entry of openAiCompatibleCases({
+      lmstudio: "lmstudio-wins",
+      compatible: "compat-wins",
+      opencode: "go-wins",
+    })) {
       const recording = createRecordingFetch([chatCompletionResponse()]);
       const runtime = createRuntimeProvider(entry.config(recording.fetch));
       const transport = await runtime.transportFor(entry.route);

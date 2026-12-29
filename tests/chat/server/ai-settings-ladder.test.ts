@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { PelenError } from "../../../src/ai/errors.js";
 import { anthropic, custom, opencodeGo, pelen } from "../../../src/ai/index.js";
 import type {
   ProviderModelDiscoveryIssue,
   Router,
-  RouterStatus,
-  StatusOptions,
   Transport,
 } from "../../../src/ai/types.js";
 import {
@@ -20,227 +17,31 @@ import {
   createAiSettingsService,
   type AiDisabledModelStore,
   type AiLadderStore,
-  type StoredAiLadder,
 } from "../../../src/chat/server/index.js";
 import { parseLadderWrite } from "../../../src/chat/server/ai-settings-service.js";
 import { createAiSettingsLadderHandlers } from "../../../src/chat/server/ai-settings.js";
 import { AiProviderModelsSchema } from "../../../src/rpc/index.js";
 import { inspectableCooldownStore, TEST_EPOCH_MS, testClock } from "../../../src/testing/index.js";
-
-interface UserCtx {
-  userId: string;
-}
-
-interface FakeRoute {
-  provider: string;
-  model: string;
-}
-
-interface FakeCooldown {
-  key: string;
-  provider: string;
-  model: string;
-  until: number;
-  reason: "rate_limited";
-}
-
-interface FakeLiveEntry {
-  id: string;
-  name?: string;
-}
-
-interface FakeLadderState {
-  deployment: FakeRoute[];
-  allow: Record<string, string[]>;
-  catalog: Record<string, string[]>;
-  live: Record<string, Array<string | FakeLiveEntry>>;
-  discoveryDown: boolean;
-  cooldowns: Record<string, FakeCooldown[]>;
-  discoveryCalls: Array<{ provider: string; options?: { refresh?: boolean; signal?: AbortSignal } }>;
-}
-
-const fixedNow = () => new Date("2025-02-03T04:05:06.000Z");
-const fixedCheckedAt = "2025-02-03T04:05:06.000Z";
-const alice: UserCtx = { userId: "alice" };
-const bob: UserCtx = { userId: "bob" };
-
-function cloneRoutes(routes: readonly FakeRoute[] | null): FakeRoute[] | null {
-  return routes === null ? null : routes.map((route) => ({ ...route }));
-}
-
-/**
- * Minimal revision-guarded store used by the service tests so their red failures point at the
- * missing `service.ladder` surface rather than at the also-missing `memoryLadderStore` export.
- */
-function createTestLadderStore(): AiLadderStore<UserCtx> {
-  const states = new Map<string, StoredAiLadder>();
-  const read = ({ userId }: UserCtx): StoredAiLadder => {
-    const state = states.get(userId);
-    return state === undefined
-      ? { revision: "0", routes: null }
-      : { revision: state.revision, routes: cloneRoutes(state.routes) };
-  };
-  return {
-    read: async (ctx) => read(ctx),
-    compareAndSet: async (ctx, input) => {
-      const { revision } = read(ctx);
-      if (input.expectedRevision !== revision) {
-        return { ok: false };
-      }
-      states.set(ctx.userId, {
-        revision: String(Number(revision) + 1),
-        routes: cloneRoutes(input.routes),
-      });
-      return { ok: true, value: read(ctx) };
-    },
-  };
-}
-
-function matchesPattern(pattern: string, model: string): boolean {
-  if (pattern.endsWith("*")) {
-    return model.startsWith(pattern.slice(0, -1));
-  }
-  return pattern === model;
-}
-
-function makeState(patch: Partial<FakeLadderState> = {}): FakeLadderState {
-  return {
-    deployment: [
-      { provider: "alpha", model: "alpha-default" },
-      { provider: "beta", model: "beta-default" },
-    ],
-    allow: { alpha: ["alpha-*"], beta: ["beta-*"] },
-    catalog: { alpha: ["alpha-default"], beta: ["beta-default"] },
-    live: { alpha: ["alpha-default", "alpha-live"], beta: ["beta-default"] },
-    discoveryDown: false,
-    cooldowns: {},
-    discoveryCalls: [],
-    ...patch,
-  };
-}
-
-function makeLadderRouter(state: FakeLadderState): Router {
-  const defaults = new Map<string, string>();
-  for (const route of state.deployment) {
-    if (!defaults.has(route.provider)) {
-      defaults.set(route.provider, route.model);
-    }
-  }
-
-  const status = async (options?: StatusOptions): Promise<RouterStatus> => {
-    const requested = options?.ladder;
-    const routeModel = new Map<string, string>();
-    for (const route of requested ?? []) {
-      routeModel.set(route.provider, route.model);
-    }
-    return {
-      providers: [...defaults.entries()].map(([provider, defaultModel]) => ({
-        provider,
-        configured: true,
-        defaultModel,
-        cooldowns: (state.cooldowns[provider] ?? []).filter(
-          (cooldown) => cooldown.model === (routeModel.get(provider) ?? defaultModel),
-        ),
-        health: "ready" as const,
-      })),
-      ladder:
-        requested !== undefined
-          ? requested.map((route) => route.provider)
-          : state.deployment.map((route) => route.provider),
-    };
-  };
-
-  const ladderSettings = {
-    validateLadder(ladder: readonly FakeRoute[]): void {
-      if (ladder.length === 0) {
-        throw new PelenError("invalid_request");
-      }
-      const deploymentProviders = new Set(state.deployment.map((route) => route.provider));
-      const seen = new Set<string>();
-      for (const route of ladder) {
-        if (seen.has(route.provider)) {
-          throw new PelenError("invalid_request");
-        }
-        seen.add(route.provider);
-        if (!deploymentProviders.has(route.provider)) {
-          throw new PelenError("invalid_request");
-        }
-        const patterns = state.allow[route.provider] ?? [];
-        if (!patterns.some((pattern) => matchesPattern(pattern, route.model))) {
-          throw new PelenError("invalid_request");
-        }
-      }
-    },
-
-    async listProviderModels(
-      provider: string,
-      options?: { refresh?: boolean; signal?: AbortSignal },
-    ) {
-      state.discoveryCalls.push({ provider, ...(options !== undefined ? { options } : {}) });
-      if (!state.deployment.some((route) => route.provider === provider)) {
-        throw new PelenError("invalid_request");
-      }
-      if (state.discoveryDown) {
-        throw new Error("Discovery is unavailable sk-DISCOVERY-SECRET");
-      }
-      return {
-        provider,
-        models: (state.live[provider] ?? []).map((item) => {
-          const entry = typeof item === "string" ? { id: item } : item;
-          return {
-            provider,
-            id: entry.id,
-            ...(entry.name !== undefined ? { name: entry.name } : {}),
-            allowed: true,
-            source: "live" as const,
-          };
-        }),
-        issues: [],
-        checkedAt: fixedCheckedAt,
-      };
-    },
-  };
-
-  return {
-    status,
-    listModels: async () => ({
-      models: Object.entries(state.catalog).flatMap(([provider, ids]) =>
-        ids.map((id) => ({ provider, id, allowed: true })),
-      ),
-    }),
-    complete: async () => {
-      throw new Error("unused");
-    },
-    stream: () => {
-      throw new Error("unused");
-    },
-    completeObject: async () => {
-      throw new Error("unused");
-    },
-    ladderSettings,
-  } as unknown as Router;
-}
+import {
+  alice,
+  bob,
+  createTestLadderStore,
+  failingCompareAndSetStore,
+  FIXED_CHECKED_AT as fixedCheckedAt,
+  fixedNow,
+  makeLadderRouter,
+  makeLadderService,
+  makeLadderState as makeState,
+  matchesPattern,
+  type FakeLadderState,
+  type LadderUserCtx as UserCtx,
+} from "./ladder-fixtures.js";
 
 function makeService(
   state: FakeLadderState,
-  ladderStore: AiLadderStore<UserCtx> = createTestLadderStore(),
+  ladderStore?: AiLadderStore<UserCtx>,
 ) {
-  const router = makeLadderRouter(state);
-  const overrides = new Map<string, AiModelOverride>();
-  const service = createAiSettingsService<UserCtx>({
-    router,
-    getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
-    setOverride: (ctx, override) => {
-      if (override === null) {
-        overrides.delete(ctx.userId);
-      } else {
-        overrides.set(ctx.userId, override);
-      }
-    },
-    ladderStore,
-    now: fixedNow,
-  });
-  return { service, router, overrides };
+  return makeLadderService(state, ladderStore !== undefined ? { store: ladderStore } : {});
 }
 
 describe("createAiSettingsService ladder configuration", () => {
@@ -394,13 +195,7 @@ describe("AiSettingsService.ladder.save", () => {
 
   it("maps store failures to a sanitized unavailable error", async () => {
     const raw = new Error("ladder database down sk-STORE-SECRET");
-    const failingStore: AiLadderStore<UserCtx> = {
-      read: async () => ({ revision: "0", routes: null }),
-      compareAndSet: async () => {
-        throw raw;
-      },
-    };
-    const { service } = makeService(makeState(), failingStore);
+    const { service } = makeService(makeState(), failingCompareAndSetStore(raw));
 
     const error = await service
       .ladder!.save(alice, {
@@ -1005,23 +800,36 @@ describe("AI Settings request cancellation", () => {
     });
   }
 
+  async function expectCancelled(response: Response): Promise<void> {
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+    });
+  }
+
+  function gatedJsonResponse(controller: AbortController, data: unknown[] = []) {
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      await fetchGate;
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    return { fetchImpl, releaseFetch };
+  }
+
   it("returns 499 without writing when the client disconnects during live model discovery on PUT save", async () => {
     const controller = new AbortController();
     const onError = vi.fn();
     const store = createTestLadderStore();
     const compareAndSetSpy = vi.spyOn(store, "compareAndSet");
-    let releaseFetch!: () => void;
-    const fetchGate = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
-    const fetchSpy = vi.fn(async () => {
-      controller.abort();
-      await fetchGate;
-      return new Response(JSON.stringify({ data: [{ id: "claude-live-only" }] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
+    const { fetchImpl: fetchSpy, releaseFetch } = gatedJsonResponse(controller, [{ id: "claude-live-only" }]);
 
     const { ladder } = realModelsHandlers(fetchSpy, onError, store);
 
@@ -1039,11 +847,7 @@ describe("AI Settings request cancellation", () => {
       );
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(response.status).toBe(499);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual({
-        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
-      });
+      await expectCancelled(response);
       expect(compareAndSetSpy).not.toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();
     } finally {
@@ -1056,23 +860,9 @@ describe("AI Settings request cancellation", () => {
     const onError = vi.fn();
     const store = createTestLadderStore();
     const readSpy = vi.spyOn(store, "read");
-    let releaseFetch!: () => void;
-    const fetchGate = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
+    const { fetchImpl, releaseFetch } = gatedJsonResponse(controller);
 
-    const { models } = realModelsHandlers(
-      async () => {
-        controller.abort();
-        await fetchGate;
-        return new Response(JSON.stringify({ data: [] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      },
-      onError,
-      store,
-    );
+    const { models } = realModelsHandlers(fetchImpl, onError, store);
 
     try {
       const response = await models(
@@ -1082,11 +872,7 @@ describe("AI Settings request cancellation", () => {
         }),
       );
 
-      expect(response.status).toBe(499);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual({
-        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
-      });
+      await expectCancelled(response);
       expect(readSpy).not.toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();
     } finally {
@@ -1097,19 +883,9 @@ describe("AI Settings request cancellation", () => {
   it("returns 499 when the client disconnects during real POST model discovery", async () => {
     const controller = new AbortController();
     const onError = vi.fn();
-    let releaseFetch!: () => void;
-    const fetchGate = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
+    const { fetchImpl, releaseFetch } = gatedJsonResponse(controller);
 
-    const { models } = realModelsHandlers(async () => {
-      controller.abort();
-      await fetchGate;
-      return new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }, onError);
+    const { models } = realModelsHandlers(fetchImpl, onError);
 
     try {
       const response = await models(
@@ -1121,11 +897,7 @@ describe("AI Settings request cancellation", () => {
         }),
       );
 
-      expect(response.status).toBe(499);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual({
-        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
-      });
+      await expectCancelled(response);
       expect(onError).not.toHaveBeenCalled();
     } finally {
       releaseFetch();

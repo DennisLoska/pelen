@@ -9,16 +9,18 @@ import {
 } from "../../src/ai/index.js";
 import { PelenError } from "../../src/ai/errors.js";
 import { aiSettingsLadderEndpoints, aiSettingsModelsEndpoint, chatEndpoints } from "../../src/chat/endpoints.js";
-import type { AiLadderStore, StoredAiLadder } from "../../src/chat/server/ladder-store.js";
+import type { AiLadderStore } from "../../src/chat/server/ladder-store.js";
 import { memorySessionStore } from "../../src/chat/server/stores/memory.js";
 import { createChatEngine } from "../../src/chat/server/chat-engine.js";
 import { aiSettingsFeature, chatFeature, createPelenServer } from "../../src/server/index.js";
 import { readChatEvents } from "../../src/testing/chat.js";
+import {
+  alice,
+  createTrackedLadderStore as principalStore,
+  failingCompareAndSetStore,
+  type LadderUserCtx as UserCtx,
+} from "../chat/server/ladder-fixtures.js";
 import { chatHeaders, chatPost, offlineRouter, url } from "./helpers.js";
-
-type UserCtx = { userId: string };
-
-const alice: UserCtx = { userId: "alice" };
 
 const authorize = (req: Request): UserCtx | null => {
   const userId = req.headers.get("x-user");
@@ -26,52 +28,6 @@ const authorize = (req: Request): UserCtx | null => {
 };
 
 const auth = { "x-user": "alice" };
-
-function cloneRoutes(routes: StoredAiLadder["routes"]): StoredAiLadder["routes"] {
-  return routes === null ? null : routes.map(({ provider, model }) => ({ provider, model }));
-}
-
-/** Revision-guarded principal-keyed store that records every `Ctx` it receives. */
-function principalStore() {
-  const states = new Map<string, StoredAiLadder>();
-  const seen: UserCtx[] = [];
-  let reads = 0;
-  let writes = 0;
-
-  const read = (ctx: UserCtx): StoredAiLadder => {
-    reads += 1;
-    seen.push(ctx);
-    const state = states.get(ctx.userId);
-    return state === undefined
-      ? { revision: "0", routes: null }
-      : { revision: state.revision, routes: cloneRoutes(state.routes) };
-  };
-
-  const store: AiLadderStore<UserCtx> = {
-    read: async (ctx) => read(ctx),
-    compareAndSet: async (ctx, input) => {
-      writes += 1;
-      seen.push(ctx);
-      const current = read(ctx);
-      if (input.expectedRevision !== current.revision) return { ok: false };
-      const revision = String(Number(current.revision) + 1);
-      const routes = cloneRoutes(input.routes);
-      states.set(ctx.userId, { revision, routes });
-      return { ok: true, value: { revision, routes: cloneRoutes(routes) } };
-    },
-  };
-
-  return {
-    store,
-    seen,
-    get reads() {
-      return reads;
-    },
-    get writes() {
-      return writes;
-    },
-  };
-}
 
 /**
  * Two-provider offline Router: `alpha` fails before output, `beta` answers. `beta-2` is a custom
@@ -397,12 +353,7 @@ describe("aiSettingsFeature ladder request gates", () => {
   it("reports ladder store failures with the settings feature and the principal", async () => {
     const { router } = twoProviderRouter();
     const raw = new Error("ladder database down sk-STORE-SECRET");
-    const failingStore: AiLadderStore<UserCtx> = {
-      read: async () => ({ revision: "0", routes: null }),
-      compareAndSet: async () => {
-        throw raw;
-      },
-    };
+    const failingStore = failingCompareAndSetStore(raw);
     const onError = vi.fn();
     const pelen = createPelenServer<UserCtx>({
       authorize,
