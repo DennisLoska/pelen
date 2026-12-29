@@ -21,7 +21,7 @@ import { fakeRouter } from "./fakes.js";
 const URL_ = "http://local/api";
 
 /** A request body that never ends and whose `cancel()` never settles, like a stalled upload. */
-function stalledRequest(method: string, headers: Record<string, string>, chunkBytes = 64) {
+function stalledRequest(method: string, headers: Record<string, string>, chunkBytes = 64, url = URL_) {
   const cancel = vi.fn(() => new Promise<void>(() => {}));
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {
@@ -29,7 +29,7 @@ function stalledRequest(method: string, headers: Record<string, string>, chunkBy
     },
     cancel,
   });
-  const req = new Request(URL_, { method, headers, body, duplex: "half" } as RequestInit);
+  const req = new Request(url, { method, headers, body, duplex: "half" } as RequestInit);
   return { req, cancel };
 }
 
@@ -96,9 +96,8 @@ describe("a stalled request stream cannot delay an early rejection", () => {
     [413, json],
     [415, { "content-type": "text/plain" }],
   ])("answers %i in the Chat Sessions Handler", async (status, headers) => {
-    const { req, cancel } = stalledRequest("PATCH", headers, 10_000);
-    const patch = new Request(`${URL_}/s1`, req);
-    const res = await createChatSessionsHandler({ engine, basePath: "/api" })(patch);
+    const { req, cancel } = stalledRequest("PATCH", headers, 10_000, `${URL_}/s1`);
+    const res = await createChatSessionsHandler({ engine, basePath: "/api" })(req);
     expect(res.status).toBe(status);
     expect(cancel).toHaveBeenCalledTimes(1);
   });
