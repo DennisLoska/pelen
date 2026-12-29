@@ -385,12 +385,12 @@ test("collapses and expands settings cards across AI Providers & Ladder and Chat
 
   await modelsTrigger.click();
   await expect(modelsTrigger).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByLabel("Search models")).toHaveCount(0);
+  await expect(page.getByRole("tablist", { name: "Provider" })).toHaveCount(0);
   await checkA11y("settings");
 
   await modelsTrigger.click();
   await expect(modelsTrigger).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByLabel("Search models")).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Provider" })).toBeVisible();
 
   // Chat tab: collapse and re-expand Voice & Speech-to-Text and Chat cards
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
