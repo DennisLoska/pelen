@@ -1,0 +1,33 @@
+version: 2
+
+# templates/app is left out on purpose: its versions are placeholders that `npm run template:write` fills in.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Other strategies would rewrite the public peerDependencies ranges.
+    versioning-strategy: increase-if-necessary
+    groups:
+      npm:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /demo
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    ignore:
+      # Installed from the repository root (`file:..`).
+      - dependency-name: "@pelen/kit"
+    groups:
+      npm-demo:
+        patterns: ["*"]

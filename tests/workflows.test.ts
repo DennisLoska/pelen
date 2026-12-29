@@ -89,26 +89,28 @@ describe("release and documentation workflows", () => {
       (job.steps ?? []).map((step) => step.run?.trim() ?? ""),
     );
     for (const command of [
-      "npm run typecheck",
+      "npm run typecheck:no-build",
       "npm run lint",
       "npm run build",
       "npm run build:check-themes",
       "npm run docs:check -- --format github && npm run docs:coverage -- --strict",
-      "npm run test:coverage",
-      "npm run verify:package -- --runtimes=edge --require-runtimes",
+      "npm run test:coverage:no-build",
+      "npm run verify:package:no-build -- --runtimes=edge --require-runtimes",
       "npm run site:build",
       "npm pack --dry-run",
-      "bun --bun run test:bun",
-      "npm run verify:package -- --runtimes=bun --require-runtimes",
-      "npm run test:deno",
-      "npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only",
+      "bun --bun run typecheck:no-build",
+      "bun --bun run build",
+      "bun --bun run test:bun:no-build",
+      "npm run verify:package:no-build -- --runtimes=bun --require-runtimes",
+      "npm run test:deno:no-build",
+      "npm run verify:package:no-build -- --runtimes=deno --require-runtimes --runtime-only",
     ]) {
       expect(allRuns, `expected CI workflow to run ${JSON.stringify(command)}`).toContain(command);
     }
     expect(ci.jobs?.node?.strategy?.matrix?.["node-version"]).toEqual([22, 24]);
     expect(
       (ci.jobs?.node?.steps ?? []).some(
-        (step) => step.run?.trim() === "npm run verify:package -- --runtimes=edge --require-runtimes",
+        (step) => step.run?.trim() === "npm run verify:package:no-build -- --runtimes=edge --require-runtimes",
       ),
       "expected the node job to run the edge Runtime consumer check",
     ).toBe(true);
@@ -120,7 +122,7 @@ describe("release and documentation workflows", () => {
     expect(docsStep?.if).toBe("matrix.node-version == 24");
     const runIdx = (cmd: string) => nodeSteps.findIndex((step) => step.run?.trim() === cmd);
     expect(runIdx(docsCommand)).toBeGreaterThan(runIdx("npm run build:check-themes"));
-    expect(runIdx(docsCommand)).toBeLessThan(runIdx("npm run test:coverage"));
+    expect(runIdx(docsCommand)).toBeLessThan(runIdx("npm run test:coverage:no-build"));
     expect(
       nodeSteps.filter((step) => step.run?.trim() === "npm run docs:coverage -- --strict"),
       "expected no standalone docs:coverage step: it is chained into the docs:check step",
@@ -260,14 +262,14 @@ describe("release and documentation workflows", () => {
     ).toBeGreaterThan(demoBuildIdx);
 
     const denoSteps = ci.jobs?.deno?.steps ?? [];
-    const setupDenoIdx = denoSteps.findIndex((step) => Boolean(step.uses?.startsWith("denoland/setup-deno@v2")));
-    expect(setupDenoIdx, "expected denoland/setup-deno@v2 in the deno job").toBeGreaterThanOrEqual(0);
+    const setupDenoIdx = denoSteps.findIndex((step) => Boolean(step.uses?.startsWith("denoland/setup-deno@")));
+    expect(setupDenoIdx, "expected denoland/setup-deno in the deno job").toBeGreaterThanOrEqual(0);
     expect(denoSteps[setupDenoIdx]?.with?.["deno-version"]).toBe("v2.x");
     const denoCiIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const denoBuildIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run build");
-    const denoTestIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run test:deno");
+    const denoTestIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run test:deno:no-build");
     const denoVerifyIdx = denoSteps.findIndex(
-      (step) => step.run?.trim() === "npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only",
+      (step) => step.run?.trim() === "npm run verify:package:no-build -- --runtimes=deno --require-runtimes --runtime-only",
     );
     expect(denoSteps.some((step) => step.uses?.startsWith("actions/setup-node"))).toBe(true);
     expect(denoCiIdx, "expected npm ci in the deno job").toBeGreaterThanOrEqual(0);
@@ -277,7 +279,7 @@ describe("release and documentation workflows", () => {
     expect(setupDenoIdx, "expected Deno to be set up before the Deno suite runs").toBeLessThan(denoTestIdx);
     expect(
       (ci.jobs?.bun?.steps ?? []).some(
-        (step) => step.run?.trim() === "npm run verify:package -- --runtimes=bun --require-runtimes",
+        (step) => step.run?.trim() === "npm run verify:package:no-build -- --runtimes=bun --require-runtimes",
       ),
       "expected the Bun job to run the Bun consumer check without --runtime-only",
     ).toBe(true);
@@ -292,10 +294,10 @@ describe("release and documentation workflows", () => {
     expect(job, "expected a testing-runtimes job in ci.yml").toBeDefined();
     expect(job?.["timeout-minutes"]).toBe(30);
     const steps = job?.steps ?? [];
-    expect(steps.map((step) => step.uses)).toEqual(
-      expect.arrayContaining(["actions/checkout@v4", "actions/setup-node@v4", "oven-sh/setup-bun@v2", "denoland/setup-deno@v2"]),
+    expect(steps.map((step) => step.uses?.split("@")[0])).toEqual(
+      expect.arrayContaining(["actions/checkout", "actions/setup-node", "oven-sh/setup-bun", "denoland/setup-deno"]),
     );
-    expect(steps.find((step) => step.uses === "denoland/setup-deno@v2")?.with?.["deno-version"]).toBe("v2.x");
+    expect(steps.find((step) => step.uses?.startsWith("denoland/setup-deno@"))?.with?.["deno-version"]).toBe("v2.x");
     const runs = steps.map((step) => step.run?.trim() ?? "");
     expect(runs).toContain("npm ci");
     expect(runs.indexOf("npm run test:runtimes")).toBeGreaterThan(runs.indexOf("npm ci"));
@@ -464,7 +466,7 @@ describe("release and documentation workflows", () => {
     );
     const authIdx = deploySteps.findIndex((step) => step.id === "cloudflare_auth");
     const wranglerIdx = deploySteps.findIndex((step) =>
-      Boolean(step.uses?.startsWith("cloudflare/wrangler-action@v4")),
+      Boolean(step.uses?.startsWith("cloudflare/wrangler-action@")),
     );
 
     expect(
@@ -476,7 +478,7 @@ describe("release and documentation workflows", () => {
     );
     expect(
       wranglerIdx,
-      "expected cloudflare/wrangler-action@v4 after cloudflare_auth preflight step",
+      "expected cloudflare/wrangler-action after cloudflare_auth preflight step",
     ).toBeGreaterThan(authIdx);
 
     const authStep = deploySteps[authIdx];
@@ -557,7 +559,7 @@ describe("release and documentation workflows", () => {
       Boolean(step.uses?.startsWith("oven-sh/setup-bun")),
     );
     const setupDenoIdx = buildSteps.findIndex((step) =>
-      Boolean(step.uses?.startsWith("denoland/setup-deno@v2")),
+      Boolean(step.uses?.startsWith("denoland/setup-deno@")),
     );
     const ciIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const tagIdx = buildSteps.findIndex((step) =>
@@ -574,19 +576,19 @@ describe("release and documentation workflows", () => {
           step.run?.includes("nightly"),
       ),
     );
-    const typecheckIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run typecheck");
+    const typecheckIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run typecheck:no-build");
     const lintIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run lint");
     const buildIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run build");
     const themesIdx = buildSteps.findIndex(
       (step) => step.run?.trim() === "npm run build:check-themes",
     );
-    const testIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run test");
+    const testIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run test:no-build");
     const bunTestIdx = buildSteps.findIndex(
-      (step) => step.run?.trim() === "bun --bun run test:bun",
+      (step) => step.run?.trim() === "bun --bun run test:bun:no-build",
     );
-    const denoTestIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run test:deno");
+    const denoTestIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run test:deno:no-build");
     const verifyIdx = buildSteps.findIndex(
-      (step) => step.run?.trim() === "npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes",
+      (step) => step.run?.trim() === "npm run verify:package:no-build -- --runtimes=bun,deno,edge --require-runtimes",
     );
     const packIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm pack");
     const assetsIdx = buildSteps.findIndex((step) =>
@@ -606,7 +608,7 @@ describe("release and documentation workflows", () => {
     );
 
     expect(setupBunIdx, "expected oven-sh/setup-bun in build job").toBeGreaterThanOrEqual(0);
-    expect(setupDenoIdx, "expected denoland/setup-deno@v2 in build job").toBeGreaterThan(
+    expect(setupDenoIdx, "expected denoland/setup-deno in build job").toBeGreaterThan(
       setupBunIdx,
     );
     expect(buildSteps[setupDenoIdx]?.with?.["deno-version"], "expected release build to pin Deno v2.x").toBe("v2.x");
@@ -615,25 +617,34 @@ describe("release and documentation workflows", () => {
       tagIdx,
       "expected tag/version check with safe prerelease allowlist after npm ci",
     ).toBeGreaterThan(ciIdx);
-    expect(typecheckIdx, "expected npm run typecheck after tag check").toBeGreaterThan(tagIdx);
+    expect(buildIdx, "expected npm run build after tag check").toBeGreaterThan(tagIdx);
+    expect(typecheckIdx, "expected typecheck:no-build after build").toBeGreaterThan(buildIdx);
     expect(lintIdx, "expected npm run lint after typecheck").toBeGreaterThan(typecheckIdx);
-    expect(buildIdx, "expected npm run build after lint").toBeGreaterThan(lintIdx);
-    expect(themesIdx, "expected npm run build:check-themes after build").toBeGreaterThan(buildIdx);
-    expect(testIdx, "expected npm run test after theme check").toBeGreaterThan(themesIdx);
-    expect(bunTestIdx, "expected bun --bun run test:bun after npm run test").toBeGreaterThan(testIdx);
-    expect(denoTestIdx, "expected npm run test:deno after bun tests").toBeGreaterThan(bunTestIdx);
+    expect(themesIdx, "expected npm run build:check-themes after lint").toBeGreaterThan(lintIdx);
+    expect(testIdx, "expected test:no-build after theme check").toBeGreaterThan(themesIdx);
+    expect(bunTestIdx, "expected test:bun:no-build after test:no-build").toBeGreaterThan(testIdx);
+    expect(denoTestIdx, "expected test:deno:no-build after bun tests").toBeGreaterThan(bunTestIdx);
     expect(
       verifyIdx,
-      "expected npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes after Deno tests",
+      "expected verify:package:no-build for bun, deno and edge after Deno tests",
     ).toBeGreaterThan(denoTestIdx);
     expect(packIdx, "expected npm pack after verify:package").toBeGreaterThan(verifyIdx);
+
+    // The tarball is packed from the dist/ the steps above tested, so nothing may touch it in between.
+    const record = buildSteps[buildIdx + 1]?.run ?? "";
+    expect(record, "expected dist/ checksums recorded directly after Build").toContain("find dist -type f");
+    expect(record).toContain('> "$RUNNER_TEMP/dist.sha256"');
+    const compare = buildSteps[packIdx - 1]?.run ?? "";
+    expect(compare, "expected dist/ checksums compared directly before Pack").toContain("find dist -type f");
+    expect(compare).toContain('diff "$RUNNER_TEMP/dist.sha256" -');
+
     expect(
       assetsIdx,
       "expected asset prep copying pelen-themes.css and creating SHA256SUMS after npm pack",
     ).toBeGreaterThan(packIdx);
     expect(
       uploadIdx,
-      "expected actions/upload-artifact@v4 uploading release-assets after asset prep",
+      "expected actions/upload-artifact uploading release-assets after asset prep",
     ).toBeGreaterThan(assetsIdx);
 
     const publishJob = release.jobs?.publish;
@@ -791,7 +802,8 @@ describe("release and documentation workflows", () => {
       expect(step.run ?? "", `expected ${step.name ?? "step"} not to interpolate expressions in run`).not.toContain("${{");
     }
 
-    expect(steps[0]).toMatchObject({ uses: "actions/checkout@v4", with: { "fetch-depth": 0, "persist-credentials": false } });
+    expect(steps[0]?.uses).toMatch(/^actions\/checkout@/);
+    expect(steps[0]).toMatchObject({ with: { "fetch-depth": 0, "persist-credentials": false } });
     const plan = steps.findIndex((step) => step.id === "plan");
     expect(plan, "expected a plan step").toBeGreaterThanOrEqual(0);
     expect(steps[plan]?.run).toContain('node scripts/verify-matrix.mjs plan --base "HEAD^1" --surfaces >> "$GITHUB_OUTPUT"');
@@ -818,7 +830,7 @@ describe("release and documentation workflows", () => {
     });
     expect(rest.indexOf(runJourneys!)).toBeGreaterThan(installChromiumIdx);
 
-    const upload = rest.find((step) => step.uses === "actions/upload-artifact@v4");
+    const upload = rest.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
     // demo/.verify is a hidden directory: without this flag the artifact is silently empty.
     expect(upload?.with).toMatchObject({ path: "demo/.verify/runs", "include-hidden-files": true, "retention-days": 3 });
     expect(upload?.if).toContain("!cancelled()");
@@ -871,7 +883,9 @@ it("runs a weekly docs drift check on main that files a deduplicated issue with 
   expect(wf.on).toHaveProperty("workflow_dispatch");
   expect(wf.on?.push).toBeUndefined();
   expect(wf.on?.pull_request).toBeUndefined();
-  expect(wf.permissions).toEqual({ contents: "read", issues: "write" });
+  expect(wf.permissions).toEqual({ contents: "read" });
+  // Job permissions replace the workflow's, so contents: read must be repeated for the checkout.
+  expect(wf.jobs?.drift?.permissions).toEqual({ contents: "read", issues: "write" });
   expect(wf.concurrency).toEqual({ group: "docs-drift", "cancel-in-progress": false });
   expect(raw).not.toMatch(/secrets\./);
   const job = wf.jobs?.drift;

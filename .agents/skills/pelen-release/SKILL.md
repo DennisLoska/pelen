@@ -44,7 +44,7 @@ Releases are **tag-driven and tokenless**. Pushing a `vX.Y.Z` tag that points at
 
 ## What `release.yml` does
 
-- **build job** (`contents: read`): `npm run version:check`, validates the tag equals `v<package.json version>`, typecheck, lint, build, theme CSS sync check, full Vitest suite, Bun suite (`bun --bun run test:bun`), Deno suite (`npm run test:deno`), `npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes` (Node consumers plus Bun-only, Deno and edge Runtime consumers), `npm pack`, theme CSS assets + `SHA256SUMS`.
+- **build job** (`contents: read`): `npm run version:check`, validates the tag equals `v<package.json version>`, builds `dist/` once and records its checksums, then typecheck, lint, theme CSS sync check, full Vitest suite, Bun suite (`bun --bun run test:bun`), Deno suite (`npm run test:deno`), `npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes` (Node consumers plus Bun-only, Deno and edge Runtime consumers), a check that `dist/` still matches the recorded checksums, `npm pack`, theme CSS assets + `SHA256SUMS`. The typecheck, test and package steps use the `:no-build` variants of these scripts, so every step tests the `dist/` that gets packed.
 - **publish job** (`id-token: write`, `contents: write`): ensures npm >= 11.5.1, then publishes the packed tarball with `--provenance --access public`:
   - If that exact version is already on npm, it **skips** publishing (safe to re-run).
   - Stable versions publish as `latest`, unless npm's current `latest` is newer or equal, in which case it publishes under `release-X.Y` (no `latest` downgrade).
