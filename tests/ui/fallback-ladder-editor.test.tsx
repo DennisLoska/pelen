@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
+import { mockMatchMedia, REDUCED_MOTION_QUERY } from "./helpers/match-media.js";
 import type {
   AiLadderClient,
   AiLadderState,
@@ -528,15 +529,7 @@ describe("FallbackLadderEditor saving", () => {
       .mockResolvedValueOnce(snapshotFor([{ provider: "anthropic", model: "claude-opus-5-5" }]));
     const client = createClient({ save }).client;
     const onReload = vi.fn();
-    render(() => (
-      <FallbackLadderEditor
-        state={state()}
-        providers={ladderProviders}
-        activeOverride={null}
-        client={client}
-        onReload={onReload}
-      />
-    ));
+    renderEditor({ get state() { return state(); }, client, onReload });
 
     await editModel(user, "anthropic", "claude-opus-5-5");
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
@@ -586,15 +579,7 @@ describe("FallbackLadderEditor saving", () => {
       .mockResolvedValueOnce(snapshotFor(null, "rev-3"));
     const client = createClient({ save }).client;
     const onReload = vi.fn();
-    render(() => (
-      <FallbackLadderEditor
-        state={state()}
-        providers={ladderProviders}
-        activeOverride={null}
-        client={client}
-        onReload={onReload}
-      />
-    ));
+    renderEditor({ get state() { return state(); }, client, onReload });
 
     expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
     expect(rows()).toHaveLength(1);
@@ -654,15 +639,7 @@ describe("FallbackLadderEditor saving", () => {
       }
     });
 
-    render(() => (
-      <FallbackLadderEditor
-        state={state()}
-        providers={ladderProviders}
-        activeOverride={null}
-        client={client}
-        onReload={onReload}
-      />
-    ));
+    renderEditor({ get state() { return state(); }, client, onReload });
 
     await editModel(user, "anthropic", "claude-opus-5-5");
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
@@ -1015,15 +992,7 @@ describe("FallbackLadderEditor repeated providers", () => {
       if (snap.ladderSettings) setState(snap.ladderSettings);
     };
 
-    render(() => (
-      <FallbackLadderEditor
-        state={state()}
-        providers={ladderProviders}
-        activeOverride={null}
-        client={client}
-        onSaved={onSaved}
-      />
-    ));
+    renderEditor({ get state() { return state(); }, client, onSaved });
 
     const initialThirdRow = rows()[2]!;
     await user.click(screen.getByRole("button", { name: "Move OpenAI gpt-6-luna up" }));
@@ -1474,16 +1443,7 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
   });
 
   it("commits immediately without settle delay under prefers-reduced-motion", () => {
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-      matches: query === "(prefers-reduced-motion: reduce)",
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
+    const media = mockMatchMedia(REDUCED_MOTION_QUERY, true);
     try {
       renderEditor({ client: createClient().client });
       const initialRows = rows();
@@ -1499,7 +1459,7 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
       expect(rows()[2]).toBe(draggedRow);
       expect(draggedRow.style.transform).toBe("");
     } finally {
-      matchMediaSpy.mockRestore();
+      media.restore();
     }
   });
 

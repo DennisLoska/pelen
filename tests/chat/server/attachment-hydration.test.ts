@@ -411,6 +411,63 @@ function expectEngineError(error: unknown, status: 400 | 404): void {
   expect(engineError.safeError.code).toBe("bad_request");
 }
 
+function makeHarness(options: {
+  limits?: Record<string, unknown>;
+  agent?: Parameters<typeof createChatEngine<UserCtx>>[0]["agent"];
+  streamAdapter?: RouterStreamAdapter;
+  tools?: Parameters<typeof createChatEngine<UserCtx>>[0]["tools"];
+  recordErrors?: boolean;
+} = {}) {
+  const attachments = instrumentedAttachments();
+  const sessions = instrumentedSessions();
+  const { router, requests } = capturingRouter();
+  const reportedErrors: unknown[] = [];
+  const engine = configuredEngine({
+    attachments: {
+      principal: (ctx: UserCtx) => ctx.userId,
+      store: attachments.store,
+      ...(options.limits !== undefined ? { limits: options.limits } : {}),
+    },
+    store: sessions.store,
+    ...(options.streamAdapter !== undefined ? { streamAdapter: options.streamAdapter } : { router }),
+    ...(options.agent !== undefined ? { agent: options.agent } : {}),
+    ...(options.tools !== undefined ? { tools: options.tools } : {}),
+    ...(options.recordErrors ? { onError: (err) => { reportedErrors.push(err); } } : {}),
+  });
+  return { attachments, sessions, router, requests, engine, reportedErrors };
+}
+
+function installStallingRead(
+  attachments: ReturnType<typeof instrumentedAttachments>,
+  bytes: Uint8Array,
+  options: { hangCancel?: boolean } = {},
+) {
+  let started: () => void = () => {};
+  const startedPromise = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let cancelled = 0;
+  attachments.setReadOverride(async () => {
+    let pulls = 0;
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) {
+          started();
+          controller.enqueue(bytes.slice(0, Math.min(8, bytes.byteLength)));
+          return;
+        }
+        return new Promise<void>(() => {});
+      },
+      cancel() {
+        cancelled += 1;
+        return options.hangCancel ? new Promise<void>(() => {}) : undefined;
+      },
+    });
+  });
+  return { startedPromise, getCancelled: () => cancelled };
+}
+
 // ---------------------------------------------------------------------------
 // 1. Opt-in preservation
 // ---------------------------------------------------------------------------
@@ -624,14 +681,8 @@ describe("attachment validation happens before any session mutation", () => {
   });
 
   it("answers missing and foreign-principal attachments with the same 404 before creating a session", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, engine } = makeHarness();
     const { stored } = await seedAttachment(attachments.inner, "alice", "image/png");
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router: capturingRouter().router,
-    });
 
     const missing = await settleTurn(engine, alice, {
       message: { content: "look", attachments: [missingRef()] },
@@ -653,9 +704,6 @@ describe("attachment validation happens before any session mutation", () => {
   });
 
   it("performs zero attachment stat/read calls when an input guardrail blocks the turn", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
-    const { stored } = await seedAttachment(attachments.inner, "alice", "image/png");
     const agent = defineAgent<UserCtx>({
       name: "blocking",
       systemPrompt: "Stay safe.",
@@ -663,12 +711,8 @@ describe("attachment validation happens before any session mutation", () => {
         input: [{ name: "block-all", check: () => ({ action: "block", reason: "blocked" }) }],
       },
     });
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      agent,
-      router: capturingRouter().router,
-    });
+    const { attachments, sessions, engine } = makeHarness({ agent });
+    const { stored } = await seedAttachment(attachments.inner, "alice", "image/png");
     attachments.reset();
     sessions.reset();
 
@@ -690,17 +734,10 @@ describe("attachment validation happens before any session mutation", () => {
 
 describe("attachment hydration", () => {
   it("hydrates images as image parts and audio/video as file parts while persisting canonical refs only", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine } = makeHarness();
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const audio = await seedAttachment(attachments.inner, "alice", "audio/mpeg");
     const video = await seedAttachment(attachments.inner, "alice", "video/mp4");
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
     const refs = [canonicalRef(image.stored), canonicalRef(audio.stored), canonicalRef(video.stored)];
     const sessionId = await seedSession(sessions.inner, alice, []);
     sessions.reset();
@@ -739,15 +776,8 @@ describe("attachment hydration", () => {
   });
 
   it("omits the text part for attachment-only messages", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine } = makeHarness();
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
     const sessionId = await seedSession(sessions.inner, alice, []);
 
     const events = await collectTurn(engine, alice, {
@@ -761,15 +791,8 @@ describe("attachment hydration", () => {
   });
 
   it("rehydrates earlier managed attachments on later text-only turns", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine } = makeHarness();
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
     const sessionId = await seedSession(sessions.inner, alice, []);
 
     await collectTurn(engine, alice, {
@@ -791,15 +814,8 @@ describe("attachment hydration", () => {
   });
 
   it("rehydrates a regenerated stored user message and leaves the session intact when hydration fails", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine } = makeHarness();
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
     const sessionId = await seedSession(sessions.inner, alice, []);
 
     await collectTurn(engine, alice, {
@@ -839,15 +855,8 @@ describe("attachment hydration", () => {
   });
 
   it("rehydrates a deduplicated resend without duplicating the user message", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine } = makeHarness();
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
     const ref = canonicalRef(image.stored);
 
     const first = await collectTurn(engine, alice, {
@@ -876,14 +885,7 @@ describe("attachment hydration", () => {
   });
 
   it("keeps legacy non-managed history as text while rejecting newly submitted non-managed refs", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
+    const { attachments, sessions, requests, engine } = makeHarness();
     const sessionId = await seedSession(sessions.inner, alice, [
       {
         id: "legacy-1",
@@ -1250,42 +1252,14 @@ describe("attachment hydration budgets and reads", () => {
 
 describe("attachment hydration cancellation and Tool Loop sharing", () => {
   it("cancels an in-flight read, releases the session lock and leaves the session usable", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine } = makeHarness();
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const sessionId = await seedSession(sessions.inner, alice, [
       { id: "u1", role: "user", content: "earlier", createdAt: 1 },
     ]);
-    const { router, requests } = capturingRouter();
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-    });
     sessions.reset();
 
-    let started: () => void = () => {};
-    const startedPromise = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let cancelled = 0;
-    attachments.setReadOverride(async () => {
-      let pulls = 0;
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          pulls += 1;
-          if (pulls === 1) {
-            started();
-            controller.enqueue(image.fixture.bytes.slice(0, Math.min(8, image.fixture.bytes.byteLength)));
-            return;
-          }
-          return new Promise<void>(() => {});
-        },
-        cancel() {
-          cancelled += 1;
-        },
-      });
-    });
+    const { startedPromise, getCancelled } = installStallingRead(attachments, image.fixture.bytes);
 
     const controller = new AbortController();
     const pending = settleTurn(
@@ -1300,7 +1274,7 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
 
     expect(outcome.events.some((event) => event.type === "done")).toBe(false);
     expect(outcome.error !== undefined || outcome.events.some((event) => event.type === "aborted")).toBe(true);
-    expect(cancelled).toBe(1);
+    expect(getCancelled()).toBe(1);
     expect(requests).toHaveLength(0);
     expect(sessions.counts.append).toBe(0);
     expect(sessions.counts.truncate).toBe(0);
@@ -1313,46 +1287,16 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
   });
 
   it("treats aborting hydration with a custom Error reason as a clean abort without 500 or onError", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine, reportedErrors } = makeHarness({
+      recordErrors: true,
+    });
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const sessionId = await seedSession(sessions.inner, alice, [
       { id: "u1", role: "user", content: "earlier", createdAt: 1 },
     ]);
-    const { router, requests } = capturingRouter();
-    const reportedErrors: unknown[] = [];
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-      onError: (err) => {
-        reportedErrors.push(err);
-      },
-    });
     sessions.reset();
 
-    let started: () => void = () => {};
-    const startedPromise = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let cancelled = 0;
-    attachments.setReadOverride(async () => {
-      let pulls = 0;
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          pulls += 1;
-          if (pulls === 1) {
-            started();
-            controller.enqueue(image.fixture.bytes.slice(0, Math.min(8, image.fixture.bytes.byteLength)));
-            return;
-          }
-          return new Promise<void>(() => {});
-        },
-        cancel() {
-          cancelled += 1;
-        },
-      });
-    });
+    const { startedPromise, getCancelled } = installStallingRead(attachments, image.fixture.bytes);
 
     const controller = new AbortController();
     const pending = settleTurn(
@@ -1368,7 +1312,7 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
     expect(outcome.error).toBeUndefined();
     expect(outcome.events).toEqual([{ type: "aborted" }]);
     expect(reportedErrors).toEqual([]);
-    expect(cancelled).toBe(1);
+    expect(getCancelled()).toBe(1);
     expect(requests).toHaveLength(0);
     expect(sessions.counts.append).toBe(0);
     expect(sessions.counts.truncate).toBe(0);
@@ -1381,22 +1325,13 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
   });
 
   it("treats aborting during stat when the store returns null as a clean abort instead of 404", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine, reportedErrors } = makeHarness({
+      recordErrors: true,
+    });
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const sessionId = await seedSession(sessions.inner, alice, [
       { id: "u1", role: "user", content: "earlier", createdAt: 1 },
     ]);
-    const { router, requests } = capturingRouter();
-    const reportedErrors: unknown[] = [];
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-      onError: (err) => {
-        reportedErrors.push(err);
-      },
-    });
     sessions.reset();
 
     const controller = new AbortController();
@@ -1447,47 +1382,16 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
       }
     };
 
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
+    const { attachments, sessions, requests, engine, reportedErrors } = makeHarness({
+      recordErrors: true,
+    });
     const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const sessionId = await seedSession(sessions.inner, alice, [
       { id: "u1", role: "user", content: "earlier", createdAt: 1 },
     ]);
-    const { router, requests } = capturingRouter();
-    const reportedErrors: unknown[] = [];
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
-      router,
-      onError: (err) => {
-        reportedErrors.push(err);
-      },
-    });
 
     // Case 1: abort during readAttachmentBytes while pull() stalls and cancel() never settles.
-    let started: () => void = () => {};
-    const startedPromise = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let readCancelled = 0;
-    attachments.setReadOverride(async () => {
-      let pulls = 0;
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          pulls += 1;
-          if (pulls === 1) {
-            started();
-            controller.enqueue(image.fixture.bytes.slice(0, Math.min(8, image.fixture.bytes.byteLength)));
-            return;
-          }
-          return new Promise<void>(() => {});
-        },
-        cancel() {
-          readCancelled += 1;
-          return new Promise<void>(() => {});
-        },
-      });
-    });
+    const readStall = installStallingRead(attachments, image.fixture.bytes, { hangCancel: true });
 
     const controller1 = new AbortController();
     const pending1 = settleTurn(
@@ -1496,7 +1400,7 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
       { sessionId, message: { content: "new", attachments: [canonicalRef(image.stored)] } },
       controller1.signal,
     );
-    await startedPromise;
+    await readStall.startedPromise;
     controller1.abort(new Error("client-aborted-mid-read"));
 
     const raced1 = await settleWithin(pending1);
@@ -1505,7 +1409,7 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
       expect(raced1.value.error).toBeUndefined();
       expect(raced1.value.events).toEqual([{ type: "aborted" }]);
     }
-    expect(readCancelled).toBe(1);
+    expect(readStall.getCancelled()).toBe(1);
     expect(reportedErrors).toEqual([]);
     expect(requests).toHaveLength(0);
 
@@ -1565,9 +1469,6 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
   });
 
   it("shares one hydrated attachment map across every Tool Loop step with a single read", async () => {
-    const attachments = instrumentedAttachments();
-    const sessions = instrumentedSessions();
-    const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const steps: RouterStreamInput[] = [];
     const adapter: RouterStreamAdapter = async (input) => {
       steps.push(input);
@@ -1581,12 +1482,11 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
       }
       return { text: "final", reasoning: "", toolCalls: [], finish: "stop" };
     };
-    const engine = configuredEngine({
-      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
-      store: sessions.store,
+    const { attachments, sessions, engine } = makeHarness({
       streamAdapter: adapter,
       tools: [{ name: "echo", description: "Echo", parameters: {}, execute: () => "ok" }],
     });
+    const image = await seedAttachment(attachments.inner, "alice", "image/png");
     const sessionId = await seedSession(sessions.inner, alice, []);
     attachments.reset();
 

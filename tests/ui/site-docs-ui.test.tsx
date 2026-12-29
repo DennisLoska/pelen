@@ -24,16 +24,7 @@ import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
 import { Skills } from "../../site/src/routes/skills.js";
 import { createDemoEvalClient } from "../../site/src/registry/demo-data.js";
 import { DemoEvalLab } from "../../site/src/registry/previews.js";
-
-function createDeferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import { deferred } from "../helpers/async.js";
 
 function stubClipboard(writeText: (text: string) => Promise<void>) {
   const original = navigator.clipboard;
@@ -160,15 +151,15 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
 
   it("CodeBlock ignores async clipboard completion after unmount without scheduling a timer", async () => {
     vi.useFakeTimers();
-    const deferred = createDeferred<void>();
-    const restoreClipboard = stubClipboard(() => deferred.promise);
+    const copied = deferred();
+    const restoreClipboard = stubClipboard(() => copied.promise);
 
     try {
       const { unmount } = render(() => <CodeBlock lang="ts" code="const x = 1;" />);
       fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
       unmount();
 
-      deferred.resolve();
+      copied.resolve();
       await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -204,9 +195,9 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
 
   it("DocProse code block copy button resets timer on consecutive copies and guards disposal", async () => {
     vi.useFakeTimers();
-    const deferred = createDeferred<void>();
+    const copied = deferred();
     let useDeferred = false;
-    const restoreClipboard = stubClipboard(() => (useDeferred ? deferred.promise : Promise.resolve()));
+    const restoreClipboard = stubClipboard(() => (useDeferred ? copied.promise : Promise.resolve()));
 
     try {
       const { container, unmount } = render(() => <DocProse markdown={"```ts\nconst a = 1;\n```"} />);
@@ -245,7 +236,7 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
       unmount();
       expect(vi.getTimerCount()).toBe(0);
 
-      deferred.resolve();
+      copied.resolve();
       await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -256,7 +247,7 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
   it("CopyMarkdownButton shows resettable copied feedback and guards async fetch/clipboard after unmount", async () => {
     vi.useFakeTimers();
     const restoreClipboard = stubClipboard(vi.fn().mockResolvedValue(undefined));
-    const fetchDeferred = createDeferred<Response>();
+    const fetchDeferred = deferred<Response>();
     let callCount = 0;
     vi.stubGlobal(
       "fetch",
@@ -448,11 +439,11 @@ describe("inline Markdown in docs chrome", () => {
     expect(container.textContent).not.toContain("`");
   });
 
-  it("DocPage highlights the active TOC link with aria-current and updates on click and markdown change", async () => {
-    const pageOne = [
-      "# Router Guide",
+  const aiGuide = (title: string, intro: string) =>
+    [
+      `# ${title}`,
       "",
-      "Overview of routing.",
+      intro,
       "",
       "## Overview",
       "",
@@ -467,10 +458,11 @@ describe("inline Markdown in docs chrome", () => {
       "Third section.",
     ].join("\n");
 
-    const pageTwo = [
+  const chatGuide = (intro: string) =>
+    [
       "# Chat Guide",
       "",
-      "Streaming chat.",
+      intro,
       "",
       "## Protocol",
       "",
@@ -484,6 +476,10 @@ describe("inline Markdown in docs chrome", () => {
       "",
       "Server handler.",
     ].join("\n");
+
+  it("DocPage highlights the active TOC link with aria-current and updates on click and markdown change", async () => {
+    const pageOne = aiGuide("Router Guide", "Overview of routing.");
+    const pageTwo = chatGuide("Streaming chat.");
 
     const [markdown, setMarkdown] = createSignal(pageOne);
     const { container } = render(() => <DocPage markdown={markdown()} docPath="docs/ai.md" />);
@@ -529,41 +525,8 @@ describe("inline Markdown in docs chrome", () => {
   });
 
   it("DocPage syncs active TOC heading with @solidjs/router hash and route transitions", async () => {
-    const aiMarkdown = [
-      "# AI Guide",
-      "",
-      "Router summary.",
-      "",
-      "## Overview",
-      "",
-      "First section.",
-      "",
-      "### Details",
-      "",
-      "Nested section.",
-      "",
-      "## Fallback",
-      "",
-      "Third section.",
-    ].join("\n");
-
-    const chatMarkdown = [
-      "# Chat Guide",
-      "",
-      "Chat summary.",
-      "",
-      "## Protocol",
-      "",
-      "SSE events.",
-      "",
-      "## Client",
-      "",
-      "Client reducer.",
-      "",
-      "## Server",
-      "",
-      "Server handler.",
-    ].join("\n");
+    const aiMarkdown = aiGuide("AI Guide", "Router summary.");
+    const chatMarkdown = chatGuide("Chat summary.");
 
     const history = createMemoryHistory();
     history.set({ value: "/ai#fallback" });

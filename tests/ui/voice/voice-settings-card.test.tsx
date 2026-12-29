@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createRoot, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -26,6 +26,38 @@ import {
 import type { LocalModelStore, LocalVoiceModel } from "../../../src/ui/voice/types.js";
 import { VoiceSettingsCard } from "../../../src/ui/voice/voice-settings-card.js";
 import { defaultsSnapshot } from "../fixtures/ai-settings.js";
+import { runInRoot } from "../helpers/voice-fakes.js";
+
+function webGpuRuntime(statusMessage = "WebGPU ready.", adapterDescription?: string) {
+  return async () => ({
+    webgpuSupported: true,
+    webgpuAdapterAvailable: true,
+    wasmSupported: true,
+    executionProvider: "webgpu" as const,
+    statusMessage,
+    ...(adapterDescription !== undefined ? { adapterDescription } : {}),
+  });
+}
+
+function wasmRuntime(statusMessage = "WASM fallback.") {
+  return async () => ({
+    webgpuSupported: false,
+    webgpuAdapterAvailable: false,
+    wasmSupported: true,
+    executionProvider: "wasm" as const,
+    statusMessage,
+  });
+}
+
+async function seedModelFiles(store: LocalModelStore, model: LocalVoiceModel, bytes = [1, 2]) {
+  for (const file of model.files) {
+    await store.put(file.url, new Uint8Array(bytes), file.contentType);
+  }
+}
+
+function modelCard(label: string): HTMLElement {
+  return screen.getByText(label).closest("[data-local-model-id]") as HTMLElement;
+}
 
 const sampleVoiceSettings: AiVoiceSettingsSnapshot = {
   source: "defaults",
@@ -153,13 +185,7 @@ describe("VoiceSettingsCard", () => {
           browserEnv={env}
           onLanguageChange={onLanguageChange}
           onProcessLocallyChange={onProcessLocallyChange}
-          detectLocalRuntime={async () => ({
-            webgpuSupported: true,
-            webgpuAdapterAvailable: true,
-            wasmSupported: true,
-            executionProvider: "webgpu",
-            statusMessage: "WebGPU acceleration available.",
-          })}
+          detectLocalRuntime={webGpuRuntime("WebGPU acceleration available.")}
           modelStore={createMemoryModelStore()}
         />
       </main>
@@ -197,13 +223,7 @@ describe("VoiceSettingsCard", () => {
         persistMode={false}
         browserEnv={env}
         modelStore={createMemoryModelStore()}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: false,
-          webgpuAdapterAvailable: false,
-          wasmSupported: true,
-          executionProvider: "wasm",
-          statusMessage: "Using WASM CPU fallback.",
-        })}
+        detectLocalRuntime={wasmRuntime("Using WASM CPU fallback.")}
       />
     ));
 
@@ -241,13 +261,7 @@ describe("VoiceSettingsCard", () => {
           allProviders={allProvidersWithAnthropic}
           voiceClient={voiceClient}
           modelStore={createMemoryModelStore()}
-          detectLocalRuntime={async () => ({
-            webgpuSupported: false,
-            webgpuAdapterAvailable: false,
-            wasmSupported: true,
-            executionProvider: "wasm",
-            statusMessage: "WASM fallback.",
-          })}
+          detectLocalRuntime={wasmRuntime()}
         />
       </main>
     ));
@@ -315,9 +329,7 @@ describe("VoiceSettingsCard", () => {
           reject(err);
         });
         resolveDownload = async (res) => {
-          for (const file of model.files) {
-            await store.put(file.url, new Uint8Array([1, 2, 3]), file.contentType);
-          }
+          await seedModelFiles(store, model, [1, 2, 3]);
           resolve(res);
         };
       });
@@ -331,14 +343,7 @@ describe("VoiceSettingsCard", () => {
           modelStore={store}
           downloadModel={downloadModel}
           onLocalModelChange={onLocalModelChange}
-          detectLocalRuntime={async () => ({
-            webgpuSupported: true,
-            webgpuAdapterAvailable: true,
-            wasmSupported: true,
-            executionProvider: "webgpu",
-            statusMessage: "WebGPU acceleration available (Mock GPU).",
-            adapterDescription: "Mock GPU",
-          })}
+          detectLocalRuntime={webGpuRuntime("WebGPU acceleration available (Mock GPU).", "Mock GPU")}
         />
       </main>
     ));
@@ -350,9 +355,7 @@ describe("VoiceSettingsCard", () => {
     expect(screen.getAllByText("MIT").length).toBeGreaterThanOrEqual(2);
 
     // Start download on Parakeet, emit progress, then cancel
-    const parakeetCard = screen
-      .getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const parakeetCard = modelCard("NVIDIA Parakeet TDT 0.6B v2 (INT8)");
     expect(parakeetCard).not.toBeNull();
     await user.click(within(parakeetCard).getByRole("button", { name: /^Download$/i }));
     triggerProgress(42);
@@ -363,9 +366,7 @@ describe("VoiceSettingsCard", () => {
     });
 
     // Download Whisper Base to completion, then Use, then Delete cache
-    const whisperCard = screen
-      .getByText("Whisper Base (INT8)")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const whisperCard = modelCard("Whisper Base (INT8)");
     await user.click(within(whisperCard).getByRole("button", { name: /^Download$/i }));
     triggerProgress(80);
     resolveDownload({});
@@ -422,13 +423,7 @@ describe("VoiceSettingsCard", () => {
             defaultMode: "provider",
             persistMode: false,
             modelStore: createMemoryModelStore(),
-            detectLocalRuntime: async () => ({
-              webgpuSupported: false,
-              webgpuAdapterAvailable: false,
-              wasmSupported: true,
-              executionProvider: "wasm",
-              statusMessage: "WASM fallback.",
-            }),
+            detectLocalRuntime: wasmRuntime(),
           }}
         />
       </PelenApiProvider>
@@ -487,13 +482,7 @@ describe("VoiceSettingsCard", () => {
                 controller={voice}
                 browserEnv={makeChromeSodaEnv()}
                 modelStore={createMemoryModelStore()}
-                detectLocalRuntime={async () => ({
-                  webgpuSupported: false,
-                  webgpuAdapterAvailable: false,
-                  wasmSupported: true,
-                  executionProvider: "wasm",
-                  statusMessage: "WASM fallback.",
-                })}
+                detectLocalRuntime={wasmRuntime()}
               />
             );
           })()}
@@ -521,13 +510,7 @@ describe("VoiceSettingsCard", () => {
         voiceSettings={sampleVoiceSettings}
         voiceClient={failingClient}
         modelStore={createMemoryModelStore()}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: false,
-          webgpuAdapterAvailable: false,
-          wasmSupported: true,
-          executionProvider: "wasm",
-          statusMessage: "WebGPU is not supported in this browser; using WASM CPU fallback (slower).",
-        })}
+        detectLocalRuntime={wasmRuntime("WebGPU is not supported in this browser; using WASM CPU fallback (slower).")}
       />
     ));
 
@@ -601,35 +584,26 @@ describe("VoiceSettingsCard", () => {
       return Response.json(getCount === 1 ? { ...defaultsSnapshot, voiceSettings: sampleVoiceSettings } : mergedSnap);
     });
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot(async (dispose) => {
-        try {
-          const ctrl = createAiSettings({ apiBase: "/api", fetch: fetchMock });
-          await ctrl.refresh();
+    await runInRoot(async () => {
+      const ctrl = createAiSettings({ apiBase: "/api", fetch: fetchMock });
+      await ctrl.refresh();
 
-          const voicePromise = ctrl.voice!.save({
-            provider: "openai",
-            model: "gpt-4o-transcribe",
-          });
-          await ctrl.save({ provider: "openai", model: "gpt-5.4-mini" });
-          expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
+      const voicePromise = ctrl.voice!.save({
+        provider: "openai",
+        model: "gpt-4o-transcribe",
+      });
+      await ctrl.save({ provider: "openai", model: "gpt-5.4-mini" });
+      expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
 
-          resolveVoiceSave(Response.json(staleVoiceSnap));
-          const returned = await voicePromise;
-          // Panel forwards returned snapshot to applySnapshot; must NOT revert newer model override.
-          ctrl.applySnapshot(returned);
-          expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
+      resolveVoiceSave(Response.json(staleVoiceSnap));
+      const returned = await voicePromise;
+      // Panel forwards returned snapshot to applySnapshot; must NOT revert newer model override.
+      ctrl.applySnapshot(returned);
+      expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
 
-          await waitFor(() => {
-            expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
-            expect(ctrl.snapshot()?.voiceSettings?.override?.model).toBe("gpt-4o-transcribe");
-          });
-          dispose();
-          resolve();
-        } catch (err) {
-          dispose();
-          reject(err);
-        }
+      await waitFor(() => {
+        expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
+        expect(ctrl.snapshot()?.voiceSettings?.override?.model).toBe("gpt-4o-transcribe");
       });
     });
   });
@@ -681,19 +655,11 @@ describe("VoiceSettingsCard", () => {
         persistMode={false}
         modelStore={store}
         downloadModel={downloadModel}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: true,
-          webgpuAdapterAvailable: true,
-          wasmSupported: true,
-          executionProvider: "webgpu",
-          statusMessage: "WebGPU ready.",
-        })}
+        detectLocalRuntime={webGpuRuntime()}
       />
     ));
 
-    const parakeetCard = screen
-      .getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const parakeetCard = modelCard("NVIDIA Parakeet TDT 0.6B v2 (INT8)");
 
     // Start #1, cancel, immediately start #2 before #1 rejects (F3)
     await user.click(within(parakeetCard).getByRole("button", { name: /^Download$/i }));
@@ -741,13 +707,7 @@ describe("VoiceSettingsCard", () => {
         defaultMode="local"
         persistMode={false}
         modelStore={brokenStore}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: false,
-          webgpuAdapterAvailable: false,
-          wasmSupported: true,
-          executionProvider: "wasm",
-          statusMessage: "WASM fallback.",
-        })}
+        detectLocalRuntime={wasmRuntime()}
       />
     ));
 
@@ -793,9 +753,7 @@ describe("VoiceSettingsCard", () => {
       label: "Custom Whisper Org",
       recommended: false,
     };
-    for (const file of customModel.files) {
-      await store.put(file.url, new Uint8Array([1, 2]), file.contentType);
-    }
+    await seedModelFiles(store, customModel);
 
     let ctrl!: ReturnType<typeof createVoiceController>;
     render(() => {
@@ -805,20 +763,12 @@ describe("VoiceSettingsCard", () => {
           controller={ctrl}
           localModels={[LOCAL_VOICE_MODELS[0]!, customModel]}
           modelStore={store}
-          detectLocalRuntime={async () => ({
-            webgpuSupported: true,
-            webgpuAdapterAvailable: true,
-            wasmSupported: true,
-            executionProvider: "webgpu",
-            statusMessage: "WebGPU ready.",
-          })}
+          detectLocalRuntime={webGpuRuntime()}
         />
       );
     });
 
-    const customCard = screen
-      .getByText("Custom Whisper Org")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const customCard = modelCard("Custom Whisper Org");
     const useBtn = await within(customCard).findByRole("button", { name: /^Use$/i });
     await user.click(useBtn);
     expect(ctrl.localModelId()).toBe("custom-whisper-org");
@@ -829,9 +779,7 @@ describe("VoiceSettingsCard", () => {
     const user = userEvent.setup();
     const store = createMemoryModelStore();
     const downloadModel = vi.fn(async (model: LocalVoiceModel) => {
-      for (const file of model.files) {
-        await store.put(file.url, new Uint8Array([1, 2, 3]), file.contentType);
-      }
+      await seedModelFiles(store, model, [1, 2, 3]);
       return {};
     });
 
@@ -841,21 +789,13 @@ describe("VoiceSettingsCard", () => {
         persistMode={false}
         modelStore={store}
         downloadModel={downloadModel}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: true,
-          webgpuAdapterAvailable: true,
-          wasmSupported: true,
-          executionProvider: "webgpu",
-          statusMessage: "WebGPU acceleration available.",
-        })}
+        detectLocalRuntime={webGpuRuntime("WebGPU acceleration available.")}
       />
     ));
 
     expect(await screen.findByText("WebGPU ready")).toBeInTheDocument();
 
-    const parakeetCard = screen
-      .getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const parakeetCard = modelCard("NVIDIA Parakeet TDT 0.6B v2 (INT8)");
     expect(parakeetCard).not.toBeNull();
 
     // Undownloaded default model must NOT display Active badge or active card border highlight.
@@ -893,29 +833,19 @@ describe("VoiceSettingsCard", () => {
         persistMode={false}
         localModelId="whisper-base-int8"
         modelStore={store}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: true,
-          webgpuAdapterAvailable: true,
-          wasmSupported: true,
-          executionProvider: "webgpu",
-          statusMessage: "WebGPU ready.",
-        })}
+        detectLocalRuntime={webGpuRuntime()}
       />
     ));
 
     expect(await screen.findByText("WebGPU ready")).toBeInTheDocument();
-    const whisperCard = screen
-      .getByText("Whisper Base (INT8)")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const whisperCard = modelCard("Whisper Base (INT8)");
     expect(within(whisperCard).queryByText("Active")).toBeNull();
     expect(whisperCard.className).not.toContain("border-primary");
     unmount();
 
     // Pre-install whisper-base-int8 and remount -> now Active badge & highlight render.
     const whisper = LOCAL_VOICE_MODELS.find((m) => m.id === "whisper-base-int8")!;
-    for (const file of whisper.files) {
-      await store.put(file.url, new Uint8Array([1, 2]), file.contentType);
-    }
+    await seedModelFiles(store, whisper);
 
     render(() => (
       <VoiceSettingsCard
@@ -923,19 +853,11 @@ describe("VoiceSettingsCard", () => {
         persistMode={false}
         localModelId="whisper-base-int8"
         modelStore={store}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: true,
-          webgpuAdapterAvailable: true,
-          wasmSupported: true,
-          executionProvider: "webgpu",
-          statusMessage: "WebGPU ready.",
-        })}
+        detectLocalRuntime={webGpuRuntime()}
       />
     ));
 
-    const installedCard = screen
-      .getByText("Whisper Base (INT8)")
-      .closest("[data-local-model-id]") as HTMLElement;
+    const installedCard = modelCard("Whisper Base (INT8)");
     expect(await within(installedCard).findByText("Active")).toBeInTheDocument();
     expect(installedCard.className).toContain("border-primary/60");
   });

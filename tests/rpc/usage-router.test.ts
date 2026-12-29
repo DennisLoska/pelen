@@ -18,6 +18,7 @@ import {
   type PelenRouterSubRouters,
   type UsageTrpcRouter,
 } from "../../src/rpc/server/index.js";
+import { stubUsageService } from "../chat/server/usage-fixtures.js";
 
 const GENERATED_AT = 1_766_000_000_000;
 
@@ -34,25 +35,9 @@ const SNAPSHOT: UsageSnapshot = {
   },
 };
 
-interface Call {
-  ctx: unknown;
-  query: UsageSnapshotQuery | undefined;
-}
-
 /** Stub Usage Service that records each `get` call and returns a fixed snapshot. */
-function stubService(snapshot: UsageSnapshot = SNAPSHOT): {
-  service: UsageService<{ tenant: string }>;
-  calls: Call[];
-} {
-  const calls: Call[] = [];
-  const service: UsageService<{ tenant: string }> = {
-    async get(ctx, query) {
-      calls.push({ ctx, query });
-      return snapshot;
-    },
-  };
-  return { service, calls };
-}
+const stubService = (snapshot: UsageSnapshot = SNAPSHOT) =>
+  stubUsageService<{ tenant: string }>(snapshot);
 
 /** Stub Usage Service that always rejects with the given error. */
 function failingService(error: unknown): UsageService<{ tenant: string }> {
@@ -260,13 +245,7 @@ describe("createPelenRouter usage composition", () => {
   });
 
   it("round-trips usage.get through createPelenFetchHandler and trpcUsageClient", async () => {
-    const calls: { ctx: unknown; query: UsageSnapshotQuery | undefined }[] = [];
-    const service: UsageService<undefined> = {
-      async get(ctx, query) {
-        calls.push({ ctx, query });
-        return SNAPSHOT;
-      },
-    };
+    const { service, calls } = stubUsageService<undefined>(SNAPSHOT);
     const appRouter = createPelenRouter({ usage: createUsageTrpcRouter({ service }) });
     const handler = createPelenFetchHandler({ endpoint: "/api/trpc", router: appRouter });
     const client = createPelenClient<typeof appRouter>({

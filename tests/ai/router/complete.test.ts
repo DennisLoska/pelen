@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createRouter,
@@ -8,15 +8,16 @@ import {
   openai,
   RoutesExhaustedError,
 } from "../../../src/ai/index.js";
-import type {
-  CooldownStore,
-  ModelMatcher,
-  Route,
-  RouterEvent,
-  Transport,
-} from "../../../src/ai/types.js";
+import type { CooldownStore, RouterEvent } from "../../../src/ai/types.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import type { FakeCompletionStep, FakeTransport } from "../helpers/fake-transport.js";
+import {
+  captureRejection,
+  failingCooldownStore,
+  installCleanCredentialEnv,
+  providerFor,
+} from "../helpers/router.js";
 import {
   TEST_EPOCH_MS,
   createTestRouter,
@@ -29,87 +30,32 @@ import {
 } from "../../../src/testing/index.js";
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] };
+const capture = captureRejection;
+const failingStore = failingCooldownStore;
 
-const CREDENTIAL_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "OPENCODE_API_KEY",
-] as const;
-
-const savedEnv = new Map<string, string | undefined>();
-
-beforeEach(() => {
-  savedEnv.clear();
-  for (const key of CREDENTIAL_ENV_KEYS) {
-    savedEnv.set(key, process.env[key]);
-    delete process.env[key];
-  }
-});
+installCleanCredentialEnv();
 
 afterEach(() => {
-  for (const [key, value] of savedEnv) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
   vi.useRealTimers();
 });
 
-interface ProviderOptions {
-  readonly defaultModel?: string;
-  readonly allow?: readonly ModelMatcher[];
-  readonly headers?: HeadersInit;
-  readonly quotaScope?: (route: Route) => string;
-}
-
-function providerFor(
-  id: string,
-  transport: Transport,
-  options: ProviderOptions = {},
-): ReturnType<typeof custom> {
-  return custom({
-    id,
-    defaultModel: options.defaultModel ?? `${id}-default`,
-    transport,
-    ...(options.allow !== undefined ? { allow: options.allow } : {}),
-    ...(options.headers !== undefined ? { headers: options.headers } : {}),
-    ...(options.quotaScope !== undefined ? { quotaScope: options.quotaScope } : {}),
+function pair(
+  primaryCompletions: readonly FakeCompletionStep[],
+  secondaryCompletions: readonly FakeCompletionStep[] = [{ text: "unused" }],
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+): { router: ReturnType<typeof createRouter>; primary: FakeTransport; secondary: FakeTransport } {
+  const primary = fakeTransport({ completions: primaryCompletions });
+  const secondary = fakeTransport({ completions: secondaryCompletions });
+  const router = createRouter({
+    providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    ...routerOptions,
   });
-}
-
-async function capture(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-
-  throw new Error("expected the promise to reject");
-}
-
-function failingStore(): CooldownStore {
-  return {
-    async get(): Promise<undefined> {
-      throw new Error("disk get failed");
-    },
-    async set(): Promise<void> {
-      throw new Error("disk set failed");
-    },
-    async list() {
-      throw new Error("disk list failed");
-    },
-  };
+  return { router, primary, secondary };
 }
 
 describe("router.complete", () => {
   it("performs a single attempt against the primary route on success", async () => {
-    const primary = fakeTransport({ completions: [{ text: "primary-ok" }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair([{ text: "primary-ok" }], [{ text: "secondary-ok" }]);
 
     const completion = await router.complete(REQUEST);
 
@@ -225,13 +171,12 @@ describe("router.complete", () => {
   });
 
   it("falls back on a timeout while the global deadline has remaining budget", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("timeout") }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const cooldowns = memoryCooldownStore();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
-    });
+    const { router, primary } = pair(
+      [{ error: new PelenError("timeout") }],
+      [{ text: "secondary-ok" }],
+      { cooldowns },
+    );
 
     const completion = await router.complete(REQUEST);
 
@@ -265,12 +210,11 @@ describe("router.complete", () => {
   it("cancels retry backoff on caller abort without another generation", async () => {
     vi.useFakeTimers();
     const caller = new AbortController();
-    const primary = fakeTransport({ completions: [{ error: new PelenError("timeout") }] });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      policy: { retry: { maxRetries: 2, baseDelayMs: 100, maxDelayMs: 100 } },
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("timeout") }],
+      [{ text: "unused" }],
+      { policy: { retry: { maxRetries: 2, baseDelayMs: 100, maxDelayMs: 100 } } },
+    );
     const pending = router.complete({ ...REQUEST, signal: caller.signal });
     const rejection = expect(pending).rejects.toMatchObject({ code: "aborted" });
     await vi.advanceTimersByTimeAsync(10);
@@ -283,18 +227,12 @@ describe("router.complete", () => {
   });
 
   it("does not fall back when an explicitly pinned provider is cooling down", async () => {
-    const primary = fakeTransport();
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
     const clock = testClock();
     const cooldowns = inspectableCooldownStore({
       now: clock.now,
       seed: [{ key: "primary", provider: "primary", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" }],
     });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
-      clock,
-    });
+    const { router, primary, secondary } = pair([], [{ text: "unused" }], { cooldowns, clock });
     const error = await capture(router.complete({ ...REQUEST, provider: "primary" }));
     expect(error).toBeInstanceOf(RoutesExhaustedError);
     expect((error as RoutesExhaustedError).attempts).toEqual([
@@ -307,12 +245,11 @@ describe("router.complete", () => {
   it("does not fall back once the global deadline is exhausted", async () => {
     vi.useFakeTimers();
 
-    const primary = fakeTransport({ completions: [{ type: "wait-for-abort" }] });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      timeoutMs: 25,
-    });
+    const { router, secondary } = pair(
+      [{ type: "wait-for-abort" }],
+      [{ text: "unused" }],
+      { timeoutMs: 25 },
+    );
 
     const pending = router.complete(REQUEST);
     const rejection = expect(pending).rejects.toMatchObject({ code: "timeout" });
@@ -329,11 +266,7 @@ describe("router.complete", () => {
     "aborted",
     "model_not_allowed",
   ] as const)("never falls back on a %s failure", async (code) => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError(code) }] });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair([{ error: new PelenError(code) }]);
 
     const error = await capture(router.complete(REQUEST));
 
@@ -344,22 +277,21 @@ describe("router.complete", () => {
   });
 
   it("falls back on auth for unpinned ladders without writing a cooldown or retrying", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("auth", { status: 403 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "fallback-ok" }] });
     const cooldowns = memoryCooldownStore();
     const events: RouterEvent[] = [];
     const fallbacks: unknown[] = [];
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
-      policy: { retry: { maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 } },
-      hooks: {
-        onEvent: (event) => events.push(event),
-        onFallback: (event) => fallbacks.push(event),
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("auth", { status: 403 }) }],
+      [{ text: "fallback-ok" }],
+      {
+        cooldowns,
+        policy: { retry: { maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 } },
+        hooks: {
+          onEvent: (event) => events.push(event),
+          onFallback: (event) => fallbacks.push(event),
+        },
       },
-    });
+    );
 
     const completion = await router.complete(REQUEST);
 
@@ -381,16 +313,10 @@ describe("router.complete", () => {
   });
 
   it("keeps auth terminal on Pinned Routes and preserves status and hint", async () => {
-    const primary = fakeTransport({
-      completions: [
-        { error: new PelenError("auth", { status: 403, hint: "Set PRIMARY_API_KEY." }) },
-        { error: new PelenError("auth", { status: 401, hint: "Set PRIMARY_API_KEY." }) },
-      ],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, secondary } = pair([
+      { error: new PelenError("auth", { status: 403, hint: "Set PRIMARY_API_KEY." }) },
+      { error: new PelenError("auth", { status: 401, hint: "Set PRIMARY_API_KEY." }) },
+    ]);
 
     const pinnedProvider = await capture(router.complete({ ...REQUEST, provider: "primary" }));
     expect(pinnedProvider).toBeInstanceOf(PelenError);
@@ -413,11 +339,10 @@ describe("router.complete", () => {
   });
 
   it("falls back on auth when fallback: true unpins a provider choice", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 403 }) }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router } = pair(
+      [{ error: new PelenError("auth", { status: 403 }) }],
+      [{ text: "secondary-ok" }],
+    );
 
     const completion = await router.complete({ ...REQUEST, provider: "primary", fallback: true });
 
@@ -426,12 +351,11 @@ describe("router.complete", () => {
   });
 
   it("honors explicit policy.fallbackOn omitting auth on unpinned ladders", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 403 }) }] });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      policy: { fallbackOn: ["rate_limited", "provider_unavailable", "timeout"] },
-    });
+    const { router, secondary } = pair(
+      [{ error: new PelenError("auth", { status: 403 }) }],
+      [{ text: "unused" }],
+      { policy: { fallbackOn: ["rate_limited", "provider_unavailable", "timeout"] } },
+    );
 
     const error = await capture(router.complete(REQUEST));
 
@@ -441,11 +365,10 @@ describe("router.complete", () => {
   });
 
   it("throws RoutesExhaustedError when all unpinned routes fail with auth", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 403 }) }] });
-    const secondary = fakeTransport({ completions: [{ error: new PelenError("auth", { status: 401 }) }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router } = pair(
+      [{ error: new PelenError("auth", { status: 403 }) }],
+      [{ error: new PelenError("auth", { status: 401 }) }],
+    );
 
     const error = await capture(router.complete(REQUEST));
 
@@ -457,13 +380,10 @@ describe("router.complete", () => {
   });
 
   it("falls back on auth for unpinned completeObject requests", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("auth", { status: 403 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: '{"ok":true}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("auth", { status: 403 }) }],
+      [{ text: '{"ok":true}' }],
+    );
 
     const result = await router.completeObject({
       ...REQUEST,
@@ -486,13 +406,10 @@ describe("router.complete", () => {
   });
 
   it("throws RoutesExhaustedError with ordered sanitized attempts", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
-    const secondary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited") }],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router } = pair(
+      [{ error: new PelenError("rate_limited") }],
+      [{ error: new PelenError("rate_limited") }],
+    );
 
     const error = await capture(router.complete(REQUEST));
 
@@ -530,14 +447,11 @@ describe("router.complete", () => {
   });
 
   it("never retries a quota-limited route while its cooldown is active", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited", { retryAfterMs: 60_000 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      policy: { retry: { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 2 } },
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("rate_limited", { retryAfterMs: 60_000 }) }],
+      [{ text: "secondary-ok" }],
+      { policy: { retry: { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 2 } } },
+    );
 
     const completion = await router.complete(REQUEST);
 
@@ -590,14 +504,12 @@ describe("router.complete", () => {
   });
 
   it("emits cooldown-store-error and keeps process-local cooldown protection", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }, { text: "secondary-ok" }] });
     const events: RouterEvent[] = [];
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns: failingStore(),
-      hooks: { onEvent: (event) => events.push(event) },
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("rate_limited") }],
+      [{ text: "secondary-ok" }, { text: "secondary-ok" }],
+      { cooldowns: failingStore(), hooks: { onEvent: (event) => events.push(event) } },
+    );
 
     const first = await router.complete(REQUEST);
     const second = await router.complete(REQUEST);
@@ -679,15 +591,6 @@ describe("router.complete", () => {
   });
 
   it("does not write a cooldown or emit cooldown-set when cooldown duration is zero", async () => {
-    const primary = fakeTransport({
-      completions: [
-        { error: new PelenError("rate_limited", { retryAfterMs: 0 }) },
-        { error: new PelenError("provider_unavailable") },
-      ],
-    });
-    const secondary = fakeTransport({
-      completions: [{ text: "secondary-1" }, { text: "secondary-2" }],
-    });
     const baseStore = memoryCooldownStore();
     const setSpy = vi.fn(baseStore.set);
     const spyStore: CooldownStore = {
@@ -696,12 +599,18 @@ describe("router.complete", () => {
       list: baseStore.list,
     };
     const events: RouterEvent[] = [];
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns: spyStore,
-      policy: { defaultCooldownMs: 0 },
-      hooks: { onEvent: (event) => events.push(event) },
-    });
+    const { router } = pair(
+      [
+        { error: new PelenError("rate_limited", { retryAfterMs: 0 }) },
+        { error: new PelenError("provider_unavailable") },
+      ],
+      [{ text: "secondary-1" }, { text: "secondary-2" }],
+      {
+        cooldowns: spyStore,
+        policy: { defaultCooldownMs: 0 },
+        hooks: { onEvent: (event) => events.push(event) },
+      },
+    );
 
     const first = await router.complete(REQUEST);
     const second = await router.complete(REQUEST);
@@ -713,11 +622,7 @@ describe("router.complete", () => {
   });
 
   it("does not fall back when fallback is false with no provider or model override", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair([{ error: new PelenError("rate_limited") }]);
 
     const error = await capture(router.complete({ ...REQUEST, fallback: false }));
 
@@ -787,11 +692,7 @@ describe("router.complete", () => {
   });
 
   it("rejects an invalid request ladder with invalid_request and no upstream attempts", async () => {
-    const primary = fakeTransport({ completions: [{ text: "unused" }] });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair([{ text: "unused" }]);
 
     const error = await capture(router.complete({ ...REQUEST, ladder: [] }));
 

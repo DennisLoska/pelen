@@ -6,47 +6,7 @@ import {
   createVoiceController,
 } from "../../../src/ui/voice/create-voice-controller.js";
 import type { LocalWebGpuEngine } from "../../../src/ui/voice/local-webgpu-engine.js";
-
-function installFakeMediaRecorder() {
-  const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-  const originalMediaRecorder = globalThis.MediaRecorder;
-  const originalAudioContext = globalThis.AudioContext;
-
-  const trackStop = vi.fn();
-  class FakeMediaRecorder {
-    state: RecordingState = "inactive";
-    ondataavailable: ((ev: { data: Blob }) => void) | null = null;
-    onstop: (() => void) | null = null;
-    onerror: ((ev: Event) => void) | null = null;
-    start(): void {
-      this.state = "recording";
-    }
-    stop(): void {
-      this.state = "inactive";
-      this.ondataavailable?.({ data: new Blob(["audio-bytes"], { type: "audio/webm" }) });
-      this.onstop?.();
-    }
-  }
-
-  Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true,
-    value: {
-      getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: trackStop }] }),
-    },
-  });
-  (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
-  (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
-
-  return () => {
-    if (originalMediaDevices) {
-      Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
-    } else {
-      delete (navigator as { mediaDevices?: unknown }).mediaDevices;
-    }
-    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
-    (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
-  };
-}
+import { installFakeMediaRecorder, runInRoot } from "../helpers/voice-fakes.js";
 
 function makeFakeBrowserSpeech(supported: boolean): BrowserSpeechRecognizer {
   const [state, setState] = createSignal<"idle" | "recording" | "transcribing">("idle");
@@ -187,281 +147,222 @@ describe("createVoiceController", () => {
   });
 
   it("drives browser, provider, and local modes through the unified composerVoice() contract", async () => {
-    const restoreMedia = installFakeMediaRecorder();
+    const media = installFakeMediaRecorder();
     try {
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              const onTranscript = vi.fn();
-              const transcribeAudio = vi.fn(async (blob: Blob) => {
-                expect(blob.size).toBeGreaterThan(0);
-                return { text: "from provider" };
-              });
-              const localEngine = makeFakeLocalEngine();
-
-              const controller = createVoiceController({
-                defaultMode: "browser",
-                createBrowserSpeech: () => makeFakeBrowserSpeech(true),
-                transcribeAudio,
-                localEngine,
-                onTranscript,
-              });
-
-              // Option 1: Browser Web Speech
-              await controller.start();
-              expect(controller.state()).toBe("recording");
-              expect(controller.composerVoice().state).toBe("recording");
-              expect(controller.levels().length).toBeGreaterThan(0);
-              expect(await controller.stop()).toBe("browser transcript");
-              expect(controller.transcript()).toBe("browser transcript");
-
-              // Option 2: Provider API
-              controller.setMode("provider");
-              await controller.toggle();
-              expect(controller.state()).toBe("recording");
-              expect(await controller.stop()).toBe("from provider");
-              expect(transcribeAudio).toHaveBeenCalledTimes(1);
-              expect(controller.transcript()).toBe("from provider");
-              expect(onTranscript).toHaveBeenCalledWith("from provider", "provider");
-
-              // Option 3: Local WebGPU
-              controller.setMode("local");
-              await controller.start();
-              expect(controller.state()).toBe("recording");
-              expect(await controller.stop()).toBe("local webgpu text");
-              expect(localEngine.transcribe).toHaveBeenCalledTimes(1);
-              expect(controller.transcript()).toBe("local webgpu text");
-              expect(onTranscript).toHaveBeenCalledWith("local webgpu text", "local");
-
-              dispose();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
+      await runInRoot(async () => {
+        const onTranscript = vi.fn();
+        const transcribeAudio = vi.fn(async (blob: Blob) => {
+          expect(blob.size).toBeGreaterThan(0);
+          return { text: "from provider" };
         });
+        const localEngine = makeFakeLocalEngine();
+
+        const controller = createVoiceController({
+          defaultMode: "browser",
+          createBrowserSpeech: () => makeFakeBrowserSpeech(true),
+          transcribeAudio,
+          localEngine,
+          onTranscript,
+        });
+
+        // Option 1: Browser Web Speech
+        await controller.start();
+        expect(controller.state()).toBe("recording");
+        expect(controller.composerVoice().state).toBe("recording");
+        expect(controller.levels().length).toBeGreaterThan(0);
+        expect(await controller.stop()).toBe("browser transcript");
+        expect(controller.transcript()).toBe("browser transcript");
+
+        // Option 2: Provider API
+        controller.setMode("provider");
+        await controller.toggle();
+        expect(controller.state()).toBe("recording");
+        expect(await controller.stop()).toBe("from provider");
+        expect(transcribeAudio).toHaveBeenCalledTimes(1);
+        expect(controller.transcript()).toBe("from provider");
+        expect(onTranscript).toHaveBeenCalledWith("from provider", "provider");
+
+        // Option 3: Local WebGPU
+        controller.setMode("local");
+        await controller.start();
+        expect(controller.state()).toBe("recording");
+        expect(await controller.stop()).toBe("local webgpu text");
+        expect(localEngine.transcribe).toHaveBeenCalledTimes(1);
+        expect(controller.transcript()).toBe("local webgpu text");
+        expect(onTranscript).toHaveBeenCalledWith("local webgpu text", "local");
       });
     } finally {
-      restoreMedia();
+      media.restore();
     }
   });
 
   it("cancels active recording on setMode() and aborts in-flight transcription on cancel()", async () => {
-    const restoreMedia = installFakeMediaRecorder();
+    const media = installFakeMediaRecorder();
     try {
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              let capturedSignal: AbortSignal | undefined;
-              let resolveTranscribe: ((value: { text: string }) => void) | undefined;
-              const transcribeAudio = vi.fn(
-                async (_blob: Blob, ctx: { signal: AbortSignal }) => {
-                  capturedSignal = ctx.signal;
-                  return await new Promise<{ text: string }>((res) => {
-                    resolveTranscribe = res;
-                  });
-                },
-              );
+      await runInRoot(async () => {
+        let capturedSignal: AbortSignal | undefined;
+        let resolveTranscribe: ((value: { text: string }) => void) | undefined;
+        const transcribeAudio = vi.fn(
+          async (_blob: Blob, ctx: { signal: AbortSignal }) => {
+            capturedSignal = ctx.signal;
+            return await new Promise<{ text: string }>((res) => {
+              resolveTranscribe = res;
+            });
+          },
+        );
 
-              const controller = createVoiceController({
-                defaultMode: "provider",
-                createBrowserSpeech: () => makeFakeBrowserSpeech(true),
-                transcribeAudio,
-              });
-
-              await controller.start();
-              const pendingStop = controller.stop();
-              await Promise.resolve();
-              expect(capturedSignal?.aborted).toBe(false);
-
-              controller.cancel();
-              expect(capturedSignal?.aborted).toBe(true);
-              expect(controller.state()).toBe("idle");
-
-              resolveTranscribe?.({ text: "stale transcript" });
-              expect(await pendingStop).toBeNull();
-              expect(controller.transcript()).toBe("");
-
-              // Mode switch mid-recording cancels cleanly
-              await controller.start();
-              expect(controller.state()).toBe("recording");
-              controller.setMode("browser");
-              expect(controller.state()).toBe("idle");
-              expect(controller.mode()).toBe("browser");
-
-              dispose();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
+        const controller = createVoiceController({
+          defaultMode: "provider",
+          createBrowserSpeech: () => makeFakeBrowserSpeech(true),
+          transcribeAudio,
         });
+
+        await controller.start();
+        const pendingStop = controller.stop();
+        await Promise.resolve();
+        expect(capturedSignal?.aborted).toBe(false);
+
+        controller.cancel();
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(controller.state()).toBe("idle");
+
+        resolveTranscribe?.({ text: "stale transcript" });
+        expect(await pendingStop).toBeNull();
+        expect(controller.transcript()).toBe("");
+
+        // Mode switch mid-recording cancels cleanly
+        await controller.start();
+        expect(controller.state()).toBe("recording");
+        controller.setMode("browser");
+        expect(controller.state()).toBe("idle");
+        expect(controller.mode()).toBe("browser");
       });
     } finally {
-      restoreMedia();
+      media.restore();
     }
   });
 
   it("reports error via error() when no voice mode is supported", async () => {
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            const onError = vi.fn();
-            const controller = createVoiceController({
-              defaultMode: "browser",
-              createBrowserSpeech: () => makeFakeBrowserSpeech(false),
-              localEngine: {
-                ...makeFakeLocalEngine(),
-                detectRuntime: async () => ({
-                  webgpuSupported: false,
-                  webgpuAdapterAvailable: false,
-                  wasmSupported: false,
-                  executionProvider: "none",
-                  statusMessage: "Neither WebGPU nor WASM available.",
-                }),
-              } as LocalWebGpuEngine,
-              onError,
-            });
-            await controller.refreshLocalRuntime();
-            expect(controller.modeSupport().local.supported).toBe(false);
-            await controller.start();
-            expect(controller.error()).toContain("Firefox");
-            expect(onError).toHaveBeenCalledTimes(1);
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
+    await runInRoot(async () => {
+      const onError = vi.fn();
+      const controller = createVoiceController({
+        defaultMode: "browser",
+        createBrowserSpeech: () => makeFakeBrowserSpeech(false),
+        localEngine: {
+          ...makeFakeLocalEngine(),
+          detectRuntime: async () => ({
+            webgpuSupported: false,
+            webgpuAdapterAvailable: false,
+            wasmSupported: false,
+            executionProvider: "none",
+            statusMessage: "Neither WebGPU nor WASM available.",
+          }),
+        } as LocalWebGpuEngine,
+        onError,
       });
+      await controller.refreshLocalRuntime();
+      expect(controller.modeSupport().local.supported).toBe(false);
+      await controller.start();
+      expect(controller.error()).toContain("Firefox");
+      expect(onError).toHaveBeenCalledTimes(1);
     });
   });
 
   it("deduplicates concurrent stop(), protects new sessions from stale stop(), and guards pending getUserMedia on setMode()", async () => {
-    const restoreMedia = installFakeMediaRecorder();
+    const media = installFakeMediaRecorder();
     try {
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              let resolveTranscribe: ((v: { text: string }) => void) | undefined;
-              const transcribeAudio = vi.fn(
-                () =>
-                  new Promise<{ text: string }>((res) => {
-                    resolveTranscribe = res;
-                  }),
-              );
-              const controller = createVoiceController({
-                defaultMode: "provider",
-                createBrowserSpeech: () => makeFakeBrowserSpeech(true),
-                transcribeAudio,
-              });
-
-              await controller.start();
-              const stop1 = controller.stop();
-              const stop2 = controller.stop();
-              expect(stop2).toBe(stop1);
-
-              // Cancel first in-flight stop and start a second session before the first promise settles.
-              controller.cancel();
-              await controller.start();
-              expect(controller.state()).toBe("recording");
-              resolveTranscribe?.({ text: "stale" });
-              expect(await stop1).toBeNull();
-              expect(controller.state()).toBe("recording");
-              controller.cancel();
-
-              // Pending getUserMedia during start() is cancelled when setMode() runs.
-              const lateTrackStop = vi.fn();
-              let resolveMic: ((s: MediaStream) => void) | undefined;
-              Object.defineProperty(navigator, "mediaDevices", {
-                configurable: true,
-                value: {
-                  getUserMedia: () =>
-                    new Promise<MediaStream>((res) => {
-                      resolveMic = res;
-                    }),
-                },
-              });
-              const pendingStart = controller.start();
-              controller.setMode("browser");
-              resolveMic?.({ getTracks: () => [{ stop: lateTrackStop }] } as unknown as MediaStream);
-              await pendingStart;
-              expect(lateTrackStop).toHaveBeenCalledTimes(1);
-              expect(controller.state()).toBe("idle");
-              expect(controller.mode()).toBe("browser");
-
-              dispose();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
+      await runInRoot(async () => {
+        let resolveTranscribe: ((v: { text: string }) => void) | undefined;
+        const transcribeAudio = vi.fn(
+          () =>
+            new Promise<{ text: string }>((res) => {
+              resolveTranscribe = res;
+            }),
+        );
+        const controller = createVoiceController({
+          defaultMode: "provider",
+          createBrowserSpeech: () => makeFakeBrowserSpeech(true),
+          transcribeAudio,
         });
+
+        await controller.start();
+        const stop1 = controller.stop();
+        const stop2 = controller.stop();
+        expect(stop2).toBe(stop1);
+
+        // Cancel first in-flight stop and start a second session before the first promise settles.
+        controller.cancel();
+        await controller.start();
+        expect(controller.state()).toBe("recording");
+        resolveTranscribe?.({ text: "stale" });
+        expect(await stop1).toBeNull();
+        expect(controller.state()).toBe("recording");
+        controller.cancel();
+
+        // Pending getUserMedia during start() is cancelled when setMode() runs.
+        const lateTrackStop = vi.fn();
+        let resolveMic: ((s: MediaStream) => void) | undefined;
+        Object.defineProperty(navigator, "mediaDevices", {
+          configurable: true,
+          value: {
+            getUserMedia: () =>
+              new Promise<MediaStream>((res) => {
+                resolveMic = res;
+              }),
+          },
+        });
+        const pendingStart = controller.start();
+        controller.setMode("browser");
+        resolveMic?.({ getTracks: () => [{ stop: lateTrackStop }] } as unknown as MediaStream);
+        await pendingStart;
+        expect(lateTrackStop).toHaveBeenCalledTimes(1);
+        expect(controller.state()).toBe("idle");
+        expect(controller.mode()).toBe("browser");
       });
     } finally {
-      restoreMedia();
+      media.restore();
     }
   });
 
   it("auto-wires Provider API transcription via apiBase/transcribeUrl and tracks processLocally and localModelId", async () => {
-    const restoreMedia = installFakeMediaRecorder();
+    const media = installFakeMediaRecorder();
     try {
-      await new Promise<void>((resolve, reject) => {
-        createRoot((dispose) => {
-          void (async () => {
-            try {
-              const fetchMock = vi.fn().mockResolvedValue(
-                Response.json({
-                  text: "from pelen server",
-                  route: { provider: "openai", model: "gpt-4o-mini-transcribe" },
-                  language: "en",
-                }),
-              );
-              const localEngine = makeFakeLocalEngine();
-              const controller = createVoiceController({
-                defaultMode: "provider",
-                apiBase: "/api",
-                fetch: fetchMock,
-                createBrowserSpeech: () => makeFakeBrowserSpeech(true),
-                localEngine,
-              });
-
-              expect(controller.modeSupport().provider.supported).toBe(true);
-              expect(controller.composerVoice().modeLabel).toBe("Provider");
-
-              await controller.start();
-              expect(await controller.stop()).toBe("from pelen server");
-              expect(fetchMock).toHaveBeenCalledWith(
-                "/api/chat/transcribe",
-                expect.objectContaining({ method: "POST" }),
-              );
-
-              controller.setProcessLocally(true);
-              expect(controller.processLocally()).toBe(true);
-
-              controller.setLocalModelId("whisper-base-int8");
-              expect(localEngine.setModel).toHaveBeenCalledWith("whisper-base-int8");
-              expect(controller.localModelId()).toBe("whisper-base-int8");
-
-              dispose();
-              resolve();
-            } catch (err) {
-              dispose();
-              reject(err);
-            }
-          })();
+      await runInRoot(async () => {
+        const fetchMock = vi.fn().mockResolvedValue(
+          Response.json({
+            text: "from pelen server",
+            route: { provider: "openai", model: "gpt-4o-mini-transcribe" },
+            language: "en",
+          }),
+        );
+        const localEngine = makeFakeLocalEngine();
+        const controller = createVoiceController({
+          defaultMode: "provider",
+          apiBase: "/api",
+          fetch: fetchMock,
+          createBrowserSpeech: () => makeFakeBrowserSpeech(true),
+          localEngine,
         });
+
+        expect(controller.modeSupport().provider.supported).toBe(true);
+        expect(controller.composerVoice().modeLabel).toBe("Provider");
+
+        await controller.start();
+        expect(await controller.stop()).toBe("from pelen server");
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/chat/transcribe",
+          expect.objectContaining({ method: "POST" }),
+        );
+
+        controller.setProcessLocally(true);
+        expect(controller.processLocally()).toBe(true);
+
+        controller.setLocalModelId("whisper-base-int8");
+        expect(localEngine.setModel).toHaveBeenCalledWith("whisper-base-int8");
+        expect(controller.localModelId()).toBe("whisper-base-int8");
       });
     } finally {
-      restoreMedia();
+      media.restore();
     }
   });
 });

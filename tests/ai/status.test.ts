@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createRouter,
-  custom,
   PelenError,
   memoryCooldownStore,
   openai,
@@ -11,57 +10,18 @@ import type { Route, Transport } from "../../src/ai/types.js";
 import { routeCooldowns } from "../../src/ai/status.js";
 import { fakeTransport } from "./helpers/fake-transport.js";
 import { createRecordingFetch } from "./helpers/fetch.js";
+import {
+  captureRejection,
+  installCleanCredentialEnv,
+  providerFor,
+  signalCapturingTransport,
+} from "./helpers/router.js";
 import { TEST_EPOCH_MS, inspectableCooldownStore, testClock } from "../../src/testing/index.js";
 
-const CREDENTIAL_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "OPENCODE_API_KEY",
-] as const;
+const capture = (promise: Promise<unknown>): Promise<unknown> =>
+  captureRejection(promise, "expected status to reject");
 
-const savedEnv = new Map<string, string | undefined>();
-
-beforeEach(() => {
-  savedEnv.clear();
-  for (const key of CREDENTIAL_ENV_KEYS) {
-    savedEnv.set(key, process.env[key]);
-    delete process.env[key];
-  }
-});
-
-afterEach(() => {
-  for (const [key, value] of savedEnv) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-});
-
-function providerFor(
-  id: string,
-  transport: Transport,
-  options: { timeoutMs?: number; quotaScope?: (route: Route) => string } = {},
-): ReturnType<typeof custom> {
-  return custom({
-    id,
-    defaultModel: `${id}-default`,
-    transport,
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-    ...(options.quotaScope !== undefined ? { quotaScope: options.quotaScope } : {}),
-  });
-}
-
-async function capture(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-
-  throw new Error("expected status to reject");
-}
+installCleanCredentialEnv();
 
 describe("router.status", () => {
   it("reports configured providers, defaults, and cooldowns offline without probing", async () => {
@@ -173,24 +133,11 @@ describe("router.status", () => {
     vi.useFakeTimers();
     try {
       const caller = new AbortController();
-      let capturedSignal: AbortSignal | undefined;
       let startedResolve!: () => void;
       const started = new Promise<void>((resolve) => {
         startedResolve = resolve;
       });
-      const alpha: Transport = {
-        async complete() {
-          throw new Error("unexpected complete");
-        },
-        stream() {
-          throw new Error("unexpected stream");
-        },
-        async probe({ signal }) {
-          capturedSignal = signal;
-          startedResolve();
-          return new Promise(() => {});
-        },
-      };
+      const { transport: alpha, getSignal } = signalCapturingTransport("probe", startedResolve);
       const router = createRouter({ providers: [providerFor("alpha", alpha)] });
 
       const pending = router.status({ probe: true, signal: caller.signal, timeoutMs: 5_000 });
@@ -200,7 +147,7 @@ describe("router.status", () => {
       caller.abort();
       await rejection;
 
-      expect(capturedSignal?.aborted).toBe(true);
+      expect(getSignal()?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -210,19 +157,7 @@ describe("router.status", () => {
   it("times out an in-flight probe when timeoutMs expires", async () => {
     vi.useFakeTimers();
     try {
-      let capturedSignal: AbortSignal | undefined;
-      const alpha: Transport = {
-        async complete() {
-          throw new Error("unexpected complete");
-        },
-        stream() {
-          throw new Error("unexpected stream");
-        },
-        async probe({ signal }) {
-          capturedSignal = signal;
-          return new Promise(() => {});
-        },
-      };
+      const { transport: alpha, getSignal } = signalCapturingTransport("probe");
       const router = createRouter({ providers: [providerFor("alpha", alpha)] });
 
       const pending = router.status({ probe: true, timeoutMs: 30 });
@@ -231,7 +166,7 @@ describe("router.status", () => {
       await vi.advanceTimersByTimeAsync(30);
       await rejection;
 
-      expect(capturedSignal?.aborted).toBe(true);
+      expect(getSignal()?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -316,19 +251,7 @@ describe("router.status", () => {
   it("falls back to router timeoutMs when options.timeoutMs is explicitly undefined", async () => {
     vi.useFakeTimers();
     try {
-      let capturedSignal: AbortSignal | undefined;
-      const alpha: Transport = {
-        async complete() {
-          throw new Error("unexpected complete");
-        },
-        stream() {
-          throw new Error("unexpected stream");
-        },
-        async probe({ signal }) {
-          capturedSignal = signal;
-          return new Promise(() => {});
-        },
-      };
+      const { transport: alpha, getSignal } = signalCapturingTransport("probe");
       const router = createRouter({
         providers: [providerFor("alpha", alpha)],
         timeoutMs: 30,
@@ -340,7 +263,7 @@ describe("router.status", () => {
       await vi.advanceTimersByTimeAsync(30);
       await rejection;
 
-      expect(capturedSignal?.aborted).toBe(true);
+      expect(getSignal()?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

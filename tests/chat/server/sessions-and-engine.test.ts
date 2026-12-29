@@ -27,6 +27,7 @@ import {
 } from "../../../src/chat/server/index.js";
 import { memorySessionControls } from "../../../src/chat/server/stores/memory.js";
 import { fakeRouter, readSSE } from "./fakes.js";
+import { collect } from "../../helpers/async.js";
 
 interface UserCtx {
   userId: string;
@@ -50,6 +51,59 @@ function makeStreamingTransport(textChunks: readonly string[], usage = { inputTo
       }
       yield { type: "finish", route: req.route, reason: "stop", usage };
     },
+  };
+}
+
+function mockRouter(transport: Transport): Router {
+  return createRouter({
+    providers: [
+      custom({
+        id: "mock",
+        defaultModel: "mock-1",
+        models: [{ id: "mock-1" }],
+        transport,
+      }),
+    ],
+  });
+}
+
+function unusedRouterStub(
+  overrides: Pick<Router, "status" | "listModels">,
+): Router {
+  return {
+    ...overrides,
+    complete: async () => {
+      throw new Error("unused");
+    },
+    stream: () => {
+      throw new Error("unused");
+    },
+    completeObject: async () => {
+      throw new Error("unused");
+    },
+    transcribe: async () => {
+      throw new Error("unused");
+    },
+  };
+}
+
+function abortingAdapter(
+  partialText: string,
+  started: () => void,
+  onSignal: (signal: AbortSignal) => void,
+) {
+  return async (input: { signal: AbortSignal; onText: (text: string) => void }) => {
+    onSignal(input.signal);
+    input.onText(partialText);
+    started();
+    await new Promise<void>((_, reject) => {
+      input.signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("Aborted", "AbortError")),
+        { once: true },
+      );
+    });
+    return { text: partialText, reasoning: "", toolCalls: [], finish: "stop" as const };
   };
 }
 
@@ -597,10 +651,7 @@ describe("createChatEngine", () => {
     const alice: UserCtx = { userId: "alice" };
     const bob: UserCtx = { userId: "bob" };
 
-    const events: ChatEvent[] = [];
-    for await (const event of engine.streamTurn(alice, { message: { content: "hi" } })) {
-      events.push(event);
-    }
+    const events = await collect(engine.streamTurn(alice, { message: { content: "hi" } }));
 
     const sessionEvent = events.find((e) => e.type === "session");
     expect(sessionEvent).toBeDefined();
@@ -662,16 +713,7 @@ describe("createChatEngine", () => {
 
     let callCount = 0;
     const engine = createChatEngine<UserCtx>({
-      router: createRouter({
-        providers: [
-          custom({
-            id: "mock",
-            defaultModel: "mock-1",
-            models: [{ id: "mock-1" }],
-            transport: makeStreamingTransport(["ok"]),
-          }),
-        ],
-      }),
+      router: mockRouter(makeStreamingTransport(["ok"])),
       store,
       streamAdapter: async (input) => {
         callCount += 1;
@@ -702,10 +744,9 @@ describe("createChatEngine", () => {
     await gen.return();
     releaseTurn();
 
-    const followUp: ChatEvent[] = [];
-    for await (const event of engine.streamTurn(alice, { sessionId, message: { content: "after-cancel" } })) {
-      followUp.push(event);
-    }
+    const followUp = await collect(
+      engine.streamTurn(alice, { sessionId, message: { content: "after-cancel" } }),
+    );
     expect(followUp.at(-1)).toMatchObject({ type: "done", finishReason: "stop" });
   });
 
@@ -725,47 +766,23 @@ describe("createChatEngine", () => {
     let observedSignal: AbortSignal | undefined;
 
     const engine = createChatEngine<UserCtx>({
-      router: createRouter({
-        providers: [
-          custom({
-            id: "mock",
-            defaultModel: "mock-1",
-            models: [{ id: "mock-1" }],
-            transport: makeStreamingTransport(["ok"]),
-          }),
-        ],
-      }),
+      router: mockRouter(makeStreamingTransport(["ok"])),
       store,
       onError,
-      streamAdapter: async (input) => {
-        observedSignal = input.signal;
-        input.onText("stale-partial");
-        started();
-        await new Promise<void>((_, reject) => {
-          input.signal.addEventListener(
-            "abort",
-            () => reject(new DOMException("Aborted", "AbortError")),
-            { once: true },
-          );
-        });
-        return { text: "never", reasoning: "", toolCalls: [], finish: "stop" };
-      },
+      streamAdapter: abortingAdapter("stale-partial", started, (s) => {
+        observedSignal = s;
+      }),
     });
 
     const gen = engine.streamTurn(alice, { sessionId, message: { content: "hello" } });
-    const events: ChatEvent[] = [];
-    const collect = (async () => {
-      for await (const event of gen) {
-        events.push(event);
-      }
-    })();
+    const collected = collect(gen);
 
     await inStream;
     expect(observedSignal?.aborted).toBe(false);
     expect(await engine.deleteSession(alice, sessionId)).toBe(true);
     expect(observedSignal?.aborted).toBe(true);
 
-    await collect;
+    const events = await collected;
     expect(events.at(-1)).toEqual({ type: "aborted" });
     expect(events.some((e) => e.type === "error")).toBe(false);
     expect(onError).not.toHaveBeenCalled();
@@ -788,16 +805,7 @@ describe("createChatEngine", () => {
     });
     let observedSignal: AbortSignal | undefined;
 
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport: makeStreamingTransport(["ok"]),
-        }),
-      ],
-    });
+    const router = mockRouter(makeStreamingTransport(["ok"]));
 
     const chatHandler = createChatHandler<UserCtx>({
       router,
@@ -805,19 +813,9 @@ describe("createChatEngine", () => {
       heartbeatMs: 0,
       authorize: () => alice,
       onError,
-      streamAdapter: async (input) => {
-        observedSignal = input.signal;
-        input.onText("stale-from-deleted-turn");
-        started();
-        await new Promise<void>((_, reject) => {
-          input.signal.addEventListener(
-            "abort",
-            () => reject(new DOMException("Aborted", "AbortError")),
-            { once: true },
-          );
-        });
-        return { text: "stale-from-deleted-turn", reasoning: "", toolCalls: [], finish: "stop" };
-      },
+      streamAdapter: abortingAdapter("stale-from-deleted-turn", started, (s) => {
+        observedSignal = s;
+      }),
     });
     const sessionsHandler = createChatSessionsHandler<UserCtx>({
       store,
@@ -888,27 +886,14 @@ describe("createChatEngine", () => {
     };
 
     const engine = createChatEngine<UserCtx>({
-      router: createRouter({
-        providers: [
-          custom({
-            id: "mock",
-            defaultModel: "mock-1",
-            models: [{ id: "mock-1" }],
-            transport: makeStreamingTransport(["hello"]),
-          }),
-        ],
-      }),
+      router: mockRouter(makeStreamingTransport(["hello"])),
       store: customStore,
       onError,
     });
 
-    const events: ChatEvent[] = [];
-    for await (const event of engine.streamTurn(alice, {
-      sessionId: "custom-1",
-      message: { content: "hi" },
-    })) {
-      events.push(event);
-    }
+    const events = await collect(
+      engine.streamTurn(alice, { sessionId: "custom-1", message: { content: "hi" } }),
+    );
 
     expect(events.at(-1)).toEqual({ type: "aborted" });
     expect(events.some((e) => e.type === "error")).toBe(false);
@@ -969,22 +954,10 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
       ],
     };
 
-    return {
+    return unusedRouterStub({
       status: async () => status,
       listModels: async () => catalog,
-      complete: async () => {
-        throw new Error("unused");
-      },
-      stream: () => {
-        throw new Error("unused");
-      },
-      completeObject: async () => {
-        throw new Error("unused");
-      },
-      transcribe: async () => {
-        throw new Error("unused");
-      },
-    };
+    });
   }
 
   it("surfaces usage and rateLimits in buildAiSettingsSnapshot without leaking secrets", async () => {
@@ -1057,7 +1030,7 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
   });
 
   it("strips extra/secret fields nested on provider usage and rateLimits", async () => {
-    const leakyRouter: Router = {
+    const leakyRouter = unusedRouterStub({
       status: async () => ({
         providers: [
           {
@@ -1075,19 +1048,7 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
       listModels: async () => ({
         models: [{ provider: "openai", id: "gpt-x", allowed: true }],
       }),
-      complete: async () => {
-        throw new Error("unused");
-      },
-      stream: () => {
-        throw new Error("unused");
-      },
-      completeObject: async () => {
-        throw new Error("unused");
-      },
-      transcribe: async () => {
-        throw new Error("unused");
-      },
-    };
+    });
 
     const snapshot = await buildAiSettingsSnapshot(leakyRouter, null, { now: fixedNow });
     expect(snapshot.providers[0]?.usage).toEqual(mockUsage);
@@ -1106,22 +1067,7 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
     const listModels = vi.fn<Router["listModels"]>(async () => ({
       models: [],
     }));
-    const router: Router = {
-      status,
-      listModels,
-      complete: async () => {
-        throw new Error("unused");
-      },
-      stream: () => {
-        throw new Error("unused");
-      },
-      completeObject: async () => {
-        throw new Error("unused");
-      },
-      transcribe: async () => {
-        throw new Error("unused");
-      },
-    };
+    const router = unusedRouterStub({ status, listModels });
 
     const readOnly = createAiSettingsService({ router });
     await expect(
@@ -1154,17 +1100,10 @@ describe("createChatEngine resolveRouting", () => {
     withToolRound = false,
   ): Router {
     return {
-      status: async () => ({ providers: [] }),
-      listModels: async () => ({ models: [] }),
-      complete: async () => {
-        throw new Error("unused");
-      },
-      completeObject: async () => {
-        throw new Error("unused");
-      },
-      transcribe: async () => {
-        throw new Error("unused");
-      },
+      ...unusedRouterStub({
+        status: async () => ({ providers: [] }),
+        listModels: async () => ({ models: [] }),
+      }),
       stream(request: CompletionRequest) {
         requests.push(request);
         const round = requests.length;
@@ -1187,16 +1126,12 @@ describe("createChatEngine resolveRouting", () => {
     return memorySessionStore<UserCtx>({ principal: (ctx) => ctx.userId });
   }
 
-  async function collect(
+  function runTurn(
     engine: ChatEngine<UserCtx>,
     ctx: UserCtx,
     chatRequest: ChatRequest,
   ): Promise<ChatEvent[]> {
-    const events: ChatEvent[] = [];
-    for await (const event of engine.streamTurn(ctx, chatRequest)) {
-      events.push(event);
-    }
-    return events;
+    return collect(engine.streamTurn(ctx, chatRequest));
   }
 
   it("resolves routing once per turn and forwards the same ladder to both tool rounds", async () => {
@@ -1209,7 +1144,7 @@ describe("createChatEngine resolveRouting", () => {
       resolveRouting,
     });
 
-    const events = await collect(engine, alice, { message: { content: "hi" } });
+    const events = await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(events.at(-1)).toMatchObject({ type: "done" });
     expect(resolveRouting).toHaveBeenCalledTimes(1);
@@ -1229,7 +1164,7 @@ describe("createChatEngine resolveRouting", () => {
       resolveRouting,
     });
 
-    await collect(engine, alice, { message: { content: "hi" } });
+    await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]).toMatchObject({ provider: "pinned", model: "pinned-1" });
     expect(requests[0]?.ladder).toBeUndefined();
@@ -1252,7 +1187,7 @@ describe("createChatEngine resolveRouting", () => {
       resolveRouting,
     });
 
-    await collect(engine, alice, { message: { content: "hi" } });
+    await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]).toMatchObject({ provider: "agent-route", model: "agent-model" });
     expect(requests[0]?.ladder).toBeUndefined();
@@ -1270,7 +1205,7 @@ describe("createChatEngine resolveRouting", () => {
       }),
     });
 
-    await collect(engine, alice, { message: { content: "hi" } });
+    await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]).toMatchObject({ provider: "pin", model: "pin-1" });
     expect(requests[0]?.ladder).toBeUndefined();
@@ -1284,7 +1219,7 @@ describe("createChatEngine resolveRouting", () => {
       resolveRouting: async () => ({ ladder }),
     });
 
-    await collect(engine, alice, { message: { content: "hi" } });
+    await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]?.ladder).toEqual(ladder);
     expect(requests[0]?.provider).toBeUndefined();
@@ -1299,7 +1234,7 @@ describe("createChatEngine resolveRouting", () => {
       resolveRouting: async () => ({}),
     });
 
-    await collect(engine, alice, { message: { content: "hi" } });
+    await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]?.ladder).toBeUndefined();
     expect(requests[0]?.provider).toBeUndefined();
@@ -1348,7 +1283,7 @@ describe("createChatEngine resolveRouting", () => {
     expect(requests).toHaveLength(0);
 
     // The failed turn released the session lock, so the next turn can proceed.
-    const events = await collect(engine, alice, {
+    const events = await runTurn(engine, alice, {
       sessionId: session.id,
       message: { content: "second" },
     });

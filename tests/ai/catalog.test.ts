@@ -1,39 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createRouter, custom, gemini, PelenError, openai, opencodeGo } from "../../src/ai/index.js";
-import type { ModelDefinition, Transport } from "../../src/ai/types.js";
+import { createRouter, gemini, PelenError, openai, opencodeGo } from "../../src/ai/index.js";
+import type { Transport } from "../../src/ai/types.js";
 import { fakeTransport } from "./helpers/fake-transport.js";
 import { createRecordingFetch } from "./helpers/fetch.js";
+import {
+  captureRejection,
+  providerFor,
+  signalCapturingTransport,
+} from "./helpers/router.js";
 
-function providerFor(
-  id: string,
-  transport: Transport,
-  options: {
-    defaultModel?: string;
-    allow?: readonly string[];
-    models?: readonly ModelDefinition[];
-    timeoutMs?: number;
-  } = {},
-): ReturnType<typeof custom> {
-  return custom({
-    id,
-    defaultModel: options.defaultModel ?? `${id}-default`,
-    transport,
-    ...(options.allow !== undefined ? { allow: options.allow } : {}),
-    ...(options.models !== undefined ? { models: options.models } : {}),
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-  });
-}
-
-async function capture(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-
-  throw new Error("expected listModels to reject");
-}
+const capture = (promise: Promise<unknown>): Promise<unknown> =>
+  captureRejection(promise, "expected listModels to reject");
 
 describe("router.listModels", () => {
   it("merges configured models and defaults offline with provider and allowed flags", async () => {
@@ -189,24 +167,11 @@ describe("router.listModels", () => {
     vi.useFakeTimers();
     try {
       const caller = new AbortController();
-      let capturedSignal: AbortSignal | undefined;
       let startedResolve!: () => void;
       const started = new Promise<void>((resolve) => {
         startedResolve = resolve;
       });
-      const alpha: Transport = {
-        async complete() {
-          throw new Error("unexpected complete");
-        },
-        stream() {
-          throw new Error("unexpected stream");
-        },
-        async listModels({ signal }) {
-          capturedSignal = signal;
-          startedResolve();
-          return new Promise(() => {});
-        },
-      };
+      const { transport: alpha, getSignal } = signalCapturingTransport("listModels", startedResolve);
       const router = createRouter({ providers: [providerFor("alpha", alpha)] });
 
       const pending = router.listModels({ refresh: true, signal: caller.signal, timeoutMs: 5_000 });
@@ -216,7 +181,7 @@ describe("router.listModels", () => {
       caller.abort();
       await rejection;
 
-      expect(capturedSignal?.aborted).toBe(true);
+      expect(getSignal()?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -226,19 +191,7 @@ describe("router.listModels", () => {
   it("times out an in-flight refresh when timeoutMs expires", async () => {
     vi.useFakeTimers();
     try {
-      let capturedSignal: AbortSignal | undefined;
-      const alpha: Transport = {
-        async complete() {
-          throw new Error("unexpected complete");
-        },
-        stream() {
-          throw new Error("unexpected stream");
-        },
-        async listModels({ signal }) {
-          capturedSignal = signal;
-          return new Promise(() => {});
-        },
-      };
+      const { transport: alpha, getSignal } = signalCapturingTransport("listModels");
       const router = createRouter({ providers: [providerFor("alpha", alpha)] });
 
       const pending = router.listModels({ refresh: true, timeoutMs: 30 });
@@ -247,7 +200,7 @@ describe("router.listModels", () => {
       await vi.advanceTimersByTimeAsync(30);
       await rejection;
 
-      expect(capturedSignal?.aborted).toBe(true);
+      expect(getSignal()?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -338,19 +291,7 @@ describe("router.listModels", () => {
   it("falls back to router timeoutMs when options.timeoutMs is explicitly undefined", async () => {
     vi.useFakeTimers();
     try {
-      let capturedSignal: AbortSignal | undefined;
-      const alpha: Transport = {
-        async complete() {
-          throw new Error("unexpected complete");
-        },
-        stream() {
-          throw new Error("unexpected stream");
-        },
-        async listModels({ signal }) {
-          capturedSignal = signal;
-          return new Promise(() => {});
-        },
-      };
+      const { transport: alpha, getSignal } = signalCapturingTransport("listModels");
       const router = createRouter({
         providers: [providerFor("alpha", alpha)],
         timeoutMs: 30,
@@ -362,7 +303,7 @@ describe("router.listModels", () => {
       await vi.advanceTimersByTimeAsync(30);
       await rejection;
 
-      expect(capturedSignal?.aborted).toBe(true);
+      expect(getSignal()?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

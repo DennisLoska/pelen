@@ -517,23 +517,30 @@ describe("readAttachmentBytes", () => {
     }
   }
 
-  it("rejects promptly on overflow even when stream cancel() never settles", async () => {
+  function hangingCancelStream(
+    onPull: (controller: ReadableStreamDefaultController<Uint8Array>) => void | Promise<void>,
+  ) {
     let cancelled = false;
-    let index = 0;
-    const chunks = [fixtureBytes("aaaa"), fixtureBytes("bbbb")];
     const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (index < chunks.length) {
-          controller.enqueue(chunks[index]!);
-          index += 1;
-          return;
-        }
-        controller.close();
-      },
+      pull: onPull,
       cancel() {
         cancelled = true;
         return new Promise<void>(() => {});
       },
+    });
+    return { stream, isCancelled: () => cancelled };
+  }
+
+  it("rejects promptly on overflow even when stream cancel() never settles", async () => {
+    let index = 0;
+    const chunks = [fixtureBytes("aaaa"), fixtureBytes("bbbb")];
+    const { stream, isCancelled } = hangingCancelStream((controller) => {
+      if (index < chunks.length) {
+        controller.enqueue(chunks[index]!);
+        index += 1;
+        return;
+      }
+      controller.close();
     });
 
     const outcome = await settleWithin(readAttachmentBytes(stream, 6));
@@ -541,19 +548,12 @@ describe("readAttachmentBytes", () => {
     if (outcome.status === "rejected") {
       expect(outcome.reason).toBeInstanceOf(RangeError);
     }
-    expect(cancelled).toBe(true);
+    expect(isCancelled()).toBe(true);
   });
 
   it("rejects promptly on expectedBytes overflow even when stream cancel() never settles", async () => {
-    let cancelled = false;
-    const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        controller.enqueue(fixtureBytes("aaaa"));
-      },
-      cancel() {
-        cancelled = true;
-        return new Promise<void>(() => {});
-      },
+    const { stream, isCancelled } = hangingCancelStream((controller) => {
+      controller.enqueue(fixtureBytes("aaaa"));
     });
 
     const outcome = await settleWithin(readAttachmentBytes(stream, 4, undefined, 8));
@@ -561,7 +561,7 @@ describe("readAttachmentBytes", () => {
     if (outcome.status === "rejected") {
       expect(outcome.reason).toBeInstanceOf(RangeError);
     }
-    expect(cancelled).toBe(true);
+    expect(isCancelled()).toBe(true);
   });
 
   it("rejects promptly on pre-aborted and mid-stream abort even when pull() stalls and cancel() never settles", async () => {
@@ -569,23 +569,16 @@ describe("readAttachmentBytes", () => {
     const preController = new AbortController();
     const preReason = new Error("pre-aborted");
     preController.abort(preReason);
-    let preCancelled = false;
-    const preStream = new ReadableStream<Uint8Array>({
-      pull() {
-        return new Promise<void>(() => {});
-      },
-      cancel() {
-        preCancelled = true;
-        return new Promise<void>(() => {});
-      },
-    });
+    const { stream: preStream, isCancelled: isPreCancelled } = hangingCancelStream(
+      () => new Promise<void>(() => {}),
+    );
 
     const preOutcome = await settleWithin(readAttachmentBytes(preStream, 1_024, preController.signal));
     expect(preOutcome.status).toBe("rejected");
     if (preOutcome.status === "rejected") {
       expect(preOutcome.reason).toBe(preReason);
     }
-    expect(preCancelled).toBe(true);
+    expect(isPreCancelled()).toBe(true);
 
     // Mid-stream abort while pull() stalls and cancel() never resolves
     const midController = new AbortController();
@@ -595,21 +588,14 @@ describe("readAttachmentBytes", () => {
       firstChunkDelivered = resolve;
     });
     let pulls = 0;
-    let midCancelled = false;
-    const midStream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        pulls += 1;
-        if (pulls === 1) {
-          controller.enqueue(fixtureBytes("aa"));
-          firstChunkDelivered();
-          return;
-        }
-        return new Promise<void>(() => {});
-      },
-      cancel() {
-        midCancelled = true;
-        return new Promise<void>(() => {});
-      },
+    const { stream: midStream, isCancelled: isMidCancelled } = hangingCancelStream((controller) => {
+      pulls += 1;
+      if (pulls === 1) {
+        controller.enqueue(fixtureBytes("aa"));
+        firstChunkDelivered();
+        return;
+      }
+      return new Promise<void>(() => {});
     });
 
     const addSpy = vi.spyOn(midController.signal, "addEventListener");
@@ -624,7 +610,7 @@ describe("readAttachmentBytes", () => {
       if (midOutcome.status === "rejected") {
         expect(midOutcome.reason).toBe(midReason);
       }
-      expect(midCancelled).toBe(true);
+      expect(isMidCancelled()).toBe(true);
       expect(addSpy).toHaveBeenCalledTimes(1);
       expect(removeSpy).toHaveBeenCalledTimes(1);
     } finally {
@@ -683,31 +669,21 @@ describe("attachment policy and validation edge cases", () => {
   });
 
   it("validates additional binary container variants and malformed edge cases", () => {
-    const oggFlac = fixtureBytes(
-      "OggS",
-      0x00,
-      0x02,
-      new Uint8Array(8),
-      [0x01, 0x00, 0x00, 0x00],
-      [0x00, 0x00, 0x00, 0x00],
-      [0x00, 0x00, 0x00, 0x00],
-      0x01,
-      5,
-      0x7f,
-      "FLAC",
-    );
-    const oggSpeex = fixtureBytes(
-      "OggS",
-      0x00,
-      0x02,
-      new Uint8Array(8),
-      [0x01, 0x00, 0x00, 0x00],
-      [0x00, 0x00, 0x00, 0x00],
-      [0x00, 0x00, 0x00, 0x00],
-      0x01,
-      8,
-      "Speex   ",
-    );
+    const oggPage = (packetLength: number, ...packet: (number | string)[]) =>
+      fixtureBytes(
+        "OggS",
+        0x00,
+        0x02,
+        new Uint8Array(8),
+        [0x01, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        0x01,
+        packetLength,
+        ...packet,
+      );
+    const oggFlac = oggPage(5, 0x7f, "FLAC");
+    const oggSpeex = oggPage(8, "Speex   ");
     expect(validateAttachmentSignature("audio/ogg", oggFlac)).toBe(true);
     expect(validateAttachmentSignature("audio/ogg", oggSpeex)).toBe(true);
 

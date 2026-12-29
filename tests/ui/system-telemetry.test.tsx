@@ -16,6 +16,16 @@ import {
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 
+function mountTelemetry(options: Parameters<typeof createSystemTelemetry>[0]) {
+  let dispose!: () => void;
+  let telemetry!: ReturnType<typeof createSystemTelemetry>;
+  createRoot((d) => {
+    dispose = d;
+    telemetry = createSystemTelemetry(options);
+  });
+  return { telemetry, dispose };
+}
+
 function makeSnapshot(overrides: Partial<SystemSnapshot> = {}): SystemSnapshot {
   return {
     timestamp: 10_000,
@@ -186,12 +196,7 @@ describe("createSystemTelemetry", () => {
       }),
     };
 
-    let dispose!: () => void;
-    let telemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      dispose = d;
-      telemetry = createSystemTelemetry({ client, intervalMs: 60_000 });
-    });
+    const { telemetry, dispose } = mountTelemetry({ client, intervalMs: 60_000 });
 
     try {
       await waitFor(() => {
@@ -230,12 +235,7 @@ describe("createSystemTelemetry", () => {
       },
     };
 
-    let dispose!: () => void;
-    let telemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      dispose = d;
-      telemetry = createSystemTelemetry({ client });
-    });
+    const { telemetry, dispose } = mountTelemetry({ client });
 
     await waitFor(() => expect(telemetry.snapshot()?.cpu.usagePercent).toBe(25));
     expect(telemetry.history()).toHaveLength(1);
@@ -257,14 +257,9 @@ describe("createSystemTelemetry", () => {
       }),
     );
 
-    let dispose!: () => void;
-    let telemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      dispose = d;
-      telemetry = createSystemTelemetry({
-        endpoint: "/api/system/snapshot",
-        intervalMs: 60_000,
-      });
+    const { telemetry, dispose } = mountTelemetry({
+      endpoint: "/api/system/snapshot",
+      intervalMs: 60_000,
     });
 
     try {
@@ -296,12 +291,7 @@ describe("createSystemTelemetry", () => {
       });
     });
 
-    let dispose!: () => void;
-    let telemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      dispose = d;
-      telemetry = createSystemTelemetry({ sseEndpoint: "/api/system/stream" });
-    });
+    const { telemetry, dispose } = mountTelemetry({ sseEndpoint: "/api/system/stream" });
 
     await waitFor(() => expect(telemetry.snapshot()?.cpu.usagePercent).toBe(58));
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -328,11 +318,8 @@ describe("createSystemTelemetry", () => {
       },
     };
 
-    let disposeEmpty!: () => void;
-    let emptyTelemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      disposeEmpty = d;
-      emptyTelemetry = createSystemTelemetry({ client: emptyStreamClient });
+    const { telemetry: emptyTelemetry, dispose: disposeEmpty } = mountTelemetry({
+      client: emptyStreamClient,
     });
 
     try {
@@ -364,11 +351,8 @@ describe("createSystemTelemetry", () => {
       },
     };
 
-    let disposePaused!: () => void;
-    let pausedTelemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      disposePaused = d;
-      pausedTelemetry = createSystemTelemetry({ client: hangingStreamClient });
+    const { telemetry: pausedTelemetry, dispose: disposePaused } = mountTelemetry({
+      client: hangingStreamClient,
     });
 
     try {
@@ -393,12 +377,7 @@ describe("createSystemTelemetry", () => {
       }),
     };
 
-    let dispose!: () => void;
-    let telemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      dispose = d;
-      telemetry = createSystemTelemetry({ client, intervalMs: 60_000 });
-    });
+    const { telemetry, dispose } = mountTelemetry({ client, intervalMs: 60_000 });
 
     try {
       expect(telemetry.loading()).toBe(true);
@@ -445,12 +424,7 @@ describe("createSystemTelemetry", () => {
       },
     };
 
-    let dispose!: () => void;
-    let telemetry!: ReturnType<typeof createSystemTelemetry>;
-    createRoot((d) => {
-      dispose = d;
-      telemetry = createSystemTelemetry({ client });
-    });
+    const { telemetry, dispose } = mountTelemetry({ client });
 
     try {
       await waitFor(() => {

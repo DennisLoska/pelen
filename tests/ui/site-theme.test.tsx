@@ -1,5 +1,6 @@
 import { initTheme, PALETTES, themeInlineScript, type InitThemeOptions } from "../../src/themes/index.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DARK_SCHEME_QUERY, mockMatchMedia, type MatchMediaMock } from "./helpers/match-media.js";
 
 // Vite loads the site sources. Their TypeScript imports use the site's Bundler config.
 const [siteTheme] = Object.values(
@@ -20,8 +21,11 @@ if (!loadSiteEntry) {
 
 const THEME_STORAGE_KEY = "pelen-theme";
 
+let prefersDarkMedia: MatchMediaMock | undefined;
+
 function stubPrefersDark(matches: boolean): void {
-  window.matchMedia = (() => ({ matches })) as unknown as typeof window.matchMedia;
+  prefersDarkMedia?.restore();
+  prefersDarkMedia = mockMatchMedia(DARK_SCHEME_QUERY, matches);
 }
 
 function resetRoot(): void {
@@ -47,6 +51,11 @@ beforeEach(() => {
   localStorage.clear();
   resetRoot();
   stubPrefersDark(false);
+});
+
+afterEach(() => {
+  prefersDarkMedia?.restore();
+  prefersDarkMedia = undefined;
 });
 
 describe("site theme", () => {

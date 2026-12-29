@@ -18,6 +18,7 @@ import {
   scriptedProvider,
 } from "../../src/testing/index.js";
 import { fakeRouter } from "./server/fakes.js";
+import { collect } from "../helpers/async.js";
 
 const PRICING: Readonly<Record<string, ModelPricing>> = {
   "model-a": {
@@ -39,14 +40,6 @@ const lookupTool: ChatTool<undefined> = {
   execute: () => ({ found: true }),
   summarize: () => "found",
 };
-
-async function drain(gen: AsyncGenerator<ChatEvent>): Promise<ChatEvent[]> {
-  const events: ChatEvent[] = [];
-  for await (const event of gen) {
-    events.push(event);
-  }
-  return events;
-}
 
 function doneOf(events: readonly ChatEvent[]): Extract<ChatEvent, { type: "done" }> {
   const done = events.find(
@@ -98,6 +91,62 @@ function twoStepProvider(firstModel: string, secondModel: string, secondPriced: 
   });
 }
 
+function lookupStepAdapter(
+  step1Usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cachedInputTokens?: number;
+    estimatedCostUsd?: number;
+  },
+  step2Error?: Error,
+): RouterStreamAdapter {
+  let call = 0;
+  return async () => {
+    call += 1;
+    if (call === 1) {
+      return {
+        text: "",
+        reasoning: "",
+        toolCalls: [{ id: "call-1", name: "lookup", args: { q: "pelen" } }],
+        finish: "tool_calls",
+        route: { provider: "openai", model: "model-a" },
+        ...(step1Usage !== undefined ? { usage: step1Usage } : {}),
+      };
+    }
+    if (step2Error !== undefined) {
+      throw step2Error;
+    }
+    return {
+      text: "done",
+      reasoning: "",
+      toolCalls: [],
+      finish: "stop",
+      route: { provider: "openai", model: "model-b" },
+    };
+  };
+}
+
+function twoStepRig(
+  secondModel: string,
+  secondPriced: boolean,
+  onTurnStart?: Parameters<typeof createChatEngine>[0]["onTurnStart"],
+) {
+  const t = createTestRouter({
+    providers: [twoStepProvider("model-a", secondModel, secondPriced)],
+    pricing: PRICING,
+  });
+  const store = memorySessionStore();
+  const engine = createChatEngine({
+    router: t.router,
+    store,
+    tools: [lookupTool],
+    streamAdapter: steppedAdapter(["model-a", secondModel]),
+    ...(onTurnStart !== undefined ? { onTurnStart } : {}),
+  });
+  return { t, store, engine };
+}
+
 function singleStepRig() {
   return createTestRouter({
     providers: [
@@ -113,19 +162,9 @@ function singleStepRig() {
 
 describe("Chat Engine multi-step usage accounting", () => {
   it("attributes both steps and sums per-step tokens, cached input and cost", async () => {
-    const t = createTestRouter({
-      providers: [twoStepProvider("model-a", "model-b", true)],
-      pricing: PRICING,
-    });
-    const store = memorySessionStore();
-    const engine = createChatEngine({
-      router: t.router,
-      store,
-      tools: [lookupTool],
-      streamAdapter: steppedAdapter(["model-a", "model-b"]),
-    });
+    const { t, store, engine } = twoStepRig("model-b", true);
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const done = doneOf(events);
     const sessionId = sessionIdOf(events);
 
@@ -158,27 +197,16 @@ describe("Chat Engine multi-step usage accounting", () => {
   });
 
   it("attaches the turn usage to the display snapshot row when custom parts are emitted", async () => {
-    const t = createTestRouter({
-      providers: [twoStepProvider("model-a", "model-b", true)],
-      pricing: PRICING,
-    });
-    const store = memorySessionStore();
-    const engine = createChatEngine({
-      router: t.router,
-      store,
-      tools: [lookupTool],
-      streamAdapter: steppedAdapter(["model-a", "model-b"]),
-      onTurnStart({ emitCustomPart }) {
-        emitCustomPart({
-          type: "custom",
-          id: "job-1",
-          kind: "demo.job_status",
-          data: { state: "ready" },
-        });
-      },
+    const { store, engine } = twoStepRig("model-b", true, ({ emitCustomPart }) => {
+      emitCustomPart({
+        type: "custom",
+        id: "job-1",
+        kind: "demo.job_status",
+        data: { state: "ready" },
+      });
     });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const done = doneOf(events);
     const sessionId = sessionIdOf(events);
 
@@ -196,18 +224,9 @@ describe("Chat Engine multi-step usage accounting", () => {
   });
 
   it("keeps the priced step cost and marks the turn incomplete when a step is unpriced", async () => {
-    const t = createTestRouter({
-      providers: [twoStepProvider("model-a", "model-c", false)],
-      pricing: PRICING,
-    });
-    const engine = createChatEngine({
-      router: t.router,
-      store: memorySessionStore(),
-      tools: [lookupTool],
-      streamAdapter: steppedAdapter(["model-a", "model-c"]),
-    });
+    const { engine } = twoStepRig("model-c", false);
 
-    const done = doneOf(await drain(engine.streamTurn(undefined, { message: { content: "hi" } })));
+    const done = doneOf(await collect(engine.streamTurn(undefined, { message: { content: "hi" } })));
 
     expect(done.usage).toMatchObject({
       inputTokens: 2_000_000,
@@ -219,40 +238,20 @@ describe("Chat Engine multi-step usage accounting", () => {
   });
 
   it("marks usage costIncomplete when a later tool-loop step omits usage", async () => {
-    let call = 0;
     const engine = createChatEngine({
       router: fakeRouter,
       store: memorySessionStore(),
       tools: [lookupTool],
-      streamAdapter: async () => {
-        call += 1;
-        if (call === 1) {
-          return {
-            text: "",
-            reasoning: "",
-            toolCalls: [{ id: "call-1", name: "lookup", args: { q: "pelen" } }],
-            finish: "tool_calls",
-            route: { provider: "openai", model: "model-a" },
-            usage: {
-              inputTokens: 1_000_000,
-              outputTokens: 1_000_000,
-              totalTokens: 2_000_000,
-              cachedInputTokens: 500_000,
-              estimatedCostUsd: 9.25,
-            },
-          };
-        }
-        return {
-          text: "done",
-          reasoning: "",
-          toolCalls: [],
-          finish: "stop",
-          route: { provider: "openai", model: "model-b" },
-        };
-      },
+      streamAdapter: lookupStepAdapter({
+        inputTokens: 1_000_000,
+        outputTokens: 1_000_000,
+        totalTokens: 2_000_000,
+        cachedInputTokens: 500_000,
+        estimatedCostUsd: 9.25,
+      }),
     });
 
-    const done = doneOf(await drain(engine.streamTurn(undefined, { message: { content: "hi" } })));
+    const done = doneOf(await collect(engine.streamTurn(undefined, { message: { content: "hi" } })));
 
     expect(done.usage).toEqual({
       inputTokens: 1_000_000,
@@ -265,33 +264,14 @@ describe("Chat Engine multi-step usage accounting", () => {
   });
 
   it("leaves usage undefined when no tool-loop step reports usage", async () => {
-    let call = 0;
     const engine = createChatEngine({
       router: fakeRouter,
       store: memorySessionStore(),
       tools: [lookupTool],
-      streamAdapter: async () => {
-        call += 1;
-        if (call === 1) {
-          return {
-            text: "",
-            reasoning: "",
-            toolCalls: [{ id: "call-1", name: "lookup", args: { q: "pelen" } }],
-            finish: "tool_calls",
-            route: { provider: "openai", model: "model-a" },
-          };
-        }
-        return {
-          text: "done",
-          reasoning: "",
-          toolCalls: [],
-          finish: "stop",
-          route: { provider: "openai", model: "model-b" },
-        };
-      },
+      streamAdapter: lookupStepAdapter(),
     });
 
-    const done = doneOf(await drain(engine.streamTurn(undefined, { message: { content: "hi" } })));
+    const done = doneOf(await collect(engine.streamTurn(undefined, { message: { content: "hi" } })));
     expect(done.usage).toBeUndefined();
   });
 
@@ -338,7 +318,7 @@ describe("Chat Engine multi-step usage accounting", () => {
       },
     });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const session = events.find(
       (event): event is Extract<ChatEvent, { type: "session" }> => event.type === "session",
     );
@@ -384,7 +364,7 @@ describe("Chat Engine multi-step usage accounting", () => {
     expect(hydrated.sessionUsage).toEqual(done.usage);
 
     // Follow-up turn must exclude the empty accounting-only assistant row from modelHistory.
-    await drain(
+    await collect(
       engine.streamTurn(undefined, {
         sessionId: session!.sessionId,
         message: { content: "next" },
@@ -407,7 +387,7 @@ describe("Chat Engine multi-step usage accounting", () => {
       }),
     });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const sessionId = sessionIdOf(events);
     const done = doneOf(events);
     expect(done.usage).toBeUndefined();
@@ -452,7 +432,7 @@ describe("Chat Engine multi-step usage accounting", () => {
       tools: [lookupTool],
     });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const done = doneOf(events);
     const sessionId = sessionIdOf(events);
 
@@ -499,7 +479,7 @@ describe("Chat Engine usage attribution precedence", () => {
     const t = singleStepRig();
     const engine = createChatEngine({ router: t.router });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const sessionId = sessionIdOf(events);
 
     expect(t.usage.records).toHaveLength(1);
@@ -513,7 +493,7 @@ describe("Chat Engine usage attribution precedence", () => {
       usageAttribution: { scope: "chat", tags: { feature: "billing" } },
     });
 
-    await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
 
     expect(t.usage.records[0]?.attribution).toMatchObject({
       scope: "chat",
@@ -533,7 +513,7 @@ describe("Chat Engine usage attribution precedence", () => {
       }),
     });
 
-    const events = await drain(
+    const events = await collect(
       engine.streamTurn({ tenant: "acme" }, { message: { content: "hi" } }),
     );
     const sessionId = sessionIdOf(events);
@@ -554,7 +534,7 @@ describe("Chat Engine usage attribution precedence", () => {
     });
     const engine = createChatEngine({ router: t.router, agent });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const sessionId = sessionIdOf(events);
 
     expect(t.usage.records[0]?.attribution).toEqual({
@@ -615,29 +595,18 @@ describe("Chat Engine incomplete turns", () => {
   });
 
   it("persists no completed usage when a later step fails", async () => {
-    let call = 0;
     const store = memorySessionStore();
     const engine = createChatEngine({
       router: fakeRouter,
       store,
       tools: [lookupTool],
-      streamAdapter: async () => {
-        call += 1;
-        if (call === 1) {
-          return {
-            text: "",
-            reasoning: "",
-            toolCalls: [{ id: "call-1", name: "lookup", args: { q: "pelen" } }],
-            finish: "tool_calls",
-            route: { provider: "openai", model: "model-a" },
-            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
-          };
-        }
-        throw new Error("upstream exploded");
-      },
+      streamAdapter: lookupStepAdapter(
+        { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        new Error("upstream exploded"),
+      ),
     });
 
-    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const events = await collect(engine.streamTurn(undefined, { message: { content: "hi" } }));
     const sessionId = sessionIdOf(events);
 
     expect(events.some((event) => event.type === "done")).toBe(false);

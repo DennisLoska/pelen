@@ -33,6 +33,20 @@ function cooldown(key: string, until: number, reason: Cooldown["reason"] = "rate
   return { key, provider: "opencode-go", until, reason };
 }
 
+function spawnDeadPid(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const child = execFile(process.execPath, ["-e", ""], (error) => {
+      if (error) {
+        reject(error);
+      } else if (typeof child.pid === "number") {
+        resolve(child.pid);
+      } else {
+        reject(new Error("expected child pid"));
+      }
+    });
+  });
+}
+
 async function readSnapshot(path: string): Promise<CooldownSnapshot> {
   return JSON.parse(await readFile(path, "utf8")) as CooldownSnapshot;
 }
@@ -338,17 +352,7 @@ describe("fileCooldownStore", () => {
   });
 
   it("reclaims a lock left behind by an exited process", async () => {
-    const deadPid = await new Promise<number>((resolve, reject) => {
-      const child = execFile(process.execPath, ["-e", ""], (error) => {
-        if (error) {
-          reject(error);
-        } else if (typeof child.pid === "number") {
-          resolve(child.pid);
-        } else {
-          reject(new Error("expected child pid"));
-        }
-      });
-    });
+    const deadPid = await spawnDeadPid();
 
     await writeFile(
       `${storePath}.lock`,
@@ -365,17 +369,7 @@ describe("fileCooldownStore", () => {
   });
 
   it("does not unlink a pre-existing per-dead-lock reclaim guard and times out safely", async () => {
-    const deadPid = await new Promise<number>((resolve, reject) => {
-      const child = execFile(process.execPath, ["-e", ""], (error) => {
-        if (error) {
-          reject(error);
-        } else if (typeof child.pid === "number") {
-          resolve(child.pid);
-        } else {
-          reject(new Error("expected child pid"));
-        }
-      });
-    });
+    const deadPid = await spawnDeadPid();
 
     const lockPath = `${storePath}.lock`;
     const deadOwnerToken = "dead-owner-token";
@@ -468,17 +462,7 @@ describe("fileCooldownStore", () => {
   it.skipIf(process.platform === "win32")(
     "fails safely with a bounded timeout without following or unlinking a symlink at the lock path",
     async () => {
-      const deadPid = await new Promise<number>((resolve, reject) => {
-        const child = execFile(process.execPath, ["-e", ""], (error) => {
-          if (error) {
-            reject(error);
-          } else if (typeof child.pid === "number") {
-            resolve(child.pid);
-          } else {
-            reject(new Error("expected child pid"));
-          }
-        });
-      });
+      const deadPid = await spawnDeadPid();
 
       const targetPath = join(directory, "dead-owner-target.json");
       const targetPayload = JSON.stringify({ pid: deadPid, token: "dead-owner-token" });

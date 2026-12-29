@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-lib
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChatAttachmentUploadError,
   scriptedReply,
@@ -19,119 +19,26 @@ import { createPelenChat } from "../../src/ui/chat/create-pelen-chat.js";
 import type { ComposerAttachment } from "../../src/ui/chat/attachment-strip.js";
 import { AudioPlayer } from "../../src/ui/media/audio-player.js";
 import { VideoPlayer } from "../../src/ui/media/video-player.js";
+import {
+  createCanonicalRefFactory,
+  deferredUploads,
+  flush,
+  installObjectUrlSpies,
+  makeFile as makeSizedFile,
+  pendingFetch,
+  recordingTransport,
+} from "./helpers/chat-attachments.js";
 
-// --- Object URL spies -------------------------------------------------------
-
-const createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>();
-const revokeObjectURL = vi.fn<(url: string) => void>();
-const originalCreateObjectURL: typeof URL.createObjectURL | undefined = URL.createObjectURL;
-const originalRevokeObjectURL: typeof URL.revokeObjectURL | undefined = URL.revokeObjectURL;
-let previewCounter = 0;
-
-beforeEach(() => {
-  previewCounter = 0;
-  createObjectURL.mockReset();
-  createObjectURL.mockImplementation(() => `blob:preview-${(previewCounter += 1)}`);
-  revokeObjectURL.mockReset();
-  Object.defineProperty(URL, "createObjectURL", {
-    configurable: true,
-    writable: true,
-    value: createObjectURL,
-  });
-  Object.defineProperty(URL, "revokeObjectURL", {
-    configurable: true,
-    writable: true,
-    value: revokeObjectURL,
-  });
-});
+installObjectUrlSpies();
 
 afterEach(() => {
-  if (originalCreateObjectURL === undefined) {
-    delete (URL as unknown as Record<string, unknown>)["createObjectURL"];
-  } else {
-    Object.defineProperty(URL, "createObjectURL", {
-      configurable: true,
-      writable: true,
-      value: originalCreateObjectURL,
-    });
-  }
-  if (originalRevokeObjectURL === undefined) {
-    delete (URL as unknown as Record<string, unknown>)["revokeObjectURL"];
-  } else {
-    Object.defineProperty(URL, "revokeObjectURL", {
-      configurable: true,
-      writable: true,
-      value: originalRevokeObjectURL,
-    });
-  }
   vi.restoreAllMocks();
 });
 
-// --- Fixtures and helpers ---------------------------------------------------
+const canonicalRef = createCanonicalRefFactory();
 
 function makeFile(name: string, type: string): File {
-  return new File([new Uint8Array([1, 2, 3, 4])], name, { type });
-}
-
-let refCounter = 0;
-
-function canonicalRef(file: File): ChatAttachmentRef {
-  refCounter += 1;
-  const id = `att_${refCounter.toString(16).padStart(32, "0")}`;
-  return {
-    id,
-    name: file.name,
-    mimeType: file.type,
-    size: file.size,
-    url: `/api/chat/attachments/${id}`,
-  };
-}
-
-interface UploadHandle {
-  file: File;
-  signal: AbortSignal;
-  onProgress: (fraction: number) => void;
-  resolve: (ref: ChatAttachmentRef) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferredUploads() {
-  const calls: UploadHandle[] = [];
-  const upload = vi.fn(
-    (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
-      let resolve!: (ref: ChatAttachmentRef) => void;
-      let reject!: (error: unknown) => void;
-      const promise = new Promise<ChatAttachmentRef>((res, rej) => {
-        resolve = res;
-        reject = rej;
-      });
-      calls.push({
-        file,
-        signal: options.signal,
-        onProgress: options.onProgress,
-        resolve,
-        reject,
-      });
-      return promise;
-    },
-  );
-  return { upload, calls };
-}
-
-function recordingTransport() {
-  const requests: ChatRequest[] = [];
-  const transport = vi.fn(async function* (req: ChatRequest) {
-    requests.push(req);
-    yield* scriptedReply("ok", { sessionId: "s1", messageId: `m${requests.length}` });
-  });
-  return { transport, requests };
-}
-
-async function flush(times = 8): Promise<void> {
-  for (let i = 0; i < times; i += 1) {
-    await Promise.resolve();
-  }
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  return makeSizedFile(name, type, 4);
 }
 
 function userMessage(attachments: ChatAttachmentRef[], text = "Files"): UiMessage {
@@ -697,9 +604,9 @@ describe("ChatPanel managed attachment auto-binding", () => {
 
   it("renders indeterminate uploading state for managed Fetch uploads until onProgress is emitted", async () => {
     const user = userEvent.setup();
-    const pendingFetch = vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined));
+    const pending = pendingFetch();
     const { transport } = recordingTransport();
-    const fetchChat = createPelenChat({ transport, uploads: { fetch: pendingFetch } });
+    const fetchChat = createPelenChat({ transport, uploads: { fetch: pending } });
 
     const firstRender = render(() => <ChatPanel chat={fetchChat} />);
     const fetchInput = firstRender.container.querySelector<HTMLInputElement>('input[type="file"]');

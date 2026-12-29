@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createRouter, custom } from "../../src/ai/index.js";
-import type {
-  StreamEvent,
-  StructuredSchema,
-  Transport,
-  TransportRequest,
-} from "../../src/ai/types.js";
+import type { StructuredSchema } from "../../src/ai/types.js";
 import type {
   AiModelOverride,
   AiSettingsClient,
@@ -34,13 +28,19 @@ import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
   createHonoTrpcRoute,
-  createPelenFetchHandler,
   createPelenRouter,
   createSystemTrpcRouter,
   zodChatTool,
 } from "../../src/rpc/server/index.js";
 import { createSystemSampler } from "../../src/system/server/index.js";
 import type { SystemSnapshot, SystemTelemetryClient } from "../../src/system/types.js";
+import {
+  drainChat,
+  makeIdleTransport,
+  makeMockRouter,
+  makeScriptedTransport,
+  makeTrpcPair,
+} from "./trpc-fixtures.js";
 
 interface TestCtx {
   userId: string;
@@ -80,31 +80,6 @@ function makeSnapshot(timestamp: number, usagePercent = 15): SystemSnapshot {
   };
 }
 
-function makeScriptedTransport(
-  onStream: (req: TransportRequest, callIndex: number) => AsyncIterable<StreamEvent>,
-  completeText = '{"answer":42,"ok":true}',
-): { transport: Transport; requests: TransportRequest[] } {
-  const requests: TransportRequest[] = [];
-  let streamCalls = 0;
-  const transport: Transport = {
-    async complete(req) {
-      requests.push(req);
-      return {
-        route: req.route,
-        text: completeText,
-        toolCalls: [],
-        finishReason: "stop",
-      };
-    },
-    async *stream(req) {
-      requests.push(req);
-      streamCalls += 1;
-      yield* onStream(req, streamCalls);
-    },
-  };
-  return { transport, requests };
-}
-
 describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
   it("streams chat mutations with zodChatTool activity labels, runs session CRUD, AI settings, system snapshot & stream, and Hono adapter", async () => {
     const { transport } = makeScriptedTransport(async function* (req, callIndex) {
@@ -136,27 +111,10 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       };
     });
 
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [
-            {
-              id: "mock-1",
-              name: "Mock One",
-              capabilities: { tools: true, jsonSchema: true },
-            },
-            {
-              id: "mock-2",
-              name: "Mock Two",
-              capabilities: { tools: true, jsonSchema: true },
-            },
-          ],
-          transport,
-        }),
-      ],
-    });
+    const router = makeMockRouter(transport, [
+      { id: "mock-1", name: "Mock One", capabilities: { tools: true, jsonSchema: true } },
+      { id: "mock-2", name: "Mock Two", capabilities: { tools: true, jsonSchema: true } },
+    ]);
 
     const tool = zodChatTool({
       name: "echo",
@@ -200,33 +158,19 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       system: createSystemTrpcRouter({ sampler, intervalMs: 15 }),
     });
 
-    const handler = createPelenFetchHandler({
+    const seenCacheControls: (string | null)[] = [];
+    const { client } = makeTrpcPair<typeof appRouter>({
       router: appRouter,
-      endpoint: "/api/trpc",
       maxBodyBytes: 64 * 1024,
       createContext: (): TestCtx => ({ userId: "user-1" }),
-    });
-
-    const seenCacheControls: (string | null)[] = [];
-    const client = createPelenClient<typeof appRouter>({
-      url: "http://local/api/trpc",
-      fetch: async (input, init) => {
-        const response = await handler(new Request(input, init));
+      onResponse: (response) => {
         seenCacheControls.push(response.headers.get("cache-control"));
-        return response;
       },
     });
 
     // 1. Streaming chat.send via trpcChatTransport + zodChatTool activityLabel
     const chatTransport: ChatTransport = trpcChatTransport(client);
-    const events: ChatEvent[] = [];
-    const chatAbort = new AbortController();
-    for await (const ev of chatTransport(
-      { message: { content: "hello via trpc" } },
-      chatAbort.signal,
-    )) {
-      events.push(ev);
-    }
+    const events = await drainChat(chatTransport, { message: { content: "hello via trpc" } });
 
     const sessionEvent = events.find(
       (e): e is Extract<ChatEvent, { type: "session" }> => e.type === "session",
@@ -362,16 +306,7 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       yield { type: "text-delta", text: "card ready" };
       yield { type: "finish", route: req.route, reason: "stop" };
     });
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1", name: "Mock One" }],
-          transport,
-        }),
-      ],
-    });
+    const router = makeMockRouter(transport, [{ id: "mock-1", name: "Mock One" }]);
     const store = memorySessionStore<TestCtx>({ principal: (ctx) => ctx.userId });
 
     const initialCard = {
@@ -398,24 +333,13 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     });
 
     const appRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
-    const handler = createPelenFetchHandler({
+    const { client } = makeTrpcPair<typeof appRouter>({
       router: appRouter,
-      endpoint: "/api/trpc",
       createContext: (): TestCtx => ({ userId: "user-1" }),
-    });
-    const client = createPelenClient<typeof appRouter>({
-      url: "http://local/api/trpc",
-      fetch: async (input, init) => handler(new Request(input, init)),
     });
 
     const chatTransport: ChatTransport = trpcChatTransport(client);
-    const events: ChatEvent[] = [];
-    for await (const event of chatTransport(
-      { message: { content: "make a card" } },
-      new AbortController().signal,
-    )) {
-      events.push(event);
-    }
+    const events = await drainChat(chatTransport, { message: { content: "make a card" } });
 
     expect(events.slice(0, 3)).toEqual([
       expect.objectContaining({ type: "session" }),
@@ -451,13 +375,7 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       },
     });
 
-    const { transport } = makeScriptedTransport(async function* (req) {
-      yield { type: "start", route: req.route };
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
-    const router = createRouter({
-      providers: [custom({ id: "mock", defaultModel: "mock-1", transport })],
-    });
+    const router = makeMockRouter(makeIdleTransport());
     const aiService = createAiSettingsService<TestCtx>({
       router,
       getOverride: () => null,
@@ -469,11 +387,18 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       system: createSystemTrpcRouter({ sampler: failingSampler }),
     });
 
-    const handler = createPelenFetchHandler({
+    const rawBodies: { status: number; cacheControl: string | null; text: string }[] = [];
+    const { handler, client } = makeTrpcPair<typeof appRouter>({
       router: appRouter,
-      endpoint: "/api/trpc",
       maxBodyBytes: 1024,
       createContext: (): TestCtx => ({ userId: "user-1" }),
+      onResponse: async (res) => {
+        rawBodies.push({
+          status: res.status,
+          cacheControl: res.headers.get("cache-control"),
+          text: await res.clone().text(),
+        });
+      },
     });
 
     // 413 Payload Too Large guard (both with Content-Length and chunked ReadableStream)
@@ -486,20 +411,6 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     );
     expect(tooBig.status).toBe(413);
     expect(tooBig.headers.get("cache-control")).toBe("no-store");
-
-    const rawBodies: { status: number; cacheControl: string | null; text: string }[] = [];
-    const client = createPelenClient<typeof appRouter>({
-      url: "http://local/api/trpc",
-      fetch: async (input, init) => {
-        const res = await handler(new Request(input, init));
-        rawBodies.push({
-          status: res.status,
-          cacheControl: res.headers.get("cache-control"),
-          text: await res.clone().text(),
-        });
-        return res;
-      },
-    });
 
     // BAD_REQUEST: exposes Zod validation issues, strips stack traces
     await expect(
@@ -556,9 +467,7 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       yield { type: "start", route: req.route };
       yield { type: "finish", route: req.route, reason: "stop" };
     }, '{"answer":42,"ok":true}');
-    const router = createRouter({
-      providers: [custom({ id: "mock", defaultModel: "mock-1", transport })],
-    });
+    const router = makeMockRouter(transport);
     const completed = await router.completeObject({
       messages: [{ role: "user", content: "check" }],
       schema: structured,
@@ -620,16 +529,10 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
 
 describe("createChatTrpcRouter renameSession", () => {
   it("maps an unsupported store to NOT_IMPLEMENTED", async () => {
-    const { transport } = makeScriptedTransport(async function* (req) {
-      yield { type: "start", route: req.route };
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
     const store = { ...memorySessionStore<TestCtx>({ principal: (ctx) => ctx.userId }) };
     delete store.rename;
     const engine = createChatEngine<TestCtx>({
-      router: createRouter({
-        providers: [custom({ id: "mock", defaultModel: "mock-1", models: [{ id: "mock-1" }], transport })],
-      }),
+      router: makeMockRouter(makeIdleTransport(), [{ id: "mock-1" }]),
       store,
     });
     const caller = createChatTrpcRouter({ engine }).createCaller({ userId: "user-1" });

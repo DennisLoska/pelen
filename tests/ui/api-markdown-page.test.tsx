@@ -4,16 +4,7 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiMarkdownPage } from "../../site/src/routes/api-markdown-page.js";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import { deferred } from "../helpers/async.js";
 
 function mount(initialSlug: string, load: (slug: string) => Promise<string | undefined>, reload = vi.fn()) {
   const [slug, setSlug] = createSignal(initialSlug);

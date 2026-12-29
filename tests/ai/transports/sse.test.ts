@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { parseSse } from "../../../src/ai/transports/sse.js";
 import type { SseEvent } from "../../../src/ai/transports/sse.js";
+import { collect as collectEvents } from "../../helpers/async.js";
+import { streamOfChunks, streamOfText } from "../helpers/transport.js";
 
 const encoder = new TextEncoder();
 
@@ -11,34 +13,11 @@ const SAMPLE_PARSED: SseEvent = {
   data: '{"text":"héllo"}',
 };
 
-function streamOfChunks(
-  chunks: readonly Uint8Array[],
-  onCancel?: () => void,
-): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) {
-        controller.enqueue(chunk);
-      }
-      controller.close();
-    },
-    ...(onCancel !== undefined ? { cancel: onCancel } : {}),
-  });
-}
-
-function streamOfText(text: string): ReadableStream<Uint8Array> {
-  return streamOfChunks([encoder.encode(text)]);
-}
-
-async function collect(
+function collect(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
 ): Promise<SseEvent[]> {
-  const events: SseEvent[] = [];
-  for await (const event of parseSse(body, signal)) {
-    events.push(event);
-  }
-  return events;
+  return collectEvents(parseSse(body, signal));
 }
 
 describe("parseSse framing", () => {

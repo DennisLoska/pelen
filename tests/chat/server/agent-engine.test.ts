@@ -43,48 +43,86 @@ function makeScriptedTransport(
   return { transport, requests };
 }
 
+function mockRouter(
+  onStream: (req: TransportRequest, callIndex: number) => AsyncIterable<StreamEvent>,
+  models: { id: string; name?: string }[] = [{ id: "mock-1" }],
+) {
+  const { transport, requests } = makeScriptedTransport(onStream);
+  const router = createRouter({
+    providers: [
+      custom({
+        id: "mock",
+        defaultModel: models[0]!.id,
+        models,
+        transport,
+      }),
+    ],
+  });
+  return { router, requests };
+}
+
+function textRouter(chunks: readonly string[]) {
+  return mockRouter(async function* (req) {
+    yield { type: "start", route: req.route };
+    for (const text of chunks) {
+      yield { type: "text-delta", text };
+    }
+    yield { type: "finish", route: req.route, reason: "stop" };
+  });
+}
+
+async function runTurn(
+  engine: ReturnType<typeof createChatEngine<undefined>>,
+  content: string,
+): Promise<ChatEvent[]> {
+  const events: ChatEvent[] = [];
+  for await (const ev of engine.streamTurn(undefined, { message: { content } })) {
+    events.push(ev);
+  }
+  return events;
+}
+
+function emittedDeltas(events: readonly ChatEvent[]): string {
+  return events
+    .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+    .map((e) => e.text)
+    .join("");
+}
+
 describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult, and guardrails", () => {
   it("resolves PromptTemplate systemPrompt, emits activityLabel + validated media events, strips media from LLM tool message, persists media, and strips think tags across streamed chunks", async () => {
-    const { transport, requests } = makeScriptedTransport(async function* (req, callIndex) {
-      yield { type: "start", route: req.route };
-      if (callIndex === 1) {
-        yield {
-          type: "tool-call",
-          toolCall: {
-            id: "tc1",
-            name: "make_chart",
-            arguments: JSON.stringify({ title: "CPU" }),
-          },
-        };
-        yield { type: "finish", route: req.route, reason: "tool_calls" };
-        return;
-      }
+    const { router, requests } = mockRouter(
+      async function* (req, callIndex) {
+        yield { type: "start", route: req.route };
+        if (callIndex === 1) {
+          yield {
+            type: "tool-call",
+            toolCall: {
+              id: "tc1",
+              name: "make_chart",
+              arguments: JSON.stringify({ title: "CPU" }),
+            },
+          };
+          yield { type: "finish", route: req.route, reason: "tool_calls" };
+          return;
+        }
 
-      // Verify the LLM tool message received only `data` and never raw media URLs.
-      const toolMsg = req.request.messages.find((m) => m.role === "tool");
-      expect(toolMsg).toBeDefined();
-      const toolContent = typeof toolMsg?.content === "string" ? toolMsg.content : "";
-      expect(toolContent).toContain("cpu");
-      expect(toolContent).not.toContain("/chart.png");
-      expect(toolContent).not.toContain("javascript:alert(1)");
+        // Verify the LLM tool message received only `data` and never raw media URLs.
+        const toolMsg = req.request.messages.find((m) => m.role === "tool");
+        expect(toolMsg).toBeDefined();
+        const toolContent = typeof toolMsg?.content === "string" ? toolMsg.content : "";
+        expect(toolContent).toContain("cpu");
+        expect(toolContent).not.toContain("/chart.png");
+        expect(toolContent).not.toContain("javascript:alert(1)");
 
-      // Stream <think> tags split across chunks to exercise streaming output guardrail.
-      for (const chunk of ["<thi", "nk>hid", "den</thi", "nk>Chart ", "ready."]) {
-        yield { type: "text-delta", text: chunk };
-      }
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1", name: "Mock 1" }],
-          transport,
-        }),
-      ],
-    });
+        // Stream <think> tags split across chunks to exercise streaming output guardrail.
+        for (const chunk of ["<thi", "nk>hid", "den</thi", "nk>Chart ", "ready."]) {
+          yield { type: "text-delta", text: chunk };
+        }
+        yield { type: "finish", route: req.route, reason: "stop" };
+      },
+      [{ id: "mock-1", name: "Mock 1" }],
+    );
 
     const chartTool = defineTool({
       name: "make_chart",
@@ -119,12 +157,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const store = memorySessionStore({ idFactory: () => "s-agent" });
     const engine = createChatEngine({ router, store, agent });
 
-    const events: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, {
-      message: { content: "plot cpu" },
-    })) {
-      events.push(ev);
-    }
+    const events = await runTurn(engine, "plot cpu");
 
     // System prompt from PromptTemplate was passed to the router.
     expect(requests).toHaveLength(2);
@@ -162,10 +195,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     });
 
     // Streamed deltas had <think>...</think> stripped.
-    const streamedText = events
-      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
-      .map((e) => e.text)
-      .join("");
+    const streamedText = emittedDeltas(events);
     expect(streamedText).toBe("Chart ready.");
     expect(streamedText).not.toContain("<think>");
     expect(streamedText).not.toContain("hidden");
@@ -192,22 +222,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
   });
 
   it("applies input guardrails: blocks disallowed requests before LLM/persistence and transforms PII before persistence/LLM", async () => {
-    const { transport, requests } = makeScriptedTransport(async function* (req) {
-      yield { type: "start", route: req.route };
-      yield { type: "text-delta", text: "Acknowledged." };
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport,
-        }),
-      ],
-    });
+    const { router, requests } = textRouter(["Acknowledged."]);
 
     const agent = defineAgent({
       name: "guarded",
@@ -221,12 +236,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const engine = createChatEngine({ router, store, agent });
 
     // 1. Blocked input emits bad_request error, never invokes router, persists nothing.
-    const blockedEvents: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, {
-      message: { content: "Please DROP TABLE users" },
-    })) {
-      blockedEvents.push(ev);
-    }
+    const blockedEvents = await runTurn(engine, "Please DROP TABLE users");
     expect(blockedEvents).toContainEqual(
       expect.objectContaining({
         type: "error",
@@ -238,12 +248,10 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     expect(await engine.listSessions(undefined)).toEqual([]);
 
     // 2. Transforming input guardrail redacts PII before both persistence and LLM call.
-    const transformEvents: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, {
-      message: { content: "Reach me at alice@example.com with Bearer sk-secret-1234567890" },
-    })) {
-      transformEvents.push(ev);
-    }
+    const transformEvents = await runTurn(
+      engine,
+      "Reach me at alice@example.com with Bearer sk-secret-1234567890",
+    );
     expect(transformEvents.at(-1)).toMatchObject({ type: "done", finishReason: "stop" });
     expect(requests).toHaveLength(1);
 
@@ -265,7 +273,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const disallowedExec = vi.fn(async () => "should-never-run");
     const allowedExec = vi.fn(async () => "A".repeat(100));
 
-    const { transport, requests } = makeScriptedTransport(async function* (req, callIndex) {
+    const { router, requests } = mockRouter(async function* (req, callIndex) {
       yield { type: "start", route: req.route };
       if (callIndex === 1) {
         yield {
@@ -281,17 +289,6 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }
       yield { type: "text-delta", text: "Completed." };
       yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport,
-        }),
-      ],
     });
 
     const agent = defineAgent({
@@ -317,12 +314,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     });
 
     const engine = createChatEngine({ router, agent });
-    const events: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, {
-      message: { content: "check logs" },
-    })) {
-      events.push(ev);
-    }
+    const events = await runTurn(engine, "check logs");
 
     expect(disallowedExec).not.toHaveBeenCalled();
     expect(allowedExec).toHaveBeenCalledTimes(1);
@@ -343,22 +335,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
   });
 
   it("blocks assistant reply when a final output guardrail rejects it", async () => {
-    const { transport } = makeScriptedTransport(async function* (req) {
-      yield { type: "start", route: req.route };
-      yield { type: "text-delta", text: "TOP SECRET LEAK" };
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport,
-        }),
-      ],
-    });
+    const { router } = textRouter(["TOP SECRET LEAK"]);
 
     const agent = defineAgent({
       name: "strict-output",
@@ -379,12 +356,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const store = memorySessionStore({ idFactory: () => "s-block-out" });
     const engine = createChatEngine({ router, store, agent });
 
-    const events: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, {
-      message: { content: "tell me a secret" },
-    })) {
-      events.push(ev);
-    }
+    const events = await runTurn(engine, "tell me a secret");
 
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -406,30 +378,22 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       userId: string;
     }
 
-    const { transport, requests } = makeScriptedTransport(async function* (req, callIndex) {
-      yield { type: "start", route: req.route };
-      if (callIndex <= 2) {
-        yield {
-          type: "tool-call",
-          toolCall: { id: `tc-${callIndex}`, name: "noop", arguments: "{}" },
-        };
-        yield { type: "finish", route: req.route, reason: "tool_calls" };
-        return;
-      }
-      yield { type: "text-delta", text: "Unreachable due to maxToolSteps=1" };
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-default",
-          models: [{ id: "mock-default" }, { id: "mock-pinned" }],
-          transport,
-        }),
-      ],
-    });
+    const { router, requests } = mockRouter(
+      async function* (req, callIndex) {
+        yield { type: "start", route: req.route };
+        if (callIndex <= 2) {
+          yield {
+            type: "tool-call",
+            toolCall: { id: `tc-${callIndex}`, name: "noop", arguments: "{}" },
+          };
+          yield { type: "finish", route: req.route, reason: "tool_calls" };
+          return;
+        }
+        yield { type: "text-delta", text: "Unreachable due to maxToolSteps=1" };
+        yield { type: "finish", route: req.route, reason: "stop" };
+      },
+      [{ id: "mock-default" }, { id: "mock-pinned" }],
+    );
 
     const agent = defineAgent<UserCtx>({
       name: "handler-agent",
@@ -482,25 +446,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const seenByBlocker: string[] = [];
     const chunkHookSpy = vi.fn((chunk: string) => `[${chunk}]`);
 
-    const makeRouter = (chunks: string[]) => {
-      const { transport } = makeScriptedTransport(async function* (req) {
-        yield { type: "start", route: req.route };
-        for (const text of chunks) {
-          yield { type: "text-delta", text };
-        }
-        yield { type: "finish", route: req.route, reason: "stop" };
-      });
-      return createRouter({
-        providers: [
-          custom({
-            id: "mock",
-            defaultModel: "mock-1",
-            models: [{ id: "mock-1" }],
-            transport,
-          }),
-        ],
-      });
-    };
+    const makeRouter = (chunks: string[]) => textRouter(chunks).router;
 
     const blocker = {
       name: "block-secret-in-raw",
@@ -533,12 +479,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const blockedEvents: ChatEvent[] = [];
-    for await (const ev of blockedEngine.streamTurn(undefined, {
-      message: { content: "hi" },
-    })) {
-      blockedEvents.push(ev);
-    }
+    const blockedEvents = await runTurn(blockedEngine, "hi");
 
     expect(seenByBlocker).toEqual(["<think>SECRET</think>Visible"]);
     expect(blockedEvents).toContainEqual(
@@ -563,43 +504,17 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const allowEvents: ChatEvent[] = [];
-    for await (const ev of allowEngine.streamTurn(undefined, {
-      message: { content: "hi" },
-    })) {
-      allowEvents.push(ev);
-    }
+    const allowEvents = await runTurn(allowEngine, "hi");
 
     expect(seenByBlocker).toEqual(["<think>safe</think>Visible"]);
     expect(chunkHookSpy).not.toHaveBeenCalled();
-    const emittedText = allowEvents
-      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
-      .map((e) => e.text)
-      .join("");
-    expect(emittedText).toBe("<Visible>");
+    expect(emittedDeltas(allowEvents)).toBe("<Visible>");
     const saved = await allowStore.load(undefined, "s-order-allow");
     expect(saved?.at(-1)?.content).toBe("<Visible>");
   });
 
   it("runs a standalone streamingSafe output guardrail with transformChunk and check only once without double-transform or divergence", async () => {
-    const { transport } = makeScriptedTransport(async function* (req) {
-      yield { type: "start", route: req.route };
-      for (const text of ["hel", "lo"]) {
-        yield { type: "text-delta", text };
-      }
-      yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport,
-        }),
-      ],
-    });
+    const { router } = textRouter(["hel", "lo"]);
 
     const chunkSpy = vi.fn((chunk: string) => `[${chunk}]`);
     const checkSpy = vi.fn((value: string) => ({
@@ -627,20 +542,11 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const events: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, {
-      message: { content: "hi" },
-    })) {
-      events.push(ev);
-    }
+    const events = await runTurn(engine, "hi");
 
     expect(chunkSpy).toHaveBeenCalledTimes(2);
     expect(checkSpy).not.toHaveBeenCalled();
-    const emitted = events
-      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
-      .map((e) => e.text)
-      .join("");
-    expect(emitted).toBe("[hel][lo]");
+    expect(emittedDeltas(events)).toBe("[hel][lo]");
     const saved = await store.load(undefined, "s-stream-once");
     expect(saved?.at(-1)?.content).toBe("[hel][lo]");
 
@@ -667,18 +573,9 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
         },
       }),
     });
-    const checkOnlyEvents: ChatEvent[] = [];
-    for await (const ev of checkOnlyEngine.streamTurn(undefined, {
-      message: { content: "hi" },
-    })) {
-      checkOnlyEvents.push(ev);
-    }
+    const checkOnlyEvents = await runTurn(checkOnlyEngine, "hi");
     expect(checkOnlySpy).toHaveBeenCalledTimes(1);
-    const checkOnlyEmitted = checkOnlyEvents
-      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
-      .map((e) => e.text)
-      .join("");
-    expect(checkOnlyEmitted).toBe("checked:hello");
+    expect(emittedDeltas(checkOnlyEvents)).toBe("checked:hello");
     const checkOnlySaved = await checkOnlyStore.load(undefined, "s-check-only");
     expect(checkOnlySaved?.at(-1)?.content).toBe("checked:hello");
 
@@ -712,25 +609,16 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
         },
       }),
     });
-    const fallbackEvents: ChatEvent[] = [];
-    for await (const ev of fallbackEngine.streamTurn(undefined, {
-      message: { content: "hi" },
-    })) {
-      fallbackEvents.push(ev);
-    }
+    const fallbackEvents = await runTurn(fallbackEngine, "hi");
     expect(fallbackCheckSpy).toHaveBeenCalledTimes(1);
-    const fallbackEmitted = fallbackEvents
-      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
-      .map((e) => e.text)
-      .join("");
-    expect(fallbackEmitted).toBe("<fallback>");
+    expect(emittedDeltas(fallbackEvents)).toBe("<fallback>");
     const fallbackSaved = await fallbackStore.load(undefined, "s-fallback-text");
     expect(fallbackSaved?.at(-1)?.content).toBe("<fallback>");
   });
 
   it("updates tool_result.summary from after-tool guardrail transforms and propagates after-tool guardrail exceptions via onError", async () => {
     // 1. After-tool guardrail transform must be reflected in tool_result.summary for both media and custom-summarized tools.
-    const { transport: transformTransport } = makeScriptedTransport(async function* (req, callIndex) {
+    const { router: transformRouter } = mockRouter(async function* (req, callIndex) {
       yield { type: "start", route: req.route };
       if (callIndex === 1) {
         yield {
@@ -746,17 +634,6 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }
       yield { type: "text-delta", text: "Done." };
       yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const transformRouter = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport: transformTransport,
-        }),
-      ],
     });
 
     const redactAfter = {
@@ -812,12 +689,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const transformEvents: ChatEvent[] = [];
-    for await (const ev of transformEngine.streamTurn(undefined, {
-      message: { content: "run tools" },
-    })) {
-      transformEvents.push(ev);
-    }
+    const transformEvents = await runTurn(transformEngine, "run tools");
 
     const mediaResult = transformEvents.find(
       (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
@@ -837,23 +709,13 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     expect(customResult?.summary).toBe("custom:value=[REDACTED]");
 
     // 2. Exceptions thrown by an after-tool guardrail must propagate to onError and abort the turn (not TOOL_FAILED).
-    const { transport: errTransport } = makeScriptedTransport(async function* (req) {
+    const { router: errRouter } = mockRouter(async function* (req) {
       yield { type: "start", route: req.route };
       yield {
         type: "tool-call",
         toolCall: { id: "tc-boom", name: "ok_tool", arguments: "{}" },
       };
       yield { type: "finish", route: req.route, reason: "tool_calls" };
-    });
-    const errRouter = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport: errTransport,
-        }),
-      ],
     });
     const boom = new Error("after guardrail exploded");
     const onError = vi.fn();
@@ -885,12 +747,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const errEvents: ChatEvent[] = [];
-    for await (const ev of errEngine.streamTurn(undefined, {
-      message: { content: "run ok_tool" },
-    })) {
-      errEvents.push(ev);
-    }
+    const errEvents = await runTurn(errEngine, "run ok_tool");
 
     expect(onError).toHaveBeenCalledWith(boom, undefined);
     expect(errEvents.some((e) => e.type === "error")).toBe(true);
@@ -900,7 +757,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
 
   it("persists tool-emitted MediaParts when a subsequent model turn fails with a non-abort error", async () => {
     let step = 0;
-    const { transport } = makeScriptedTransport(async function* (req) {
+    const { router } = mockRouter(async function* (req) {
       step += 1;
       if (step === 1) {
         yield { type: "start", route: req.route };
@@ -912,17 +769,6 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
         return;
       }
       throw new Error("upstream provider outage");
-    });
-
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport,
-        }),
-      ],
     });
 
     const mediaTool = defineTool({
@@ -941,10 +787,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const onError = vi.fn();
     const engine = createChatEngine({ router, store, tools: [mediaTool], onError });
 
-    const events: ChatEvent[] = [];
-    for await (const ev of engine.streamTurn(undefined, { message: { content: "draw chart" } })) {
-      events.push(ev);
-    }
+    const events = await runTurn(engine, "draw chart");
 
     expect(events.some((e) => e.type === "media")).toBe(true);
     expect(events.some((e) => e.type === "error")).toBe(true);
@@ -965,7 +808,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
   it("flushes step-1 tool MediaParts into session history when a subsequent output or tool guardrail throws", async () => {
     // 1. Output guardrail throws on step 2 after step 1 emitted tool media.
     let outputStep = 0;
-    const { transport: outTransport } = makeScriptedTransport(async function* (req) {
+    const { router: outRouter } = mockRouter(async function* (req) {
       outputStep += 1;
       yield { type: "start", route: req.route };
       if (outputStep === 1) {
@@ -978,17 +821,6 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }
       yield { type: "text-delta", text: "Here is your chart." };
       yield { type: "finish", route: req.route, reason: "stop" };
-    });
-
-    const outRouter = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport: outTransport,
-        }),
-      ],
     });
 
     const mediaTool = defineTool({
@@ -1027,12 +859,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const outEvents: ChatEvent[] = [];
-    for await (const ev of outEngine.streamTurn(undefined, {
-      message: { content: "draw chart" },
-    })) {
-      outEvents.push(ev);
-    }
+    const outEvents = await runTurn(outEngine, "draw chart");
 
     expect(outEvents.some((e) => e.type === "media")).toBe(true);
     expect(outEvents.some((e) => e.type === "error")).toBe(true);
@@ -1053,7 +880,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
 
     // 2. Tool guardrail throws on step 2 after step 1 emitted tool media.
     let toolStep = 0;
-    const { transport: toolTransport } = makeScriptedTransport(async function* (req) {
+    const { router: toolRouter } = mockRouter(async function* (req) {
       toolStep += 1;
       yield { type: "start", route: req.route };
       if (toolStep === 1) {
@@ -1069,17 +896,6 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
         toolCall: { id: "tc-tool-boom", name: "second_tool", arguments: "{}" },
       };
       yield { type: "finish", route: req.route, reason: "tool_calls" };
-    });
-
-    const toolRouter = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1" }],
-          transport: toolTransport,
-        }),
-      ],
     });
 
     const toolBoom = new Error("tool guardrail exploded");
@@ -1118,12 +934,7 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     });
 
-    const toolEvents: ChatEvent[] = [];
-    for await (const ev of toolEngine.streamTurn(undefined, {
-      message: { content: "draw chart then follow up" },
-    })) {
-      toolEvents.push(ev);
-    }
+    const toolEvents = await runTurn(toolEngine, "draw chart then follow up");
 
     expect(toolEvents.some((e) => e.type === "media")).toBe(true);
     expect(toolEvents.some((e) => e.type === "error")).toBe(true);

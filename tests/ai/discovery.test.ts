@@ -107,6 +107,9 @@ function createUrlFetch(handler: (url: URL) => SyntheticResponse): UrlFetch {
     if ("pending" in entry) {
       return abortRejection(init?.signal);
     }
+    if ("response" in entry) {
+      return entry.response();
+    }
     throw new TypeError(entry.networkError);
   };
   return { fetch: fetchImpl, calls, waitForCalls };
@@ -150,6 +153,48 @@ function requestAt(requests: readonly { url: string }[], index: number): { url: 
     throw new Error(`missing recorded request at index ${index}`);
   }
   return request;
+}
+
+function anthropicSettings(
+  responses: readonly SyntheticResponse[],
+  overrides: Partial<Parameters<typeof anthropic>[0]> = {},
+  routerExtra: Omit<Partial<RouterConfig>, "providers"> = {},
+): { recording: ReturnType<typeof createRecordingFetch>; settings: RouterLadderSettings } {
+  const recording = createRecordingFetch(responses);
+  const settings = settingsOf(
+    buildRouter(
+      [
+        anthropic({
+          apiKey: "sk-ant-test",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: recording.fetch,
+          ...overrides,
+        }),
+      ],
+      routerExtra,
+    ),
+  );
+  return { recording, settings };
+}
+
+function opencodeSettings(
+  handler: (url: URL) => SyntheticResponse,
+  overrides: Partial<Parameters<typeof opencodeGo>[0]> = {},
+): { fetched: UrlFetch; settings: RouterLadderSettings } {
+  const fetched = createUrlFetch(handler);
+  const settings = settingsOf(
+    buildRouter([
+      opencodeGo({
+        apiKey: "oc-key",
+        defaultModel: "deepseek-v4.1-flash",
+        openaiBaseURL: "https://go.test/openai/v1",
+        anthropicBaseURL: "https://go.test/anthropic/v1",
+        fetch: fetched.fetch,
+        ...overrides,
+      }),
+    ]),
+  );
+  return { fetched, settings };
 }
 
 function expectInvalidRequest(action: () => void): PelenError {
@@ -358,23 +403,17 @@ describe("listProviderModels OpenAI", () => {
 
 describe("listProviderModels Anthropic", () => {
   it("returns paginated live models with source live, checkedAt and no issues", async () => {
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5" }], {
-        hasMore: true,
-        lastId: "claude-sonnet-5-5",
-      }),
-      anthropicPage([{ id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5" }], {
-        hasMore: false,
-      }),
-    ]);
-    const settings = settingsOf(
-      buildRouter([
-        anthropic({
-          apiKey: "sk-ant-live",
-          defaultModel: "claude-sonnet-5-5",
-          fetch: recording.fetch,
+    const { recording, settings } = anthropicSettings(
+      [
+        anthropicPage([{ id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5" }], {
+          hasMore: true,
+          lastId: "claude-sonnet-5-5",
         }),
-      ]),
+        anthropicPage([{ id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5" }], {
+          hasMore: false,
+        }),
+      ],
+      { apiKey: "sk-ant-live" },
     );
 
     const result = await settings.listProviderModels("anthropic", { refresh: true });
@@ -403,7 +442,7 @@ describe("listProviderModels Anthropic", () => {
   });
 
   it("returns ten pages without requiring a cursor after the final allowed page", async () => {
-    const recording = createRecordingFetch(
+    const { recording, settings } = anthropicSettings(
       Array.from({ length: 10 }, (_unused, index) =>
         anthropicPage([{ id: `claude-page-${index}` }], {
           hasMore: true,
@@ -411,15 +450,7 @@ describe("listProviderModels Anthropic", () => {
           ...(index < 9 ? { lastId: `claude-page-${index}` } : {}),
         }),
       ),
-    );
-    const settings = settingsOf(
-      buildRouter([
-        anthropic({
-          apiKey: "sk-ant-ten-pages",
-          defaultModel: "claude-sonnet-5-5",
-          fetch: recording.fetch,
-        }),
-      ]),
+      { apiKey: "sk-ant-ten-pages" },
     );
 
     const result = await settings.listProviderModels("anthropic", { refresh: true });
@@ -436,15 +467,9 @@ describe("listProviderModels Anthropic", () => {
 
   it("returns the first 1000 items without validating an unused cursor", async () => {
     const items = Array.from({ length: 1_001 }, (_unused, index) => ({ id: `item-${index}` }));
-    const recording = createRecordingFetch([anthropicPage(items, { hasMore: true })]);
-    const settings = settingsOf(
-      buildRouter([
-        anthropic({
-          apiKey: "sk-ant-item-cap",
-          defaultModel: "claude-sonnet-5-5",
-          fetch: recording.fetch,
-        }),
-      ]),
+    const { recording, settings } = anthropicSettings(
+      [anthropicPage(items, { hasMore: true })],
+      { apiKey: "sk-ant-item-cap" },
     );
 
     const result = await settings.listProviderModels("anthropic", { refresh: true });
@@ -461,17 +486,9 @@ describe("listProviderModels Anthropic", () => {
   });
 
   it("still rejects a missing cursor on an intermediate page", async () => {
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-page-0" }], { hasMore: true }),
-    ]);
-    const settings = settingsOf(
-      buildRouter([
-        anthropic({
-          apiKey: "sk-ant-intermediate",
-          defaultModel: "claude-sonnet-5-5",
-          fetch: recording.fetch,
-        }),
-      ]),
+    const { recording, settings } = anthropicSettings(
+      [anthropicPage([{ id: "claude-page-0" }], { hasMore: true })],
+      { apiKey: "sk-ant-intermediate" },
     );
 
     const result = await settings.listProviderModels("anthropic", { refresh: true });
@@ -634,29 +651,14 @@ describe("listProviderModels Gemini", () => {
 });
 
 describe("listProviderModels OpenCode Go", () => {
-  function opencodeFetch(): UrlFetch {
-    return createUrlFetch((url) =>
+  it("queries both configured protocol adapters and deduplicates by model ID", async () => {
+    const { fetched, settings } = opencodeSettings((url) =>
       url.pathname.startsWith("/anthropic/")
         ? anthropicPage([
             { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5" },
             { id: "shared-model" },
           ])
         : openaiPage(["deepseek-v4.1-flash", "shared-model"]),
-    );
-  }
-
-  it("queries both configured protocol adapters and deduplicates by model ID", async () => {
-    const fetched = opencodeFetch();
-    const settings = settingsOf(
-      buildRouter([
-        opencodeGo({
-          apiKey: "oc-key",
-          defaultModel: "deepseek-v4.1-flash",
-          openaiBaseURL: "https://go.test/openai/v1",
-          anthropicBaseURL: "https://go.test/anthropic/v1",
-          fetch: fetched.fetch,
-        }),
-      ]),
     );
 
     const result = await settings.listProviderModels("opencode-go", { refresh: true });
@@ -690,27 +692,19 @@ describe("listProviderModels OpenCode Go", () => {
   });
 
   it("honors strictProtocols and the Allowlist across both protocols", async () => {
-    const fetched = createUrlFetch((url) =>
-      url.pathname.startsWith("/anthropic/")
-        ? anthropicPage([{ id: "claude-haiku-5-5" }, { id: "unmapped-model" }])
-        : openaiPage(["deepseek-v4.1-flash", "unmapped-model"]),
-    );
-    const settings = settingsOf(
-      buildRouter([
-        opencodeGo({
-          apiKey: "oc-key",
-          defaultModel: "deepseek-v4.1-flash",
-          allow: ["deepseek-*"],
-          strictProtocols: true,
-          protocols: {
-            "deepseek-v4.1-flash": "openai-chat",
-            "claude-haiku-5-5": "anthropic-messages",
-          },
-          openaiBaseURL: "https://go.test/openai/v1",
-          anthropicBaseURL: "https://go.test/anthropic/v1",
-          fetch: fetched.fetch,
-        }),
-      ]),
+    const { settings } = opencodeSettings(
+      (url) =>
+        url.pathname.startsWith("/anthropic/")
+          ? anthropicPage([{ id: "claude-haiku-5-5" }, { id: "unmapped-model" }])
+          : openaiPage(["deepseek-v4.1-flash", "unmapped-model"]),
+      {
+        allow: ["deepseek-*"],
+        strictProtocols: true,
+        protocols: {
+          "deepseek-v4.1-flash": "openai-chat",
+          "claude-haiku-5-5": "anthropic-messages",
+        },
+      },
     );
 
     const result = await settings.listProviderModels("opencode-go", { refresh: true });
@@ -721,21 +715,10 @@ describe("listProviderModels OpenCode Go", () => {
   });
 
   it("preserves a successful protocol's models while recording a typed issue for the failing sibling", async () => {
-    const fetched = createUrlFetch((url) =>
+    const { settings } = opencodeSettings((url) =>
       url.pathname.startsWith("/anthropic/")
         ? { status: 500, json: { type: "error", error: { type: "api_error", message: "boom" } } }
         : openaiPage(["deepseek-v4.1-flash"]),
-    );
-    const settings = settingsOf(
-      buildRouter([
-        opencodeGo({
-          apiKey: "oc-key",
-          defaultModel: "deepseek-v4.1-flash",
-          openaiBaseURL: "https://go.test/openai/v1",
-          anthropicBaseURL: "https://go.test/anthropic/v1",
-          fetch: fetched.fetch,
-        }),
-      ]),
     );
 
     const result = await settings.listProviderModels("opencode-go", { refresh: true });
@@ -748,21 +731,10 @@ describe("listProviderModels OpenCode Go", () => {
   it("bounds both protocol adapters under one shared deadline", async () => {
     vi.useFakeTimers();
     try {
-      const fetched = createUrlFetch((url) =>
+      const { fetched, settings } = opencodeSettings((url) =>
         url.pathname.startsWith("/anthropic/")
           ? { pending: true }
           : openaiPage(["deepseek-v4.1-flash"]),
-      );
-      const settings = settingsOf(
-        buildRouter([
-          opencodeGo({
-            apiKey: "oc-key",
-            defaultModel: "deepseek-v4.1-flash",
-            openaiBaseURL: "https://go.test/openai/v1",
-            anthropicBaseURL: "https://go.test/anthropic/v1",
-            fetch: fetched.fetch,
-          }),
-        ]),
       );
 
       const pending = settings.listProviderModels("opencode-go", { refresh: true });
@@ -936,21 +908,13 @@ describe("listProviderModels compatible and custom providers", () => {
 describe("listProviderModels caching and resilience", () => {
   it("serves a fresh cache hit before 5 minutes and refetches after the TTL", async () => {
     const clock = testClock();
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-sonnet-5-5" }]),
-      anthropicPage([{ id: "claude-haiku-5-5" }]),
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-cache",
-            defaultModel: "claude-sonnet-5-5",
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [
+        anthropicPage([{ id: "claude-sonnet-5-5" }]),
+        anthropicPage([{ id: "claude-haiku-5-5" }]),
+      ],
+      { apiKey: "sk-ant-cache" },
+      { clock },
     );
 
     const first = await settings.listProviderModels("anthropic", { refresh: true });
@@ -972,23 +936,14 @@ describe("listProviderModels caching and resilience", () => {
 
   it("serves stale models within 15 minutes of a success and the catalog after that", async () => {
     const clock = testClock();
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-sonnet-5-5" }]),
-      { status: 503, json: { error: { type: "overloaded_error", message: "busy" } } },
-      { status: 500, json: { error: { type: "api_error", message: "down" } } },
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-stale",
-            defaultModel: "claude-sonnet-5-5",
-            models: [{ id: "declared-anthropic" }],
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [
+        anthropicPage([{ id: "claude-sonnet-5-5" }]),
+        { status: 503, json: { error: { type: "overloaded_error", message: "busy" } } },
+        { status: 500, json: { error: { type: "api_error", message: "down" } } },
+      ],
+      { apiKey: "sk-ant-stale", models: [{ id: "declared-anthropic" }] },
+      { clock },
     );
 
     const first = await settings.listProviderModels("anthropic", { refresh: true });
@@ -1016,21 +971,13 @@ describe("listProviderModels caching and resilience", () => {
 
   it("throttles explicit refreshes to one upstream attempt per 5 seconds", async () => {
     const clock = testClock();
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-sonnet-5-5" }]),
-      anthropicPage([{ id: "claude-haiku-5-5" }]),
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-throttle",
-            defaultModel: "claude-sonnet-5-5",
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [
+        anthropicPage([{ id: "claude-sonnet-5-5" }]),
+        anthropicPage([{ id: "claude-haiku-5-5" }]),
+      ],
+      { apiKey: "sk-ant-throttle" },
+      { clock },
     );
 
     const first = await settings.listProviderModels("anthropic", { refresh: true });
@@ -1051,25 +998,17 @@ describe("listProviderModels caching and resilience", () => {
 
   it("honors Retry-After on 429 and caps the backoff at 60 seconds", async () => {
     const clock = testClock();
-    const recording = createRecordingFetch([
-      {
-        status: 429,
-        headers: { "retry-after": "600" },
-        json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
-      },
-      anthropicPage([{ id: "claude-haiku-5-5" }]),
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-429",
-            defaultModel: "claude-sonnet-5-5",
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [
+        {
+          status: 429,
+          headers: { "retry-after": "600" },
+          json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+        },
+        anthropicPage([{ id: "claude-haiku-5-5" }]),
+      ],
+      { apiKey: "sk-ant-429" },
+      { clock },
     );
 
     const limited = await settings.listProviderModels("anthropic", { refresh: true });
@@ -1094,25 +1033,17 @@ describe("listProviderModels caching and resilience", () => {
 
   it("defensively clones issues when stale data expires during Retry-After backoff", async () => {
     const clock = testClock();
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-sonnet-5-5" }]),
-      {
-        status: 429,
-        headers: { "retry-after": "60" },
-        json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
-      },
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-stale-backoff-copy",
-            defaultModel: "claude-sonnet-5-5",
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [
+        anthropicPage([{ id: "claude-sonnet-5-5" }]),
+        {
+          status: 429,
+          headers: { "retry-after": "60" },
+          json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+        },
+      ],
+      { apiKey: "sk-ant-stale-backoff-copy" },
+      { clock },
     );
 
     const live = await settings.listProviderModels("anthropic", { refresh: true });
@@ -1398,25 +1329,17 @@ describe("listProviderModels credential isolation and error hygiene", () => {
 
   it("maps 401 to unauthorized and evicts that credential's prior live cache", async () => {
     const clock = testClock();
-    const recording = createRecordingFetch([
-      anthropicPage([{ id: "claude-live-model" }]),
-      {
-        status: 401,
-        json: { type: "error", error: { type: "authentication_error", message: "bad key" } },
-      },
-      { status: 500, json: { type: "error", error: { type: "api_error", message: "down" } } },
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-evict",
-            defaultModel: "claude-shared-default",
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [
+        anthropicPage([{ id: "claude-live-model" }]),
+        {
+          status: 401,
+          json: { type: "error", error: { type: "authentication_error", message: "bad key" } },
+        },
+        { status: 500, json: { type: "error", error: { type: "api_error", message: "down" } } },
+      ],
+      { apiKey: "sk-ant-evict", defaultModel: "claude-shared-default" },
+      { clock },
     );
 
     await settings.listProviderModels("anthropic", { refresh: true });
@@ -1483,20 +1406,10 @@ describe("listProviderModels credential isolation and error hygiene", () => {
         events.push(event);
       },
     };
-    const recording = createRecordingFetch([
-      { status: 500, json: { error: { type: "api_error", message: "down" } } },
-    ]);
-    const settings = settingsOf(
-      buildRouter(
-        [
-          anthropic({
-            apiKey: "sk-ant-isolation",
-            defaultModel: "claude-sonnet-5-5",
-            fetch: recording.fetch,
-          }),
-        ],
-        { clock, cooldowns, usage, hooks },
-      ),
+    const { recording, settings } = anthropicSettings(
+      [{ status: 500, json: { error: { type: "api_error", message: "down" } } }],
+      { apiKey: "sk-ant-isolation" },
+      { clock, cooldowns, usage, hooks },
     );
 
     const result = await settings.listProviderModels("anthropic", { refresh: true });

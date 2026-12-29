@@ -7,6 +7,7 @@ import { createAiSettings, type CreateAiSettingsOptions } from "../../src/ui/ai/
 import { keepOrder, routeKey, selectableModels } from "../../src/ui/ai/merge-models.js";
 import { isAiSettingsSnapshot } from "../../src/ui/ai/validate-snapshot.js";
 import { defaultsSnapshot } from "./fixtures/ai-settings.js";
+import { deferred } from "../helpers/async.js";
 
 const mini = { provider: "openai", model: "gpt-mini" };
 const managed: AiSettingsSnapshot = {
@@ -24,12 +25,6 @@ const inventory = (provider: string, ...ids: string[]): AiProviderModels => ({
   provider, issues: [], checkedAt: "2026-12-23T10:00:00.000Z",
   models: ids.map((model) => ({ provider, model, capabilities: [], source: "live" })),
 });
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
 function setup(models: Partial<AiModelsClient> = {}, client: Partial<AiSettingsClient> = {}) {
   const get = vi.fn(async () => managed);
   const settings = createRoot(() => createAiSettings({

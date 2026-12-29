@@ -8,6 +8,7 @@ import {
 
 const URL = "https://opencode.ai/zen/go/v1/chat/completions";
 const ENVELOPE = JSON.stringify({ type: "MissingSessionID", error: { message: "detail" } });
+const STREAM_BODY = JSON.stringify({ model: "m", stream: true });
 
 function controlledBody(cancelResult?: Promise<void>) {
   const encoder = new TextEncoder();
@@ -49,7 +50,8 @@ function trackListeners(signal: AbortSignal) {
 }
 
 /** Lets a settled upstream cancel run its follow-up callbacks. */
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const settle = () => delay(0);
 
 function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -58,14 +60,39 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+function send(
+  upstreamResponse: Response,
+  options: { body?: string; signal?: AbortSignal } = {},
+): Promise<Response> {
+  const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(upstreamResponse));
+  return fetch(URL, {
+    method: "POST",
+    body: options.body ?? "{}",
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+  });
+}
+
+async function openUpstream400(options: {
+  signal?: AbortSignal;
+  cancelResult?: Promise<void>;
+  headers?: Readonly<Record<string, string>>;
+  wait?: boolean;
+} = {}) {
+  const upstream = controlledBody(options.cancelResult);
+  const init: ResponseInit = { status: 400, ...(options.headers !== undefined ? { headers: options.headers } : {}) };
+  const promise = send(new Response(upstream.body, init), { signal: options.signal });
+  const response = options.wait === false ? await promise : await within(promise, 200);
+  return { upstream, response };
+}
+
 describe("OpenCode Go envelope inspection wrapper", () => {
   it("hands an HTTP 400 over before its body ends and marks it during the consumer's own read", async () => {
     const upstream = controlledBody();
     upstream.push(ENVELOPE.slice(0, 9));
-    const fetch = withOpenCodeGoEnvelopeInspection(() =>
-      Promise.resolve(new Response(upstream.body, { status: 400, headers: { "content-type": "application/json" } })),
+    const response = await within(
+      send(new Response(upstream.body, { status: 400, headers: { "content-type": "application/json" } })),
+      200,
     );
-    const response = await within(fetch(URL, { method: "POST", body: "{}" }), 200);
     expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(false);
     const text = response.text();
     upstream.push(ENVELOPE.slice(9));
@@ -76,19 +103,15 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("propagates a consumer cancel of an HTTP 400 body to the upstream reader", async () => {
-    const upstream = controlledBody();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}" }), 200);
+    const { upstream, response } = await openUpstream400();
     const reason = new Error("consumer gone");
     await response.body?.cancel(reason);
     expect(upstream.state).toEqual({ cancelled: true, reason });
   });
 
   it("propagates the request signal to an HTTP 400 upstream that ignores it", async () => {
-    const upstream = controlledBody();
     const abort = new AbortController();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}", signal: abort.signal }), 200);
+    const { upstream, response } = await openUpstream400({ signal: abort.signal });
     const text = response.text();
     const reason = new Error("deadline");
     abort.abort(reason);
@@ -97,15 +120,13 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("propagates a request signal aborted while the consumer's read is already pending upstream", async () => {
-    const upstream = controlledBody();
     const abort = new AbortController();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}", signal: abort.signal }), 200);
+    const { upstream, response } = await openUpstream400({ signal: abort.signal });
     const reader = response.body!.getReader();
-    upstream.push("{\"type\":");
-    expect((await within(reader.read(), 200)).value).toEqual(new TextEncoder().encode("{\"type\":"));
+    upstream.push('{"type":');
+    expect((await within(reader.read(), 200)).value).toEqual(new TextEncoder().encode('{"type":'));
     const pending = reader.read();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    await delay(5);
     const reason = new Error("deadline");
     abort.abort(reason);
     await expect(within(pending, 200)).rejects.toBe(reason);
@@ -115,8 +136,7 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   it("releases the request signal once an HTTP 400 body ends", async () => {
     const abort = new AbortController();
     const { added, removed } = trackListeners(abort.signal);
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(ENVELOPE, { status: 400 })));
-    const response = await fetch(URL, { method: "POST", body: "{}", signal: abort.signal });
+    const response = await send(new Response(ENVELOPE, { status: 400 }), { signal: abort.signal });
     expect(await response.text()).toBe(ENVELOPE);
     expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(true);
     expect(added).toHaveLength(1);
@@ -124,9 +144,7 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("releases the upstream reader lock once an HTTP 400 body ends", async () => {
-    const upstream = controlledBody();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}" }), 200);
+    const { upstream, response } = await openUpstream400();
     const text = response.text();
     upstream.push(ENVELOPE);
     upstream.close();
@@ -135,20 +153,16 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("releases the upstream reader lock after a consumer cancel", async () => {
-    const upstream = controlledBody();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}" }), 200);
+    const { upstream, response } = await openUpstream400();
     await response.body?.cancel(new Error("consumer gone"));
     expect(upstream.body.locked).toBe(false);
   });
 
   it("releases the upstream reader lock after a consumer cancel races a pending upstream read", async () => {
-    const upstream = controlledBody();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}" }), 200);
+    const { upstream, response } = await openUpstream400();
     const reader = response.body!.getReader();
     const pending = reader.read();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    await delay(5);
     const reason = new Error("consumer gone");
     await within(reader.cancel(reason), 200);
     expect((await within(pending, 200)).done).toBe(true);
@@ -158,12 +172,10 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("releases the upstream reader lock after a request abort races a pending upstream read", async () => {
-    const upstream = controlledBody();
     const abort = new AbortController();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}", signal: abort.signal }), 200);
+    const { upstream, response } = await openUpstream400({ signal: abort.signal });
     const pending = response.body!.getReader().read();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    await delay(5);
     const reason = new Error("deadline");
     abort.abort(reason);
     await expect(within(pending, 200)).rejects.toBe(reason);
@@ -175,10 +187,8 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   it.each(["abort", "cancel"] as const)("releases the upstream lock on %s while cancellation cleanup is still pending", async (mode) => {
     let finishCancel!: () => void;
     const cleanup = new Promise<void>((resolve) => { finishCancel = resolve; });
-    const upstream = controlledBody(cleanup);
     const abort = new AbortController();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await fetch(URL, { method: "POST", body: "{}", signal: abort.signal });
+    const { upstream, response } = await openUpstream400({ signal: abort.signal, cancelResult: cleanup, wait: false });
     const reader = response.body!.getReader();
     upstream.push("partial");
     await within(reader.read(), 200);
@@ -204,11 +214,9 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("releases the upstream reader lock after an upstream error during a pending read", async () => {
-    const upstream = controlledBody();
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}" }), 200);
+    const { upstream, response } = await openUpstream400();
     const pending = response.body!.getReader().read();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    await delay(5);
     const reason = new Error("socket reset");
     upstream.error(reason);
     await expect(within(pending, 200)).rejects.toBe(reason);
@@ -217,13 +225,11 @@ describe("OpenCode Go envelope inspection wrapper", () => {
   });
 
   it("errors an idle consumer's body and releases the request signal when the upstream errors without demand", async () => {
-    const upstream = controlledBody();
     const abort = new AbortController();
     const { added, removed } = trackListeners(abort.signal);
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(new Response(upstream.body, { status: 400 })));
-    const response = await within(fetch(URL, { method: "POST", body: "{}", signal: abort.signal }), 200);
+    const { upstream, response } = await openUpstream400({ signal: abort.signal });
     const reader = response.body!.getReader();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    await delay(5);
     const reason = new Error("socket reset");
     upstream.error(reason);
     await expect(within(reader.closed, 200)).rejects.toBe(reason);
@@ -236,26 +242,21 @@ describe("OpenCode Go envelope inspection wrapper", () => {
 
   it("leaves a non-stream request's success response untouched even when labeled as an event stream", async () => {
     const original = new Response(ENVELOPE, { status: 200, headers: { "content-type": "text/event-stream" } });
-    const fetch = withOpenCodeGoEnvelopeInspection(() => Promise.resolve(original));
     for (const body of [JSON.stringify({ model: "m", messages: [] }), JSON.stringify({ model: "m", stream: false }), JSON.stringify({ messages: [{ stream: true }] })]) {
-      expect(await fetch(URL, { method: "POST", body })).toBe(original);
+      expect(await send(original, { body })).toBe(original);
     }
   });
 
   it("chooses SSE inspection from the serialized stream flag, including an escaped property name", async () => {
-    for (const body of [JSON.stringify({ model: "m", stream: true }), "{\"model\":\"m\",\"\\u0073tream\":true}"]) {
-      const fetch = withOpenCodeGoEnvelopeInspection(() =>
-        Promise.resolve(new Response(`data: ${ENVELOPE}\n\n`, { status: 200 })),
-      );
-      const response = await fetch(URL, { method: "POST", body });
-      expect(await response.text()).toBe(`data: ${ENVELOPE}\n\n`);
+    for (const body of [STREAM_BODY, '{"model":"m","\\u0073tream":true}']) {
+      const sse = `data: ${ENVELOPE}\n\n`;
+      const response = await send(new Response(sse, { status: 200 }), { body });
+      expect(await response.text()).toBe(sse);
       expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(true);
     }
   });
 
   it("marks SSE responses with top-level or depth-1 GoUsageLimitError envelopes and rejects 2-deep nesting", async () => {
-    const streamBody = JSON.stringify({ model: "m", stream: true });
-
     for (const payload of [
       { name: "GoUsageLimitError", error: { message: "quota" } },
       { type: "GoUsageLimitError", error: { message: "quota" } },
@@ -263,31 +264,21 @@ describe("OpenCode Go envelope inspection wrapper", () => {
       { error: { name: "GoUsageLimitError", message: "quota" } },
     ]) {
       const sse = `data: ${JSON.stringify(payload)}\n\n`;
-      const fetch = withOpenCodeGoEnvelopeInspection(() =>
-        Promise.resolve(new Response(sse, { status: 200 })),
-      );
-      const response = await fetch(URL, { method: "POST", body: streamBody });
+      const response = await send(new Response(sse, { status: 200 }), { body: STREAM_BODY });
       expect(await response.text()).toBe(sse);
       expect(hasOpenCodeGoUsageLimitEnvelope(response.headers)).toBe(true);
       expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(false);
     }
 
     const twoDeep = `data: ${JSON.stringify({ error: { error: { name: "GoUsageLimitError" } } })}\n\n`;
-    const twoDeepFetch = withOpenCodeGoEnvelopeInspection(() =>
-      Promise.resolve(new Response(twoDeep, { status: 200 })),
-    );
-    const twoDeepResponse = await twoDeepFetch(URL, { method: "POST", body: streamBody });
+    const twoDeepResponse = await send(new Response(twoDeep, { status: 200 }), { body: STREAM_BODY });
     expect(await twoDeepResponse.text()).toBe(twoDeep);
     expect(hasOpenCodeGoUsageLimitEnvelope(twoDeepResponse.headers)).toBe(false);
   });
 
   it("gives MissingSessionID precedence over GoUsageLimitError in SSE envelope marks", async () => {
-    const streamBody = JSON.stringify({ model: "m", stream: true });
     const sse = `data: ${JSON.stringify({ type: "MissingSessionID", error: { name: "GoUsageLimitError" } })}\n\n`;
-    const fetch = withOpenCodeGoEnvelopeInspection(() =>
-      Promise.resolve(new Response(sse, { status: 200 })),
-    );
-    const response = await fetch(URL, { method: "POST", body: streamBody });
+    const response = await send(new Response(sse, { status: 200 }), { body: STREAM_BODY });
     expect(await response.text()).toBe(sse);
     expect(hasOpenCodeGoMissingSessionEnvelope(response.headers)).toBe(true);
     expect(hasOpenCodeGoUsageLimitEnvelope(response.headers)).toBe(false);
@@ -299,10 +290,7 @@ describe("OpenCode Go envelope inspection wrapper", () => {
       { error: { name: "GoUsageLimitError", message: "quota" } },
     ]) {
       const body = JSON.stringify(payload);
-      const fetch = withOpenCodeGoEnvelopeInspection(() =>
-        Promise.resolve(new Response(body, { status: 400 })),
-      );
-      const response = await fetch(URL, { method: "POST", body: "{}" });
+      const response = await send(new Response(body, { status: 400 }));
       expect(await response.text()).toBe(body);
       expect(hasOpenCodeGoUsageLimitEnvelope(response.headers)).toBe(false);
     }

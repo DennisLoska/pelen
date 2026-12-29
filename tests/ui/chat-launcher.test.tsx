@@ -5,48 +5,7 @@ import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatLauncher, type ChatLauncherPosition } from "../../src/ui/chat/chat-launcher.js";
 import { ChatSidebar } from "../../src/ui/chat/chat-sidebar.js";
-
-const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
-
-function mockDesktopMediaQuery(initialMatches: boolean) {
-  const original = window.matchMedia;
-  let matches = initialMatches;
-  const listeners = new Set<(event: MediaQueryListEvent) => void>();
-
-  window.matchMedia = ((query: string) => ({
-    get matches() {
-      return query === DESKTOP_MEDIA_QUERY ? matches : false;
-    },
-    media: query,
-    addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-      if (typeof listener === "function") {
-        listeners.add(listener as (event: MediaQueryListEvent) => void);
-      }
-    },
-    removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-      if (typeof listener === "function") {
-        listeners.delete(listener as (event: MediaQueryListEvent) => void);
-      }
-    },
-    addListener() {},
-    removeListener() {},
-    onchange: null,
-    dispatchEvent: () => false,
-  }) as unknown as MediaQueryList) as typeof window.matchMedia;
-
-  return {
-    setMatches(next: boolean) {
-      matches = next;
-      const event = { matches: next, media: DESKTOP_MEDIA_QUERY } as MediaQueryListEvent;
-      for (const listener of [...listeners]) {
-        listener(event);
-      }
-    },
-    restore() {
-      window.matchMedia = original;
-    },
-  };
-}
+import { mockDesktopMediaQuery } from "./helpers/match-media.js";
 
 function setViewport(width: number, height: number): void {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: width });

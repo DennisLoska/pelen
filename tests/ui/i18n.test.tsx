@@ -870,64 +870,34 @@ describe("AI Settings and Usage live localization", () => {
   it("localizes AiSettingsPanel, FallbackLadderEditor, ModelManager, ProviderStatusList, and supports section toggles", async () => {
     const [locale, setLocale] = createSignal<PelenUiLocale>("en");
     const snap = makeRichAiSnapshot();
+    const providerModels = (provider: string, model: string, label?: string) => ({
+      provider,
+      models: [
+        {
+          provider,
+          model,
+          ...(label !== undefined ? { label } : {}),
+          capabilities: [],
+          source: "live" as const,
+        },
+      ],
+      issues: [],
+      checkedAt: "2026-12-26T14:30:00.000Z",
+    });
+    const listLadderModels = vi.fn(async (provider: string) =>
+      providerModels(provider, "claude-x", "Claude X"),
+    );
+    const listManagedModels = vi.fn(async (provider: string) =>
+      providerModels(provider, provider === "anthropic" ? "claude-x" : "gpt-x"),
+    );
     const ladderClient: AiLadderClient = {
       save: vi.fn(async () => snap),
-      models: vi.fn(async (provider: string) => ({
-        provider,
-        models: [
-          {
-            provider,
-            model: "claude-x",
-            label: "Claude X",
-            capabilities: [],
-            source: "live" as const,
-          },
-        ],
-        issues: [],
-        checkedAt: "2026-12-26T14:30:00.000Z",
-      })),
-      refreshModels: vi.fn(async (provider: string) => ({
-        provider,
-        models: [
-          {
-            provider,
-            model: "claude-x",
-            label: "Claude X",
-            capabilities: [],
-            source: "live" as const,
-          },
-        ],
-        issues: [],
-        checkedAt: "2026-12-26T14:30:00.000Z",
-      })),
+      models: listLadderModels,
+      refreshModels: listLadderModels,
     };
     const modelsClient: AiModelsClient = {
-      list: vi.fn(async (provider: string) => ({
-        provider,
-        models: [
-          {
-            provider,
-            model: provider === "anthropic" ? "claude-x" : "gpt-x",
-            capabilities: [],
-            source: "live" as const,
-          },
-        ],
-        issues: [],
-        checkedAt: "2026-12-26T14:30:00.000Z",
-      })),
-      refresh: vi.fn(async (provider: string) => ({
-        provider,
-        models: [
-          {
-            provider,
-            model: provider === "anthropic" ? "claude-x" : "gpt-x",
-            capabilities: [],
-            source: "live" as const,
-          },
-        ],
-        issues: [],
-        checkedAt: "2026-12-26T14:30:00.000Z",
-      })),
+      list: listManagedModels,
+      refresh: listManagedModels,
       setEnabled: vi.fn(async () => snap),
     };
 
@@ -1161,13 +1131,13 @@ describe("Shell, Code, Data, Media, and System localization", () => {
           <AssetGrid items={[{ id: "aud-1", kind: "audio", url: "/track.mp3", title: "Track", durationSec: 10 }]} />
           <AssetGrid items={[]} />
           <SystemStatusStrip onClick={() => {}} />
-          <CpuCard
-            snapshot={{
+          {(() => {
+            const sysSnapshot = () => ({
               timestamp: Date.now(),
               hostname: "host",
               platform: "linux",
               uptimeSec: 100,
-              cpu: { model: "CPU", usagePercent: 20, cores: [20], loadAvg: [0.5, 0.4, 0.3] },
+              cpu: { model: "CPU", usagePercent: 20, cores: [20], loadAvg: [0.5, 0.4, 0.3] as [number, number, number] },
               memory: {
                 totalBytes: 16e9,
                 usedBytes: 8e9,
@@ -1178,47 +1148,16 @@ describe("Shell, Code, Data, Media, and System localization", () => {
               },
               gpus: [],
               disks: [],
-            }}
-          />
-          <GpuCard
-            snapshot={{
-              timestamp: Date.now(),
-              hostname: "host",
-              platform: "linux",
-              uptimeSec: 100,
-              cpu: { model: "CPU", usagePercent: 20, cores: [20], loadAvg: [0.5, 0.4, 0.3] },
-              memory: {
-                totalBytes: 16e9,
-                usedBytes: 8e9,
-                freeBytes: 4e9,
-                cachedBytes: 4e9,
-                swapTotalBytes: 0,
-                swapUsedBytes: 0,
-              },
-              gpus: [],
-              disks: [],
-            }}
-          />
-          <RamCard />
-          <DiskCard
-            snapshot={{
-              timestamp: Date.now(),
-              hostname: "host",
-              platform: "linux",
-              uptimeSec: 100,
-              cpu: { model: "CPU", usagePercent: 20, cores: [20], loadAvg: [0.5, 0.4, 0.3] },
-              memory: {
-                totalBytes: 16e9,
-                usedBytes: 8e9,
-                freeBytes: 4e9,
-                cachedBytes: 4e9,
-                swapTotalBytes: 0,
-                swapUsedBytes: 0,
-              },
-              gpus: [],
-              disks: [],
-            }}
-          />
+            });
+            return (
+              <>
+                <CpuCard snapshot={sysSnapshot()} />
+                <GpuCard snapshot={sysSnapshot()} />
+                <RamCard />
+                <DiskCard snapshot={sysSnapshot()} />
+              </>
+            );
+          })()}
         </AppShell>
       </PelenUiProvider>
     ));

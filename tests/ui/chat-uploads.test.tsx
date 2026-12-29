@@ -1,153 +1,43 @@
 import { render } from "@solidjs/testing-library";
 import { createRoot } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChatAttachmentUploadError,
   DEFAULT_ATTACHMENT_ACCEPT,
-  scriptedReply,
   type ChatAttachmentRef,
-  type ChatRequest,
 } from "../../src/chat/index.js";
 import {
   PelenApiProvider,
   createPelenChat,
+  type ChatUploadOptions,
   type ChatUploads,
   type ComposerAttachment,
   type CreatePelenChatOptions,
   type PelenChat,
 } from "../../src/ui/index.js";
+import {
+  createCanonicalRefFactory,
+  deferredUploads,
+  deleteFetch,
+  flush,
+  installObjectUrlSpies,
+  makeFile,
+  pendingFetch,
+  recordingTransport,
+  type UploadHandle,
+} from "./helpers/chat-attachments.js";
+import { deferred } from "../helpers/async.js";
 
-// --- Object URL spies -------------------------------------------------------
-
-const createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>();
-const revokeObjectURL = vi.fn<(url: string) => void>();
-const originalCreateObjectURL: typeof URL.createObjectURL | undefined = URL.createObjectURL;
-const originalRevokeObjectURL: typeof URL.revokeObjectURL | undefined = URL.revokeObjectURL;
-let previewCounter = 0;
-
-beforeEach(() => {
-  previewCounter = 0;
-  createObjectURL.mockReset();
-  createObjectURL.mockImplementation(() => `blob:preview-${(previewCounter += 1)}`);
-  revokeObjectURL.mockReset();
-  Object.defineProperty(URL, "createObjectURL", {
-    configurable: true,
-    writable: true,
-    value: createObjectURL,
-  });
-  Object.defineProperty(URL, "revokeObjectURL", {
-    configurable: true,
-    writable: true,
-    value: revokeObjectURL,
-  });
-});
+const { createObjectURL, revokeObjectURL } = installObjectUrlSpies();
 
 afterEach(() => {
-  if (originalCreateObjectURL === undefined) {
-    delete (URL as unknown as Record<string, unknown>)["createObjectURL"];
-  } else {
-    Object.defineProperty(URL, "createObjectURL", {
-      configurable: true,
-      writable: true,
-      value: originalCreateObjectURL,
-    });
-  }
-  if (originalRevokeObjectURL === undefined) {
-    delete (URL as unknown as Record<string, unknown>)["revokeObjectURL"];
-  } else {
-    Object.defineProperty(URL, "revokeObjectURL", {
-      configurable: true,
-      writable: true,
-      value: originalRevokeObjectURL,
-    });
-  }
   vi.unstubAllGlobals();
 });
 
-// --- Fixtures and helpers ---------------------------------------------------
+const canonicalRef = createCanonicalRefFactory();
 
-function makeFile(name: string, type: string, size = 8): File {
-  const file = new File([new Uint8Array(Math.min(size, 8))], name, { type });
-  Object.defineProperty(file, "size", { configurable: true, value: size });
-  return file;
-}
-
-let refCounter = 0;
-
-function managedId(): string {
-  refCounter += 1;
-  return `att_${refCounter.toString(16).padStart(32, "0")}`;
-}
-
-function canonicalRef(file: File): ChatAttachmentRef {
-  const id = managedId();
-  return {
-    id,
-    name: file.name,
-    mimeType: file.type,
-    size: file.size,
-    url: `/api/chat/attachments/${id}`,
-  };
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-interface UploadHandle {
-  file: File;
-  signal: AbortSignal;
-  onProgress: (fraction: number) => void;
-  resolve: (ref: ChatAttachmentRef) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferredUploads() {
-  const calls: UploadHandle[] = [];
-  const upload = vi.fn(
-    (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
-      const result = deferred<ChatAttachmentRef>();
-      calls.push({
-        file,
-        signal: options.signal,
-        onProgress: options.onProgress,
-        resolve: result.resolve,
-        reject: result.reject,
-      });
-      return result.promise;
-    },
-  );
-  return { upload, calls };
-}
-
-function recordingTransport() {
-  const requests: ChatRequest[] = [];
-  const transport = vi.fn(async function* (req: ChatRequest) {
-    requests.push(req);
-    yield* scriptedReply("ok", { sessionId: "s1", messageId: `m${requests.length}` });
-  });
-  return { transport, requests };
-}
-
-function pendingFetch() {
-  return vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined));
-}
-
-function deleteFetch() {
-  return vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
-}
-
-async function flush(times = 8): Promise<void> {
-  for (let i = 0; i < times; i += 1) {
-    await Promise.resolve();
-  }
-  await new Promise((resolve) => setTimeout(resolve, 0));
+function png(name = "a.png", size = 8): File {
+  return makeFile(name, "image/png", size);
 }
 
 function mount(options: CreatePelenChatOptions): { chat: PelenChat; dispose: () => void } {
@@ -172,6 +62,43 @@ function chips(chat: PelenChat): ComposerAttachment[] {
 
 function statuses(chat: PelenChat): string[] {
   return chips(chat).map((chip) => chip.status);
+}
+
+function setupManaged(options: ChatUploadOptions = {}, chatOptions: Partial<CreatePelenChatOptions> = {}) {
+  const { upload, calls } = deferredUploads();
+  const { transport, requests } = recordingTransport();
+  const { chat, dispose } = mount({ transport, ...chatOptions, uploads: { upload, ...options } });
+  return { chat, uploads: uploadsOf(chat), dispose, upload, calls, transport, requests };
+}
+
+function setupManagedWithDelete(options: ChatUploadOptions = {}) {
+  const fetchSpy = deleteFetch();
+  return { ...setupManaged({ fetch: fetchSpy, ...options }), fetchSpy };
+}
+
+function flakyUpload(firstError: Error) {
+  const calls: UploadHandle[] = [];
+  const signals: AbortSignal[] = [];
+  let attempt = 0;
+  const upload = vi.fn(
+    (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
+      attempt += 1;
+      signals.push(options.signal);
+      if (attempt === 1) {
+        return Promise.reject(firstError);
+      }
+      const result = deferred<ChatAttachmentRef>();
+      calls.push({
+        file,
+        signal: options.signal,
+        onProgress: options.onProgress,
+        resolve: result.resolve,
+        reject: result.reject,
+      });
+      return result.promise;
+    },
+  );
+  return { upload, calls, signals };
 }
 
 // --- Tests ------------------------------------------------------------------
@@ -840,30 +767,10 @@ describe("managed chat uploads", () => {
     });
 
     it("reports upload failures and retries with a fresh abort controller", async () => {
-      const calls: UploadHandle[] = [];
-      const signals: AbortSignal[] = [];
-      let attempt = 0;
-      const upload = vi.fn(
-        (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
-          attempt += 1;
-          signals.push(options.signal);
-          if (attempt === 1) {
-            return Promise.reject(new Error("503 Service Unavailable"));
-          }
-          const result = deferred<ChatAttachmentRef>();
-          calls.push({
-            file,
-            signal: options.signal,
-            onProgress: options.onProgress,
-            resolve: result.resolve,
-            reject: result.reject,
-          });
-          return result.promise;
-        },
-      );
+      const { upload, calls, signals } = flakyUpload(new Error("503 Service Unavailable"));
       const { transport } = recordingTransport();
       const { chat, dispose } = mount({ transport, uploads: { upload } });
-      const file = makeFile("a.png", "image/png");
+      const file = png("a.png");
       uploadsOf(chat).add([file]);
       await flush();
       expect(statuses(chat)).toEqual(["error"]);
@@ -942,35 +849,17 @@ describe("managed chat uploads", () => {
     });
 
     it("keeps transient ChatAttachmentUploadError failures retryable and re-uploads cleanly on retry(id)", async () => {
-      const calls: UploadHandle[] = [];
-      let attempt = 0;
-      const upload = vi.fn(
-        (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
-          attempt += 1;
-          if (attempt === 1) {
-            return Promise.reject(
-              new ChatAttachmentUploadError(
-                "Attachment service is temporarily unavailable.",
-                503,
-                "unavailable",
-                true,
-              ),
-            );
-          }
-          const result = deferred<ChatAttachmentRef>();
-          calls.push({
-            file,
-            signal: options.signal,
-            onProgress: options.onProgress,
-            resolve: result.resolve,
-            reject: result.reject,
-          });
-          return result.promise;
-        },
+      const { upload, calls } = flakyUpload(
+        new ChatAttachmentUploadError(
+          "Attachment service is temporarily unavailable.",
+          503,
+          "unavailable",
+          true,
+        ),
       );
       const { transport } = recordingTransport();
       const { chat, dispose } = mount({ transport, uploads: { upload } });
-      const file = makeFile("flaky.png", "image/png");
+      const file = png("flaky.png");
       uploadsOf(chat).add([file]);
       await flush();
 
@@ -1038,12 +927,9 @@ describe("managed chat uploads", () => {
     });
 
     it("deletes an upload that resolves after reset", async () => {
-      const { upload, calls } = deferredUploads();
-      const fetchSpy = deleteFetch();
-      const { transport } = recordingTransport();
-      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
-      const file = makeFile("a.png", "image/png");
-      uploadsOf(chat).add([file]);
+      const { chat, uploads, calls, fetchSpy, dispose } = setupManagedWithDelete();
+      const file = png();
+      uploads.add([file]);
 
       chat.reset();
       const orphan = canonicalRef(file);
@@ -1059,16 +945,9 @@ describe("managed chat uploads", () => {
 
   describe("clear, reset, loadSession and disposal", () => {
     it("clear() aborts active uploads, revokes previews once and deletes unsent ready items", async () => {
-      const { upload, calls } = deferredUploads();
-      const fetchSpy = deleteFetch();
-      const { transport } = recordingTransport();
-      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
-      const files = [
-        makeFile("a.png", "image/png"),
-        makeFile("b.png", "image/png"),
-        makeFile("c.png", "image/png"),
-      ];
-      uploadsOf(chat).add(files);
+      const { chat, uploads, calls, fetchSpy, dispose } = setupManagedWithDelete();
+      const files = [png("a.png"), png("b.png"), png("c.png")];
+      uploads.add(files);
       calls[0]!.resolve(canonicalRef(files[0]!));
       calls[1]!.resolve(canonicalRef(files[1]!));
       await flush();
@@ -1076,7 +955,7 @@ describe("managed chat uploads", () => {
       const previews = chips(chat).map((chip) => chip.previewUrl);
       const activeSignal = calls[2]!.signal;
 
-      uploadsOf(chat).clear();
+      uploads.clear();
       expect(activeSignal.aborted).toBe(true);
       expect(chips(chat)).toHaveLength(0);
       expect(revokeObjectURL.mock.calls.map((call) => call[0]).sort()).toEqual(
@@ -1084,19 +963,16 @@ describe("managed chat uploads", () => {
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
 
-      uploadsOf(chat).clear();
+      uploads.clear();
       expect(revokeObjectURL).toHaveBeenCalledTimes(previews.length);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       dispose();
     });
 
     it("reset() invalidates uploads, revokes previews and deletes unsent ready items", async () => {
-      const { upload, calls } = deferredUploads();
-      const fetchSpy = deleteFetch();
-      const { transport } = recordingTransport();
-      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
-      const file = makeFile("a.png", "image/png");
-      uploadsOf(chat).add([file]);
+      const { chat, uploads, calls, fetchSpy, dispose } = setupManagedWithDelete();
+      const file = png();
+      uploads.add([file]);
       const ref = canonicalRef(file);
       calls[0]!.resolve(ref);
       await flush();
@@ -1112,12 +988,9 @@ describe("managed chat uploads", () => {
     });
 
     it("loadSession() cancels uploads and deletes unsent ready items", async () => {
-      const { upload, calls } = deferredUploads();
-      const fetchSpy = deleteFetch();
-      const { transport } = recordingTransport();
-      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
-      const file = makeFile("a.png", "image/png");
-      uploadsOf(chat).add([file]);
+      const { chat, uploads, calls, fetchSpy, dispose } = setupManagedWithDelete();
+      const file = png();
+      uploads.add([file]);
       calls[0]!.resolve(canonicalRef(file));
       await flush();
 
@@ -1131,12 +1004,9 @@ describe("managed chat uploads", () => {
     });
 
     it("owner disposal cancels uploads and deletes unsent ready items without double revoking", async () => {
-      const { upload, calls } = deferredUploads();
-      const fetchSpy = deleteFetch();
-      const { transport } = recordingTransport();
-      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
-      const file = makeFile("a.png", "image/png");
-      uploadsOf(chat).add([file]);
+      const { chat, uploads, calls, fetchSpy, dispose } = setupManagedWithDelete();
+      const file = png();
+      uploads.add([file]);
       calls[0]!.resolve(canonicalRef(file));
       await flush();
 
@@ -1148,12 +1018,9 @@ describe("managed chat uploads", () => {
     });
 
     it("does not delete assets already submitted with a message", async () => {
-      const { upload, calls } = deferredUploads();
-      const fetchSpy = deleteFetch();
-      const { transport } = recordingTransport();
-      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
-      const file = makeFile("a.png", "image/png");
-      uploadsOf(chat).add([file]);
+      const { chat, uploads, calls, fetchSpy, dispose } = setupManagedWithDelete();
+      const file = png();
+      uploads.add([file]);
       calls[0]!.resolve(canonicalRef(file));
       await flush();
 

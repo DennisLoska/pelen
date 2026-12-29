@@ -15,6 +15,20 @@ import {
   type SpeechRecognitionInstanceLike,
   type SpeechRecognitionResultEventLike,
 } from "../../../src/ui/voice/browser-speech.js";
+import { installMediaGlobals, runInRoot } from "../helpers/voice-fakes.js";
+
+function chromeEnv(
+  ctor: SpeechRecognitionConstructorLike,
+  language?: string,
+): BrowserSpeechEnv {
+  return {
+    globalScope: { SpeechRecognition: ctor, isSecureContext: true },
+    navigator: {
+      userAgent: "Chrome/139.0",
+      ...(language !== undefined ? { language } : {}),
+    },
+  };
+}
 
 function makeFakeSpeechRecognitionClass(options?: {
   available?: (o: { langs: string[]; processLocally?: boolean; quality?: string }) => Promise<string>;
@@ -307,66 +321,51 @@ describe("createBrowserSpeechRecognizer", () => {
       },
     });
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            const onTranscript = vi.fn();
-            const recognizer = createBrowserSpeechRecognizer({
-              processLocally: true,
-              meterMicrophone: false,
-              barCount: 8,
-              env: {
-                globalScope: { SpeechRecognition: ctor, isSecureContext: true },
-                navigator: { userAgent: "Chrome/139.0", language: "en-GB" },
-              },
-              onTranscript,
-            });
-
-            expect(recognizer.language()).toBe("en-GB");
-            expect(recognizer.state()).toBe("idle");
-
-            await recognizer.start();
-            expect(recognizer.state()).toBe("recording");
-            const active = instances[0]!;
-            expect(active.lang).toBe("en-GB");
-            expect(active.processLocally).toBe(true);
-
-            vi.advanceTimersByTime(350);
-            expect(recognizer.elapsedMs()).toBeGreaterThanOrEqual(300);
-            expect(recognizer.levels()).toHaveLength(8);
-            for (const level of recognizer.levels()) {
-              expect(level).toBeGreaterThanOrEqual(0);
-              expect(level).toBeLessThanOrEqual(1);
-            }
-
-            active.onresult?.({
-              resultIndex: 0,
-              results: {
-                length: 2,
-                0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
-                1: { isFinal: false, length: 1, 0: { transcript: "wor" } },
-              },
-            });
-
-            expect(recognizer.interimTranscript()).toBe("wor");
-            expect(recognizer.transcript()).toBe("Hello wor");
-            expect(onTranscript).toHaveBeenCalledWith("Hello");
-
-            const finalText = await recognizer.stop();
-            expect(finalText).toBe("Hello");
-            expect(recognizer.state()).toBe("idle");
-            expect(recognizer.levels()).toEqual([]);
-            expect(recognizer.elapsedMs()).toBe(0);
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
+    await runInRoot(async () => {
+      const onTranscript = vi.fn();
+      const recognizer = createBrowserSpeechRecognizer({
+        processLocally: true,
+        meterMicrophone: false,
+        barCount: 8,
+        env: chromeEnv(ctor, "en-GB"),
+        onTranscript,
       });
+
+      expect(recognizer.language()).toBe("en-GB");
+      expect(recognizer.state()).toBe("idle");
+
+      await recognizer.start();
+      expect(recognizer.state()).toBe("recording");
+      const active = instances[0]!;
+      expect(active.lang).toBe("en-GB");
+      expect(active.processLocally).toBe(true);
+
+      vi.advanceTimersByTime(350);
+      expect(recognizer.elapsedMs()).toBeGreaterThanOrEqual(300);
+      expect(recognizer.levels()).toHaveLength(8);
+      for (const level of recognizer.levels()) {
+        expect(level).toBeGreaterThanOrEqual(0);
+        expect(level).toBeLessThanOrEqual(1);
+      }
+
+      active.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 2,
+          0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
+          1: { isFinal: false, length: 1, 0: { transcript: "wor" } },
+        },
+      });
+
+      expect(recognizer.interimTranscript()).toBe("wor");
+      expect(recognizer.transcript()).toBe("Hello wor");
+      expect(onTranscript).toHaveBeenCalledWith("Hello");
+
+      const finalText = await recognizer.stop();
+      expect(finalText).toBe("Hello");
+      expect(recognizer.state()).toBe("idle");
+      expect(recognizer.levels()).toEqual([]);
+      expect(recognizer.elapsedMs()).toBe(0);
     });
   });
 
@@ -388,32 +387,18 @@ describe("createBrowserSpeechRecognizer", () => {
     });
 
     const { ctor, instances } = makeFakeSpeechRecognitionClass();
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            const onErr = vi.fn();
-            const recognizer = createBrowserSpeechRecognizer({
-              meterMicrophone: false,
-              env: {
-                globalScope: { SpeechRecognition: ctor, isSecureContext: true },
-                navigator: { userAgent: "Chrome/139.0" },
-              },
-              onError: onErr,
-            });
-            await recognizer.start();
-            instances[0]!.onerror?.({ error: "not-allowed" });
-            expect(recognizer.state()).toBe("idle");
-            expect(recognizer.error()).toContain("permission");
-            expect(onErr).toHaveBeenCalledTimes(1);
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
+    await runInRoot(async () => {
+      const onErr = vi.fn();
+      const recognizer = createBrowserSpeechRecognizer({
+        meterMicrophone: false,
+        env: chromeEnv(ctor),
+        onError: onErr,
       });
+      await recognizer.start();
+      instances[0]!.onerror?.({ error: "not-allowed" });
+      expect(recognizer.state()).toBe("idle");
+      expect(recognizer.error()).toContain("permission");
+      expect(onErr).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -421,33 +406,20 @@ describe("createBrowserSpeechRecognizer", () => {
     const onAbort = vi.fn();
     const { ctor } = makeFakeSpeechRecognitionClass({ onAbort });
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            const recognizer = createBrowserSpeechRecognizer({
-              meterMicrophone: false,
-              env: {
-                globalScope: { SpeechRecognition: ctor, isSecureContext: true },
-                navigator: { userAgent: "Chrome/139.0" },
-              },
-            });
-            await recognizer.start();
-            expect(recognizer.state()).toBe("recording");
-            recognizer.cancel();
-            expect(onAbort).toHaveBeenCalledTimes(1);
-            expect(recognizer.state()).toBe("idle");
-
-            await recognizer.start();
-            dispose();
-            expect(onAbort).toHaveBeenCalledTimes(2);
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
+    await runInRoot(async (dispose) => {
+      const recognizer = createBrowserSpeechRecognizer({
+        meterMicrophone: false,
+        env: chromeEnv(ctor),
       });
+      await recognizer.start();
+      expect(recognizer.state()).toBe("recording");
+      recognizer.cancel();
+      expect(onAbort).toHaveBeenCalledTimes(1);
+      expect(recognizer.state()).toBe("idle");
+
+      await recognizer.start();
+      dispose();
+      expect(onAbort).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -476,63 +448,46 @@ describe("createBrowserSpeechRecognizer", () => {
       },
     });
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            const onTranscript = vi.fn();
-            const recognizer = createBrowserSpeechRecognizer({
-              meterMicrophone: false,
-              env: {
-                globalScope: { SpeechRecognition: ctor, isSecureContext: true },
-                navigator: { userAgent: "Chrome/139.0" },
-              },
-              onTranscript,
-            });
-            await recognizer.start();
-            const active = instances[0]!;
-
-            active.onresult?.({
-              resultIndex: 0,
-              results: {
-                length: 2,
-                0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
-                1: { isFinal: false, length: 1, 0: { transcript: "th" } },
-              },
-            });
-            active.onresult?.({
-              resultIndex: 1,
-              results: {
-                length: 2,
-                0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
-                1: { isFinal: false, length: 1, 0: { transcript: "there" } },
-              },
-            });
-            expect(onTranscript).toHaveBeenCalledTimes(1);
-            expect(onTranscript).toHaveBeenCalledWith("Hello");
-
-            const finalText = await recognizer.stop();
-            expect(finalText).toBe("Hello");
-            expect(recognizer.transcript()).toBe("Hello");
-            expect(recognizer.interimTranscript()).toBe("");
-            expect(vi.getTimerCount()).toBe(0);
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
+    await runInRoot(async () => {
+      const onTranscript = vi.fn();
+      const recognizer = createBrowserSpeechRecognizer({
+        meterMicrophone: false,
+        env: chromeEnv(ctor),
+        onTranscript,
       });
+      await recognizer.start();
+      const active = instances[0]!;
+
+      active.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 2,
+          0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
+          1: { isFinal: false, length: 1, 0: { transcript: "th" } },
+        },
+      });
+      active.onresult?.({
+        resultIndex: 1,
+        results: {
+          length: 2,
+          0: { isFinal: true, length: 1, 0: { transcript: "Hello" } },
+          1: { isFinal: false, length: 1, 0: { transcript: "there" } },
+        },
+      });
+      expect(onTranscript).toHaveBeenCalledTimes(1);
+      expect(onTranscript).toHaveBeenCalledWith("Hello");
+
+      const finalText = await recognizer.stop();
+      expect(finalText).toBe("Hello");
+      expect(recognizer.transcript()).toBe("Hello");
+      expect(recognizer.interimTranscript()).toBe("");
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });
 
 describe("createAudioLevelMeter", () => {
   it("samples AnalyserNode levels, falls back on denial, and stops tracks if stop() races getUserMedia", async () => {
-    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-    const originalAudioContext = globalThis.AudioContext;
     const originalRaf = globalThis.requestAnimationFrame;
     const originalCaf = globalThis.cancelAnimationFrame;
 
@@ -558,12 +513,8 @@ describe("createAudioLevelMeter", () => {
       }
     }
 
+    const media = installMediaGlobals({ audioContext: FakeAudioContext, getUserMedia });
     try {
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: { getUserMedia },
-      });
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = FakeAudioContext;
       globalThis.requestAnimationFrame = () => 42;
       globalThis.cancelAnimationFrame = vi.fn();
 
@@ -603,12 +554,7 @@ describe("createAudioLevelMeter", () => {
       await pendingStart;
       expect(lateStop).toHaveBeenCalledTimes(1);
     } finally {
-      if (originalMediaDevices) {
-        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
-      } else {
-        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
-      }
-      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+      media.restore();
       globalThis.requestAnimationFrame = originalRaf;
       globalThis.cancelAnimationFrame = originalCaf;
     }

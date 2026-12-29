@@ -10,10 +10,18 @@ import { GoogleGeminiTransport } from "../../../src/ai/transports/google-gemini.
 import { OpenAIChatTransport } from "../../../src/ai/transports/openai-chat.js";
 import type { ProviderRateLimits } from "../../../src/ai/transports/rate-limits.js";
 import type { Route, Transport } from "../../../src/ai/types.js";
+import {
+  TEST_BASE_URL,
+  caught,
+  hiRequest,
+  makeRequestFor,
+} from "../helpers/transport.js";
+import { collect } from "../../helpers/async.js";
 
 const API_KEY = "synthetic-redirect-key";
 const TARGET_MARKER = "redirect-target-canary";
 const route: Route = { provider: "openai", model: "gpt-4.1" };
+const requestFor = makeRequestFor(route);
 
 const servers: Server[] = [];
 
@@ -61,23 +69,11 @@ async function redirectingOrigins(status: number): Promise<{
 }
 
 const signal = (): AbortSignal => new AbortController().signal;
-
-const generation = () => ({
-  route,
-  request: { messages: [{ role: "user" as const, content: "hi" }] },
-  signal: signal(),
-  headers: {},
-});
-
-async function drain(events: AsyncIterable<unknown>): Promise<unknown[]> {
-  const collected: unknown[] = [];
-  for await (const event of events) collected.push(event);
-  return collected;
-}
+const generation = () => requestFor(hiRequest());
 
 const operations = {
   complete: (transport: Transport) => transport.complete(generation()),
-  stream: (transport: Transport) => drain(transport.stream(generation())),
+  stream: (transport: Transport) => collect(transport.stream(generation())),
   listModels: (transport: Transport) => transport.listModels!({ signal: signal() }),
   transcribe: (transport: Transport) =>
     transport.transcribe!({
@@ -90,12 +86,6 @@ const operations = {
     }),
 };
 type Operation = keyof typeof operations;
-
-const caught = (promise: Promise<unknown>): Promise<unknown> =>
-  promise.then(
-    () => undefined,
-    (error: unknown) => error,
-  );
 
 function expectRedirectRejection(error: unknown, operation: Operation, status?: number): void {
   expect(error).toBeInstanceOf(PelenError);
@@ -155,7 +145,7 @@ describe("OpenAI Chat transport redirects", () => {
     });
     const transport = new OpenAIChatTransport({
       apiKey: API_KEY,
-      baseURL: "https://provider.invalid/v1",
+      baseURL: TEST_BASE_URL,
       providerKind,
       fetch: (_input, init) => {
         inits.push(init);
@@ -172,7 +162,7 @@ describe("OpenAI Chat transport redirects", () => {
     const reported: ProviderRateLimits[] = [];
     const transport = new OpenAIChatTransport({
       apiKey: API_KEY,
-      baseURL: "https://provider.invalid/v1",
+      baseURL: TEST_BASE_URL,
       onRateLimits: (limits) => reported.push(limits),
       fetch: () =>
         Promise.resolve(
@@ -192,7 +182,7 @@ describe("OpenAI Chat transport redirects", () => {
     const controller = new AbortController();
     const transport = new OpenAIChatTransport({
       apiKey: API_KEY,
-      baseURL: "https://provider.invalid/v1",
+      baseURL: TEST_BASE_URL,
       fetch: () => {
         controller.abort();
         return Promise.resolve(new Response(null, { status: 302 }));
@@ -209,7 +199,7 @@ describe("sibling transports keep rejecting redirects", () => {
     const cancel = vi.fn(() => new Promise<void>(() => undefined));
     const transport = new AnthropicMessagesTransport({
       apiKey: API_KEY,
-      baseURL: "https://provider.invalid/v1",
+      baseURL: TEST_BASE_URL,
       fetch: () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 302 })),
     });
 

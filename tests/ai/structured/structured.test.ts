@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { anthropic, createRouter, custom, PelenError, memoryCooldownStore, openai } from "../../../src/ai/index.js";
+import { anthropic, createRouter, PelenError, memoryCooldownStore, openai } from "../../../src/ai/index.js";
 import { createDeadline } from "../../../src/ai/router/deadline.js";
 import { completeStructured } from "../../../src/ai/structured/structured.js";
 import type { StructuredCapabilityMemo } from "../../../src/ai/structured/structured.js";
 import { classifyHttpFailure } from "../../../src/ai/transports/http-errors.js";
 import type { CooldownStore, RouterEvent, StructuredSchema, Transport } from "../../../src/ai/types.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import type { FakeCompletionStep, FakeTransport } from "../helpers/fake-transport.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
+import { captureRejection, providerFor } from "../helpers/router.js";
 
 const REQUEST = { messages: [{ role: "user" as const, content: "Return a city." }] };
 
@@ -31,24 +33,35 @@ function answerSchema(
   };
 }
 
-function providerFor(id: string, transport: Transport): ReturnType<typeof custom> {
-  return custom({ id, defaultModel: `${id}-default`, transport });
+const capture = (promise: Promise<unknown>): Promise<unknown> =>
+  captureRejection(promise, "expected completeObject to reject");
+
+function single(
+  completions: readonly FakeCompletionStep[],
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+): { router: ReturnType<typeof createRouter>; transport: FakeTransport } {
+  const transport = fakeTransport({ completions });
+  const router = createRouter({ providers: [providerFor("primary", transport)], ...routerOptions });
+  return { router, transport };
 }
 
-async function capture(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-
-  throw new Error("expected completeObject to reject");
+function pair(
+  primaryCompletions: readonly FakeCompletionStep[],
+  secondaryCompletions: readonly FakeCompletionStep[] = [{ text: '{"answer":1}' }],
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+): { router: ReturnType<typeof createRouter>; primary: FakeTransport; secondary: FakeTransport } {
+  const primary = fakeTransport({ completions: primaryCompletions });
+  const secondary = fakeTransport({ completions: secondaryCompletions });
+  const router = createRouter({
+    providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    ...routerOptions,
+  });
+  return { router, primary, secondary };
 }
 
 describe("router.completeObject", () => {
   it("uses json_schema first and succeeds with a single attempt", async () => {
-    const transport = fakeTransport({ completions: [{ text: '{"answer":42}' }] });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([{ text: '{"answer":42}' }]);
 
     const result = await router.completeObject({ ...REQUEST, schema: answerSchema() });
 
@@ -66,14 +79,11 @@ describe("router.completeObject", () => {
   });
 
   it("descends on unsupported_capability and memoizes the rejected mode per route", async () => {
-    const transport = fakeTransport({
-      completions: [
-        { error: new PelenError("unsupported_capability") },
-        { text: '{"answer":1}' },
-        { text: '{"answer":2}' },
-      ],
-    });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([
+      { error: new PelenError("unsupported_capability") },
+      { text: '{"answer":1}' },
+      { text: '{"answer":2}' },
+    ]);
 
     const first = await router.completeObject({ ...REQUEST, schema: answerSchema() });
     expect(first.mode).toBe("json_object");
@@ -93,14 +103,11 @@ describe("router.completeObject", () => {
   });
 
   it("descends from json_object to prompt on explicit unsupported_capability", async () => {
-    const transport = fakeTransport({
-      completions: [
-        { error: new PelenError("unsupported_capability") },
-        { error: new PelenError("unsupported_capability") },
-        { text: '{"answer":3}' },
-      ],
-    });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([
+      { error: new PelenError("unsupported_capability") },
+      { error: new PelenError("unsupported_capability") },
+      { text: '{"answer":3}' },
+    ]);
 
     const result = await router.completeObject({ ...REQUEST, schema: answerSchema() });
 
@@ -110,13 +117,10 @@ describe("router.completeObject", () => {
   });
 
   it("does not downgrade or fall back on a generic invalid_request", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("invalid_request", { status: 400 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":9}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("invalid_request", { status: 400 }) }],
+      [{ text: '{"answer":9}' }],
+    );
 
     const error = await capture(router.completeObject({ ...REQUEST, schema: answerSchema() }));
 
@@ -127,8 +131,7 @@ describe("router.completeObject", () => {
   });
 
   it("appends prompt guidance without mutating caller messages", async () => {
-    const transport = fakeTransport({ completions: [{ text: '{"answer":5}' }] });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([{ text: '{"answer":5}' }]);
     const messages = [{ role: "user" as const, content: "Return a city." }];
 
     const result = await router.completeObject({
@@ -147,8 +150,7 @@ describe("router.completeObject", () => {
   });
 
   it("accepts raw JSON through the caller validator", async () => {
-    const transport = fakeTransport({ completions: [{ text: '{"answer":7}' }] });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router } = single([{ text: '{"answer":7}' }]);
 
     const result = await router.completeObject({ ...REQUEST, schema: answerSchema() });
 
@@ -156,10 +158,7 @@ describe("router.completeObject", () => {
   });
 
   it("accepts fenced JSON through the caller validator", async () => {
-    const transport = fakeTransport({
-      completions: [{ text: '```json\n{"answer":8}\n```' }],
-    });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router } = single([{ text: '```json\n{"answer":8}\n```' }]);
 
     const result = await router.completeObject({ ...REQUEST, schema: answerSchema() });
 
@@ -167,8 +166,7 @@ describe("router.completeObject", () => {
   });
 
   it("preserves the generic result type through an async validator", async () => {
-    const transport = fakeTransport({ completions: [{ text: '{"answer":11}' }] });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router } = single([{ text: '{"answer":11}' }]);
     const schema = answerSchema(async (value) => value as Answer);
 
     const result = await router.completeObject({ ...REQUEST, schema });
@@ -177,11 +175,7 @@ describe("router.completeObject", () => {
   });
 
   it("throws invalid_output without a paid retry when parsing fails", async () => {
-    const primary = fakeTransport({ completions: [{ text: "this is not json" }] });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair([{ text: "this is not json" }]);
 
     const error = await capture(router.completeObject({ ...REQUEST, schema: answerSchema() }));
 
@@ -192,11 +186,7 @@ describe("router.completeObject", () => {
   });
 
   it("throws invalid_output without a paid retry when validation fails", async () => {
-    const primary = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair([{ text: '{"answer":1}' }]);
     const schema = answerSchema(() => {
       throw new Error("validation rejected the payload");
     });
@@ -210,8 +200,7 @@ describe("router.completeObject", () => {
   });
 
   it("honors an explicit custom mode order", async () => {
-    const transport = fakeTransport({ completions: [{ text: '{"answer":4}' }] });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([{ text: '{"answer":4}' }]);
 
     const result = await router.completeObject({
       ...REQUEST,
@@ -226,8 +215,7 @@ describe("router.completeObject", () => {
   });
 
   it("rejects an empty mode list without generation", async () => {
-    const transport = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([{ text: '{"answer":1}' }]);
 
     const error = await capture(
       router.completeObject({ ...REQUEST, schema: answerSchema(), modes: [] }),
@@ -239,18 +227,15 @@ describe("router.completeObject", () => {
   });
 
   it("counts capability downgrades toward the shared attempt budget", async () => {
-    const primary = fakeTransport({
-      completions: [
+    const { router, primary, secondary } = pair(
+      [
         { error: new PelenError("unsupported_capability") },
         { error: new PelenError("unsupported_capability") },
         { text: '{"answer":1}' },
       ],
-    });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":2}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      policy: { maxAttempts: 2 },
-    });
+      [{ text: '{"answer":2}' }],
+      { policy: { maxAttempts: 2 } },
+    );
     await expect(router.completeObject({ ...REQUEST, schema: answerSchema() })).rejects.toMatchObject({
       code: "routes_exhausted",
     });
@@ -277,12 +262,11 @@ describe("router.completeObject", () => {
   });
 
   it("does not fall back on invalid_request even when ordinary routing policy allows it", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("invalid_request") }] });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      policy: { fallbackOn: ["invalid_request"] },
-    });
+    const { router, secondary } = pair(
+      [{ error: new PelenError("invalid_request") }],
+      [{ text: '{"answer":1}' }],
+      { policy: { fallbackOn: ["invalid_request"] } },
+    );
     await expect(router.completeObject({ ...REQUEST, schema: answerSchema() })).rejects.toMatchObject({
       code: "invalid_request",
     });
@@ -290,13 +274,10 @@ describe("router.completeObject", () => {
   });
 
   it("falls back to the next provider on a transient rate_limited failure", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited") }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":6}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("rate_limited") }],
+      [{ text: '{"answer":6}' }],
+    );
 
     const result = await router.completeObject({ ...REQUEST, schema: answerSchema() });
 
@@ -309,12 +290,11 @@ describe("router.completeObject", () => {
   it("times out when an async validator exceeds the request-wide deadline", async () => {
     vi.useFakeTimers();
     try {
-      const primary = fakeTransport({ completions: [{ text: '{"answer":12}' }] });
-      const secondary = fakeTransport({ completions: [{ text: '{"answer":99}' }] });
-      const router = createRouter({
-        providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-        timeoutMs: 30,
-      });
+      const { router, primary, secondary } = pair(
+        [{ text: '{"answer":12}' }],
+        [{ text: '{"answer":99}' }],
+        { timeoutMs: 30 },
+      );
       let validatorStarted = false;
       const schema = answerSchema(() => {
         validatorStarted = true;
@@ -343,12 +323,11 @@ describe("router.completeObject", () => {
     vi.useFakeTimers();
     try {
       const caller = new AbortController();
-      const primary = fakeTransport({ completions: [{ text: '{"answer":13}' }] });
-      const secondary = fakeTransport({ completions: [{ text: '{"answer":99}' }] });
-      const router = createRouter({
-        providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-        timeoutMs: 5_000,
-      });
+      const { router, primary, secondary } = pair(
+        [{ text: '{"answer":13}' }],
+        [{ text: '{"answer":99}' }],
+        { timeoutMs: 5_000 },
+      );
       let startedResolve!: () => void;
       const validatorStarted = new Promise<void>((resolve) => {
         startedResolve = resolve;
@@ -481,12 +460,11 @@ describe("router.completeObject", () => {
   });
 
   it("times out when a synchronous validator spins past timeoutMs before returning", async () => {
-    const primary = fakeTransport({ completions: [{ text: '{"answer":42}' }] });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":99}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      timeoutMs: 15,
-    });
+    const { router, primary, secondary } = pair(
+      [{ text: '{"answer":42}' }],
+      [{ text: '{"answer":99}' }],
+      { timeoutMs: 15 },
+    );
     const schema = answerSchema((value) => {
       const end = performance.now() + 30;
       while (performance.now() < end) {
@@ -508,12 +486,11 @@ describe("router.completeObject", () => {
 
   it("aborts when the caller signal is aborted during synchronous validation", async () => {
     const caller = new AbortController();
-    const primary = fakeTransport({ completions: [{ text: '{"answer":42}' }] });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":99}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      timeoutMs: 5_000,
-    });
+    const { router, primary, secondary } = pair(
+      [{ text: '{"answer":42}' }],
+      [{ text: '{"answer":99}' }],
+      { timeoutMs: 5_000 },
+    );
     const schema = answerSchema((value) => {
       caller.abort();
       return value as Answer;
@@ -742,20 +719,17 @@ describe("router.completeObject", () => {
   });
 
   it("does not downgrade or memoize on non-response-format HTTP capability errors like prompt_cache_key", async () => {
-    const transport = fakeTransport({
-      completions: [
-        {
-          error: classifyHttpFailure({
-            route: { provider: "primary", model: "primary-default" },
-            status: 400,
-            parameter: "prompt_cache_key",
-            providerCode: "unsupported_parameter",
-          }),
-        },
-        { text: '{"answer":55}' },
-      ],
-    });
-    const router = createRouter({ providers: [providerFor("primary", transport)] });
+    const { router, transport } = single([
+      {
+        error: classifyHttpFailure({
+          route: { provider: "primary", model: "primary-default" },
+          status: 400,
+          parameter: "prompt_cache_key",
+          providerCode: "unsupported_parameter",
+        }),
+      },
+      { text: '{"answer":55}' },
+    ]);
 
     const error = await capture(router.completeObject({ ...REQUEST, schema: answerSchema() }));
     expect(error).toBeInstanceOf(PelenError);
@@ -772,11 +746,10 @@ describe("router.completeObject", () => {
   });
 
   it("uses the edited request ladder order and per-provider selected model", async () => {
-    const primary = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
-    const secondary = fakeTransport({ completions: [{ text: '{"answer":2}' }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
+    const { router, primary, secondary } = pair(
+      [{ text: '{"answer":1}' }],
+      [{ text: '{"answer":2}' }],
+    );
 
     const result = await router.completeObject({
       ...REQUEST,

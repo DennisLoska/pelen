@@ -164,6 +164,17 @@ afterEach(async () => {
   }
 });
 
+const OPENCODE_DEFAULT = "deepseek-v4.1-flash";
+const GEMINI_DEFAULT = "gemini-4-hydrogen";
+
+function opencodeConfig(overrides: Partial<Parameters<typeof opencodeGo>[0]> = {}) {
+  return opencodeGo({ defaultModel: OPENCODE_DEFAULT, ...overrides });
+}
+
+function geminiConfig(overrides: Partial<Parameters<typeof gemini>[0]> = {}) {
+  return gemini({ defaultModel: GEMINI_DEFAULT, ...overrides });
+}
+
 describe("resolveCredential", () => {
   describe("opencode go", () => {
     it("prefers an explicit API key over the environment and the auth file", async () => {
@@ -171,8 +182,7 @@ describe("resolveCredential", () => {
       const authFile = await writeAuthJson({ "opencode-go": { key: "file-key" } });
 
       const credential = await resolveCredential(
-        opencodeGo({
-          defaultModel: "deepseek-v4.1-flash",
+        opencodeConfig({
           apiKey: "explicit-key",
           credentialSource: openCodeAuthFile({ path: authFile }),
         }),
@@ -186,10 +196,7 @@ describe("resolveCredential", () => {
       const authFile = await writeAuthJson({ "opencode-go": { key: "file-key" } });
 
       const credential = await resolveCredential(
-        opencodeGo({
-          defaultModel: "deepseek-v4.1-flash",
-          credentialSource: openCodeAuthFile({ path: authFile }),
-        }),
+        opencodeConfig({ credentialSource: openCodeAuthFile({ path: authFile }) }),
       );
 
       expect(credential).toBe("env-key");
@@ -203,10 +210,7 @@ describe("resolveCredential", () => {
       });
 
       const credential = await resolveCredential(
-        opencodeGo({
-          defaultModel: "deepseek-v4.1-flash",
-          credentialSource: openCodeAuthFile({ path: authFile }),
-        }),
+        opencodeConfig({ credentialSource: openCodeAuthFile({ path: authFile }) }),
       );
 
       expect(credential).toBe("go-key");
@@ -219,10 +223,7 @@ describe("resolveCredential", () => {
       });
 
       const credential = await resolveCredential(
-        opencodeGo({
-          defaultModel: "deepseek-v4.1-flash",
-          credentialSource: openCodeAuthFile({ path: authFile }),
-        }),
+        opencodeConfig({ credentialSource: openCodeAuthFile({ path: authFile }) }),
       );
 
       expect(credential).toBeUndefined();
@@ -233,12 +234,7 @@ describe("resolveCredential", () => {
       const authFile = join(directory, "does-not-exist.json");
 
       await expect(
-        resolveCredential(
-          opencodeGo({
-            defaultModel: "deepseek-v4.1-flash",
-            credentialSource: openCodeAuthFile({ path: authFile }),
-          }),
-        ),
+        resolveCredential(opencodeConfig({ credentialSource: openCodeAuthFile({ path: authFile }) })),
       ).resolves.toBeUndefined();
     });
 
@@ -246,12 +242,7 @@ describe("resolveCredential", () => {
       const authFile = await writeRawAuthFile("this is not json");
 
       await expect(
-        resolveCredential(
-          opencodeGo({
-            defaultModel: "deepseek-v4.1-flash",
-            credentialSource: openCodeAuthFile({ path: authFile }),
-          }),
-        ),
+        resolveCredential(opencodeConfig({ credentialSource: openCodeAuthFile({ path: authFile }) })),
       ).resolves.toBeUndefined();
     });
 
@@ -259,12 +250,7 @@ describe("resolveCredential", () => {
       const authFile = await writeAuthJson({ "opencode-go": { type: "oauth" } });
 
       await expect(
-        resolveCredential(
-          opencodeGo({
-            defaultModel: "deepseek-v4.1-flash",
-            credentialSource: openCodeAuthFile({ path: authFile }),
-          }),
-        ),
+        resolveCredential(opencodeConfig({ credentialSource: openCodeAuthFile({ path: authFile }) })),
       ).resolves.toBeUndefined();
     });
 
@@ -280,10 +266,7 @@ describe("resolveCredential", () => {
 
       await withEnv({ HOME: home, USERPROFILE: home }, async () => {
         const credential = await resolveCredential(
-          opencodeGo({
-            defaultModel: "deepseek-v4.1-flash",
-            credentialSource: openCodeAuthFile(),
-          }),
+          opencodeConfig({ credentialSource: openCodeAuthFile() }),
         );
         expect(credential).toBe("home-key");
       });
@@ -298,26 +281,17 @@ describe("resolveCredential", () => {
         "utf8",
       );
       await withEnv({ HOME: home, USERPROFILE: home, OPENCODE_API_KEY: undefined }, async () => {
+        await expect(resolveCredential(opencodeConfig())).resolves.toBeUndefined();
         await expect(
-          resolveCredential(opencodeGo({ defaultModel: "deepseek-v4.1-flash" })),
-        ).resolves.toBeUndefined();
-        await expect(
-          resolveCredential(
-            opencodeGo({
-              defaultModel: "deepseek-v4.1-flash",
-              credentialSource: openCodeAuthFile(),
-            }),
-          ),
+          resolveCredential(opencodeConfig({ credentialSource: openCodeAuthFile() })),
         ).resolves.toBe("home-key");
       });
     });
 
     it("adds the openCodeAuthFile migration hint for OpenCode Go", async () => {
-      const runtime = createRuntimeProvider(opencodeGo({ defaultModel: "deepseek-v4.1-flash" }), {
-        env: {},
-      });
+      const runtime = createRuntimeProvider(opencodeConfig(), { env: {} });
       const error = (await runtime
-        .transportFor({ provider: "opencode-go", model: "deepseek-v4.1-flash" })
+        .transportFor({ provider: "opencode-go", model: OPENCODE_DEFAULT })
         .catch((caught: unknown) => caught)) as PelenError;
       expect(error.code).toBe("auth");
       expect(error.message).toContain('credentialSource: openCodeAuthFile() from "@pelen/kit/ai/fs"');
@@ -386,44 +360,36 @@ describe("resolveCredential", () => {
 
       await expect(
         resolveCredential(
-          gemini({
-            defaultModel: "gemini-4-hydrogen",
-            apiKey: "  explicit-key  ",
-            credentialSource: source,
-          }),
+          geminiConfig({ apiKey: "  explicit-key  ", credentialSource: source }),
           { env: { GEMINI_API_KEY: "env-gemini", GOOGLE_API_KEY: "env-google" } },
         ),
       ).resolves.toBe("explicit-key");
       expect(source).not.toHaveBeenCalled();
 
       await expect(
-        resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen", credentialSource: source }), {
+        resolveCredential(geminiConfig({ credentialSource: source }), {
           env: { GEMINI_API_KEY: "  env-gemini  ", GOOGLE_API_KEY: "env-google" },
         }),
       ).resolves.toBe("env-gemini");
       expect(source).not.toHaveBeenCalled();
 
       await expect(
-        resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen", credentialSource: source }), {
+        resolveCredential(geminiConfig({ credentialSource: source }), {
           env: { GOOGLE_API_KEY: "  env-google  " },
         }),
       ).resolves.toBe("env-google");
       expect(source).not.toHaveBeenCalled();
 
       await expect(
-        resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen", credentialSource: source }), {
-          env: {},
-        }),
+        resolveCredential(geminiConfig({ credentialSource: source }), { env: {} }),
       ).resolves.toBe("from-source");
 
-      await expect(
-        resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen" }), { env: {} }),
-      ).resolves.toBeUndefined();
+      await expect(resolveCredential(geminiConfig(), { env: {} })).resolves.toBeUndefined();
     });
 
     it("treats a blank apiKey and a blank GEMINI_API_KEY as missing", async () => {
       await expect(
-        resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "   " }), {
+        resolveCredential(geminiConfig({ apiKey: "   " }), {
           env: { GEMINI_API_KEY: " ", GOOGLE_API_KEY: "env-google" },
         }),
       ).resolves.toBe("env-google");
@@ -435,19 +401,17 @@ describe("resolveCredential", () => {
       // A provider Env Source wins outright: the router's GEMINI_API_KEY and
       // GOOGLE_API_KEY are never consulted.
       await expect(
-        resolveCredential(
-          gemini({ defaultModel: "gemini-4-hydrogen", env: {}, credentialSource: source }),
-          { env: { GEMINI_API_KEY: "router-gemini", GOOGLE_API_KEY: "router-google" } },
-        ),
+        resolveCredential(geminiConfig({ env: {}, credentialSource: source }), {
+          env: { GEMINI_API_KEY: "router-gemini", GOOGLE_API_KEY: "router-google" },
+        }),
       ).resolves.toBe("from-source");
       expect(source).toHaveBeenCalledWith({ provider: "gemini", kind: "gemini", env: {} });
 
       // A provider env with only GOOGLE_API_KEY never sees the router's GEMINI_API_KEY.
       await expect(
-        resolveCredential(
-          gemini({ defaultModel: "gemini-4-hydrogen", env: { GOOGLE_API_KEY: "provider-google" } }),
-          { env: { GEMINI_API_KEY: "router-gemini" } },
-        ),
+        resolveCredential(geminiConfig({ env: { GOOGLE_API_KEY: "provider-google" } }), {
+          env: { GEMINI_API_KEY: "router-gemini" },
+        }),
       ).resolves.toBe("provider-google");
     });
 
@@ -455,12 +419,8 @@ describe("resolveCredential", () => {
       await withEnv(
         { GEMINI_API_KEY: "ambient-gemini", GOOGLE_API_KEY: "ambient-google" },
         async () => {
-          await expect(
-            resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen" }), { env: {} }),
-          ).resolves.toBeUndefined();
-          await expect(
-            resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen" })),
-          ).resolves.toBe("ambient-gemini");
+          await expect(resolveCredential(geminiConfig(), { env: {} })).resolves.toBeUndefined();
+          await expect(resolveCredential(geminiConfig())).resolves.toBe("ambient-gemini");
         },
       );
     });
@@ -475,16 +435,13 @@ describe("resolveCredential", () => {
 
       for (const credentialSource of [throwing, rejecting, () => "   "]) {
         await expect(
-          resolveCredential(gemini({ defaultModel: "gemini-4-hydrogen", credentialSource }), {
-            env: {},
-          }),
+          resolveCredential(geminiConfig({ credentialSource }), { env: {} }),
         ).resolves.toBeUndefined();
       }
 
-      const hint = describeMissingCredential(
-        gemini({ defaultModel: "gemini-4-hydrogen", credentialSource: throwing }),
-        { env: {} },
-      );
+      const hint = describeMissingCredential(geminiConfig({ credentialSource: throwing }), {
+        env: {},
+      });
       expect(hint).toBeDefined();
       expect(hint).not.toContain("vault down");
       expect(hint).not.toContain("sk-test-leak");
@@ -495,19 +452,14 @@ describe("resolveCredential", () => {
       const env = { GEMINI_API_KEY: undefined, GOOGLE_API_KEY: undefined };
 
       await expect(
-        resolveCredential(
-          gemini({ id: "google", defaultModel: "gemini-4-hydrogen", credentialSource: source }),
-          { env },
-        ),
+        resolveCredential(geminiConfig({ id: "google", credentialSource: source }), { env }),
       ).resolves.toBe("from-source");
 
       expect(source).toHaveBeenCalledWith({ provider: "google", kind: "gemini", env });
     });
 
     it("describes missing credentials by source name only", () => {
-      const hint = describeMissingCredential(gemini({ defaultModel: "gemini-4-hydrogen" }), {
-        env: {},
-      });
+      const hint = describeMissingCredential(geminiConfig(), { env: {} });
       expect(hint).toBeDefined();
       expect(hint).toContain("apiKey");
       expect(hint).toContain("GEMINI_API_KEY");
@@ -515,12 +467,12 @@ describe("resolveCredential", () => {
       expect(hint).toContain("credentialSource");
 
       const withSource = describeMissingCredential(
-        gemini({ defaultModel: "gemini-4-hydrogen", credentialSource: () => undefined }),
+        geminiConfig({ credentialSource: () => undefined }),
         { env: {} },
       );
       expect(withSource).toContain("the configured credentialSource");
 
-      const detected = describeMissingCredential(gemini({ defaultModel: "gemini-4-hydrogen" }));
+      const detected = describeMissingCredential(geminiConfig());
       expect(detected).toContain("the detected runtime environment");
     });
 
@@ -540,13 +492,11 @@ describe("resolveCredential", () => {
         expect(detectEnvIn(denied, "GEMINI_API_KEY")).toBeUndefined();
         expect(detectEnvIn(denied, "GOOGLE_API_KEY")).toBeUndefined();
 
-        const hint = describeMissingCredential(gemini({ defaultModel: "gemini-4-hydrogen" }));
+        const hint = describeMissingCredential(geminiConfig());
         expect(hint).toMatch(/--allow-env[^\n]*GEMINI_API_KEY/);
         expect(hint).toMatch(/--allow-env[^\n]*GOOGLE_API_KEY/);
         // An explicit Env Source never gets the Deno suffix.
-        expect(
-          describeMissingCredential(gemini({ defaultModel: "gemini-4-hydrogen" }), { env: {} }),
-        ).not.toContain("--allow-env");
+        expect(describeMissingCredential(geminiConfig(), { env: {} })).not.toContain("--allow-env");
       } finally {
         detectEnvIn(allowed, "GEMINI_API_KEY");
         detectEnvIn(allowed, "GOOGLE_API_KEY");

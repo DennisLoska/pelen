@@ -1,49 +1,32 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { createRouter, custom, PelenError, memoryCooldownStore } from "../../../src/ai/index.js";
-import type {
-  CooldownStore,
-  FallbackEvent,
-  Route,
-  RouterEvent,
-  Transport,
-} from "../../../src/ai/types.js";
+import type { CooldownStore, FallbackEvent, Route, RouterEvent } from "../../../src/ai/types.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import type { FakeCompletionStep, FakeTransport } from "../helpers/fake-transport.js";
+import {
+  failingCooldownStore,
+  installCleanCredentialEnv,
+  providerFor,
+} from "../helpers/router.js";
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] };
+const failingStore = failingCooldownStore;
 
-const CREDENTIAL_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "OPENCODE_API_KEY",
-] as const;
+installCleanCredentialEnv();
 
-const savedEnv = new Map<string, string | undefined>();
-
-beforeEach(() => {
-  savedEnv.clear();
-  for (const key of CREDENTIAL_ENV_KEYS) {
-    savedEnv.set(key, process.env[key]);
-    delete process.env[key];
-  }
-});
-
-function providerFor(id: string, transport: Transport): ReturnType<typeof custom> {
-  return custom({ id, defaultModel: `${id}-default`, transport });
-}
-
-function failingStore(): CooldownStore {
-  return {
-    async get(): Promise<undefined> {
-      throw new Error("disk get failed");
-    },
-    async set(): Promise<void> {
-      throw new Error("disk set failed");
-    },
-    async list() {
-      throw new Error("disk list failed");
-    },
-  };
+function pair(
+  primaryCompletions: readonly FakeCompletionStep[],
+  secondaryCompletions: readonly FakeCompletionStep[] = [{ text: "secondary-ok" }],
+  routerOptions: Omit<Parameters<typeof createRouter>[0], "providers"> = {},
+): { router: ReturnType<typeof createRouter>; primary: FakeTransport; secondary: FakeTransport } {
+  const primary = fakeTransport({ completions: primaryCompletions });
+  const secondary = fakeTransport({ completions: secondaryCompletions });
+  const router = createRouter({
+    providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    ...routerOptions,
+  });
+  return { router, primary, secondary };
 }
 
 function storeReturning(value: unknown, listed: readonly unknown[] = []): CooldownStore {
@@ -73,15 +56,12 @@ function recordHooks(): {
 
 describe("router hooks", () => {
   it("emits attempt, failure, cooldown, fallback, and retry events in order", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited", { retryAfterMs: 1_000 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const recorded = recordHooks();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      hooks: recorded.hooks,
-    });
+    const { router } = pair(
+      [{ error: new PelenError("rate_limited", { retryAfterMs: 1_000 }) }],
+      [{ text: "secondary-ok" }],
+      { hooks: recorded.hooks },
+    );
 
     await router.complete(REQUEST);
 
@@ -116,8 +96,6 @@ describe("router hooks", () => {
   });
 
   it("emits route-skipped and onFallback when moving past a cooling-down primary", async () => {
-    const primary = fakeTransport({ completions: [{ text: "unused" }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const cooldowns = memoryCooldownStore();
     await cooldowns.set({
       key: "primary",
@@ -126,8 +104,7 @@ describe("router hooks", () => {
       reason: "rate_limited",
     });
     const recorded = recordHooks();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    const { router } = pair([{ text: "unused" }], [{ text: "secondary-ok" }], {
       cooldowns,
       hooks: recorded.hooks,
     });
@@ -154,15 +131,12 @@ describe("router hooks", () => {
   });
 
   it("reports the required fallback event shape", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("provider_unavailable") }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const recorded = recordHooks();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      hooks: recorded.hooks,
-    });
+    const { router } = pair(
+      [{ error: new PelenError("provider_unavailable") }],
+      [{ text: "secondary-ok" }],
+      { hooks: recorded.hooks },
+    );
 
     await router.complete(REQUEST);
 
@@ -176,14 +150,12 @@ describe("router hooks", () => {
   });
 
   it("emits cooldown-store-error when the persistent store fails", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const recorded = recordHooks();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns: failingStore(),
-      hooks: recorded.hooks,
-    });
+    const { router } = pair(
+      [{ error: new PelenError("rate_limited") }],
+      [{ text: "secondary-ok" }],
+      { cooldowns: failingStore(), hooks: recorded.hooks },
+    );
 
     await router.complete(REQUEST);
 
@@ -196,10 +168,6 @@ describe("router hooks", () => {
   });
 
   it("swallows throwing and rejecting hooks without breaking generation", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited") }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
       unhandled.push(reason);
@@ -207,15 +175,18 @@ describe("router hooks", () => {
     process.on("unhandledRejection", onUnhandled);
 
     try {
-      const router = createRouter({
-        providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-        hooks: {
-          onEvent: () => {
-            throw new Error("sync hook failure");
+      const { router } = pair(
+        [{ error: new PelenError("rate_limited") }],
+        [{ text: "secondary-ok" }],
+        {
+          hooks: {
+            onEvent: () => {
+              throw new Error("sync hook failure");
+            },
+            onFallback: () => Promise.reject(new Error("async hook failure")),
           },
-          onFallback: () => Promise.reject(new Error("async hook failure")),
         },
-      });
+      );
 
       const completion = await router.complete(REQUEST);
       expect(completion.route.provider).toBe("secondary");
@@ -232,16 +203,15 @@ describe("router hooks", () => {
   });
 
   it("never exposes credentials, headers, or generated text in hook payloads", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited") }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "generated-plaintext" }] });
     const recorded = recordHooks();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      headers: { "x-secret": "hunter2", authorization: "Bearer router-secret" },
-      hooks: recorded.hooks,
-    });
+    const { router } = pair(
+      [{ error: new PelenError("rate_limited") }],
+      [{ text: "generated-plaintext" }],
+      {
+        headers: { "x-secret": "hunter2", authorization: "Bearer router-secret" },
+        hooks: recorded.hooks,
+      },
+    );
 
     await router.complete({
       ...REQUEST,
@@ -274,15 +244,12 @@ describe("router hooks", () => {
       }
     }
 
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited", { retryAfterMs: 1_000 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const hooks = new ClassHooks();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      hooks,
-    });
+    const { router } = pair(
+      [{ error: new PelenError("rate_limited", { retryAfterMs: 1_000 }) }],
+      [{ text: "secondary-ok" }],
+      { hooks },
+    );
 
     await router.complete(REQUEST);
 
@@ -298,10 +265,6 @@ describe("router hooks", () => {
   });
 
   it("preserves this binding for object-literal hook methods", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("provider_unavailable") }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
     const hooks = {
       events: [] as RouterEvent[],
       fallbacks: [] as FallbackEvent[],
@@ -312,10 +275,11 @@ describe("router hooks", () => {
         this.fallbacks.push(event);
       },
     };
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      hooks,
-    });
+    const { router } = pair(
+      [{ error: new PelenError("provider_unavailable") }],
+      [{ text: "secondary-ok" }],
+      { hooks },
+    );
 
     await router.complete(REQUEST);
 
@@ -449,14 +413,11 @@ describe("router cooldown store resilience", () => {
   });
 
   it("preserves a valid local cooldown when the external store returns null", async () => {
-    const primary = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
-    const secondary = fakeTransport({
-      completions: [{ text: "first" }, { text: "second" }],
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns: storeReturning(null),
-    });
+    const { router, primary, secondary } = pair(
+      [{ error: new PelenError("rate_limited") }],
+      [{ text: "first" }, { text: "second" }],
+      { cooldowns: storeReturning(null) },
+    );
 
     await expect(router.complete(REQUEST)).resolves.toMatchObject({ text: "first" });
     await expect(router.complete(REQUEST)).resolves.toMatchObject({ text: "second" });

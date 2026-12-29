@@ -8,10 +8,27 @@ import type {
   ModelDefinition,
   Route,
   StreamEvent,
-  ToolCall,
   ToolDefinition,
-  TransportRequest,
 } from "../../../src/ai/types.js";
+
+import { createRecordingFetch } from "../helpers/fetch.js";
+import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
+import {
+  geminiCompletionPayload,
+  geminiErrorPayload,
+  geminiSse,
+} from "../helpers/gemini.js";
+import { collect } from "../../helpers/async.js";
+import {
+  bodyOf,
+  drain,
+  makeRequestFor,
+  pathOf,
+  reasoningOf,
+  requestAt,
+  textOf,
+  toolCallsOf,
+} from "../helpers/transport.js";
 
 const API_KEY = "synthetic-gemini-key-1234";
 const BASE_URL = "https://gemini.invalid/v1beta";
@@ -29,103 +46,6 @@ const weatherTool: ToolDefinition = {
   },
 };
 
-interface RecordedRequest {
-  readonly url: string;
-  readonly method: string;
-  readonly headers: Record<string, string>;
-  readonly body: unknown;
-  readonly rawBody: string | undefined;
-  readonly redirect: RequestRedirect | undefined;
-  readonly signal: AbortSignal | null | undefined;
-}
-
-type StubEntry =
-  | (() => Response | Promise<Response>)
-  | { networkError: string }
-  | { pending: true };
-
-interface FetchStub {
-  readonly fetch: typeof globalThis.fetch;
-  readonly requests: RecordedRequest[];
-  assertExhausted(): void;
-  waitForRequests(count: number): Promise<void>;
-}
-
-function stubFetch(entries: readonly StubEntry[]): FetchStub {
-  const queue = [...entries];
-  const requests: RecordedRequest[] = [];
-
-  const fetchImpl: typeof globalThis.fetch = async (input, init) => {
-    const url =
-      typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const headers = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    );
-    const rawBody = typeof init?.body === "string" ? init.body : undefined;
-    let parsedBody: unknown;
-    if (rawBody !== undefined) {
-      try {
-        parsedBody = JSON.parse(rawBody) as unknown;
-      } catch {
-        parsedBody = rawBody;
-      }
-    }
-
-    requests.push({
-      url,
-      method: (init?.method ?? "GET").toUpperCase(),
-      headers: Object.fromEntries(headers.entries()),
-      body: parsedBody,
-      rawBody,
-      redirect: init?.redirect,
-      signal: init?.signal,
-    });
-
-    const entry = queue.shift();
-    if (entry === undefined) {
-      throw new Error(`unexpected fetch: ${url}`);
-    }
-    if (typeof entry === "function") {
-      return entry();
-    }
-    if ("networkError" in entry) {
-      throw new TypeError(entry.networkError);
-    }
-    return new Promise<Response>((_resolve, reject) => {
-      const signal = init?.signal;
-      const abort = (): void => {
-        reject(new DOMException("The operation was aborted.", "AbortError"));
-      };
-      if (signal?.aborted === true) {
-        abort();
-        return;
-      }
-      signal?.addEventListener("abort", abort, { once: true });
-    });
-  };
-
-  return {
-    fetch: fetchImpl,
-    requests,
-    assertExhausted(): void {
-      if (queue.length > 0) {
-        throw new Error(`${queue.length} queued stub responses were never consumed`);
-      }
-    },
-    async waitForRequests(count: number): Promise<void> {
-      for (let attempt = 0; attempt < 1_000; attempt += 1) {
-        if (requests.length >= count) {
-          return;
-        }
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 0);
-        });
-      }
-      throw new Error(`timed out waiting for ${count} fetch request(s); saw ${requests.length}`);
-    },
-  };
-}
-
 interface SetupOptions {
   apiKey?: string;
   baseURL?: string;
@@ -135,10 +55,10 @@ interface SetupOptions {
 }
 
 function setup(
-  entries: readonly StubEntry[],
+  responses: readonly SyntheticResponse[],
   options: SetupOptions = {},
-): { transport: GoogleGeminiTransport; stub: FetchStub } {
-  const stub = stubFetch(entries);
+): { transport: GoogleGeminiTransport; stub: RecordingFetch } {
+  const stub = createRecordingFetch(responses);
   const transport = new GoogleGeminiTransport({
     apiKey: options.apiKey ?? API_KEY,
     baseURL: options.baseURL ?? BASE_URL,
@@ -155,57 +75,30 @@ const encoder = new TextEncoder();
 function jsonEntry(
   payload: unknown,
   options: { status?: number; headers?: Record<string, string> } = {},
-): StubEntry {
-  return () =>
-    new Response(JSON.stringify(payload), {
-      status: options.status ?? 200,
-      headers: { "content-type": "application/json", ...options.headers },
-    });
+): SyntheticResponse {
+  return { json: payload, ...options };
 }
 
-function textEntry(
-  body: string,
-  options: { status?: number; headers?: Record<string, string> } = {},
-): StubEntry {
-  return () =>
-    new Response(body, {
-      status: options.status ?? 200,
-      headers: options.headers,
-    });
-}
-
-function sseEntry(
-  frames: readonly unknown[],
-  options: { headers?: Record<string, string> } = {},
-): StubEntry {
-  return textEntry(
-    frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
-    { headers: { "content-type": "text/event-stream", ...options.headers } },
-  );
-}
-
-function rawSseEntry(chunks: readonly string[]): StubEntry {
-  return textEntry(chunks.join(""), { headers: { "content-type": "text/event-stream" } });
-}
-
-function byteSseEntry(chunks: readonly Uint8Array[], cancel: () => void): StubEntry {
-  return () =>
-    new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          for (const chunk of chunks) {
-            controller.enqueue(chunk);
-          }
-          controller.close();
-        },
-        cancel,
-      }),
-      { status: 200, headers: { "content-type": "text/event-stream" } },
-    );
+function byteSseEntry(chunks: readonly Uint8Array[], cancel: () => void): SyntheticResponse {
+  return {
+    response: () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const chunk of chunks) {
+              controller.enqueue(chunk);
+            }
+            controller.close();
+          },
+          cancel,
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+  };
 }
 
 interface CancellableStream {
-  entry: StubEntry;
+  entry: SyntheticResponse;
   cancel: ReturnType<typeof vi.fn>;
 }
 
@@ -214,139 +107,56 @@ function cancellable(
 ): CancellableStream {
   const cancel = vi.fn();
   const status = options.status ?? 200;
-  const entry: StubEntry = () =>
-    new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          if (options.body !== undefined) {
-            controller.enqueue(encoder.encode(options.body));
-          }
-        },
-        cancel,
-      }),
-      { status, headers: options.headers },
-    );
+  const entry: SyntheticResponse = {
+    response: () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            if (options.body !== undefined) {
+              controller.enqueue(encoder.encode(options.body));
+            }
+          },
+          cancel,
+        }),
+        { status, headers: options.headers },
+      ),
+  };
   return { entry, cancel };
 }
 
-function openStreamEntry(cancel: () => void, body: string): StubEntry {
-  return () =>
-    new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(encoder.encode(body));
-        },
-        cancel,
-      }),
-      { status: 200, headers: { "content-type": "text/event-stream" } },
-    );
-}
-
-function pendingBodyEntry(cancel: () => void): StubEntry {
-  return () =>
-    new Response(
-      new ReadableStream<Uint8Array>({
-        start() {
-          // Never produces data; the consumer aborts.
-        },
-        cancel,
-      }),
-      { status: 200, headers: { "content-type": "text/event-stream" } },
-    );
-}
-
-function opaqueRedirectEntry(cancel: () => void): StubEntry {
-  return () => {
-    const body = new ReadableStream<Uint8Array>({
-      start() {
-        // Never produces data.
-      },
-      cancel,
-    });
-    const double = {
-      type: "opaqueredirect",
-      status: 0,
-      ok: false,
-      redirected: false,
-      statusText: "",
-      url: "",
-      headers: new Headers(),
-      body,
-      bodyUsed: false,
-    };
-    return double as unknown as Response;
-  };
-}
-
-function requestFor(
-  request: CompletionRequest,
-  options: { route?: Route; signal?: AbortSignal; headers?: Record<string, string> } = {},
-): TransportRequest {
+function opaqueRedirectEntry(cancel: () => void): SyntheticResponse {
   return {
-    route: options.route ?? route,
-    request,
-    signal: options.signal ?? new AbortController().signal,
-    headers: options.headers ?? {},
+    response: () => {
+      const body = new ReadableStream<Uint8Array>({
+        start() {
+          // Never produces data.
+        },
+        cancel,
+      });
+      const double = {
+        type: "opaqueredirect",
+        status: 0,
+        ok: false,
+        redirected: false,
+        statusText: "",
+        url: "",
+        headers: new Headers(),
+        body,
+        bodyUsed: false,
+      };
+      return double as unknown as Response;
+    },
   };
 }
 
-function requestAt(stub: FetchStub, index: number): RecordedRequest {
-  const request = stub.requests[index];
-  if (request === undefined) {
-    throw new Error(`missing recorded request at index ${index}`);
-  }
-  return request;
-}
+const requestFor = makeRequestFor(route);
 
-function bodyOf(request: RecordedRequest): Record<string, unknown> {
-  if (typeof request.body !== "object" || request.body === null) {
-    throw new Error(`request body was not a JSON object: ${request.rawBody ?? "<empty>"}`);
-  }
-  return request.body as Record<string, unknown>;
-}
-
-function pathOf(request: RecordedRequest): string {
-  return new URL(request.url).pathname;
+function codeOf(error: unknown): string | undefined {
+  return error instanceof PelenError ? error.code : undefined;
 }
 
 function searchOf(request: RecordedRequest): URLSearchParams {
   return new URL(request.url).searchParams;
-}
-
-async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
-  const events: StreamEvent[] = [];
-  for await (const event of stream) {
-    events.push(event);
-  }
-  return events;
-}
-
-async function drain(
-  stream: AsyncIterable<StreamEvent>,
-): Promise<{ collected: StreamEvent[]; error: unknown }> {
-  const collected: StreamEvent[] = [];
-  try {
-    for await (const event of stream) {
-      collected.push(event);
-    }
-    return { collected, error: undefined };
-  } catch (error) {
-    return { collected, error };
-  }
-}
-
-function textOf(events: readonly StreamEvent[]): string {
-  return events.flatMap((event) => (event.type === "text-delta" ? [event.text] : [])).join("");
-}
-
-function reasoningOf(events: readonly StreamEvent[]): string {
-  return events
-    .flatMap((event) => (event.type === "reasoning-delta" ? [event.text] : []))
-    .join("");
-}
-
-function toolCallsOf(events: readonly StreamEvent[]): readonly ToolCall[] {
-  return events.flatMap((event) => (event.type === "tool-call" ? [event.toolCall] : []));
 }
 
 function toolDeltasOf(
@@ -370,16 +180,9 @@ function startsOf(events: readonly StreamEvent[]): readonly Extract<StreamEvent,
   );
 }
 
-function codeOf(error: unknown): string | undefined {
-  return error instanceof PelenError ? error.code : undefined;
-}
-
-const basicCompletion = {
-  candidates: [
-    { content: { parts: [{ text: "Hello" }] }, finishReason: "STOP" },
-  ],
+const basicCompletion = geminiCompletionPayload("Hello", {
   usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 },
-};
+});
 
 describe("GoogleGeminiTransport HTTP operations", () => {
   it("POSTs complete to :generateContent with a manual redirect and the Google key header", async () => {
@@ -389,7 +192,7 @@ describe("GoogleGeminiTransport HTTP operations", () => {
     );
 
     expect(stub.requests).toHaveLength(1);
-    const sent = requestAt(stub, 0);
+    const sent = requestAt(stub.requests, 0);
     expect(sent.method).toBe("POST");
     expect(sent.url).toBe(`${BASE_URL}/models/${MODEL}:generateContent`);
     expect(pathOf(sent)).toBe(`/v1beta/models/${MODEL}:generateContent`);
@@ -411,10 +214,10 @@ describe("GoogleGeminiTransport HTTP operations", () => {
   });
 
   it("streams from :streamGenerateContent with alt=sse and no stream flag in the body", async () => {
-    const { transport, stub } = setup([sseEntry([{ candidates: [{ content: { parts: [{ text: "Hi" }] }, finishReason: "STOP" }] }])]);
+    const { transport, stub } = setup([geminiSse([{ candidates: [{ content: { parts: [{ text: "Hi" }] }, finishReason: "STOP" }] }])]);
     await collect(transport.stream(requestFor({ messages: [{ role: "user", content: "Hi" }] })));
 
-    const sent = requestAt(stub, 0);
+    const sent = requestAt(stub.requests, 0);
     expect(sent.method).toBe("POST");
     expect(pathOf(sent)).toBe(`/v1beta/models/${MODEL}:streamGenerateContent`);
     expect(searchOf(sent).get("alt")).toBe("sse");
@@ -515,7 +318,7 @@ describe("GoogleGeminiTransport HTTP operations", () => {
     await transport.complete(
       requestFor({ messages: [{ role: "user", content: "Hello" }] }, { signal: controller.signal }),
     );
-    expect(requestAt(stub, 0).signal).toBe(controller.signal);
+    expect(requestAt(stub.requests, 0).signal).toBe(controller.signal);
   });
 
   it("strips blocked headers, keeps benign ones, and lets request values win", async () => {
@@ -544,7 +347,7 @@ describe("GoogleGeminiTransport HTTP operations", () => {
       requestFor({ messages: [{ role: "user", content: "Hello" }] }, { headers: requestHeaders }),
     );
 
-    const sent = requestAt(stub, 0);
+    const sent = requestAt(stub.requests, 0);
     for (const blocked of [
       "authorization",
       "x-api-key",
@@ -576,7 +379,7 @@ describe("GoogleGeminiTransport HTTP operations", () => {
       requestFor({ messages: [{ role: "user", content: "Hello" }] }, { route: prefixedRoute }),
     );
 
-    const sent = requestAt(stub, 0);
+    const sent = requestAt(stub.requests, 0);
     expect(sent.url).toBe(`${BASE_URL}/models/${MODEL}:generateContent`);
     expect(sent.url.includes("//models")).toBe(false);
     expect(result.route.model).toBe(`models/${MODEL}`);
@@ -608,7 +411,7 @@ describe("GoogleGeminiTransport HTTP operations", () => {
     ["gemini-\ud800", "unpaired high surrogate"],
     ["gemini-\udfff", "unpaired low surrogate"],
   ])("rejects a malformed model ID %s (%s) for streaming before fetch", async (model) => {
-    const { transport, stub } = setup([sseEntry([])]);
+    const { transport, stub } = setup([geminiSse([])]);
     const { error } = await drain(
       transport.stream(
         requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: { provider: "google", model } }),
@@ -739,7 +542,7 @@ describe("GoogleGeminiTransport.complete", () => {
     );
 
     expect(stub.requests).toHaveLength(1);
-    const body = bodyOf(requestAt(stub, 0));
+    const body = bodyOf(requestAt(stub.requests, 0));
     expect(body.contents).toEqual([
       {
         role: "user",
@@ -831,7 +634,7 @@ describe("GoogleGeminiTransport.complete", () => {
       }),
     );
 
-    const replay = bodyOf(requestAt(stub, 1));
+    const replay = bodyOf(requestAt(stub.requests, 1));
     expect(replay.contents).toEqual([
       { role: "user", parts: [{ text: "weather?" }] },
       {
@@ -852,35 +655,23 @@ describe("GoogleGeminiTransport.complete", () => {
   });
 
   it("classifies ADR-0002 errors and never leaks upstream text or the key", async () => {
-    const retryInfo = {
-      error: {
-        code: 429,
-        status: "RESOURCE_EXHAUSTED",
-        message: "sensitive upstream message",
-        details: [
-          { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "12.5s" },
-        ],
-      },
-    };
-    const authError = {
-      error: {
-        code: 400,
-        status: "INVALID_ARGUMENT",
-        message: `API key ${API_KEY} was rejected`,
-        details: [
-          {
-            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-            reason: "API_KEY_INVALID",
-            domain: "googleapis.com",
-          },
-        ],
-      },
-    };
-    const unavailable = {
-      error: { code: 503, status: "UNAVAILABLE", message: "sensitive upstream message" },
-    };
+    const retryInfo = geminiErrorPayload(429, {
+      rpcStatus: "RESOURCE_EXHAUSTED",
+      message: "sensitive upstream message",
+      retryDelay: "12.5s",
+    });
+    const authError = geminiErrorPayload(400, {
+      rpcStatus: "INVALID_ARGUMENT",
+      message: `API key ${API_KEY} was rejected`,
+      reason: "API_KEY_INVALID",
+      domain: "googleapis.com",
+    });
+    const unavailable = geminiErrorPayload(503, {
+      rpcStatus: "UNAVAILABLE",
+      message: "sensitive upstream message",
+    });
 
-    const cases: Array<{ entry: StubEntry; code: string; retryAfterMs?: number }> = [
+    const cases: Array<{ entry: SyntheticResponse; code: string; retryAfterMs?: number }> = [
       { entry: jsonEntry(retryInfo, { status: 429, headers: { "retry-after": "3" } }), code: "rate_limited", retryAfterMs: 12500 },
       { entry: jsonEntry(authError, { status: 400 }), code: "auth" },
       { entry: jsonEntry(unavailable, { status: 503 }), code: "provider_unavailable" },
@@ -906,8 +697,8 @@ describe("GoogleGeminiTransport.complete", () => {
   });
 
   it("maps invalid completion JSON and wrong shapes to invalid_output", async () => {
-    const cases: StubEntry[] = [
-      textEntry("not-json{{{", { headers: { "content-type": "application/json" } }),
+    const cases: SyntheticResponse[] = [
+      { text: "not-json{{{", headers: { "content-type": "application/json" } },
       jsonEntry({}),
       jsonEntry({ candidates: "nope" }),
     ];
@@ -987,7 +778,7 @@ describe("GoogleGeminiTransport.complete", () => {
         { route: { provider: "google", model: `models/${MODEL}` } },
       ),
     );
-    expect(bodyOf(requestAt(stub, 0)).generationConfig).toBeUndefined();
+    expect(bodyOf(requestAt(stub.requests, 0)).generationConfig).toBeUndefined();
   });
 
   it("reports rate limits on non-2xx generation responses and swallows callback errors", async () => {
@@ -1025,7 +816,7 @@ describe("GoogleGeminiTransport.complete", () => {
 describe("GoogleGeminiTransport.stream", () => {
   it("emits start, reasoning, text, a signed tool call, and one finish with late usage", async () => {
     const { transport } = setup([
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ thought: true, text: "plan" }] } }] },
         { candidates: [{ content: { parts: [{ text: "Paris" }] } }] },
         {
@@ -1118,7 +909,7 @@ describe("GoogleGeminiTransport.stream", () => {
 
   it("strips inline think blocks split across consecutive SSE frames when reasoning is strip", async () => {
     const { transport } = setup([
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ text: "a<thi" }] } }] },
         { candidates: [{ content: { parts: [{ text: "nk>sec" }] } }] },
         { candidates: [{ content: { parts: [{ text: "ret</th" }] } }] },
@@ -1145,7 +936,7 @@ describe("GoogleGeminiTransport.stream", () => {
 
   it("assigns deterministic indices across multiple calls and frames", async () => {
     const { transport } = setup([
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ functionCall: { name: "alpha", args: { a: 1 } } }] } }] },
         {
           candidates: [
@@ -1170,7 +961,7 @@ describe("GoogleGeminiTransport.stream", () => {
 
   it("updates usage from later frames without accumulating totals", async () => {
     const { transport } = setup([
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }] },
         { usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 1 } },
         { usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, thoughtsTokenCount: 1 } },
@@ -1191,7 +982,7 @@ describe("GoogleGeminiTransport.stream", () => {
 
   it("reports prompt blocking as content_filter without a candidate", async () => {
     const { transport } = setup([
-      sseEntry([{ promptFeedback: { blockReason: "SAFETY" } }]),
+      geminiSse([{ promptFeedback: { blockReason: "SAFETY" } }]),
     ]);
 
     const events = await collect(
@@ -1207,9 +998,9 @@ describe("GoogleGeminiTransport.stream", () => {
 
 describe("GoogleGeminiTransport.stream failures and cancellation", () => {
   it("maps malformed SSE JSON to invalid_output", async () => {
-    const cases: StubEntry[] = [
-      rawSseEntry(["data: {oops\n\n"]),
-      rawSseEntry(["data: [1,2,3]\n\n"]),
+    const cases: SyntheticResponse[] = [
+      { sse: ["data: {oops\n\n"] },
+      { sse: ["data: [1,2,3]\n\n"] },
     ];
     for (const entry of cases) {
       const { transport } = setup([entry]);
@@ -1244,7 +1035,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
 
   it("classifies a first-frame Google RPC error before start", async () => {
     const { transport } = setup([
-      sseEntry([
+      geminiSse([
         { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "sensitive upstream message" } },
       ]),
     ]);
@@ -1260,13 +1051,13 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
   it("defers start past leading zero-event frames so pre-output RPC errors and EOF emit zero start events", async () => {
     const cases: Array<{
       name: string;
-      entry: StubEntry;
+      entry: SyntheticResponse;
       request: CompletionRequest;
       expectedCode: string;
     }> = [
       {
         name: "usageMetadata-only frame followed by RPC 429",
-        entry: sseEntry([
+        entry: geminiSse([
           { usageMetadata: { promptTokenCount: 10 } },
           { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } },
         ]),
@@ -1275,13 +1066,13 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
       },
       {
         name: "usageMetadata-only frame followed by unexpected EOF",
-        entry: sseEntry([{ usageMetadata: { promptTokenCount: 10 } }]),
+        entry: geminiSse([{ usageMetadata: { promptTokenCount: 10 } }]),
         request: { messages: [{ role: "user", content: "hi" }] },
         expectedCode: "provider_unavailable",
       },
       {
         name: "buffered <think> prefix in strip mode followed by RPC 503",
-        entry: sseEntry([
+        entry: geminiSse([
           { candidates: [{ content: { parts: [{ text: "<thi" }] } }] },
           { error: { code: 503, status: "UNAVAILABLE", message: "overloaded" } },
         ]),
@@ -1290,7 +1081,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
       },
       {
         name: "buffered <think> prefix in strip mode followed by unexpected EOF",
-        entry: sseEntry([
+        entry: geminiSse([
           { candidates: [{ content: { parts: [{ text: "<thi" }] } }] },
         ]),
         request: { messages: [{ role: "user", content: "hi" }], reasoning: "strip" },
@@ -1298,7 +1089,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
       },
       {
         name: "zero-output MALFORMED_FUNCTION_CALL",
-        entry: sseEntry([{ candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL" }] }]),
+        entry: geminiSse([{ candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL" }] }]),
         request: { messages: [{ role: "user", content: "hi" }] },
         expectedCode: "invalid_output",
       },
@@ -1315,23 +1106,15 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
 
   it("applies max(Retry-After header, RetryInfo.retryDelay) to SSE error frames", async () => {
     const { transport } = setup([
-      sseEntry(
+      geminiSse(
         [
-          {
-            error: {
-              code: 429,
-              status: "RESOURCE_EXHAUSTED",
-              message: "quota exceeded",
-              details: [
-                {
-                  "@type": "type.googleapis.com/google.rpc.RetryInfo",
-                  retryDelay: "5s",
-                },
-              ],
-            },
-          },
+          geminiErrorPayload(429, {
+            rpcStatus: "RESOURCE_EXHAUSTED",
+            message: "quota exceeded",
+            retryDelay: "5s",
+          }),
         ],
-        { headers: { "retry-after": "120" } },
+        { "retry-after": "120" },
       ),
     ]);
 
@@ -1345,9 +1128,9 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
   });
 
   it("treats empty and truncated streams without a terminal reason as provider_unavailable", async () => {
-    const cases: StubEntry[] = [
-      rawSseEntry([]),
-      sseEntry([{ candidates: [{ content: { parts: [{ text: "partial" }] } }] }]),
+    const cases: SyntheticResponse[] = [
+      { sse: [] },
+      geminiSse([{ candidates: [{ content: { parts: [{ text: "partial" }] } }] }]),
     ];
     for (const entry of cases) {
       const { transport } = setup([entry]);
@@ -1361,7 +1144,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
 
   it("propagates a mid-stream error without a successful finish", async () => {
     const { transport } = setup([
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ text: "hi" }] } }] },
         { error: { code: 500, status: "INTERNAL", message: "sensitive upstream message" } },
       ]),
@@ -1389,8 +1172,8 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
   });
 
   it("cancels the reader when the attempt aborts during a pending read", async () => {
-    const cancel = vi.fn();
-    const { transport, stub } = setup([pendingBodyEntry(cancel)]);
+    const { entry, cancel } = cancellable({ headers: { "content-type": "text/event-stream" } });
+    const { transport, stub } = setup([entry]);
     const controller = new AbortController();
 
     const pending = drain(
@@ -1409,7 +1192,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
   it("throws aborted before yielding remaining buffered frame events or finish", async () => {
     const frameController = new AbortController();
     const { transport: frameTransport } = setup([
-      sseEntry([
+      geminiSse([
         {
           candidates: [
             {
@@ -1441,7 +1224,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
 
     const finishController = new AbortController();
     const { transport: finishTransport } = setup([
-      sseEntry([
+      geminiSse([
         {
           candidates: [
             {
@@ -1470,11 +1253,12 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
   });
 
   it("cancels unread stream data on early iterator return", async () => {
-    const cancel = vi.fn();
     const frame = { candidates: [{ content: { parts: [{ text: "hi" }] } }] };
-    const { transport } = setup([
-      openStreamEntry(cancel, `data: ${JSON.stringify(frame)}\n\n`),
-    ]);
+    const { entry, cancel } = cancellable({
+      headers: { "content-type": "text/event-stream" },
+      body: `data: ${JSON.stringify(frame)}\n\n`,
+    });
+    const { transport } = setup([entry]);
 
     const stream = transport.stream(
       requestFor({ messages: [{ role: "user", content: "hi" }] }),
@@ -1489,7 +1273,7 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
 
   it("fails a stream response with no body", async () => {
     const { transport } = setup([
-      () => new Response(null, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      { response: () => new Response(null, { status: 200, headers: { "content-type": "text/event-stream" } }) },
     ]);
     const { error } = await drain(
       transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
@@ -1560,11 +1344,11 @@ describe("GoogleGeminiTransport.listModels", () => {
     expect(models[0]?.name).toBe("Gemini 2.5 Flash");
 
     expect(stub.requests).toHaveLength(2);
-    expect(requestAt(stub, 0).method).toBe("GET");
-    expect(pathOf(requestAt(stub, 0))).toBe("/v1beta/models");
-    expect(requestAt(stub, 0).headers["x-goog-api-key"]).toBe(API_KEY);
-    expect(searchOf(requestAt(stub, 1)).get("pageToken")).toBe("a+b/?=");
-    expect(requestAt(stub, 1).url).toContain("pageToken=a%2Bb%2F%3F%3D");
+    expect(requestAt(stub.requests, 0).method).toBe("GET");
+    expect(pathOf(requestAt(stub.requests, 0))).toBe("/v1beta/models");
+    expect(requestAt(stub.requests, 0).headers["x-goog-api-key"]).toBe(API_KEY);
+    expect(searchOf(requestAt(stub.requests, 1)).get("pageToken")).toBe("a+b/?=");
+    expect(requestAt(stub.requests, 1).url).toContain("pageToken=a%2Bb%2F%3F%3D");
   });
 
   it("lets configured metadata override the display name and keep tools false", async () => {
@@ -1653,10 +1437,10 @@ describe("GoogleGeminiTransport.listModels", () => {
 
   it("skips listed models whose JSON name contains an unpaired surrogate while keeping valid models", async () => {
     const { transport } = setup([
-      textEntry(
-        '{"models":[{"name":"models/gemini-\\ud800","displayName":"Broken Surrogate","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-4-hydrogen","displayName":"Gemini 4 Hydrogen","supportedGenerationMethods":["generateContent"]}]}',
-        { headers: { "content-type": "application/json" } },
-      ),
+      {
+        text: '{"models":[{"name":"models/gemini-\\ud800","displayName":"Broken Surrogate","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-4-hydrogen","displayName":"Gemini 4 Hydrogen","supportedGenerationMethods":["generateContent"]}]}',
+        headers: { "content-type": "application/json" },
+      },
     ]);
 
     const models = await transport.listModels({ signal: new AbortController().signal });
@@ -1689,7 +1473,7 @@ describe("GoogleGeminiTransport.listModels", () => {
   });
 
   it("stops after ten pages", async () => {
-    const pages: StubEntry[] = Array.from({ length: 11 }, (_unused, index) =>
+    const pages: SyntheticResponse[] = Array.from({ length: 11 }, (_unused, index) =>
       jsonEntry({
         models: [
           { name: `models/page-${index}`, supportedGenerationMethods: ["generateContent"] },
@@ -1722,7 +1506,7 @@ describe("GoogleGeminiTransport.listModels", () => {
   });
 
   it("throws invalid_output on a malformed payload", async () => {
-    const cases: StubEntry[] = [
+    const cases: SyntheticResponse[] = [
       jsonEntry({}),
       jsonEntry({ models: "nope" }),
       jsonEntry({ models: [], nextPageToken: 123 }),
@@ -1776,10 +1560,10 @@ describe("GoogleGeminiTransport.probe", () => {
     await expect(transport.probe({ signal: new AbortController().signal })).resolves.toBe("ready");
 
     expect(stub.requests).toHaveLength(1);
-    expect(requestAt(stub, 0).method).toBe("GET");
-    expect(requestAt(stub, 0).url).toBe(`${BASE_URL}/models?pageSize=1`);
-    expect(requestAt(stub, 0).headers["x-goog-api-key"]).toBe(API_KEY);
-    expect(requestAt(stub, 0).redirect).toBe("manual");
+    expect(requestAt(stub.requests, 0).method).toBe("GET");
+    expect(requestAt(stub.requests, 0).url).toBe(`${BASE_URL}/models?pageSize=1`);
+    expect(requestAt(stub.requests, 0).headers["x-goog-api-key"]).toBe(API_KEY);
+    expect(requestAt(stub.requests, 0).redirect).toBe("manual");
     expect(cancel).toHaveBeenCalled();
   });
 
@@ -1846,7 +1630,7 @@ describe("GoogleGeminiTransport implicit prompt caching", () => {
     async ({ request }) => {
       const { transport, stub } = setup([
         jsonEntry(basicCompletion),
-        sseEntry([
+        geminiSse([
           {
             candidates: [{ content: { parts: [{ text: "Hi" }] }, finishReason: "STOP" }],
           },
@@ -1885,10 +1669,10 @@ describe("GoogleGeminiTransport implicit prompt caching", () => {
     const { transport, stub } = setup([
       jsonEntry(basicCompletion),
       jsonEntry(basicCompletion),
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ text: "One" }] }, finishReason: "STOP" }] },
       ]),
-      sseEntry([
+      geminiSse([
         { candidates: [{ content: { parts: [{ text: "Two" }] }, finishReason: "STOP" }] },
       ]),
     ]);
@@ -1911,10 +1695,10 @@ describe("GoogleGeminiTransport implicit prompt caching", () => {
     await collect(transport.stream(requestFor(sharedRequest)));
 
     expect(stub.requests).toHaveLength(4);
-    const completeBody1 = requestAt(stub, 0).rawBody;
-    const completeBody2 = requestAt(stub, 1).rawBody;
-    const streamBody1 = requestAt(stub, 2).rawBody;
-    const streamBody2 = requestAt(stub, 3).rawBody;
+    const completeBody1 = requestAt(stub.requests, 0).rawBody;
+    const completeBody2 = requestAt(stub.requests, 1).rawBody;
+    const streamBody1 = requestAt(stub.requests, 2).rawBody;
+    const streamBody2 = requestAt(stub.requests, 3).rawBody;
 
     expect(completeBody1).toBeDefined();
     expect(completeBody1).toBe(completeBody2);
@@ -1936,7 +1720,7 @@ describe("GoogleGeminiTransport implicit prompt caching", () => {
           totalTokenCount: 2080,
         },
       }),
-      sseEntry([
+      geminiSse([
         {
           candidates: [{ content: { parts: [{ text: "Cached stream" }] }, finishReason: "STOP" }],
           usageMetadata: {

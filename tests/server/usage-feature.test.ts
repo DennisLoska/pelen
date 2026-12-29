@@ -16,6 +16,7 @@ import {
 } from "../../src/server/index.js";
 import type { PelenFeatureName, UsageFeatureOptions } from "../../src/server/index.js";
 import { scriptedProvider } from "../../src/testing/index.js";
+import { stubUsageService } from "../chat/server/usage-fixtures.js";
 import { fakeEvalEngine } from "./feature-helpers.js";
 import { fakeSampler, url } from "./helpers.js";
 
@@ -32,19 +33,8 @@ const EMPTY_SNAPSHOT: UsageSnapshot = {
 };
 
 /** A stub Usage Service that records its calls and returns a fixed snapshot. */
-function stubService(snapshot: UsageSnapshot = EMPTY_SNAPSHOT): {
-  service: UsageService<undefined>;
-  calls: { ctx: undefined; query: UsageSnapshotQuery | undefined }[];
-} {
-  const calls: { ctx: undefined; query: UsageSnapshotQuery | undefined }[] = [];
-  const service: UsageService<undefined> = {
-    async get(ctx, query) {
-      calls.push({ ctx, query });
-      return snapshot;
-    },
-  };
-  return { service, calls };
-}
+const stubService = (snapshot: UsageSnapshot = EMPTY_SNAPSHOT) =>
+  stubUsageService<undefined>(snapshot);
 
 const SERVICE_ONLY_OPTIONS = { service: stubService().service } satisfies UsageFeatureOptions<undefined>;
 

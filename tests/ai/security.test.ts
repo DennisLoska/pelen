@@ -24,6 +24,7 @@ import type { FallbackEvent, RouterEvent, StreamEvent } from "../../src/ai/index
 import { currentRuntime, runtimeChildEnv, scriptRunnerArgs } from "../helpers/runtime.js";
 import { createRecordingFetch, sseData } from "./helpers/fetch.js";
 import { fakeTransport } from "./helpers/fake-transport.js";
+import { anthropicSseEvent } from "./helpers/router.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -138,33 +139,55 @@ function anthropicCompletionJson(text: string, model: string): unknown {
   };
 }
 
+function openaiTextSse(id: string, model: string, content: string): readonly string[] {
+  return [
+    sseData({
+      id,
+      object: "chat.completion.chunk",
+      created: 1_700_000_000,
+      model,
+      choices: [{ index: 0, delta: { content }, finish_reason: "stop" }],
+    }),
+    sseData("[DONE]"),
+  ];
+}
+
 function anthropicSse(text: string): readonly string[] {
   return [
-    `event: message_start\ndata: ${JSON.stringify({
+    anthropicSseEvent("message_start", {
       type: "message_start",
       message: { id: "msg-sse", usage: { input_tokens: 5, output_tokens: 1 } },
-    })}\n\n`,
-    `event: content_block_start\ndata: ${JSON.stringify({
+    }),
+    anthropicSseEvent("content_block_start", {
       type: "content_block_start",
       index: 0,
       content_block: { type: "text", text: "" },
-    })}\n\n`,
-    `event: content_block_delta\ndata: ${JSON.stringify({
+    }),
+    anthropicSseEvent("content_block_delta", {
       type: "content_block_delta",
       index: 0,
       delta: { type: "text_delta", text },
-    })}\n\n`,
-    `event: content_block_stop\ndata: ${JSON.stringify({
-      type: "content_block_stop",
-      index: 0,
-    })}\n\n`,
-    `event: message_delta\ndata: ${JSON.stringify({
+    }),
+    anthropicSseEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+    anthropicSseEvent("message_delta", {
       type: "message_delta",
       delta: { stop_reason: "end_turn" },
       usage: { output_tokens: 3 },
-    })}\n\n`,
-    `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+    }),
+    anthropicSseEvent("message_stop", { type: "message_stop" }),
   ];
+}
+
+function assertRequestSecretAbsent(
+  headers: Readonly<Record<string, string>> | undefined,
+  url: string,
+  canaries: readonly string[],
+): void {
+  const serialized = JSON.stringify(headers);
+  for (const canary of canaries) {
+    expect(serialized).not.toContain(canary);
+    expect(url).not.toContain(canary);
+  }
 }
 
 describe("security and redaction regressions", () => {
@@ -686,18 +709,7 @@ describe("security and redaction regressions", () => {
     const ocgRecording = createRecordingFetch([
       // opencode-go (openai-chat) complete + stream
       { json: openAiCompletionJson("ocg-oai", "deepseek-v4.1-flash") },
-      {
-        sse: [
-          sseData({
-            id: "c1",
-            object: "chat.completion.chunk",
-            created: 1_700_000_000,
-            model: "deepseek-v4.1-flash",
-            choices: [{ index: 0, delta: { content: "s1" }, finish_reason: "stop" }],
-          }),
-          sseData("[DONE]"),
-        ],
-      },
+      { sse: openaiTextSse("c1", "deepseek-v4.1-flash", "s1") },
       // opencode-go (anthropic-messages) complete + stream
       { json: anthropicCompletionJson("ocg-ant", "claude-haiku-5-5") },
       { sse: anthropicSse("s2") },
@@ -708,18 +720,7 @@ describe("security and redaction regressions", () => {
 
     const oaiRecording = createRecordingFetch([
       { json: openAiCompletionJson("oai", "gpt-6-luna") },
-      {
-        sse: [
-          sseData({
-            id: "c2",
-            object: "chat.completion.chunk",
-            created: 1_700_000_000,
-            model: "gpt-6-luna",
-            choices: [{ index: 0, delta: { content: "s3" }, finish_reason: "stop" }],
-          }),
-          sseData("[DONE]"),
-        ],
-      },
+      { sse: openaiTextSse("c2", "gpt-6-luna", "s3") },
       { json: { object: "list", data: [{ id: "gpt-6-luna" }] } },
       { json: { object: "list", data: [] } },
     ]);
@@ -733,36 +734,14 @@ describe("security and redaction regressions", () => {
 
     const compatRecording = createRecordingFetch([
       { json: openAiCompletionJson("compat", "compat-model") },
-      {
-        sse: [
-          sseData({
-            id: "c3",
-            object: "chat.completion.chunk",
-            created: 1_700_000_000,
-            model: "compat-model",
-            choices: [{ index: 0, delta: { content: "s5" }, finish_reason: "stop" }],
-          }),
-          sseData("[DONE]"),
-        ],
-      },
+      { sse: openaiTextSse("c3", "compat-model", "s5") },
       { json: { object: "list", data: [{ id: "compat-model" }] } },
       { json: { object: "list", data: [] } },
     ]);
 
     const lmsRecording = createRecordingFetch([
       { json: openAiCompletionJson("lms", "lms-model") },
-      {
-        sse: [
-          sseData({
-            id: "c4",
-            object: "chat.completion.chunk",
-            created: 1_700_000_000,
-            model: "lms-model",
-            choices: [{ index: 0, delta: { content: "s6" }, finish_reason: "stop" }],
-          }),
-          sseData("[DONE]"),
-        ],
-      },
+      { sse: openaiTextSse("c4", "lms-model", "s6") },
       { json: { object: "list", data: [{ id: "lms-model" }] } },
       { json: { object: "list", data: [] } },
     ]);
@@ -955,12 +934,7 @@ describe("security and redaction regressions", () => {
     const oaiReq = oaiRecording.requests[0];
     expect(oaiReq?.headers.authorization).toBe(`Bearer ${CANARIES.openaiKey}`);
     expect(oaiReq?.headers["x-goog-api-key"]).toBeUndefined();
-    const oaiHeaders = JSON.stringify(oaiReq?.headers);
-    const oaiUrl = oaiReq?.url ?? "";
-    for (const canary of googleHeaderCanaries) {
-      expect(oaiHeaders).not.toContain(canary);
-      expect(oaiUrl).not.toContain(canary);
-    }
+    assertRequestSecretAbsent(oaiReq?.headers, oaiReq?.url ?? "", googleHeaderCanaries);
 
     const status = await router.status();
     assertNoCanary(JSON.stringify(status), "router.status()");
@@ -1055,17 +1029,12 @@ describe("security and redaction regressions", () => {
     expect(antReq?.headers["x-api-key"]).toBe(CANARIES.anthropicKey);
     expect(antReq?.headers.authorization).toBeUndefined();
     expect(antReq?.headers["x-goog-api-key"]).toBeUndefined();
-    const antHeaders = JSON.stringify(antReq?.headers);
-    const antUrl = antReq?.url ?? "";
-    for (const canary of [
+    assertRequestSecretAbsent(antReq?.headers, antReq?.url ?? "", [
       CANARIES.geminiKey,
       CANARIES.geminiRouterKeyHeader,
       CANARIES.geminiProviderKeyHeader,
       CANARIES.geminiRequestKeyHeader,
-    ]) {
-      expect(antHeaders).not.toContain(canary);
-      expect(antUrl).not.toContain(canary);
-    }
+    ]);
 
     geminiRecording.assertExhausted();
     antRecording.assertExhausted();
@@ -1119,16 +1088,11 @@ describe("security and redaction regressions", () => {
     expect(ocgReq?.headers.authorization).toBe(`Bearer ${CANARIES.opencodeKey}`);
     expect(ocgReq?.headers["x-opencode-session"]).toBe(CANARIES.requestSession);
     expect(ocgReq?.headers["x-goog-api-key"]).toBeUndefined();
-    const ocgHeaders = JSON.stringify(ocgReq?.headers);
-    const ocgUrl = ocgReq?.url ?? "";
-    for (const canary of [
+    assertRequestSecretAbsent(ocgReq?.headers, ocgReq?.url ?? "", [
       CANARIES.geminiKey,
       CANARIES.geminiRouterKeyHeader,
       CANARIES.geminiRequestKeyHeader,
-    ]) {
-      expect(ocgHeaders).not.toContain(canary);
-      expect(ocgUrl).not.toContain(canary);
-    }
+    ]);
 
     geminiRecording.assertExhausted();
     ocgRecording.assertExhausted();

@@ -22,13 +22,19 @@ import {
 import type {
   ModelDefinition,
   RouterEvent,
-  StreamEvent,
   Transport,
   TransportRequest,
 } from "../../../src/ai/types.js";
-import type { RecordedRequest } from "../helpers/fetch.js";
+import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
 import { createRecordingFetch, sseData } from "../helpers/fetch.js";
+import type { FakeTransport, FakeTransportOptions } from "../helpers/fake-transport.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import {
+  geminiCompletionPayload,
+  geminiErrorPayload,
+  geminiSse,
+} from "../helpers/gemini.js";
+import { drain } from "../helpers/transport.js";
 
 const GEMINI_KEY = "gemini-key-canary";
 const GEMINI_PROVIDER_ID = "google";
@@ -74,43 +80,10 @@ function partsOf(body: GeminiBody): GeminiWirePart[] {
 }
 
 function completionJson(text: string, usageMetadata: unknown = USAGE_METADATA): unknown {
-  return {
-    candidates: [
-      {
-        content: { parts: [{ text }] },
-        finishReason: "STOP",
-      },
-    ],
-    usageMetadata,
-  };
+  return geminiCompletionPayload(text, { usageMetadata });
 }
 
-function errorJson(
-  status: number,
-  options: { rpcStatus?: string; reason?: string; retryDelay?: string } = {},
-): unknown {
-  const details: Record<string, unknown>[] = [];
-  if (options.reason !== undefined) {
-    details.push({
-      "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-      reason: options.reason,
-    });
-  }
-  if (options.retryDelay !== undefined) {
-    details.push({
-      "@type": "type.googleapis.com/google.rpc.RetryInfo",
-      retryDelay: options.retryDelay,
-    });
-  }
-  return {
-    error: {
-      code: status,
-      ...(options.rpcStatus !== undefined ? { status: options.rpcStatus } : {}),
-      message: `upstream failure ${status}`,
-      ...(details.length > 0 ? { details } : {}),
-    },
-  };
-}
+const errorJson = geminiErrorPayload;
 
 function geminiProvider(
   fetch: typeof globalThis.fetch,
@@ -125,6 +98,74 @@ function geminiProvider(
     ...overrides,
   });
 }
+
+interface RouterSetupOptions {
+  readonly models?: readonly ModelDefinition[];
+  readonly providerOverrides?: Partial<Parameters<typeof gemini>[0]>;
+  readonly clock?: ReturnType<typeof testClock>;
+  readonly policy?: Parameters<typeof createRouter>[0]["policy"];
+  readonly recordEvents?: boolean;
+}
+
+function setupRouter(
+  responses: readonly SyntheticResponse[],
+  options: RouterSetupOptions = {},
+): { router: ReturnType<typeof createRouter>; recording: RecordingFetch; events: RouterEvent[] } {
+  const recording = createRecordingFetch(responses);
+  const events: RouterEvent[] = [];
+  const router = createRouter({
+    env: {},
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.policy !== undefined ? { policy: options.policy } : {}),
+    ...(options.recordEvents ? { hooks: { onEvent: (event) => { events.push(event); } } } : {}),
+    providers: [
+      geminiProvider(recording.fetch, {
+        ...(options.models !== undefined ? { models: options.models } : {}),
+        ...options.providerOverrides,
+      }),
+    ],
+  });
+  return { router, recording, events };
+}
+
+function setupFallback(
+  responses: readonly SyntheticResponse[],
+  secondaryOptions: FakeTransportOptions,
+  options: RouterSetupOptions = {},
+): {
+  router: ReturnType<typeof createRouter>;
+  recording: RecordingFetch;
+  secondary: FakeTransport;
+  events: RouterEvent[];
+} {
+  const recording = createRecordingFetch(responses);
+  const secondary = fakeTransport(secondaryOptions);
+  const events: RouterEvent[] = [];
+  const router = createRouter({
+    env: {},
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.policy !== undefined ? { policy: options.policy } : {}),
+    ...(options.recordEvents ? { hooks: { onEvent: (event) => { events.push(event); } } } : {}),
+    providers: [
+      geminiProvider(recording.fetch, {
+        ...(options.models !== undefined ? { models: options.models } : {}),
+        ...options.providerOverrides,
+      }),
+      custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
+    ],
+  });
+  return { router, recording, secondary, events };
+}
+
+const SECONDARY_STREAM: FakeTransportOptions = {
+  streamScripts: [
+    [
+      { type: "start" },
+      { type: "text-delta", text: "secondary stream" },
+      { type: "finish", reason: "stop" },
+    ],
+  ],
+};
 
 function callbackTransport(
   handlers: {
@@ -161,20 +202,6 @@ async function rejection(promise: Promise<unknown>): Promise<PelenError> {
     return error as PelenError;
   }
   throw new Error("expected the promise to reject");
-}
-
-async function drain(
-  iterable: AsyncIterable<StreamEvent>,
-): Promise<{ events: StreamEvent[]; error?: PelenError }> {
-  const events: StreamEvent[] = [];
-  try {
-    for await (const event of iterable) {
-      events.push(event);
-    }
-  } catch (error) {
-    return { events, error: error as PelenError };
-  }
-  return { events };
 }
 
 const structuredSchema = {
@@ -267,23 +294,17 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("streams end to end preserving the route and reporting finish usage", async () => {
-      const recording = createRecordingFetch([
-        {
-          sse: [
-            sseData({ candidates: [{ content: { parts: [{ text: "Hi " }] } }] }),
-            sseData({
-              candidates: [{ content: { parts: [{ text: "there" }] }, finishReason: "STOP" }],
-              usageMetadata: USAGE_METADATA,
-            }),
-          ],
-        },
+      const { router, recording } = setupRouter([
+        geminiSse([
+          { candidates: [{ content: { parts: [{ text: "Hi " }] } }] },
+          {
+            candidates: [{ content: { parts: [{ text: "there" }] }, finishReason: "STOP" }],
+            usageMetadata: USAGE_METADATA,
+          },
+        ]),
       ]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch)],
-      });
 
-      const { events, error } = await drain(router.stream({ messages: MESSAGES }));
+      const { collected: events, error } = await drain(router.stream({ messages: MESSAGES }));
 
       expect(error).toBeUndefined();
       expect(events.map((event) => event.type)).toEqual([
@@ -381,7 +402,7 @@ describe("Google Gemini Router integration", () => {
         reasoningTokens: 5,
       });
 
-      const { events, error } = await drain(router.stream({ messages: MESSAGES }));
+      const { collected: events, error } = await drain(router.stream({ messages: MESSAGES }));
       expect(error).toBeUndefined();
       expect(events[0]).toMatchObject({
         type: "start",
@@ -418,11 +439,7 @@ describe("Google Gemini Router integration", () => {
       const models: readonly ModelDefinition[] = [
         { id: MODEL, capabilities: { jsonSchema: true, jsonObject: true } },
       ];
-      const recording = createRecordingFetch([{ json: completionJson('{"ok":true}') }]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { models })],
-      });
+      const { router, recording } = setupRouter([{ json: completionJson('{"ok":true}') }], { models });
 
       const structured = await router.completeObject({
         messages: MESSAGES,
@@ -443,11 +460,7 @@ describe("Google Gemini Router integration", () => {
       const models: readonly ModelDefinition[] = [
         { id: MODEL, capabilities: { jsonSchema: false, jsonObject: true } },
       ];
-      const recording = createRecordingFetch([{ json: completionJson('{"ok":true}') }]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { models })],
-      });
+      const { router, recording } = setupRouter([{ json: completionJson('{"ok":true}') }], { models });
 
       const structured = await router.completeObject({
         messages: MESSAGES,
@@ -467,11 +480,7 @@ describe("Google Gemini Router integration", () => {
       const models: readonly ModelDefinition[] = [
         { id: MODEL, capabilities: { jsonSchema: false, jsonObject: false } },
       ];
-      const recording = createRecordingFetch([{ json: completionJson('{"ok":true}') }]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { models })],
-      });
+      const { router, recording } = setupRouter([{ json: completionJson('{"ok":true}') }], { models });
 
       const structured = await router.completeObject({
         messages: MESSAGES,
@@ -544,25 +553,18 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("memoizes rejected json_schema per Gemini route while preserving it on another Gemini model", async () => {
-      const events: RouterEvent[] = [];
       const models: readonly ModelDefinition[] = [
         { id: "gemini-3.5-flash", capabilities: { jsonSchema: false, jsonObject: true } },
         { id: MODEL, capabilities: { jsonSchema: true, jsonObject: true } },
       ];
-      const recording = createRecordingFetch([
-        { json: completionJson('{"ok":true}') },
-        { json: completionJson('{"ok":true}') },
-        { json: completionJson('{"ok":true}') },
-      ]);
-      const router = createRouter({
-        env: {},
-        hooks: {
-          onEvent(event) {
-            events.push(event);
-          },
-        },
-        providers: [geminiProvider(recording.fetch, { models })],
-      });
+      const { router, recording, events } = setupRouter(
+        [
+          { json: completionJson('{"ok":true}') },
+          { json: completionJson('{"ok":true}') },
+          { json: completionJson('{"ok":true}') },
+        ],
+        { models, recordEvents: true },
+      );
 
       const first = await router.completeObject({
         provider: GEMINI_PROVIDER_ID,
@@ -611,11 +613,7 @@ describe("Google Gemini Router integration", () => {
       const models: readonly ModelDefinition[] = [
         { id: MODEL, capabilities: { images: false, tools: false, jsonSchema: true } },
       ];
-      const recording = createRecordingFetch([{ json: completionJson('{"ok":true}') }]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { models })],
-      });
+      const { router, recording } = setupRouter([{ json: completionJson('{"ok":true}') }], { models });
 
       const imageError = await rejection(
         router.completeObject({
@@ -659,14 +657,13 @@ describe("Google Gemini Router integration", () => {
       const models: readonly ModelDefinition[] = [
         { id: MODEL, capabilities: { jsonSchema: true } },
       ];
-      const recording = createRecordingFetch([
-        { json: completionJson("not json at all") },
-        { json: completionJson('{"ok":true}') },
-      ]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { models })],
-      });
+      const { router, recording } = setupRouter(
+        [
+          { json: completionJson("not json at all") },
+          { json: completionJson('{"ok":true}') },
+        ],
+        { models },
+      );
 
       const invalidJson = await rejection(
         router.completeObject({ messages: MESSAGES, schema: structuredSchema }),
@@ -690,27 +687,19 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("keeps a generic INVALID_ARGUMENT failure as invalid_request without fallback", async () => {
-      const recording = createRecordingFetch([
-        { status: 400, json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT" }) },
-        {
-          status: 400,
-          json: {
-            error: {
-              code: 400,
-              status: "INVALID_ARGUMENT",
+      const { router, recording, secondary } = setupFallback(
+        [
+          { status: 400, json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT" }) },
+          {
+            status: 400,
+            json: errorJson(400, {
+              rpcStatus: "INVALID_ARGUMENT",
               message: "responseJsonSchema is not supported by this model",
-            },
+            }),
           },
-        },
-      ]);
-      const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
         ],
-      });
+        { completions: [{ text: "unused" }] },
+      );
 
       const plain = await rejection(router.complete({ messages: MESSAGES }));
       expect(plain.code).toBe("invalid_request");
@@ -728,25 +717,14 @@ describe("Google Gemini Router integration", () => {
   describe("ADR-0002 fallback, cooldowns and stream cutoff", () => {
     it("honors a RetryInfo retryDelay as a cooldown and resumes the provider afterwards", async () => {
       const clock = testClock();
-      const events: RouterEvent[] = [];
-      const recording = createRecordingFetch([
-        { status: 429, json: errorJson(429, { rpcStatus: "RESOURCE_EXHAUSTED", retryDelay: "12.5s" }) },
-        { json: completionJson("gemini resumed") },
-      ]);
-      const secondary = fakeTransport({ completions: [{ text: "secondary" }, { text: "secondary" }] });
-      const router = createRouter({
-        clock,
-        env: {},
-        hooks: {
-          onEvent(event) {
-            events.push(event);
-          },
-        },
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
+      const { router, recording, secondary, events } = setupFallback(
+        [
+          { status: 429, json: errorJson(429, { rpcStatus: "RESOURCE_EXHAUSTED", retryDelay: "12.5s" }) },
+          { json: completionJson("gemini resumed") },
         ],
-      });
+        { completions: [{ text: "secondary" }, { text: "secondary" }] },
+        { clock, recordEvents: true },
+      );
 
       const first = await router.complete({ messages: MESSAGES });
       expect(first.route.provider).toBe("secondary");
@@ -779,25 +757,17 @@ describe("Google Gemini Router integration", () => {
     it("caps oversized RetryInfo retryDelay cooldowns at 24 hours", async () => {
       const clock = testClock();
       const TWENTY_FOUR_HOURS_MS = 86_400_000;
-      const recording = createRecordingFetch([
-        {
-          status: 429,
-          json: errorJson(429, { rpcStatus: "RESOURCE_EXHAUSTED", retryDelay: "999999s" }),
-        },
-        { json: completionJson("gemini resumed after 24h") },
-      ]);
-      const secondary = fakeTransport({
-        completions: [{ text: "secondary-1" }, { text: "secondary-2" }],
-      });
-      const router = createRouter({
-        clock,
-        env: {},
-        policy: { maxCooldownMs: TWENTY_FOUR_HOURS_MS * 2 },
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
+      const { router, recording } = setupFallback(
+        [
+          {
+            status: 429,
+            json: errorJson(429, { rpcStatus: "RESOURCE_EXHAUSTED", retryDelay: "999999s" }),
+          },
+          { json: completionJson("gemini resumed after 24h") },
         ],
-      });
+        { completions: [{ text: "secondary-1" }, { text: "secondary-2" }] },
+        { clock, policy: { maxCooldownMs: TWENTY_FOUR_HOURS_MS * 2 } },
+      );
 
       const first = await router.complete({ messages: MESSAGES });
       expect(first.route.provider).toBe("secondary");
@@ -818,17 +788,10 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("falls back on a 503 provider_unavailable response", async () => {
-      const recording = createRecordingFetch([
-        { status: 503, json: errorJson(503, { rpcStatus: "UNAVAILABLE" }) },
-      ]);
-      const secondary = fakeTransport({ completions: [{ text: "secondary" }] });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      const { router, recording, secondary } = setupFallback(
+        [{ status: 503, json: errorJson(503, { rpcStatus: "UNAVAILABLE" }) }],
+        { completions: [{ text: "secondary" }] },
+      );
 
       const completion = await router.complete({ messages: MESSAGES });
 
@@ -838,17 +801,10 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("falls back on a 504 deadline response without setting a cooldown", async () => {
-      const recording = createRecordingFetch([
-        { status: 504, json: errorJson(504, { rpcStatus: "DEADLINE_EXCEEDED" }) },
-      ]);
-      const secondary = fakeTransport({ completions: [{ text: "secondary" }] });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      const { router, recording } = setupFallback(
+        [{ status: 504, json: errorJson(504, { rpcStatus: "DEADLINE_EXCEEDED" }) }],
+        { completions: [{ text: "secondary" }] },
+      );
 
       const completion = await router.complete({ messages: MESSAGES });
       expect(completion.route.provider).toBe("secondary");
@@ -859,30 +815,15 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("falls back on an unpinned API_KEY_INVALID auth error without cooldown and keeps pinned auth terminal", async () => {
-      const recording = createRecordingFetch([
-        {
-          status: 400,
-          json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT", reason: "API_KEY_INVALID" }),
-        },
-        {
-          status: 400,
-          json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT", reason: "API_KEY_INVALID" }),
-        },
-      ]);
-      const events: RouterEvent[] = [];
-      const secondary = fakeTransport({ completions: [{ text: "secondary" }] });
-      const router = createRouter({
-        env: {},
-        hooks: {
-          onEvent(event) {
-            events.push(event);
-          },
-        },
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      const authErr = {
+        status: 400,
+        json: errorJson(400, { rpcStatus: "INVALID_ARGUMENT", reason: "API_KEY_INVALID" }),
+      };
+      const { router, recording, secondary, events } = setupFallback(
+        [authErr, authErr],
+        { completions: [{ text: "secondary" }] },
+        { recordEvents: true },
+      );
 
       const completion = await router.complete({ messages: MESSAGES });
       expect(completion.route.provider).toBe("secondary");
@@ -904,10 +845,8 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("names every Gemini credential source when a pinned request has no key", async () => {
-      const recording = createRecordingFetch([]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { apiKey: undefined, env: {} })],
+      const { router, recording } = setupRouter([], {
+        providerOverrides: { apiKey: undefined, env: {} },
       });
 
       const error = await rejection(
@@ -924,21 +863,11 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("skips an unconfigured Gemini provider cleanly on an unpinned request", async () => {
-      const recording = createRecordingFetch([]);
-      const events: RouterEvent[] = [];
-      const secondary = fakeTransport({ completions: [{ text: "secondary" }] });
-      const router = createRouter({
-        env: {},
-        hooks: {
-          onEvent(event) {
-            events.push(event);
-          },
-        },
-        providers: [
-          geminiProvider(recording.fetch, { apiKey: undefined, env: {} }),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      const { router, recording, events } = setupFallback(
+        [],
+        { completions: [{ text: "secondary" }] },
+        { providerOverrides: { apiKey: undefined, env: {} }, recordEvents: true },
+      );
 
       const completion = await router.complete({ messages: MESSAGES });
 
@@ -952,27 +881,12 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("falls back when the first SSE frame is an error before any output", async () => {
-      const recording = createRecordingFetch([
-        { sse: [sseData(errorJson(503, { rpcStatus: "UNAVAILABLE" }))] },
-      ]);
-      const secondary = fakeTransport({
-        streamScripts: [
-          [
-            { type: "start" },
-            { type: "text-delta", text: "secondary stream" },
-            { type: "finish", reason: "stop" },
-          ],
-        ],
-      });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      const { router, recording, secondary } = setupFallback(
+        [geminiSse([errorJson(503, { rpcStatus: "UNAVAILABLE" })])],
+        SECONDARY_STREAM,
+      );
 
-      const { events, error } = await drain(router.stream({ messages: MESSAGES }));
+      const { collected: events, error } = await drain(router.stream({ messages: MESSAGES }));
 
       expect(error).toBeUndefined();
       expect(events.some((event) => event.type === "start" && event.route.provider === GEMINI_PROVIDER_ID))
@@ -985,32 +899,25 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("falls back when a leading usageMetadata-only frame is followed by an SSE 503 error", async () => {
-      const recording = createRecordingFetch([
+      const { router, recording, secondary } = setupFallback(
+        [
+          geminiSse([
+            { usageMetadata: { promptTokenCount: 10 } },
+            errorJson(503, { rpcStatus: "UNAVAILABLE" }),
+          ]),
+        ],
         {
-          sse: [
-            sseData({ usageMetadata: { promptTokenCount: 10 } }),
-            sseData(errorJson(503, { rpcStatus: "UNAVAILABLE" })),
+          streamScripts: [
+            [
+              { type: "start" },
+              { type: "text-delta", text: "secondary after metadata" },
+              { type: "finish", reason: "stop" },
+            ],
           ],
         },
-      ]);
-      const secondary = fakeTransport({
-        streamScripts: [
-          [
-            { type: "start" },
-            { type: "text-delta", text: "secondary after metadata" },
-            { type: "finish", reason: "stop" },
-          ],
-        ],
-      });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      );
 
-      const { events, error } = await drain(router.stream({ messages: MESSAGES }));
+      const { collected: events, error } = await drain(router.stream({ messages: MESSAGES }));
 
       expect(error).toBeUndefined();
       expect(
@@ -1024,34 +931,27 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("cuts a stream after output and never calls the secondary route", async () => {
-      const recording = createRecordingFetch([
+      const { router, recording, secondary } = setupFallback(
+        [
+          geminiSse([
+            { candidates: [{ content: { parts: [{ text: "partial" }] } }] },
+            errorJson(503, { rpcStatus: "UNAVAILABLE" }),
+          ]),
+        ],
         {
-          sse: [
-            sseData({ candidates: [{ content: { parts: [{ text: "partial" }] } }] }),
-            sseData(errorJson(503, { rpcStatus: "UNAVAILABLE" })),
+          streamScripts: [
+            [
+              { type: "start" },
+              { type: "text-delta", text: "unused" },
+              { type: "finish", reason: "stop" },
+            ],
           ],
         },
-      ]);
-      const secondary = fakeTransport({
-        streamScripts: [
-          [
-            { type: "start" },
-            { type: "text-delta", text: "unused" },
-            { type: "finish", reason: "stop" },
-          ],
-        ],
-      });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      );
 
-      const { events, error } = await drain(router.stream({ messages: MESSAGES }));
+      const { collected: events, error } = await drain(router.stream({ messages: MESSAGES }));
 
-      expect(error?.code).toBe("provider_unavailable");
+      expect((error as PelenError | undefined)?.code).toBe("provider_unavailable");
       expect(events.map((event) => event.type)).toEqual(["start", "text-delta"]);
       expect(events.some((event) => event.type === "finish")).toBe(false);
       expect(secondary.streamRequests).toHaveLength(0);
@@ -1059,15 +959,10 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("aborts without falling back when the caller aborts the request", async () => {
-      const recording = createRecordingFetch([{ pending: true }]);
-      const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-      const router = createRouter({
-        env: {},
-        providers: [
-          geminiProvider(recording.fetch),
-          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
-        ],
-      });
+      const { router, recording, secondary } = setupFallback(
+        [{ pending: true }],
+        { completions: [{ text: "unused" }] },
+      );
       const controller = new AbortController();
 
       const pending = router.complete({ messages: MESSAGES, signal: controller.signal });
@@ -1084,11 +979,7 @@ describe("Google Gemini Router integration", () => {
 
   describe("AI settings, discovery and status", () => {
     it("probes Gemini health through GET /models?pageSize=1", async () => {
-      const recording = createRecordingFetch([{ json: { models: [] } }]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch)],
-      });
+      const { router, recording } = setupRouter([{ json: { models: [] } }]);
 
       const status = await router.status({ probe: true });
 
@@ -1138,10 +1029,8 @@ describe("Google Gemini Router integration", () => {
           },
         ],
       };
-      const recording = createRecordingFetch([{ json: livePayload }, { json: livePayload }]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch, { models })],
+      const { router, recording } = setupRouter([{ json: livePayload }, { json: livePayload }], {
+        models,
       });
 
       const settings = router.ladderSettings;
@@ -1203,14 +1092,10 @@ describe("Google Gemini Router integration", () => {
           },
         ],
       };
-      const recording = createRecordingFetch([
+      const { router, recording } = setupRouter([
         { json: livePayload },
         { json: completionJson("carbon ok") },
       ]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch)],
-      });
       const service = createAiSettingsService({
         router,
         ladderStore: memoryLadderStore(),
@@ -1296,22 +1181,16 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("streams a native Gemini chat turn through runChatTurn", async () => {
-      const recording = createRecordingFetch([
-        {
-          sse: [
-            sseData({ candidates: [{ content: { parts: [{ text: "Gemini " }] } }] }),
-            sseData({
-              candidates: [
-                { content: { parts: [{ text: "chat says hi" }] }, finishReason: "STOP" },
-              ],
-            }),
-          ],
-        },
+      const { router, recording } = setupRouter([
+        geminiSse([
+          { candidates: [{ content: { parts: [{ text: "Gemini " }] } }] },
+          {
+            candidates: [
+              { content: { parts: [{ text: "chat says hi" }] }, finishReason: "STOP" },
+            ],
+          },
+        ]),
       ]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch)],
-      });
 
       const turn = await runChatTurn({ router, heartbeatMs: 0 }, { message: { content: "hi" } });
 
@@ -1332,40 +1211,32 @@ describe("Google Gemini Router integration", () => {
     });
 
     it("replays a signed Gemini tool call in the tool round of a chat turn", async () => {
-      const recording = createRecordingFetch([
-        {
-          sse: [
-            sseData({
-              candidates: [
-                {
-                  content: {
-                    parts: [
-                      {
-                        functionCall: { name: "echo", args: { value: "signed" } },
-                        thoughtSignature: "sig-canary-123",
-                      },
-                    ],
-                  },
-                  finishReason: "STOP",
+      const { router, recording } = setupRouter([
+        geminiSse([
+          {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: { name: "echo", args: { value: "signed" } },
+                      thoughtSignature: "sig-canary-123",
+                    },
+                  ],
                 },
-              ],
-            }),
-          ],
-        },
-        {
-          sse: [
-            sseData({
-              candidates: [
-                { content: { parts: [{ text: "tool ok" }] }, finishReason: "STOP" },
-              ],
-            }),
-          ],
-        },
+                finishReason: "STOP",
+              },
+            ],
+          },
+        ]),
+        geminiSse([
+          {
+            candidates: [
+              { content: { parts: [{ text: "tool ok" }] }, finishReason: "STOP" },
+            ],
+          },
+        ]),
       ]);
-      const router = createRouter({
-        env: {},
-        providers: [geminiProvider(recording.fetch)],
-      });
       const echoTool = {
         name: "echo",
         description: "Echo the request.",

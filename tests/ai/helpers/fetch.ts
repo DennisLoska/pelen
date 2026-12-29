@@ -5,6 +5,7 @@ export interface RecordedRequest {
   readonly body: unknown;
   readonly rawBody: string | undefined;
   readonly signal: AbortSignal | undefined;
+  readonly redirect?: RequestRedirect;
 }
 
 export type SyntheticResponse =
@@ -18,7 +19,11 @@ export type SyntheticResponse =
       readonly status?: number;
       readonly headers?: Readonly<Record<string, string>>;
     }
-  | { readonly sse: readonly string[] }
+  | {
+      readonly sse: readonly string[];
+      readonly headers?: Readonly<Record<string, string>>;
+    }
+  | { readonly response: () => Response | Promise<Response> }
   | { readonly pending: true }
   | { readonly networkError: string };
 
@@ -59,6 +64,7 @@ function recordRequest(input: RequestInfo | URL, init?: RequestInit): RecordedRe
     body: parseBody(rawBody),
     rawBody,
     signal: init?.signal ?? undefined,
+    ...(init?.redirect !== undefined ? { redirect: init.redirect } : {}),
   };
 }
 
@@ -79,7 +85,7 @@ function buildResponse(entry: SyntheticResponse): Response {
   if ("sse" in entry) {
     return new Response(entry.sse.join(""), {
       status: 200,
-      headers: { "content-type": "text/event-stream" },
+      headers: { "content-type": "text/event-stream", ...entry.headers },
     });
   }
   if ("json" in entry) {
@@ -114,6 +120,9 @@ export function createRecordingFetch(responses: readonly SyntheticResponse[]): R
     }
     if ("pending" in entry) {
       return waitForAbort(init?.signal);
+    }
+    if ("response" in entry) {
+      return entry.response();
     }
     return buildResponse(entry);
   };

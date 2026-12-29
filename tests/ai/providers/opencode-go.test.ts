@@ -15,7 +15,8 @@ import {
 import type { RuntimeProvider } from "../../../src/ai/providers/index.js";
 import type { OpenCodeGoConfig, Route } from "../../../src/ai/types.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
-import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
+import type { RecordingFetch, SyntheticResponse } from "../helpers/fetch.js";
+import { requestAt } from "../helpers/transport.js";
 
 const OPENAI_BASEURL = "https://opencode.ai/inference/go/openai/v1";
 const ANTHROPIC_BASEURL = "https://opencode.ai/inference/go/anthropic/v1";
@@ -25,14 +26,6 @@ let savedOpenCodeKey: string | undefined;
 
 function routeFor(model: string): Route {
   return { provider: "opencode-go", model };
-}
-
-function requestAt(requests: readonly RecordedRequest[], index: number): RecordedRequest {
-  const request = requests[index];
-  if (request === undefined) {
-    throw new Error(`missing recorded request at index ${index}`);
-  }
-  return request;
 }
 
 function chatCompletionResponse(): SyntheticResponse {

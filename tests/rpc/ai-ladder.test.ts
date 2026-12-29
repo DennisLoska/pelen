@@ -1,22 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { PelenError } from "../../src/ai/errors.js";
-import type {
-  Router,
-  RouterStatus,
-  StatusOptions,
-} from "../../src/ai/types.js";
 import type {
   AiLadderState,
   AiLadderWrite,
   AiProviderModels,
   AiSettingsSnapshot,
 } from "../../src/chat/protocol.js";
-import {
-  createAiSettingsService,
-  type AiLadderStore,
-  type AiSettingsService,
-  type StoredAiLadder,
-} from "../../src/chat/server/index.js";
+import type { AiLadderStore, AiSettingsService } from "../../src/chat/server/index.js";
 import { parseLadderWrite } from "../../src/chat/server/ai-settings-service.js";
 import {
   AiLadderRouteStatusSchema,
@@ -37,152 +26,26 @@ import {
   createPelenFetchHandler,
   createPelenRouter,
 } from "../../src/rpc/server/index.js";
+import {
+  alice,
+  failingCompareAndSetStore,
+  FIXED_CHECKED_AT as fixedCheckedAt,
+  makeLadderService,
+  makeLadderState as makeState,
+  type FakeLadderState,
+  type LadderUserCtx as UserCtx,
+} from "../chat/server/ladder-fixtures.js";
 
-interface UserCtx {
-  userId: string;
-}
-
-interface FakeRoute {
-  provider: string;
-  model: string;
-}
-
-interface FakeDiscoveryCall {
-  provider: string;
-  refresh: boolean;
-}
-
-interface FakeLadderState {
-  deployment: FakeRoute[];
-  discoveryCalls: FakeDiscoveryCall[];
-}
-
-const alice: UserCtx = { userId: "alice" };
 const revisionZero = "0";
-const fixedCheckedAt = "2025-02-03T04:05:06.000Z";
-const fixedNow = () => new Date(fixedCheckedAt);
-
-function makeState(): FakeLadderState {
-  return {
-    deployment: [
-      { provider: "alpha", model: "alpha-default" },
-      { provider: "beta", model: "beta-default" },
-    ],
-    discoveryCalls: [],
-  };
-}
 
 /** Live discovery inventory: `alpha-fresh` only appears on an explicit refresh. */
-function liveModels(provider: string, refresh: boolean): string[] {
+function liveModels(provider: string, options?: { refresh?: boolean }): string[] {
   if (provider === "alpha") {
-    return refresh
+    return options?.refresh === true
       ? ["alpha-default", "alpha-live", "alpha-fresh"]
       : ["alpha-default", "alpha-live"];
   }
   return ["beta-default"];
-}
-
-function makeLadderRouter(state: FakeLadderState): Router {
-  const defaults = new Map(state.deployment.map((route) => [route.provider, route.model]));
-
-  const status = async (options?: StatusOptions): Promise<RouterStatus> => ({
-    providers: [...defaults.entries()].map(([provider, defaultModel]) => ({
-      provider,
-      configured: true,
-      defaultModel,
-      cooldowns: [],
-      health: "ready" as const,
-    })),
-    ladder:
-      options?.ladder !== undefined
-        ? options.ladder.map((route) => route.provider)
-        : state.deployment.map((route) => route.provider),
-  });
-
-  return {
-    status,
-    listModels: async () => ({
-      models: [...defaults.entries()].map(([provider, model]) => ({
-        provider,
-        id: model,
-        allowed: true,
-      })),
-    }),
-    complete: async () => {
-      throw new Error("unused");
-    },
-    stream: () => {
-      throw new Error("unused");
-    },
-    completeObject: async () => {
-      throw new Error("unused");
-    },
-    ladderSettings: {
-      validateLadder(ladder: readonly FakeRoute[]): void {
-        if (ladder.length === 0) {
-          throw new PelenError("invalid_request");
-        }
-        const seen = new Set<string>();
-        for (const route of ladder) {
-          const key = `${route.provider}\0${route.model}`;
-          if (seen.has(key) || !defaults.has(route.provider)) {
-            throw new PelenError("invalid_request");
-          }
-          seen.add(key);
-        }
-      },
-      async listProviderModels(
-        provider: string,
-        options?: { refresh?: boolean; signal?: AbortSignal },
-      ) {
-        state.discoveryCalls.push({ provider, refresh: options?.refresh === true });
-        if (!defaults.has(provider)) {
-          throw new PelenError("invalid_request");
-        }
-        return {
-          provider,
-          models: liveModels(provider, options?.refresh === true).map((id) => ({
-            provider,
-            id,
-            allowed: true,
-            source: "live" as const,
-          })),
-          issues: [],
-          checkedAt: fixedCheckedAt,
-        };
-      },
-    },
-  } as unknown as Router;
-}
-
-function cloneRoutes(
-  routes: readonly FakeRoute[] | null,
-): FakeRoute[] | null {
-  return routes === null ? null : routes.map((route) => ({ ...route }));
-}
-
-function createTestLadderStore(): AiLadderStore<UserCtx> {
-  const states = new Map<string, StoredAiLadder>();
-  const read = ({ userId }: UserCtx): StoredAiLadder => {
-    const state = states.get(userId);
-    return state === undefined
-      ? { revision: revisionZero, routes: null }
-      : { revision: state.revision, routes: cloneRoutes(state.routes) };
-  };
-  return {
-    read: async (ctx) => read(ctx),
-    compareAndSet: async (ctx, input) => {
-      const { revision } = read(ctx);
-      if (input.expectedRevision !== revision) {
-        return { ok: false };
-      }
-      states.set(ctx.userId, {
-        revision: String(Number(revision) + 1),
-        routes: cloneRoutes(input.routes),
-      });
-      return { ok: true, value: read(ctx) };
-    },
-  };
 }
 
 function makeService(
@@ -192,20 +55,10 @@ function makeService(
     ladder?: boolean;
   } = {},
 ): AiSettingsService<UserCtx> {
-  const overrides = new Map<string, FakeRoute>();
-  return createAiSettingsService<UserCtx>({
-    router: makeLadderRouter(state),
-    getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
-    setOverride: (ctx, override) => {
-      if (override === null) {
-        overrides.delete(ctx.userId);
-      } else {
-        overrides.set(ctx.userId, override);
-      }
-    },
-    ...(options.ladder === false ? {} : { ladderStore: options.store ?? createTestLadderStore() }),
-    now: fixedNow,
-  });
+  return makeLadderService(state, {
+    ...options,
+    routerOptions: { uniqueBy: "pair", listLive: liveModels },
+  }).service;
 }
 
 function makeStack(service: AiSettingsService<UserCtx>) {
@@ -542,7 +395,10 @@ describe("pelen/rpc aiSettings.ladder end-to-end over Fetch", () => {
     expect(models.checkedAt).toBe(fixedCheckedAt);
     expect(models.models.map((entry) => entry.model)).toEqual(["alpha-default", "alpha-live"]);
     expect(models.models.every((entry) => entry.source === "live")).toBe(true);
-    expect(state.discoveryCalls.at(-1)).toEqual({ provider: "alpha", refresh: false });
+    expect({
+      provider: state.discoveryCalls.at(-1)?.provider,
+      refresh: state.discoveryCalls.at(-1)?.options?.refresh === true,
+    }).toEqual({ provider: "alpha", refresh: false });
 
     // Mutation: aiSettings.ladder.refreshModels passes refresh: true
     const refreshed = await ai.ladder!.refreshModels("alpha");
@@ -551,7 +407,10 @@ describe("pelen/rpc aiSettings.ladder end-to-end over Fetch", () => {
       "alpha-live",
       "alpha-fresh",
     ]);
-    expect(state.discoveryCalls.at(-1)).toEqual({ provider: "alpha", refresh: true });
+    expect({
+      provider: state.discoveryCalls.at(-1)?.provider,
+      refresh: state.discoveryCalls.at(-1)?.options?.refresh === true,
+    }).toEqual({ provider: "alpha", refresh: true });
 
     // Reset advances the revision and restores the deployment Ladder
     const reset = await ai.ladder!.save({
@@ -600,12 +459,7 @@ describe("pelen/rpc aiSettings.ladder end-to-end over Fetch", () => {
 
   it("maps ladder store failures to a sanitized SERVICE_UNAVAILABLE", async () => {
     const secret = "sk-STORE-SECRET-123";
-    const failingStore: AiLadderStore<UserCtx> = {
-      read: async () => ({ revision: revisionZero, routes: null }),
-      compareAndSet: async () => {
-        throw new Error(`ladder database down ${secret}`);
-      },
-    };
+    const failingStore = failingCompareAndSetStore(new Error(`ladder database down ${secret}`));
     const { ai, rawBodies } = makeStack(makeService(makeState(), { store: failingStore }));
 
     await expect(

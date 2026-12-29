@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
+import { DESKTOP_MEDIA_QUERY, mockDesktopMediaQuery } from "./helpers/match-media.js";
 import {
   AppShell,
   Badge,
@@ -231,56 +232,6 @@ describe("App Shell edge cases", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Only title" })).toBeInTheDocument();
   });
 });
-
-const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
-
-function mockDesktopMediaQuery(initialMatches: boolean) {
-  const original = window.matchMedia;
-  let matches = initialMatches;
-  const queries: string[] = [];
-  const listeners = new Set<(event: MediaQueryListEvent) => void>();
-
-  window.matchMedia = ((query: string) => {
-    queries.push(query);
-    return {
-      get matches() {
-        return query === DESKTOP_MEDIA_QUERY ? matches : false;
-      },
-      media: query,
-      addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-        if (typeof listener === "function") {
-          listeners.add(listener as (event: MediaQueryListEvent) => void);
-        }
-      },
-      removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
-        if (typeof listener === "function") {
-          listeners.delete(listener as (event: MediaQueryListEvent) => void);
-        }
-      },
-      addListener() {},
-      removeListener() {},
-      onchange: null,
-      dispatchEvent: () => false,
-    } as unknown as MediaQueryList;
-  }) as typeof window.matchMedia;
-
-  return {
-    queries,
-    setMatches(next: boolean) {
-      matches = next;
-      const event = { matches: next, media: DESKTOP_MEDIA_QUERY } as MediaQueryListEvent;
-      for (const listener of [...listeners]) {
-        listener(event);
-      }
-    },
-    listenerCount() {
-      return listeners.size;
-    },
-    restore() {
-      window.matchMedia = original;
-    },
-  };
-}
 
 describe("App Shell slot ownership and focus", () => {
   it("normalizes query strings, hash fragments, and trailing slashes in isNavItemActive", () => {
