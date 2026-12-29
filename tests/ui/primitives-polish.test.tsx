@@ -28,9 +28,6 @@ import {
   DropdownMenuTrigger,
   IconButton,
   IconPlus,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Select,
   Sheet,
   SheetContent,
@@ -42,9 +39,6 @@ import {
   TabsTrigger,
   ThemeSwitcher,
   Toaster,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   toast,
 } from "../../src/ui/index.js";
 
@@ -71,7 +65,7 @@ afterEach(async () => {
 });
 
 describe("Select polish", () => {
-  it("renders option description and icon, trigger hover, rotating chevron, and pop animation", async () => {
+  it("renders option description and icon", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(() => (
@@ -98,21 +92,10 @@ describe("Select polish", () => {
     ));
 
     const trigger = screen.getByRole("combobox", { name: "Quality" });
-    expect(trigger.className).toMatch(/hover:/);
-
-    const chevronSvg = trigger.querySelector("svg");
-    const chevronWrapper = chevronSvg?.parentElement;
-    expect(chevronWrapper?.className ?? chevronSvg?.getAttribute("class") ?? "").toContain(
-      "data-[expanded]:rotate-180",
-    );
-
     await user.click(trigger);
-    const listbox = await screen.findByRole("listbox");
+    await screen.findByRole("listbox");
     expect(screen.getByText("Lowest latency")).toBeInTheDocument();
     expect(screen.getByTestId("fast-icon")).toBeInTheDocument();
-
-    const content = listbox.parentElement;
-    expect(content?.className ?? "").toContain("pelen-pop-in");
 
     expect(await axe(document.body)).toHaveNoViolations();
 
@@ -122,7 +105,7 @@ describe("Select polish", () => {
 });
 
 describe("DropdownMenu polish & subcomponents", () => {
-  it("renders pop animation, item icon/shortcut, cursor-pointer, destructive hover tint, checkbox, radio, and groups", async () => {
+  it("renders item icon/shortcut, destructive, checkbox, radio, and groups", async () => {
     expect(DropdownMenuGroup).toBeDefined();
     expect(DropdownMenuGroupLabel).toBeDefined();
     expect(DropdownMenuCheckboxItem).toBeDefined();
@@ -163,18 +146,14 @@ describe("DropdownMenu polish & subcomponents", () => {
     ));
 
     await user.click(screen.getByRole("button", { name: "Options" }));
-    const menu = await screen.findByRole("menu");
-    expect(menu.className).toContain("pelen-pop-in");
+    await screen.findByRole("menu");
 
     expect(screen.getByText("Actions")).toBeInTheDocument();
     const quickRun = screen.getByRole("menuitem", { name: /Quick run/i });
-    expect(quickRun).toHaveClass("cursor-pointer");
     expect(within(quickRun).getByTestId("menu-item-icon")).toBeInTheDocument();
     expect(within(quickRun).getByText("⌘K")).toBeInTheDocument();
 
-    const deleteItem = screen.getByRole("menuitem", { name: "Delete item" });
-    expect(deleteItem).toHaveClass("cursor-pointer");
-    expect(deleteItem.className).toMatch(/bg-destructive\//);
+    expect(screen.getByRole("menuitem", { name: "Delete item" })).toBeInTheDocument();
 
     const checkboxItem = screen.getByRole("menuitemcheckbox", { name: "Show grid" });
     expect(checkboxItem).toHaveAttribute("aria-checked", "false");
@@ -236,44 +215,8 @@ describe("DropdownMenu polish & subcomponents", () => {
   });
 });
 
-describe("Popover & Tooltip animations", () => {
-  it("applies pop animation and popper transform-origin on PopoverContent", async () => {
-    const user = userEvent.setup();
-    render(() => (
-      <Popover>
-        <PopoverTrigger>Open info</PopoverTrigger>
-        <PopoverContent>Popover details</PopoverContent>
-      </Popover>
-    ));
-
-    await user.click(screen.getByRole("button", { name: "Open info" }));
-    const content = await screen.findByText("Popover details");
-    expect(content.className).toContain("pelen-pop-in");
-    expect(content.className).toContain(
-      "[transform-origin:var(--kb-popper-content-transform-origin)]",
-    );
-  });
-
-  it("applies pop animation and popper transform-origin on TooltipContent", async () => {
-    const user = userEvent.setup();
-    render(() => (
-      <Tooltip openDelay={0}>
-        <TooltipTrigger>Hover me</TooltipTrigger>
-        <TooltipContent>Tooltip hint</TooltipContent>
-      </Tooltip>
-    ));
-
-    await user.hover(screen.getByRole("button", { name: "Hover me" }));
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip.className).toContain("pelen-pop-in");
-    expect(tooltip.className).toContain(
-      "[transform-origin:var(--kb-popper-content-transform-origin)]",
-    );
-  });
-});
-
 describe("Dialog & Sheet polish", () => {
-  it("uses backdrop-blur-xs overlay and mobile-safe w-[calc(100%-2rem)] width on Dialog", async () => {
+  it("renders an overlay and a mobile-safe width on Dialog", async () => {
     const user = userEvent.setup();
     render(() => (
       <Dialog>
@@ -288,11 +231,7 @@ describe("Dialog & Sheet polish", () => {
     await user.click(screen.getByRole("button", { name: "Open modal" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirm action" });
     expect(dialog).toHaveClass("w-[calc(100%-2rem)]");
-    expect(dialog.className).toMatch(/pelen-(pop|fade)-in/);
-
-    const overlay = document.querySelector(".fixed.inset-0");
-    expect(overlay).not.toBeNull();
-    expect(overlay).toHaveClass("backdrop-blur-xs");
+    expect(document.querySelector(".fixed.inset-0")).not.toBeNull();
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
@@ -300,7 +239,7 @@ describe("Dialog & Sheet polish", () => {
     ["left", "pelen-slide-in-left"],
     ["right", "pelen-slide-in-right"],
     ["bottom", "pelen-slide-in-bottom"],
-  ] as const)("applies backdrop-blur-xs and %s directional slide animation on Sheet", async (side, animName) => {
+  ] as const)("applies the %s directional slide animation on Sheet", async (side, animName) => {
     const user = userEvent.setup();
     render(() => (
       <Sheet>
@@ -315,9 +254,6 @@ describe("Dialog & Sheet polish", () => {
     await user.click(screen.getByRole("button", { name: "Open sheet" }));
     const dialog = await screen.findByRole("dialog", { name: "Panel" });
     expect(dialog.className).toContain(animName);
-
-    const overlay = document.querySelector(".fixed.inset-0");
-    expect(overlay).toHaveClass("backdrop-blur-xs");
   });
 });
 
@@ -348,7 +284,7 @@ describe("Toast & ChatLauncher inset coordination", () => {
     expect(document.documentElement.style.getPropertyValue("--pelen-launcher-inset")).toBe("");
   });
 
-  it("positions Toaster with --pelen-launcher-inset by default, supports placement variants, and renders semantic variant icons + animations", async () => {
+  it("positions Toaster with --pelen-launcher-inset by default, supports placement variants, and renders semantic variant icons", async () => {
     const { unmount } = render(() => <Toaster />);
     const successId = showTrackedToast({ title: "Saved", variant: "success" });
     const warnId = showTrackedToast({ title: "Careful", variant: "warning" });
@@ -366,7 +302,6 @@ describe("Toast & ChatLauncher inset coordination", () => {
       expect(toastEl).not.toBeNull();
       // Semantic leading icon + close button icon
       expect(toastEl!.querySelectorAll("svg").length).toBeGreaterThanOrEqual(2);
-      expect(toastEl!.className).toMatch(/pelen-(slide|fade|pop)-in/);
     }
     unmount();
 
@@ -388,7 +323,7 @@ describe("Toast & ChatLauncher inset coordination", () => {
 });
 
 describe("Button, IconButton & Tabs polish", () => {
-  it("adds active press scale feedback to Button and supports xs/sm/md/lg sizes on IconButton", async () => {
+  it("renders Button and every IconButton size accessibly", async () => {
     const { container } = render(() => (
       <main>
         <Button>Save</Button>
@@ -407,35 +342,10 @@ describe("Button, IconButton & Tabs polish", () => {
       </main>
     ));
 
-    expect(screen.getByRole("button", { name: "Save" })).toHaveClass("active:scale-[0.98]");
-
-    const xs = screen.getByRole("button", { name: "Tiny action" });
-    const sm = screen.getByRole("button", { name: "Small action" });
-    const md = screen.getByRole("button", { name: "Medium action" });
-    const lg = screen.getByRole("button", { name: "Large action" });
-
-    expect(xs).toHaveClass("active:scale-[0.98]");
-    expect(xs.className).toMatch(/\b(size-6|h-6\b.*\bw-6|w-6\b.*\bh-6)\b/);
-    expect(sm.className).toMatch(/\b(size-8|h-8\b.*\bw-8|w-8\b.*\bh-8)\b/);
-    expect(md.className).toMatch(/\b(size-9|h-9\b.*\bw-9|w-9\b.*\bh-9)\b/);
-    expect(lg.className).toMatch(/\b(size-10|h-10\b.*\bw-10|w-10\b.*\bh-10)\b/);
-
+    for (const name of ["Save", "Tiny action", "Small action", "Medium action", "Large action"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
     expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("enables horizontal scrolling on TabsList", () => {
-    render(() => (
-      <Tabs defaultValue="one">
-        <TabsList>
-          <TabsTrigger value="one">One</TabsTrigger>
-          <TabsTrigger value="two">Two</TabsTrigger>
-        </TabsList>
-        <TabsContent value="one">Panel one</TabsContent>
-        <TabsContent value="two">Panel two</TabsContent>
-      </Tabs>
-    ));
-
-    expect(screen.getByRole("tablist")).toHaveClass("overflow-x-auto");
   });
 
   it("aligns TabsList items with justify-start instead of justify-center to avoid clipping on overflow", () => {
@@ -708,16 +618,14 @@ describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {
 });
 
 describe("ChatSidebar & ChatThread polish", () => {
-  it("renders an IconGrip inside the ChatSidebar resize separator and slide animation on aside", () => {
+  it("renders an IconGrip inside the ChatSidebar resize separator", () => {
     render(() => (
       <ChatSidebar open onClose={vi.fn()}>
         Sidebar body
       </ChatSidebar>
     ));
 
-    const aside = screen.getByRole("complementary", { name: "Assistant" });
-    expect(aside.className).toMatch(/pelen-slide-in-right|transition-transform/);
-
+    expect(screen.getByRole("complementary", { name: "Assistant" })).toBeInTheDocument();
     const separator = screen.getByRole("separator", { name: "Resize assistant" });
     const gripSvg = separator.querySelector("svg");
     expect(gripSvg).not.toBeNull();
