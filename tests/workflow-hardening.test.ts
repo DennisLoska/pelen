@@ -126,11 +126,11 @@ describe("workflow hardening", () => {
     for (const update of config.updates) {
       expect(update.schedule.interval).toBe("weekly");
       expect(Object.keys(update.groups ?? {}).length).toBeGreaterThan(0);
+      // Majors often need manual follow-up, so they may not block the grouped PR.
+      for (const group of Object.values(update.groups ?? {})) expect(group["update-types"]).toEqual(["minor", "patch"]);
       if (update["package-ecosystem"] !== "npm") continue;
       // Other strategies also rewrite public peerDependencies ranges that already allow the update.
       expect(update["versioning-strategy"]).toBe("increase-if-necessary");
-      // Majors change ranges that must match templates/app, so they may not block the grouped PR.
-      for (const group of Object.values(update.groups ?? {})) expect(group["update-types"]).toEqual(["minor", "patch"]);
     }
     expect(config.updates[1]?.groups?.npm?.["exclude-patterns"]).toEqual(["@playwright/test", "axe-core"]);
     expect(config.updates[2]?.groups?.["npm-demo"]?.["exclude-patterns"]).toEqual(["@hono/vite-dev-server"]);
@@ -141,6 +141,9 @@ describe("workflow hardening", () => {
     const { compilerOptions } = JSON.parse(readRepoFile("site/tsconfig.json")) as {
       compilerOptions: { paths: Record<string, string[]> };
     };
-    expect(Object.keys(compilerOptions.paths).sort()).toEqual(ENTRY_POINTS.map(publicSpecifier).sort());
+    const source = (srcDir: string) => `../src/${srcDir === "index.ts" ? srcDir : `${srcDir}/index.ts`}`;
+    expect(compilerOptions.paths).toEqual(
+      Object.fromEntries(ENTRY_POINTS.map((entry) => [publicSpecifier(entry), [source(entry.srcDir)]])),
+    );
   });
 });

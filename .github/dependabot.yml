@@ -8,8 +8,10 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Major updates get their own PRs, so one breaking major never blocks the others.
       github-actions:
         patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /
@@ -18,8 +20,7 @@ updates:
     # Keeps ranges, public peerDependencies included, unless the new version is outside them.
     versioning-strategy: increase-if-necessary
     groups:
-      # Major updates get their own PRs: they change ranges that must match the Starter App
-      # (`npm run template:write`), and one failing major would block the whole group.
+      # Majors also change ranges that must match the Starter App (`npm run template:write`).
       npm:
         patterns: ["*"]
         # Pinned exactly in tests/verification-setup.test.ts.
