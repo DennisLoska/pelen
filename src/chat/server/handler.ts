@@ -15,6 +15,7 @@ import {
   ChatEngineError,
   createChatEngine,
   type ChatEngine,
+  type CreateChatEngineOptions,
   type PreparedChatTurn,
 } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
@@ -124,6 +125,14 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
   usageAttribution?:
     | UsageAttribution
     | ((ctx: Ctx, info: { sessionId: string }) => MaybePromise<UsageAttribution | undefined>);
+  /**
+   * Prompt Cache setting applied to every Router call in a turn, or a resolver called once per
+   * turn after the session ID is known.
+   * @default undefined
+   * Inherits `agent.promptCache` when set, otherwise leaves Router and Provider settings active
+   * alongside a privacy-safe derived session cache key.
+   */
+  promptCache?: CreateChatEngineOptions<Ctx>["promptCache"];
   /**
    * Enables managed Chat Attachments and turn-time Attachment Hydration on the handler's Chat
    * Engine.
@@ -342,6 +351,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
           ...(opts.usageAttribution !== undefined
             ? { usageAttribution: opts.usageAttribution }
             : {}),
+          ...(opts.promptCache !== undefined ? { promptCache: opts.promptCache } : {}),
           ...(opts.attachments !== undefined ? { attachments: opts.attachments } : {}),
           ...(opts.limits?.maxMessageChars !== undefined
             ? { maxMessageChars: opts.limits.maxMessageChars }

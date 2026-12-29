@@ -2,8 +2,11 @@ import { mergeHeaders, providerId } from "../config.js";
 import type { EnvSource } from "../env.js";
 import { PelenError } from "../errors.js";
 import { AnthropicMessagesTransport } from "../transports/anthropic-messages.js";
+import type { AnthropicCacheMemoEntry } from "../transports/anthropic-messages.js";
+import { CapabilityMemo } from "../transports/cache-memo.js";
 import { GoogleGeminiTransport } from "../transports/google-gemini.js";
 import { OpenAIChatTransport } from "../transports/openai-chat.js";
+import type { OpenAICacheMemoEntry } from "../transports/openai-chat.js";
 import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type { Protocol, ProviderConfig, ProviderId, Route, Transport } from "../types.js";
 import { DEFAULT_ANTHROPIC_BASE_URL, anthropic } from "./anthropic.js";
@@ -73,6 +76,8 @@ export function createRuntimeProvider(
   const id = providerId(config);
   const credentialOptions =
     runtimeOptions?.env !== undefined ? { env: runtimeOptions.env } : {};
+  const anthropicCacheMemo = new CapabilityMemo<AnthropicCacheMemoEntry>();
+  const openaiCacheMemo = new CapabilityMemo<OpenAICacheMemoEntry>();
 
   const credential = (): Promise<string | undefined> => resolveCredential(config, credentialOptions);
 
@@ -109,6 +114,7 @@ export function createRuntimeProvider(
       case "anthropic-messages":
         return new AnthropicMessagesTransport({
           ...baseInit,
+          cacheMemo: anthropicCacheMemo,
           ...(config.kind === "opencode-go" ? { providerKind: config.kind } : {}),
           ...(config.kind === "anthropic" && config.anthropicVersion !== undefined
             ? { anthropicVersion: config.anthropicVersion }
@@ -117,6 +123,7 @@ export function createRuntimeProvider(
       case "openai-chat":
         return new OpenAIChatTransport({
           ...baseInit,
+          cacheMemo: openaiCacheMemo,
           ...(config.kind === "opencode-go" ? { providerKind: config.kind } : {}),
         });
       default: {

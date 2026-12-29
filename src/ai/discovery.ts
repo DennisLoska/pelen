@@ -46,6 +46,7 @@ const CAPABILITY_RECORD: Record<keyof ModelCapabilities, true> = {
   audioInput: true,
   videoInput: true,
   temperature: true,
+  promptCache: true,
   promptCacheKey: true,
 };
 const CAPABILITY_KEYS = Object.keys(CAPABILITY_RECORD) as readonly (keyof ModelCapabilities)[];

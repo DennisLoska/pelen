@@ -148,6 +148,7 @@ const SSE_INVALID_REQUEST_CODES = new Set([
 const UNSUPPORTED_CAPABILITY_PARAMETERS = new Set([
   "response_format",
   "prompt_cache_key",
+  "prompt_cache_retention",
 ]);
 
 function normalizeToken(value: string | undefined): string | undefined {

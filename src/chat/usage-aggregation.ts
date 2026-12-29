@@ -12,6 +12,7 @@ const NUMERIC_USAGE_KEYS = [
   "outputTokens",
   "totalTokens",
   "cachedInputTokens",
+  "cacheWriteInputTokens",
   "estimatedCostUsd",
 ] as const;
 
@@ -39,7 +40,8 @@ function hasPositiveTokens(usage: ChatUsage): boolean {
     (isNonNegativeFinite(usage.inputTokens) && usage.inputTokens > 0) ||
     (isNonNegativeFinite(usage.outputTokens) && usage.outputTokens > 0) ||
     (isNonNegativeFinite(usage.totalTokens) && usage.totalTokens > 0) ||
-    (isNonNegativeFinite(usage.cachedInputTokens) && usage.cachedInputTokens > 0)
+    (isNonNegativeFinite(usage.cachedInputTokens) && usage.cachedInputTokens > 0) ||
+    (isNonNegativeFinite(usage.cacheWriteInputTokens) && usage.cacheWriteInputTokens > 0)
   );
 }
 
@@ -94,10 +96,10 @@ export function cloneChatUsage(usage: ChatUsage | undefined): ChatUsage | undefi
  *
  * Sums only finite non-negative reported counts (clamping overflowing sums to finite numbers),
  * preserves explicit zeros, derives each side's `inputTokens + outputTokens` contribution when
- * summing `totalTokens` across mixed turns, never folds `cachedInputTokens` into `totalTokens`,
- * and sets `costIncomplete: true` when either side marks `costIncomplete: true` or mixes priced
- * and unpriced turns that carry tokens. Returns `undefined` when neither input carries any
- * reported usage.
+ * summing `totalTokens` across mixed turns, never folds `cachedInputTokens` or
+ * `cacheWriteInputTokens` into `totalTokens`, and sets `costIncomplete: true` when either side
+ * marks `costIncomplete: true` or mixes priced and unpriced turns that carry tokens. Returns
+ * `undefined` when neither input carries any reported usage.
  */
 export function mergeChatUsage(
   total: ChatUsage | undefined,

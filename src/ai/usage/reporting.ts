@@ -194,7 +194,10 @@ export function createRouterUsage(options: CreateRouterUsageOptions): RouterUsag
 
     estimate(
       model: string,
-      usage: Pick<Usage, "inputTokens" | "outputTokens" | "cachedInputTokens">,
+      usage: Pick<
+        Usage,
+        "inputTokens" | "outputTokens" | "cachedInputTokens" | "cacheWriteInputTokens"
+      >,
     ): number | undefined {
       if (usage === null || typeof usage !== "object") {
         return undefined;
@@ -205,12 +208,19 @@ export function createRouterUsage(options: CreateRouterUsageOptions): RouterUsag
       if (usage.cachedInputTokens !== undefined && !isNonNegativeFinite(usage.cachedInputTokens)) {
         return undefined;
       }
+      if (
+        usage.cacheWriteInputTokens !== undefined &&
+        !isNonNegativeFinite(usage.cacheWriteInputTokens)
+      ) {
+        return undefined;
+      }
       const resolved = resolveUsageCostUsd(
         model,
         usage.inputTokens,
         usage.outputTokens,
         pricing,
         usage.cachedInputTokens,
+        usage.cacheWriteInputTokens,
       );
       return resolved.pricingKnown ? resolved.costUsd : undefined;
     },

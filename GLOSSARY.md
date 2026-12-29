@@ -148,6 +148,12 @@ A feature supported by a route, such as native JSON schema enforcement, tool cal
 
 _Considered_: Feature flag, model trait.
 
+### Prompt Cache
+
+Provider-side reuse of a matching prompt prefix across generation requests to reduce latency and input token cost.
+
+_Considered_: Prefix cache, KV cache, context cache.
+
 ### Catalog
 
 A collection of known models with their provider identity, allowlist eligibility, and optional capabilities. Distinct from Known Models, the static lifecycle table shipped in `KNOWN_MODELS`.

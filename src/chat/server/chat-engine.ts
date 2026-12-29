@@ -1,6 +1,6 @@
 import type { AgentDefinition } from "../../ai/agents/define-agent.js";
 import { runInputGuardrails, type GuardrailVerdict } from "../../ai/agents/guardrails.js";
-import type { ContentPart, Route, RouteLadder, Router } from "../../ai/types.js";
+import type { ContentPart, PromptCacheOption, Route, RouteLadder, Router } from "../../ai/types.js";
 import type { UsageAttribution } from "../../ai/usage/types.js";
 import { safeAttachmentUrl } from "../attachment-url.js";
 import type {
@@ -30,6 +30,7 @@ import {
 import { createCustomPartEmitter } from "./custom-emitter.js";
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
+import { deriveChatPromptCacheKey } from "./prompt-cache-key.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import {
   memorySessionControls,
@@ -157,6 +158,16 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
     | UsageAttribution
     | ((ctx: Ctx, info: { sessionId: string }) => MaybePromise<UsageAttribution | undefined>);
   /**
+   * Prompt Cache setting applied to every Router call in a turn, or a resolver called once per
+   * turn after the session ID is known.
+   * @default undefined
+   * Inherits `agent.promptCache` when set, otherwise leaves Router and Provider settings active
+   * alongside a privacy-safe derived session cache key.
+   */
+  promptCache?:
+    | PromptCacheOption
+    | ((ctx: Ctx, info: { sessionId: string }) => MaybePromise<PromptCacheOption | undefined>);
+  /**
    * Enables managed Chat Attachments and turn-time Attachment Hydration.
    *
    * When set, submitted attachments are validated against the principal's
@@ -280,6 +291,8 @@ interface ResolvedTurnConfig<Ctx> {
   route: Route | undefined;
   ladder?: RouteLadder;
   attribution: UsageAttribution;
+  promptCache?: PromptCacheOption;
+  promptCacheKey: string;
   keepCount: number;
   reuseLatestUser: boolean;
   lock: ActiveTurnLock;
@@ -770,6 +783,16 @@ export function createChatEngine<Ctx = undefined>(
             ? { ...opts.agent.usageAttribution, sessionId }
             : { scope: "chat", sessionId };
 
+      const resolvedChatOpt =
+        opts.promptCache !== undefined
+          ? typeof opts.promptCache === "function"
+            ? await opts.promptCache(ctx, { sessionId })
+            : opts.promptCache
+          : undefined;
+      const explicitPromptCache =
+        resolvedChatOpt !== undefined ? resolvedChatOpt : opts.agent?.promptCache;
+      const promptCacheKey = await deriveChatPromptCacheKey(lock.scope, sessionId);
+
       return {
         ctx,
         chatRequest,
@@ -780,6 +803,8 @@ export function createChatEngine<Ctx = undefined>(
         route,
         ladder,
         attribution,
+        ...(explicitPromptCache !== undefined ? { promptCache: explicitPromptCache } : {}),
+        promptCacheKey,
         ...cursor,
         lock,
         ...(canonicalRefs !== undefined ? { canonicalRefs } : {}),
@@ -825,6 +850,8 @@ export function createChatEngine<Ctx = undefined>(
       route,
       ladder,
       attribution,
+      promptCache,
+      promptCacheKey,
       keepCount,
       reuseLatestUser,
       lock,
@@ -1023,6 +1050,8 @@ export function createChatEngine<Ctx = undefined>(
           ...(route !== undefined ? { route } : {}),
           ...(ladder !== undefined ? { ladder } : {}),
           attribution,
+          ...(promptCache !== undefined ? { promptCache } : {}),
+          promptCacheKey,
           maxToolSteps,
           signal: turnSignal,
           emit: emitLoopEvent,

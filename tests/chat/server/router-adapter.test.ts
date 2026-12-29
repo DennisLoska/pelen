@@ -203,6 +203,77 @@ describe("defaultRouterStreamAdapter ladder forwarding", () => {
   });
 });
 
+describe("defaultRouterStreamAdapter promptCache and cacheWriteInputTokens", () => {
+  it("forwards promptCache and promptCacheKey onto CompletionRequest when supplied", async () => {
+    const requests: CompletionRequest[] = [];
+    const stream = vi.fn(function* (request: CompletionRequest) {
+      requests.push(request);
+      yield { type: "finish" as const, route: { provider: "p", model: "m" }, reason: "stop" as const };
+    });
+    const router = { stream } as unknown as Router;
+
+    await defaultRouterStreamAdapter({
+      router,
+      messages: [],
+      tools: [],
+      promptCache: { mode: "auto", retention: "extended" },
+      promptCacheKey: "pelen-chat-0123456789abcdef0123456789abcdef",
+      signal: new AbortController().signal,
+      onText: () => {},
+      onReasoning: () => {},
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.promptCache).toEqual({ mode: "auto", retention: "extended" });
+    expect(requests[0]?.promptCacheKey).toBe("pelen-chat-0123456789abcdef0123456789abcdef");
+  });
+
+  it("copies event.usage.cacheWriteInputTokens onto turn.usage and passes it to router.usage.estimate", async () => {
+    const route = { provider: "anthropic", model: "claude-sonnet-4-5" };
+    const eventUsage = {
+      inputTokens: 1_000,
+      outputTokens: 200,
+      totalTokens: 1_200,
+      cachedInputTokens: 100,
+      cacheWriteInputTokens: 400,
+    };
+    const stream = vi.fn(function* () {
+      yield { type: "start" as const, route };
+      yield { type: "text-delta" as const, text: "cached" };
+      yield { type: "finish" as const, route, reason: "stop" as const, usage: eventUsage };
+    });
+    const estimate = vi.fn(() => 0.0063);
+    const router = { stream, usage: { estimate } } as unknown as Router;
+
+    const turn = await defaultRouterStreamAdapter({
+      router,
+      messages: [],
+      tools: [],
+      signal: new AbortController().signal,
+      onText: () => {},
+      onReasoning: () => {},
+    });
+
+    expect(estimate).toHaveBeenCalledWith(
+      "claude-sonnet-4-5",
+      expect.objectContaining({
+        inputTokens: 1_000,
+        outputTokens: 200,
+        cachedInputTokens: 100,
+        cacheWriteInputTokens: 400,
+      }),
+    );
+    expect(turn.usage).toEqual({
+      inputTokens: 1_000,
+      outputTokens: 200,
+      totalTokens: 1_200,
+      cachedInputTokens: 100,
+      cacheWriteInputTokens: 400,
+      estimatedCostUsd: 0.0063,
+    });
+  });
+});
+
 describe("chat engine auth fallback with default Router policy", () => {
   it("falls back to the second Route when the first Route fails with auth", async () => {
     const rig = createTestRouter({

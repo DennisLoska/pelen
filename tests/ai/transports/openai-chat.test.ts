@@ -1556,6 +1556,665 @@ describe("OpenCode Go MissingSessionID exact diagnostic at the Chat transport", 
   });
 });
 
+describe("OpenAIChatTransport prompt caching, retention, and memoization", () => {
+  function setupWithOptions(
+    responses: readonly SyntheticResponse[],
+    options: {
+      models?: readonly ModelDefinition[];
+      providerKind?: "openai" | "opencode-go" | "openai-compatible";
+    } = {},
+  ): { transport: OpenAIChatTransport; recording: RecordingFetch } {
+    const recording = createRecordingFetch(responses);
+    const transport = new OpenAIChatTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: recording.fetch,
+      ...(options.models !== undefined ? { models: options.models } : {}),
+      ...(options.providerKind !== undefined ? { providerKind: options.providerKind } : {}),
+    });
+    return { transport, recording };
+  }
+
+  function okStream(): SyntheticResponse {
+    return sseResponse(streamChunk({ role: "assistant", content: "Hello" }, "stop"), usageChunk());
+  }
+
+  function keyParamReject(): SyntheticResponse {
+    return {
+      status: 400,
+      json: {
+        error: {
+          message: "Unsupported parameter: prompt_cache_key",
+          type: "invalid_request_error",
+          param: "prompt_cache_key",
+          code: "unsupported_parameter",
+        },
+      },
+    };
+  }
+
+  function keyMessageReject(): SyntheticResponse {
+    return {
+      status: 400,
+      json: {
+        error: {
+          message: "Unsupported field prompt_cache_key for this model",
+          type: "invalid_request_error",
+        },
+      },
+    };
+  }
+
+  function retentionParamReject(): SyntheticResponse {
+    return {
+      status: 400,
+      json: {
+        error: {
+          message: "Unsupported parameter: prompt_cache_retention",
+          type: "invalid_request_error",
+          param: "prompt_cache_retention",
+          code: "unsupported_parameter",
+        },
+      },
+    };
+  }
+
+  function retentionMessageReject(): SyntheticResponse {
+    return {
+      status: 400,
+      json: {
+        error: {
+          message: "Unknown parameter: 'prompt_cache_retention' is not supported",
+          type: "invalid_request_error",
+        },
+      },
+    };
+  }
+
+  function bothMessageReject(): SyntheticResponse {
+    return {
+      status: 400,
+      json: {
+        error: {
+          message: "Unsupported parameters: prompt_cache_key and prompt_cache_retention",
+          type: "invalid_request_error",
+        },
+      },
+    };
+  }
+
+  it("forwards prompt_cache_key and omits prompt_cache_retention under default retention (complete and stream)", async () => {
+    const { transport, recording } = setupWithOptions([completionResponse(), okStream()]);
+
+    await transport.complete(
+      requestFor({
+        messages: [{ role: "user", content: "hi" }],
+        promptCacheKey: "cache-default",
+      }),
+    );
+    await collect(
+      transport.stream(
+        requestFor({
+          messages: [{ role: "user", content: "hi" }],
+          promptCache: { mode: "auto", key: "cache-default", retention: "default" },
+        }),
+      ),
+    );
+
+    expect(recording.requests).toHaveLength(2);
+    const completeBody = bodyOf(requestAt(recording.requests, 0));
+    expect(completeBody.prompt_cache_key).toBe("cache-default");
+    expect(completeBody.prompt_cache_retention).toBeUndefined();
+
+    const streamBody = bodyOf(requestAt(recording.requests, 1));
+    expect(streamBody.prompt_cache_key).toBe("cache-default");
+    expect(streamBody.prompt_cache_retention).toBeUndefined();
+    recording.assertExhausted();
+  });
+
+  it("sends prompt_cache_retention '24h' for extended retention in both complete and stream", async () => {
+    const { transport, recording } = setupWithOptions([completionResponse(), okStream()]);
+
+    await transport.complete(
+      requestFor({
+        messages: [{ role: "user", content: "hi" }],
+        promptCache: { mode: "auto", retention: "extended" },
+      }),
+    );
+    await collect(
+      transport.stream(
+        requestFor({
+          messages: [{ role: "user", content: "hi" }],
+          promptCacheKey: "cache-ext",
+          promptCache: { mode: "auto", retention: "extended" },
+        }),
+      ),
+    );
+
+    expect(recording.requests).toHaveLength(2);
+    const completeBody = bodyOf(requestAt(recording.requests, 0));
+    expect(completeBody.prompt_cache_retention).toBe("24h");
+    expect(completeBody.prompt_cache_key).toBeUndefined();
+
+    const streamBody = bodyOf(requestAt(recording.requests, 1));
+    expect(streamBody.prompt_cache_retention).toBe("24h");
+    expect(streamBody.prompt_cache_key).toBe("cache-ext");
+    recording.assertExhausted();
+  });
+
+  it("suppresses both prompt_cache_key and prompt_cache_retention for promptCache false, mode off, and capabilities.promptCache false", async () => {
+    const { transport, recording } = setupWithOptions(
+      [
+        completionResponse(),
+        okStream(),
+        completionResponse(),
+        okStream(),
+        completionResponse(),
+        okStream(),
+      ],
+      {
+        models: [
+          {
+            id: "no-cache-model",
+            capabilities: { promptCache: false },
+          },
+        ],
+      },
+    );
+
+    await transport.complete(
+      requestFor({
+        messages: [{ role: "user", content: "hi" }],
+        promptCacheKey: "cache-1",
+        promptCache: false,
+      }),
+    );
+    await collect(
+      transport.stream(
+        requestFor({
+          messages: [{ role: "user", content: "hi" }],
+          promptCacheKey: "cache-1",
+          promptCache: false,
+        }),
+      ),
+    );
+
+    await transport.complete(
+      requestFor({
+        messages: [{ role: "user", content: "hi" }],
+        promptCacheKey: "cache-2",
+        promptCache: { mode: "off", key: "cache-2", retention: "extended" },
+      }),
+    );
+    await collect(
+      transport.stream(
+        requestFor({
+          messages: [{ role: "user", content: "hi" }],
+          promptCacheKey: "cache-2",
+          promptCache: { mode: "off", key: "cache-2", retention: "extended" },
+        }),
+      ),
+    );
+
+    const noCacheRoute: Route = { provider: "openai", model: "no-cache-model" };
+    await transport.complete(
+      requestFor(
+        {
+          messages: [{ role: "user", content: "hi" }],
+          promptCacheKey: "cache-3",
+          promptCache: { mode: "auto", key: "cache-3", retention: "extended" },
+        },
+        { route: noCacheRoute },
+      ),
+    );
+    await collect(
+      transport.stream(
+        requestFor(
+          {
+            messages: [{ role: "user", content: "hi" }],
+            promptCacheKey: "cache-3",
+            promptCache: { mode: "auto", key: "cache-3", retention: "extended" },
+          },
+          { route: noCacheRoute },
+        ),
+      ),
+    );
+
+    expect(recording.requests).toHaveLength(6);
+    for (const recorded of recording.requests) {
+      const body = bodyOf(recorded);
+      expect(body.prompt_cache_key).toBeUndefined();
+      expect(body.prompt_cache_retention).toBeUndefined();
+    }
+    recording.assertExhausted();
+  });
+
+  it("suppresses prompt_cache_key when capabilities.promptCacheKey is false while keeping prompt_cache_retention", async () => {
+    const { transport, recording } = setupWithOptions([completionResponse(), okStream()], {
+      models: [
+        {
+          id: "gpt-4.1",
+          capabilities: { promptCacheKey: false },
+        },
+      ],
+    });
+
+    await transport.complete(
+      requestFor({
+        messages: [{ role: "user", content: "hi" }],
+        promptCacheKey: "cache-suppressed",
+        promptCache: { mode: "auto", retention: "extended" },
+      }),
+    );
+    await collect(
+      transport.stream(
+        requestFor({
+          messages: [{ role: "user", content: "hi" }],
+          promptCacheKey: "cache-suppressed",
+          promptCache: { mode: "auto", retention: "extended" },
+        }),
+      ),
+    );
+
+    expect(recording.requests).toHaveLength(2);
+    for (const recorded of recording.requests) {
+      const body = bodyOf(recorded);
+      expect(body.prompt_cache_key).toBeUndefined();
+      expect(body.prompt_cache_retention).toBe("24h");
+    }
+    recording.assertExhausted();
+  });
+
+  it.each([
+    { label: "error.param", rejectResponse: keyParamReject },
+    { label: "error.message without param", rejectResponse: keyMessageReject },
+  ] as const)(
+    "retries and memoizes prompt_cache_key rejection via $label (complete and stream)",
+    async ({ rejectResponse }) => {
+      const completeCase = setupWithOptions([
+        rejectResponse(),
+        completionResponse(),
+        completionResponse(),
+      ]);
+      const req: CompletionRequest = {
+        messages: [{ role: "user", content: "hi" }],
+        promptCacheKey: "cache-key",
+      };
+
+      const first = await completeCase.transport.complete(requestFor(req));
+      expect(first.text).toBe("Hello");
+      expect(completeCase.recording.requests).toHaveLength(2);
+      expect(bodyOf(requestAt(completeCase.recording.requests, 0)).prompt_cache_key).toBe(
+        "cache-key",
+      );
+      expect(bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_key).toBeUndefined();
+
+      const second = await completeCase.transport.complete(requestFor(req));
+      expect(second.text).toBe("Hello");
+      expect(completeCase.recording.requests).toHaveLength(3);
+      expect(bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_key).toBeUndefined();
+      completeCase.recording.assertExhausted();
+
+      const streamCase = setupWithOptions([rejectResponse(), okStream(), okStream()]);
+      const firstEvents = await collect(streamCase.transport.stream(requestFor(req)));
+      expect(textOf(firstEvents)).toBe("Hello");
+      expect(streamCase.recording.requests).toHaveLength(2);
+      expect(bodyOf(requestAt(streamCase.recording.requests, 0)).prompt_cache_key).toBe(
+        "cache-key",
+      );
+      expect(bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_key).toBeUndefined();
+
+      const secondEvents = await collect(streamCase.transport.stream(requestFor(req)));
+      expect(textOf(secondEvents)).toBe("Hello");
+      expect(streamCase.recording.requests).toHaveLength(3);
+      expect(bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_key).toBeUndefined();
+      streamCase.recording.assertExhausted();
+    },
+  );
+
+  it.each([
+    { label: "error.param", rejectResponse: retentionParamReject },
+    { label: "error.message without param", rejectResponse: retentionMessageReject },
+  ] as const)(
+    "retries and memoizes prompt_cache_retention rejection via $label while preserving prompt_cache_key (complete and stream)",
+    async ({ rejectResponse }) => {
+      const req: CompletionRequest = {
+        messages: [{ role: "user", content: "hi" }],
+        promptCacheKey: "cache-key",
+        promptCache: { mode: "auto", retention: "extended" },
+      };
+
+      const completeCase = setupWithOptions([
+        rejectResponse(),
+        completionResponse(),
+        completionResponse(),
+      ]);
+
+      const first = await completeCase.transport.complete(requestFor(req));
+      expect(first.text).toBe("Hello");
+      expect(completeCase.recording.requests).toHaveLength(2);
+      expect(bodyOf(requestAt(completeCase.recording.requests, 0))).toMatchObject({
+        prompt_cache_key: "cache-key",
+        prompt_cache_retention: "24h",
+      });
+      expect(bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_key).toBe(
+        "cache-key",
+      );
+      expect(
+        bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_retention,
+      ).toBeUndefined();
+
+      const second = await completeCase.transport.complete(requestFor(req));
+      expect(second.text).toBe("Hello");
+      expect(completeCase.recording.requests).toHaveLength(3);
+      expect(bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_key).toBe(
+        "cache-key",
+      );
+      expect(
+        bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_retention,
+      ).toBeUndefined();
+      completeCase.recording.assertExhausted();
+
+      const streamCase = setupWithOptions([rejectResponse(), okStream(), okStream()]);
+
+      const firstEvents = await collect(streamCase.transport.stream(requestFor(req)));
+      expect(textOf(firstEvents)).toBe("Hello");
+      expect(streamCase.recording.requests).toHaveLength(2);
+      expect(bodyOf(requestAt(streamCase.recording.requests, 0))).toMatchObject({
+        prompt_cache_key: "cache-key",
+        prompt_cache_retention: "24h",
+      });
+      expect(bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_key).toBe(
+        "cache-key",
+      );
+      expect(
+        bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_retention,
+      ).toBeUndefined();
+
+      const secondEvents = await collect(streamCase.transport.stream(requestFor(req)));
+      expect(textOf(secondEvents)).toBe("Hello");
+      expect(streamCase.recording.requests).toHaveLength(3);
+      expect(bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_key).toBe(
+        "cache-key",
+      );
+      expect(
+        bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_retention,
+      ).toBeUndefined();
+      streamCase.recording.assertExhausted();
+    },
+  );
+
+  it("drops both prompt_cache_key and prompt_cache_retention in one retry on simultaneous rejection and memoizes both (complete and stream)", async () => {
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "hi" }],
+      promptCacheKey: "cache-key",
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    const completeCase = setupWithOptions([
+      bothMessageReject(),
+      completionResponse(),
+      completionResponse(),
+    ]);
+    const first = await completeCase.transport.complete(requestFor(req));
+    expect(first.text).toBe("Hello");
+    expect(completeCase.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(completeCase.recording.requests, 0))).toMatchObject({
+      prompt_cache_key: "cache-key",
+      prompt_cache_retention: "24h",
+    });
+    expect(bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_retention,
+    ).toBeUndefined();
+
+    const second = await completeCase.transport.complete(requestFor(req));
+    expect(second.text).toBe("Hello");
+    expect(completeCase.recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_retention,
+    ).toBeUndefined();
+    completeCase.recording.assertExhausted();
+
+    const streamCase = setupWithOptions([bothMessageReject(), okStream(), okStream()]);
+    const firstEvents = await collect(streamCase.transport.stream(requestFor(req)));
+    expect(textOf(firstEvents)).toBe("Hello");
+    expect(streamCase.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_retention,
+    ).toBeUndefined();
+
+    const secondEvents = await collect(streamCase.transport.stream(requestFor(req)));
+    expect(textOf(secondEvents)).toBe("Hello");
+    expect(streamCase.recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_retention,
+    ).toBeUndefined();
+    streamCase.recording.assertExhausted();
+  });
+
+  it("handles sequential rejection of prompt_cache_retention then prompt_cache_key in 3 requests and memoizes both (complete and stream)", async () => {
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "hi" }],
+      promptCacheKey: "cache-key",
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    const completeCase = setupWithOptions([
+      retentionParamReject(),
+      keyParamReject(),
+      completionResponse(),
+      completionResponse(),
+    ]);
+
+    const first = await completeCase.transport.complete(requestFor(req));
+    expect(first.text).toBe("Hello");
+    expect(completeCase.recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(completeCase.recording.requests, 0))).toMatchObject({
+      prompt_cache_key: "cache-key",
+      prompt_cache_retention: "24h",
+    });
+    expect(bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_key).toBe(
+      "cache-key",
+    );
+    expect(
+      bodyOf(requestAt(completeCase.recording.requests, 1)).prompt_cache_retention,
+    ).toBeUndefined();
+    expect(bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(completeCase.recording.requests, 2)).prompt_cache_retention,
+    ).toBeUndefined();
+
+    const second = await completeCase.transport.complete(requestFor(req));
+    expect(second.text).toBe("Hello");
+    expect(completeCase.recording.requests).toHaveLength(4);
+    expect(bodyOf(requestAt(completeCase.recording.requests, 3)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(completeCase.recording.requests, 3)).prompt_cache_retention,
+    ).toBeUndefined();
+    completeCase.recording.assertExhausted();
+
+    const streamCase = setupWithOptions([
+      retentionMessageReject(),
+      keyMessageReject(),
+      okStream(),
+      okStream(),
+    ]);
+
+    const firstEvents = await collect(streamCase.transport.stream(requestFor(req)));
+    expect(textOf(firstEvents)).toBe("Hello");
+    expect(streamCase.recording.requests).toHaveLength(3);
+    expect(bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_key).toBe("cache-key");
+    expect(
+      bodyOf(requestAt(streamCase.recording.requests, 1)).prompt_cache_retention,
+    ).toBeUndefined();
+    expect(bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(streamCase.recording.requests, 2)).prompt_cache_retention,
+    ).toBeUndefined();
+
+    const secondEvents = await collect(streamCase.transport.stream(requestFor(req)));
+    expect(textOf(secondEvents)).toBe("Hello");
+    expect(streamCase.recording.requests).toHaveLength(4);
+    expect(bodyOf(requestAt(streamCase.recording.requests, 3)).prompt_cache_key).toBeUndefined();
+    expect(
+      bodyOf(requestAt(streamCase.recording.requests, 3)).prompt_cache_retention,
+    ).toBeUndefined();
+    streamCase.recording.assertExhausted();
+  });
+
+  it("fails immediately on non-cache HTTP 400 without mutating the cache memo (complete and stream)", async () => {
+    const nonCache400: SyntheticResponse = {
+      status: 400,
+      json: {
+        error: {
+          message: "messages cannot be empty",
+          type: "invalid_request_error",
+          param: "messages",
+          code: "invalid_value",
+        },
+      },
+    };
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "hi" }],
+      promptCacheKey: "cache-key",
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    const completeCase = setupWithOptions([nonCache400, completionResponse()]);
+    const completeErr = await completeCase.transport
+      .complete(requestFor(req))
+      .catch((caught: unknown) => caught);
+    expect(completeErr).toBeInstanceOf(PelenError);
+    expect((completeErr as PelenError).code).toBe("invalid_request");
+    expect(completeCase.recording.requests).toHaveLength(1);
+
+    await completeCase.transport.complete(requestFor(req));
+    expect(completeCase.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(completeCase.recording.requests, 1))).toMatchObject({
+      prompt_cache_key: "cache-key",
+      prompt_cache_retention: "24h",
+    });
+    completeCase.recording.assertExhausted();
+
+    const streamCase = setupWithOptions([nonCache400, okStream()]);
+    const streamErr = await collect(streamCase.transport.stream(requestFor(req))).catch(
+      (caught: unknown) => caught,
+    );
+    expect(streamErr).toBeInstanceOf(PelenError);
+    expect((streamErr as PelenError).code).toBe("invalid_request");
+    expect(streamCase.recording.requests).toHaveLength(1);
+
+    await collect(streamCase.transport.stream(requestFor(req)));
+    expect(streamCase.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(streamCase.recording.requests, 1))).toMatchObject({
+      prompt_cache_key: "cache-key",
+      prompt_cache_retention: "24h",
+    });
+    streamCase.recording.assertExhausted();
+  });
+
+  it("preserves OpenCode Go MissingSessionID precedence over prompt_cache_retention rejection without retry or memoization (complete and stream)", async () => {
+    const goRoute: Route = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
+    const missingSessionWithRetention: SyntheticResponse = {
+      status: 400,
+      json: {
+        type: "MissingSessionID",
+        error: {
+          type: "invalid_request_error",
+          param: "prompt_cache_retention",
+          code: "unsupported_parameter",
+          message: "Unsupported parameter: prompt_cache_retention",
+        },
+      },
+    };
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "hi" }],
+      promptCacheKey: "cache-go",
+      promptCache: { mode: "auto", retention: "extended" },
+    };
+
+    const completeCase = setupWithOptions(
+      [missingSessionWithRetention, completionResponse()],
+      { providerKind: "opencode-go" },
+    );
+    const completeErr = await completeCase.transport
+      .complete(requestFor(req, { route: goRoute }))
+      .catch((caught: unknown) => caught);
+    expect(completeErr).toBeInstanceOf(PelenError);
+    expect(completeErr).toMatchObject({ code: "configuration", status: 400 });
+    expect(completeCase.recording.requests).toHaveLength(1);
+
+    await completeCase.transport.complete(requestFor(req, { route: goRoute }));
+    expect(completeCase.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(completeCase.recording.requests, 1))).toMatchObject({
+      prompt_cache_key: "cache-go",
+      prompt_cache_retention: "24h",
+    });
+    completeCase.recording.assertExhausted();
+
+    const streamCase = setupWithOptions([missingSessionWithRetention, okStream()], {
+      providerKind: "opencode-go",
+    });
+    const streamErr = await collect(
+      streamCase.transport.stream(requestFor(req, { route: goRoute })),
+    ).catch((caught: unknown) => caught);
+    expect(streamErr).toBeInstanceOf(PelenError);
+    expect(streamErr).toMatchObject({ code: "configuration", status: 400 });
+    expect(streamCase.recording.requests).toHaveLength(1);
+
+    await collect(streamCase.transport.stream(requestFor(req, { route: goRoute })));
+    expect(streamCase.recording.requests).toHaveLength(2);
+    expect(bodyOf(requestAt(streamCase.recording.requests, 1))).toMatchObject({
+      prompt_cache_key: "cache-go",
+      prompt_cache_retention: "24h",
+    });
+    streamCase.recording.assertExhausted();
+  });
+
+  it("evicts the oldest entry after 256 distinct models in FIFO order", async () => {
+    const responses: SyntheticResponse[] = [];
+    // model-0 through model-256 (257 distinct models): each rejects prompt_cache_key then succeeds
+    for (let i = 0; i <= 256; i += 1) {
+      responses.push(keyParamReject(), completionResponse());
+    }
+    // Follow-up calls: model-0 (evicted -> sends key), model-1 (still memoized -> omits key)
+    responses.push(completionResponse(), completionResponse());
+
+    const { transport, recording } = setupWithOptions(responses);
+    const req: CompletionRequest = {
+      messages: [{ role: "user", content: "hi" }],
+      promptCacheKey: "cache-fifo",
+    };
+
+    for (let i = 0; i <= 256; i += 1) {
+      const modelRoute: Route = { provider: "openai", model: `model-${i}` };
+      await transport.complete(requestFor(req, { route: modelRoute }));
+    }
+
+    const beforeFollowUps = recording.requests.length;
+    expect(beforeFollowUps).toBe(257 * 2);
+
+    await transport.complete(
+      requestFor(req, { route: { provider: "openai", model: "model-0" } }),
+    );
+    expect(bodyOf(requestAt(recording.requests, beforeFollowUps)).prompt_cache_key).toBe(
+      "cache-fifo",
+    );
+
+    await transport.complete(
+      requestFor(req, { route: { provider: "openai", model: "model-1" } }),
+    );
+    expect(
+      bodyOf(requestAt(recording.requests, beforeFollowUps + 1)).prompt_cache_key,
+    ).toBeUndefined();
+    recording.assertExhausted();
+  });
+});
+
 describe("OpenAIChatTransport lazy start and in-stream SSE error classification", () => {
   it("does not emit start on a role-only prelude chunk before an in-stream SSE error", async () => {
     const { transport } = setup([

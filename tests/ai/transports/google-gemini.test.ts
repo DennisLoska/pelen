@@ -1825,3 +1825,150 @@ describe("GoogleGeminiTransport.probe", () => {
     expect(stub.requests).toHaveLength(0);
   });
 });
+
+describe("GoogleGeminiTransport implicit prompt caching", () => {
+  const promptCacheVariants: readonly {
+    label: string;
+    request: Partial<CompletionRequest>;
+  }[] = [
+    { label: "promptCache: true", request: { promptCache: true } },
+    { label: "promptCache: false", request: { promptCache: false } },
+    { label: "promptCache: 'off'", request: { promptCache: "off" } },
+    {
+      label: "promptCache object with key and extended retention",
+      request: { promptCache: { mode: "auto", key: "k", retention: "extended" } },
+    },
+    { label: "promptCacheKey: 'k'", request: { promptCacheKey: "k" } },
+  ];
+
+  it.each(promptCacheVariants)(
+    "never injects vendor-invalid cache fields for $label (complete and stream)",
+    async ({ request }) => {
+      const { transport, stub } = setup([
+        jsonEntry(basicCompletion),
+        sseEntry([
+          {
+            candidates: [{ content: { parts: [{ text: "Hi" }] }, finishReason: "STOP" }],
+          },
+        ]),
+      ]);
+
+      const payload: CompletionRequest = {
+        messages: [
+          { role: "system", content: "You are helpful." },
+          { role: "user", content: "Hello" },
+        ],
+        ...request,
+      };
+
+      await transport.complete(requestFor(payload));
+      await collect(transport.stream(requestFor(payload)));
+
+      expect(stub.requests).toHaveLength(2);
+      for (const recorded of stub.requests) {
+        const body = bodyOf(recorded);
+        const raw = recorded.rawBody ?? "";
+        expect(body.prompt_cache_key).toBeUndefined();
+        expect(body.prompt_cache_retention).toBeUndefined();
+        expect(body.cache_control).toBeUndefined();
+        expect(body.cachedContent).toBeUndefined();
+        expect(raw).not.toContain("prompt_cache_key");
+        expect(raw).not.toContain("prompt_cache_retention");
+        expect(raw).not.toContain("cache_control");
+        expect(raw).not.toContain("cachedContent");
+      }
+      stub.assertExhausted();
+    },
+  );
+
+  it("emits byte-identical JSON request bodies for repeated calls with identical system, tools, and messages", async () => {
+    const { transport, stub } = setup([
+      jsonEntry(basicCompletion),
+      jsonEntry(basicCompletion),
+      sseEntry([
+        { candidates: [{ content: { parts: [{ text: "One" }] }, finishReason: "STOP" }] },
+      ]),
+      sseEntry([
+        { candidates: [{ content: { parts: [{ text: "Two" }] }, finishReason: "STOP" }] },
+      ]),
+    ]);
+
+    const sharedRequest: CompletionRequest = {
+      messages: [
+        { role: "system", content: "Follow instructions carefully." },
+        { role: "user", content: "What is the weather in Paris?" },
+      ],
+      tools: [weatherTool],
+      toolChoice: "auto",
+      maxTokens: 128,
+      temperature: 0.1,
+      promptCache: { mode: "auto", key: "stable-key", retention: "extended" },
+    };
+
+    await transport.complete(requestFor(sharedRequest));
+    await transport.complete(requestFor(sharedRequest));
+    await collect(transport.stream(requestFor(sharedRequest)));
+    await collect(transport.stream(requestFor(sharedRequest)));
+
+    expect(stub.requests).toHaveLength(4);
+    const completeBody1 = requestAt(stub, 0).rawBody;
+    const completeBody2 = requestAt(stub, 1).rawBody;
+    const streamBody1 = requestAt(stub, 2).rawBody;
+    const streamBody2 = requestAt(stub, 3).rawBody;
+
+    expect(completeBody1).toBeDefined();
+    expect(completeBody1).toBe(completeBody2);
+    expect(streamBody1).toBe(streamBody2);
+    expect(completeBody1).toBe(streamBody1);
+    stub.assertExhausted();
+  });
+
+  it("maps usageMetadata.cachedContentTokenCount to usage.cachedInputTokens for complete and stream", async () => {
+    const { transport, stub } = setup([
+      jsonEntry({
+        candidates: [
+          { content: { parts: [{ text: "Cached answer" }] }, finishReason: "STOP" },
+        ],
+        usageMetadata: {
+          promptTokenCount: 2048,
+          candidatesTokenCount: 32,
+          cachedContentTokenCount: 1800,
+          totalTokenCount: 2080,
+        },
+      }),
+      sseEntry([
+        {
+          candidates: [{ content: { parts: [{ text: "Cached stream" }] }, finishReason: "STOP" }],
+          usageMetadata: {
+            promptTokenCount: 2048,
+            candidatesTokenCount: 32,
+            cachedContentTokenCount: 1800,
+            totalTokenCount: 2080,
+          },
+        },
+      ]),
+    ]);
+
+    const completion = await transport.complete(
+      requestFor({ messages: [{ role: "user", content: "Hello" }] }),
+    );
+    expect(completion.usage).toEqual({
+      inputTokens: 2048,
+      outputTokens: 32,
+      cachedInputTokens: 1800,
+      totalTokens: 2080,
+    });
+
+    const events = await collect(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "Hello" }] })),
+    );
+    const finish = finishesOf(events)[0];
+    expect(finish?.usage).toEqual({
+      inputTokens: 2048,
+      outputTokens: 32,
+      cachedInputTokens: 1800,
+      totalTokens: 2080,
+    });
+    stub.assertExhausted();
+  });
+});

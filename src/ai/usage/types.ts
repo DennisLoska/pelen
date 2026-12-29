@@ -10,6 +10,8 @@ export interface ModelPricing {
   readonly outputPerMillionUsd: number;
   /** Price per million cached input tokens; the input price applies when omitted. */
   readonly cachedInputPerMillionUsd?: number;
+  /** Price per million input tokens written to the Prompt Cache; defaults to `inputPerMillionUsd` when omitted (built-in Anthropic rates use 5-minute TTL writes, override for 1-hour TTL writes). */
+  readonly cacheWritePerMillionUsd?: number;
 }
 
 /**
@@ -78,6 +80,8 @@ export interface UsageRecord {
   readonly outputTokens: number;
   /** Cached subset of `inputTokens`, when reported. */
   readonly cachedInputTokens?: number;
+  /** Input tokens written to a Prompt Cache, when reported. */
+  readonly cacheWriteInputTokens?: number;
   /** Estimated cost in US dollars; `0` for Models without pricing. */
   readonly estimatedCostUsd: number;
   /** Epoch milliseconds at which the completion finished. */
@@ -110,6 +114,8 @@ export interface UsageSummary {
 export interface UsageTotals extends UsageSummary {
   /** Sum of cached input tokens across matching records that reported them. */
   readonly cachedInputTokens?: number;
+  /** Sum of input tokens written to a Prompt Cache across matching records that reported them; omitted when no matching record reports it. */
+  readonly cacheWriteInputTokens?: number;
   /** Sum of input and output tokens (`inputTokens + outputTokens`). */
   readonly totalTokens: number;
   /** Number of matching records whose Model lacked a known pricing entry. */
@@ -274,12 +280,15 @@ export interface RouterUsage {
   /**
    * Estimates USD cost for a Model using the Router's effective pricing table.
    * @param model - Exact Model ID to look up in the pricing table.
-   * @param usage - Input, output and optional cached input token counts.
+   * @param usage - Input, output, optional cached input and optional cache write input token counts.
    * @returns Estimated cost in US dollars, or `undefined` when pricing is unknown or token counts are invalid.
    */
   estimate(
     model: string,
-    usage: Pick<Usage, "inputTokens" | "outputTokens" | "cachedInputTokens">,
+    usage: Pick<
+      Usage,
+      "inputTokens" | "outputTokens" | "cachedInputTokens" | "cacheWriteInputTokens"
+    >,
   ): number | undefined;
 }
 

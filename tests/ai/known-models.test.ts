@@ -156,8 +156,8 @@ describe("Known Models", () => {
     ["gemini-3.8-flash", { inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5, cachedInputPerMillionUsd: 0.15 }],
     ["gemini-3.5-flash", { inputPerMillionUsd: 1.5, outputPerMillionUsd: 9, cachedInputPerMillionUsd: 0.15 }],
     ["gemini-4-argon", { inputPerMillionUsd: 4, outputPerMillionUsd: 20, cachedInputPerMillionUsd: 0.2 }],
-    ["gemini-2.5-pro", { inputPerMillionUsd: 1.25, outputPerMillionUsd: 10 }],
-    ["gemini-2.5-flash", { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 }],
+    ["gemini-2.5-pro", { inputPerMillionUsd: 1.25, outputPerMillionUsd: 10, cachedInputPerMillionUsd: 0.125 }],
+    ["gemini-2.5-flash", { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5, cachedInputPerMillionUsd: 0.03 }],
     ["gemini-2.5-flash-lite", { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.4, cachedInputPerMillionUsd: 0.01 }],
   ])("prices %s at its paid-tier rates", (id, expected) => {
     expect(DEFAULT_MODEL_PRICING[id]).toEqual(expected);

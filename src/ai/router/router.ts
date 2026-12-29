@@ -8,6 +8,7 @@ import {
   ModelNotAllowedError,
   RoutesExhaustedError,
 } from "../errors.js";
+import { isValidPromptCacheOption, resolvePromptCache } from "../prompt-cache.js";
 import { describeMissingCredential } from "../providers/credentials.js";
 import { createRuntimeProvider } from "../providers/index.js";
 import type { RuntimeProvider } from "../providers/index.js";
@@ -433,12 +434,32 @@ class RequestRun {
   }
 
   async prepare(candidate: Candidate, request: CompletionRequest, signal: AbortSignal): Promise<Attempt> {
+    if (request.promptCache !== undefined && !isValidPromptCacheOption(request.promptCache)) {
+      throw new PelenError("invalid_request", { hint: "Invalid promptCache option." });
+    }
     const { route, provider, runtime } = candidate;
     const transport = await cancellable(() => runtime.transportFor(route, provider.kind === "opencode-go" ? { session: request.session } : undefined), signal);
     const headers = mergeHeaders(this.config.headers, provider.headers, request.headers);
+    const resolvedPromptCache = resolvePromptCache({
+      router: this.config.promptCache,
+      provider: provider.promptCache,
+      request: request.promptCache,
+      requestKey: request.promptCacheKey,
+    });
     // The transport owns authentication, only OpenCode Go owns a session, and attribution is local-only.
-    const { session, ...rest } = request;
-    const scopedRequest = { ...rest, ...(provider.kind === "opencode-go" && session !== undefined ? { session } : {}), headers };
+    const scopedRequest: CompletionRequest = {
+      ...request,
+      headers,
+      promptCache: resolvedPromptCache,
+    };
+    if (provider.kind !== "opencode-go" || scopedRequest.session === undefined) {
+      delete scopedRequest.session;
+    }
+    if (resolvedPromptCache.mode === "auto" && resolvedPromptCache.key !== undefined) {
+      scopedRequest.promptCacheKey = resolvedPromptCache.key;
+    } else {
+      delete scopedRequest.promptCacheKey;
+    }
     delete scopedRequest.attribution;
     return { transport, request: { route, request: scopedRequest, signal, headers } };
   }
@@ -691,12 +712,19 @@ export function createRouter(input: RouterConfig): Router {
       usage.cachedInputTokens >= 0
         ? usage.cachedInputTokens
         : undefined;
+    const cacheWriteInputTokens =
+      typeof usage?.cacheWriteInputTokens === "number" &&
+      Number.isFinite(usage.cacheWriteInputTokens) &&
+      usage.cacheWriteInputTokens >= 0
+        ? usage.cacheWriteInputTokens
+        : undefined;
     const { costUsd: estimatedCostUsd, pricingKnown } = resolveUsageCostUsd(
       route.model,
       inputTokens,
       outputTokens,
       effectivePricing,
       cachedInputTokens,
+      cacheWriteInputTokens,
     );
     try {
       await usageLedger.record({
@@ -705,6 +733,7 @@ export function createRouter(input: RouterConfig): Router {
         inputTokens,
         outputTokens,
         ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
         estimatedCostUsd,
         timestamp: config.clock.now(),
         ...(attribution !== undefined ? { attribution } : {}),
@@ -722,8 +751,11 @@ export function createRouter(input: RouterConfig): Router {
     clock: config.clock,
   });
   const memo: StructuredCapabilityMemo = new Map();
-  const runFor = (options: RequestOptions): RequestRun =>
-    new RequestRun(
+  const runFor = (options: RequestOptions): RequestRun => {
+    if (options.promptCache !== undefined && !isValidPromptCacheOption(options.promptCache)) {
+      throw new PelenError("invalid_request", { hint: "Invalid promptCache option." });
+    }
+    return new RequestRun(
       config,
       runtimes,
       cooldowns,
@@ -735,6 +767,7 @@ export function createRouter(input: RouterConfig): Router {
       isBudgetBlocked,
       recordUsage,
     );
+  };
 
   async function execute<T>(
     options: RequestOptions,

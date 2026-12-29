@@ -8,6 +8,8 @@ import {
   evaluateProviderBudget,
   memoryUsageLedger,
   pelen,
+  PelenError,
+  resolveUsageCostUsd,
   RoutesExhaustedError,
 } from "../../src/ai/index.js";
 import type { BudgetPolicy, ProviderPricingTable } from "../../src/ai/index.js";
@@ -45,6 +47,156 @@ describe("DEFAULT_MODEL_PRICING and estimateUsageCostUsd", () => {
     const withCache = estimateUsageCostUsd("custom-model", 1_000_000, 500_000, pricing, 500_000);
     expect(withCache).toBeLessThan(uncached);
     expect(withCache).toBeCloseTo(16, 6);
+  });
+
+  it("bills uncachedInput, cachedInputTokens, and cacheWriteInputTokens at their respective rates", () => {
+    const pricing: ProviderPricingTable = {
+      "cache-write-model": {
+        inputPerMillionUsd: 10,
+        outputPerMillionUsd: 20,
+        cachedInputPerMillionUsd: 2,
+        cacheWritePerMillionUsd: 12.5,
+      },
+      "no-write-rate-model": {
+        inputPerMillionUsd: 10,
+        outputPerMillionUsd: 20,
+        cachedInputPerMillionUsd: 2,
+      },
+    };
+
+    // uncached = 500k ($5), cached = 200k ($0.4), cacheWrite = 300k ($3.75), output = 500k ($10) => $19.15
+    const resolved = resolveUsageCostUsd(
+      "cache-write-model",
+      1_000_000,
+      500_000,
+      pricing,
+      200_000,
+      300_000,
+    );
+    expect(resolved.pricingKnown).toBe(true);
+    expect(resolved.costUsd).toBeCloseTo(19.15, 6);
+    expect(
+      estimateUsageCostUsd("cache-write-model", 1_000_000, 500_000, pricing, 200_000, 300_000),
+    ).toBeCloseTo(19.15, 6);
+
+    // When cacheWritePerMillionUsd is omitted, cacheWriteInputTokens defaults to inputPerMillionUsd
+    // uncached = 500k ($5), cached = 200k ($0.4), cacheWrite = 300k ($3) => $8.4
+    const fallbackResolved = resolveUsageCostUsd(
+      "no-write-rate-model",
+      1_000_000,
+      0,
+      pricing,
+      200_000,
+      300_000,
+    );
+    expect(fallbackResolved.pricingKnown).toBe(true);
+    expect(fallbackResolved.costUsd).toBeCloseTo(8.4, 6);
+    expect(
+      estimateUsageCostUsd("no-write-rate-model", 1_000_000, 0, pricing, 200_000, 300_000),
+    ).toBeCloseTo(8.4, 6);
+  });
+
+  it("clamps cachedInputTokens and cacheWriteInputTokens so uncachedInput never goes negative", () => {
+    const pricing: ProviderPricingTable = {
+      "cache-write-model": {
+        inputPerMillionUsd: 10,
+        outputPerMillionUsd: 20,
+        cachedInputPerMillionUsd: 2,
+        cacheWritePerMillionUsd: 12.5,
+      },
+    };
+
+    // cached (700k) + cacheWrite (600k) > input (1M): safeCached = 700k, safeCacheWrite = 300k, uncached = 0
+    // 0.7 * 2 + 0.3 * 12.5 = 1.4 + 3.75 = 5.15
+    const clampedWrite = resolveUsageCostUsd(
+      "cache-write-model",
+      1_000_000,
+      0,
+      pricing,
+      700_000,
+      600_000,
+    );
+    expect(clampedWrite.costUsd).toBeCloseTo(5.15, 6);
+    expect(
+      estimateUsageCostUsd("cache-write-model", 1_000_000, 0, pricing, 700_000, 600_000),
+    ).toBeCloseTo(5.15, 6);
+
+    // cached (1.5M) > input (1M): safeCached = 1M, safeCacheWrite = 0, uncached = 0 => 1.0 * 2 = 2
+    const clampedCached = resolveUsageCostUsd(
+      "cache-write-model",
+      1_000_000,
+      0,
+      pricing,
+      1_500_000,
+      400_000,
+    );
+    expect(clampedCached.costUsd).toBeCloseTo(2, 6);
+  });
+
+  it("sanitizes negative, NaN, and Infinity cache token counts to 0", () => {
+    const pricing: ProviderPricingTable = {
+      "cache-write-model": {
+        inputPerMillionUsd: 10,
+        outputPerMillionUsd: 20,
+        cachedInputPerMillionUsd: 2,
+        cacheWritePerMillionUsd: 12.5,
+      },
+    };
+
+    for (const invalid of [-500_000, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      // safeCacheWrite = 0, safeCached = 200k, uncached = 800k => 0.8 * 10 + 0.2 * 2 = 8.4
+      expect(
+        resolveUsageCostUsd("cache-write-model", 1_000_000, 0, pricing, 200_000, invalid).costUsd,
+      ).toBeCloseTo(8.4, 6);
+      expect(
+        estimateUsageCostUsd("cache-write-model", 1_000_000, 0, pricing, 200_000, invalid),
+      ).toBeCloseTo(8.4, 6);
+
+      // safeCached = 0, safeCacheWrite = 300k, uncached = 700k => 0.7 * 10 + 0.3 * 12.5 = 10.75
+      expect(
+        resolveUsageCostUsd("cache-write-model", 1_000_000, 0, pricing, invalid, 300_000).costUsd,
+      ).toBeCloseTo(10.75, 6);
+    }
+  });
+
+  it("includes Gemini cached input rates and Anthropic 5-minute cache write rates in DEFAULT_MODEL_PRICING", () => {
+    expect(DEFAULT_MODEL_PRICING["gemini-2.5-pro"]?.cachedInputPerMillionUsd).toBe(0.125);
+    expect(DEFAULT_MODEL_PRICING["gemini-2.5-flash"]?.cachedInputPerMillionUsd).toBe(0.03);
+
+    expect(DEFAULT_MODEL_PRICING["claude-sonnet-4-5"]?.cacheWritePerMillionUsd).toBe(3.75);
+    expect(DEFAULT_MODEL_PRICING["claude-sonnet-4-0"]?.cacheWritePerMillionUsd).toBe(3.75);
+    expect(DEFAULT_MODEL_PRICING["claude-3-5-sonnet-latest"]?.cacheWritePerMillionUsd).toBe(3.75);
+    expect(DEFAULT_MODEL_PRICING["claude-3-5-haiku-latest"]?.cacheWritePerMillionUsd).toBe(1);
+    expect(DEFAULT_MODEL_PRICING["claude-haiku-4-5"]?.cacheWritePerMillionUsd).toBe(1.25);
+    expect(DEFAULT_MODEL_PRICING["claude-opus-4-1"]?.cacheWritePerMillionUsd).toBe(18.75);
+    expect(DEFAULT_MODEL_PRICING["claude-opus-4-0"]?.cacheWritePerMillionUsd).toBe(18.75);
+  });
+
+  it("rejects negative or non-finite cacheWritePerMillionUsd in createRouter pricing config", () => {
+    const invalidRates = [-0.01, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+
+    for (const rate of invalidRates) {
+      let caught: unknown;
+      try {
+        createRouter({
+          providers: [
+            custom({ id: "anthropic", defaultModel: "claude-sonnet-4-5", transport: fakeTransport() }),
+          ],
+          pricing: {
+            "claude-sonnet-4-5": {
+              inputPerMillionUsd: 3,
+              outputPerMillionUsd: 15,
+              cacheWritePerMillionUsd: rate,
+            },
+          },
+        });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(PelenError);
+      expect((caught as PelenError).code).toBe("configuration");
+    }
   });
 });
 
@@ -105,6 +257,106 @@ describe("memoryUsageLedger", () => {
       outputTokens: 0,
       estimatedCostUsd: 0,
     });
+  });
+
+  it("omits cacheWriteInputTokens when no matching record reports it", async () => {
+    const ledger = memoryUsageLedger();
+    await ledger.record({
+      provider: "openai",
+      model: "gpt-4o-mini",
+      inputTokens: 1_000,
+      outputTokens: 200,
+      cachedInputTokens: 100,
+      estimatedCostUsd: 0.01,
+      timestamp: 1_700_000_000_000,
+      attribution: { scope: "chat" },
+    });
+
+    const report = await ledger.query();
+    expect(report.totals.cacheWriteInputTokens).toBeUndefined();
+    expect("cacheWriteInputTokens" in report.totals).toBe(false);
+    expect("cacheWriteInputTokens" in report.byProvider![0]!).toBe(false);
+    expect("cacheWriteInputTokens" in report.byModel![0]!).toBe(false);
+    expect("cacheWriteInputTokens" in report.byScope![0]!).toBe(false);
+  });
+
+  it("sums cacheWriteInputTokens, preserves explicit 0, and sanitizes invalid values", async () => {
+    const ledger = memoryUsageLedger();
+    const baseTime = 1_700_000_000_000;
+
+    await ledger.record({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      inputTokens: 2_000,
+      outputTokens: 100,
+      cacheWriteInputTokens: 1_200,
+      estimatedCostUsd: 0.02,
+      timestamp: baseTime,
+      attribution: { scope: "chat" },
+    });
+    await ledger.record({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      inputTokens: 1_500,
+      outputTokens: 100,
+      cacheWriteInputTokens: 800,
+      estimatedCostUsd: 0.01,
+      timestamp: baseTime + 1_000,
+      attribution: { scope: "chat" },
+    });
+    await ledger.record({
+      provider: "openai",
+      model: "gpt-4o-mini",
+      inputTokens: 500,
+      outputTokens: 50,
+      estimatedCostUsd: 0.005,
+      timestamp: baseTime + 2_000,
+      attribution: { scope: "eval" },
+    });
+
+    const report = await ledger.query();
+    expect(report.totals.cacheWriteInputTokens).toBe(2_000);
+    const anthropicRow = report.byProvider?.find((row) => row.key === "anthropic");
+    const openaiRow = report.byProvider?.find((row) => row.key === "openai");
+    expect(anthropicRow?.cacheWriteInputTokens).toBe(2_000);
+    expect(openaiRow?.cacheWriteInputTokens).toBeUndefined();
+    expect("cacheWriteInputTokens" in openaiRow!).toBe(false);
+
+    const modelRow = report.byModel?.find((row) => row.key === "claude-sonnet-4-5");
+    expect(modelRow?.cacheWriteInputTokens).toBe(2_000);
+    const chatScopeRow = report.byScope?.find((row) => row.key === "chat");
+    expect(chatScopeRow?.cacheWriteInputTokens).toBe(2_000);
+
+    // Explicit 0 and invalid counts (negative, NaN, Infinity) sanitize to 0 and stay defined
+    const zeroAndInvalidLedger = memoryUsageLedger();
+    await zeroAndInvalidLedger.record({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      inputTokens: 100,
+      outputTokens: 10,
+      cacheWriteInputTokens: 0,
+      estimatedCostUsd: 0,
+      timestamp: baseTime,
+    });
+    const zeroReport = await zeroAndInvalidLedger.query();
+    expect(zeroReport.totals.cacheWriteInputTokens).toBe(0);
+    expect("cacheWriteInputTokens" in zeroReport.totals).toBe(true);
+
+    const invalidLedger = memoryUsageLedger();
+    for (const invalid of [-50, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await invalidLedger.record({
+        provider: "anthropic",
+        model: "claude-sonnet-4-5",
+        inputTokens: 100,
+        outputTokens: 10,
+        cacheWriteInputTokens: invalid,
+        estimatedCostUsd: 0,
+        timestamp: baseTime,
+      });
+    }
+    const invalidReport = await invalidLedger.query();
+    expect(invalidReport.totals.cacheWriteInputTokens).toBe(0);
+    expect("cacheWriteInputTokens" in invalidReport.totals).toBe(true);
   });
 });
 

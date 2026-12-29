@@ -5,7 +5,14 @@ import {
   type ToolGuardrail,
 } from "../../ai/agents/guardrails.js";
 import { isToolMediaResult } from "../../ai/tools/define-tool.js";
-import type { ContentPart, Route, RouteLadder, Router, ToolCallProviderMetadata } from "../../ai/types.js";
+import type {
+  ContentPart,
+  PromptCacheOption,
+  Route,
+  RouteLadder,
+  Router,
+  ToolCallProviderMetadata,
+} from "../../ai/types.js";
 import type { UsageAttribution } from "../../ai/usage/types.js";
 import type {
   ChatEvent,
@@ -78,6 +85,18 @@ export interface RunToolLoopOptions<Ctx> {
    * @default undefined — completions are recorded without Usage Attribution.
    */
   attribution?: UsageAttribution;
+  /**
+   * Prompt Cache setting forwarded to every Router model call in the loop.
+   * @default undefined
+   * Inherits the Router and Provider Prompt Cache settings.
+   */
+  promptCache?: PromptCacheOption;
+  /**
+   * Opaque Prompt Cache routing key forwarded to every Router model call in the loop.
+   * @default undefined
+   * Omits a request-level Prompt Cache key.
+   */
+  promptCacheKey?: string;
   /**
    * Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`; must be a
    * non-negative integer.
@@ -372,6 +391,8 @@ export async function runToolLoopInternal<Ctx>(
           ...(o.route !== undefined ? { route: o.route } : {}),
           ...(o.ladder !== undefined ? { ladder: o.ladder } : {}),
           ...(o.attribution !== undefined ? { attribution: o.attribution } : {}),
+          ...(o.promptCache !== undefined ? { promptCache: o.promptCache } : {}),
+          ...(o.promptCacheKey !== undefined ? { promptCacheKey: o.promptCacheKey } : {}),
           ...(turnBridge?.attachmentParts !== undefined && turnBridge.attachmentParts.size > 0
             ? { attachmentParts: turnBridge.attachmentParts }
             : {}),

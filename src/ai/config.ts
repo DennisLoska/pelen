@@ -1,5 +1,6 @@
 import type { EnvSource } from "./env.js";
 import { PelenError } from "./errors.js";
+import { isValidPromptCacheOption, snapshotPromptCacheOption } from "./prompt-cache.js";
 import { resolveOpenCodeProtocol } from "./providers/opencode-go.js";
 import {
   normalizeTranscriptionConfig,
@@ -12,6 +13,7 @@ import type {
   ModelDefinition,
   ModelMatcher,
   OpenCodeGoProtocol,
+  PromptCacheOption,
   ProviderConfig,
   ProviderId,
   Route,
@@ -75,6 +77,7 @@ export interface NormalizedRouterConfig {
   readonly clock: Clock;
   readonly env?: EnvSource;
   readonly transcription: NormalizedTranscriptionConfig;
+  readonly promptCache?: PromptCacheOption;
 }
 
 function wildcardToRegExp(pattern: string): RegExp {
@@ -233,6 +236,9 @@ function snapshotProvider(provider: ProviderConfig): ProviderConfig {
       ...provider.protocols,
     };
   }
+  if (provider.promptCache !== undefined) {
+    base.promptCache = snapshotPromptCacheOption(provider.promptCache);
+  }
 
   return base;
 }
@@ -347,6 +353,9 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   if (config.transcription !== undefined) {
     snapshot.transcription = snapshotTranscriptionConfig(config.transcription);
   }
+  if (config.promptCache !== undefined) {
+    snapshot.promptCache = snapshotPromptCacheOption(config.promptCache);
+  }
 
   return snapshot;
 }
@@ -451,6 +460,10 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
   const timeoutMs = snapshot.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   assertPositiveFinite(timeoutMs);
 
+  if (snapshot.promptCache !== undefined && !isValidPromptCacheOption(snapshot.promptCache)) {
+    throw new PelenError("configuration");
+  }
+
   const policy = normalizePolicy(snapshot.policy);
 
   const seenIds = new Set<ProviderId>();
@@ -497,6 +510,10 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
       assertPositiveFinite(provider.timeoutMs);
     }
 
+    if (provider.promptCache !== undefined && !isValidPromptCacheOption(provider.promptCache)) {
+      throw new PelenError("configuration");
+    }
+
     if (
       provider.kind === "openai-compatible" &&
       (typeof provider.baseURL !== "string" || provider.baseURL.trim().length === 0)
@@ -537,6 +554,9 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
       assertNonNegativeFinite(entry.outputPerMillionUsd);
       if (entry.cachedInputPerMillionUsd !== undefined) {
         assertNonNegativeFinite(entry.cachedInputPerMillionUsd);
+      }
+      if (entry.cacheWritePerMillionUsd !== undefined) {
+        assertNonNegativeFinite(entry.cacheWritePerMillionUsd);
       }
     }
   }
@@ -586,6 +606,7 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     ...(snapshot.budget !== undefined ? { budget: snapshot.budget } : {}),
     ...(snapshot.hooks !== undefined ? { hooks: snapshot.hooks } : {}),
     ...(snapshot.env !== undefined ? { env: snapshot.env } : {}),
+    ...(snapshot.promptCache !== undefined ? { promptCache: snapshot.promptCache } : {}),
   };
 
   return normalized;

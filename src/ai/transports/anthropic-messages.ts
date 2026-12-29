@@ -3,6 +3,7 @@ import {
   PelenError,
   markNonResponseFormatCapabilityError,
 } from "../errors.js";
+import { resolvePromptCache } from "../prompt-cache.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
 import { createReasoningFilter } from "../streams/reasoning.js";
 import { ANTHROPIC_STT_UNSUPPORTED_HINT, OPENCODE_GO_STT_UNSUPPORTED_HINT } from "../transcription.js";
@@ -24,7 +25,8 @@ import type {
   TransportRequest,
   Usage,
 } from "../types.js";
-import { classifyHttpFailure } from "./http-errors.js";
+import { CapabilityMemo } from "./cache-memo.js";
+import { classifyHttpFailure, isOpenCodeGoMissingSession } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
@@ -40,10 +42,13 @@ export interface AnthropicMessagesTransportOptions {
   /** Actual provider kind, enabling exact provider-specific error codes. */
   providerKind?: TransportProviderKind;
   onRateLimits?: (rateLimits: ProviderRateLimits) => void;
+  /** Shared per-model prompt-cache capability memo reused across transport instances. */
+  cacheMemo?: CapabilityMemo<AnthropicCacheMemoEntry>;
 }
 
 const DEFAULT_ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MAX_TOKENS = 4_096;
+const MAX_CACHE_FALLBACK_ATTEMPTS = 4;
 
 const TRANSPORT_BLOCKED_HEADERS = new Set([
   "authorization",
@@ -96,9 +101,48 @@ const FETCH_NETWORK_ERROR_MESSAGES = new Set([
   "network request failed",
 ]);
 
+interface AnthropicCacheControl {
+  readonly type: "ephemeral";
+  readonly ttl?: "1h";
+}
+
+interface AnthropicSystemTextBlock {
+  readonly type: "text";
+  readonly text: string;
+  readonly cache_control?: AnthropicCacheControl;
+}
+
+type AnthropicCachePlacement = "top-level" | "block-level" | "none";
+
+export interface AnthropicCacheMemoEntry {
+  readonly placement: AnthropicCachePlacement;
+  readonly ttlUnsupported?: boolean;
+}
+
+interface BuiltAnthropicRequest {
+  readonly body: AnthropicRequestBody;
+  readonly placement: AnthropicCachePlacement;
+  readonly sentTtl: boolean;
+}
+
+interface AnthropicErrorDetails {
+  readonly providerCode?: string;
+  readonly parameter?: string;
+  readonly message?: string;
+  readonly errorPayload?: unknown;
+  readonly retryAfter: string | null;
+}
+
+const PLACEMENT_RANK: Readonly<Record<AnthropicCachePlacement, number>> = {
+  "top-level": 0,
+  "block-level": 1,
+  none: 2,
+};
+
 interface AnthropicTextBlock {
   type: "text";
   text: string;
+  cache_control?: AnthropicCacheControl;
 }
 
 interface AnthropicImageBlock {
@@ -106,6 +150,7 @@ interface AnthropicImageBlock {
   source:
     | { type: "url"; url: string }
     | { type: "base64"; media_type: string; data: string };
+  cache_control?: AnthropicCacheControl;
 }
 
 interface AnthropicDocumentBlock {
@@ -114,6 +159,7 @@ interface AnthropicDocumentBlock {
     | { type: "url"; url: string }
     | { type: "base64"; media_type: "application/pdf"; data: string };
   title?: string;
+  cache_control?: AnthropicCacheControl;
 }
 
 interface AnthropicToolUseBlock {
@@ -133,6 +179,7 @@ interface AnthropicToolResultBlock {
   tool_use_id: string;
   content: string | AnthropicUserContentBlock[];
   is_error?: boolean;
+  cache_control?: AnthropicCacheControl;
 }
 
 type AnthropicMessageContentBlock =
@@ -149,6 +196,7 @@ interface AnthropicWireTool {
   name: string;
   description?: string;
   input_schema: Record<string, unknown>;
+  cache_control?: AnthropicCacheControl;
 }
 
 type AnthropicWireToolChoice =
@@ -161,10 +209,11 @@ interface AnthropicRequestBody {
   model: string;
   max_tokens: number;
   messages: AnthropicWireMessage[];
-  system?: string;
+  system?: string | AnthropicSystemTextBlock[];
   temperature?: number;
   tools?: AnthropicWireTool[];
   tool_choice?: AnthropicWireToolChoice;
+  cache_control?: AnthropicCacheControl;
   stream?: true;
 }
 
@@ -403,15 +452,11 @@ async function readJsonResponse(
   }
 }
 
-async function classifyResponseFailure(
-  response: Response,
-  route: Route | undefined,
-  signal: AbortSignal,
-  providerKind: TransportProviderKind | undefined,
-): Promise<PelenError> {
+async function readErrorDetails(response: Response): Promise<AnthropicErrorDetails> {
   const retryAfter = response.headers.get("retry-after");
   let providerCode: string | undefined;
   let parameter: string | undefined;
+  let message: string | undefined;
   let errorPayload: unknown;
 
   try {
@@ -425,21 +470,193 @@ async function classifyResponseFailure(
         nonEmptyString(parsed.code) ??
         nonEmptyString(parsed.type);
       parameter = nonEmptyString(nestedError?.param) ?? nonEmptyString(parsed.param);
+      message = nonEmptyString(nestedError?.message) ?? nonEmptyString(parsed.message);
     }
   } catch {
     // Non-JSON error bodies still classify cleanly by HTTP status.
   }
 
+  return {
+    ...(providerCode !== undefined ? { providerCode } : {}),
+    ...(parameter !== undefined ? { parameter } : {}),
+    ...(message !== undefined ? { message } : {}),
+    ...(errorPayload !== undefined ? { errorPayload } : {}),
+    retryAfter,
+  };
+}
+
+function classifyErrorDetails(
+  details: AnthropicErrorDetails,
+  status: number,
+  route: Route | undefined,
+  signal: AbortSignal,
+  providerKind: TransportProviderKind | undefined,
+): PelenError {
   return classifyHttpFailure({
     route,
-    status: response.status,
-    providerCode,
-    parameter,
-    retryAfter,
+    status,
+    providerCode: details.providerCode,
+    parameter: details.parameter,
+    retryAfter: details.retryAfter,
     signal,
     ...(providerKind !== undefined ? { providerKind } : {}),
-    errorPayload,
+    errorPayload: details.errorPayload,
   });
+}
+
+async function classifyResponseFailure(
+  response: Response,
+  route: Route | undefined,
+  signal: AbortSignal,
+  providerKind: TransportProviderKind | undefined,
+): Promise<PelenError> {
+  const details = await readErrorDetails(response);
+  return classifyErrorDetails(details, response.status, route, signal, providerKind);
+}
+
+function downgradePlacement(
+  current: AnthropicCachePlacement,
+  target: AnthropicCachePlacement,
+): AnthropicCachePlacement {
+  return PLACEMENT_RANK[current] >= PLACEMENT_RANK[target] ? current : target;
+}
+
+function resolveCacheFallbackMemo(
+  currentMemo: AnthropicCacheMemoEntry,
+  built: BuiltAnthropicRequest,
+  details: AnthropicErrorDetails,
+): AnthropicCacheMemoEntry | undefined {
+  const normalizedParam = details.parameter?.toLowerCase();
+  const message = details.message ?? "";
+
+  const ttlRejected =
+    built.sentTtl &&
+    (normalizedParam === "ttl" ||
+      normalizedParam === "cache_control.ttl" ||
+      /\bttl\b/i.test(message));
+
+  if (ttlRejected) {
+    return { placement: currentMemo.placement, ttlUnsupported: true };
+  }
+
+  const cacheControlRejected =
+    built.placement !== "none" &&
+    (normalizedParam === "cache_control" || /\bcache_control\b/i.test(message));
+
+  if (cacheControlRejected && built.placement === "top-level") {
+    return {
+      ...currentMemo,
+      placement: downgradePlacement(currentMemo.placement, "block-level"),
+    };
+  }
+
+  if (cacheControlRejected && built.placement === "block-level") {
+    return {
+      ...currentMemo,
+      placement: downgradePlacement(currentMemo.placement, "none"),
+    };
+  }
+
+  return undefined;
+}
+
+function attachBlockCacheControl(
+  block: AnthropicMessageContentBlock,
+  cacheControl: AnthropicCacheControl,
+): AnthropicMessageContentBlock | undefined {
+  switch (block.type) {
+    case "text":
+      return block.text.length > 0 ? { ...block, cache_control: cacheControl } : undefined;
+    case "image":
+    case "document":
+    case "tool_result":
+      return { ...block, cache_control: cacheControl };
+    case "tool_use":
+      return undefined;
+  }
+}
+
+function applyBlockLevelCacheControl(
+  body: AnthropicRequestBody,
+  cacheControl: AnthropicCacheControl,
+): { body: AnthropicRequestBody; applied: boolean } {
+  let system = body.system;
+  let tools = body.tools;
+  let messages = body.messages;
+  let applied = false;
+
+  if (typeof system === "string" && system.length > 0) {
+    system = [{ type: "text", text: system, cache_control: cacheControl }];
+    applied = true;
+  }
+
+  if (tools !== undefined && tools.length > 0) {
+    const lastIndex = tools.length - 1;
+    const lastTool = tools[lastIndex];
+    if (lastTool !== undefined) {
+      tools = [...tools.slice(0, lastIndex), { ...lastTool, cache_control: cacheControl }];
+      applied = true;
+    }
+  }
+
+  for (let msgIndex = messages.length - 1; msgIndex >= 0; msgIndex -= 1) {
+    const message = messages[msgIndex];
+    if (message === undefined) {
+      continue;
+    }
+
+    if (typeof message.content === "string") {
+      if (message.content.length === 0) {
+        continue;
+      }
+      const nextMessage: AnthropicWireMessage = {
+        ...message,
+        content: [{ type: "text", text: message.content, cache_control: cacheControl }],
+      };
+      messages = [...messages.slice(0, msgIndex), nextMessage, ...messages.slice(msgIndex + 1)];
+      applied = true;
+      break;
+    }
+
+    let patched = false;
+    for (let blockIndex = message.content.length - 1; blockIndex >= 0; blockIndex -= 1) {
+      const block = message.content[blockIndex];
+      if (block === undefined) {
+        continue;
+      }
+      const nextBlock = attachBlockCacheControl(block, cacheControl);
+      if (nextBlock === undefined) {
+        continue;
+      }
+      const nextContent: AnthropicMessageContentBlock[] = [
+        ...message.content.slice(0, blockIndex),
+        nextBlock,
+        ...message.content.slice(blockIndex + 1),
+      ];
+      const nextMessage: AnthropicWireMessage = {
+        ...message,
+        content: nextContent,
+      };
+      messages = [...messages.slice(0, msgIndex), nextMessage, ...messages.slice(msgIndex + 1)];
+      applied = true;
+      patched = true;
+      break;
+    }
+
+    if (patched) {
+      break;
+    }
+  }
+
+  return {
+    body: {
+      ...body,
+      ...(system !== undefined ? { system } : {}),
+      ...(tools !== undefined ? { tools } : {}),
+      messages,
+    },
+    applied,
+  };
 }
 
 function toTextOnlyString(parts: readonly ContentPart[], route: Route): string {
@@ -730,6 +947,7 @@ export class AnthropicMessagesTransport implements Transport {
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
   private readonly providerKind: TransportProviderKind | undefined;
   private readonly onRateLimits: ((rateLimits: ProviderRateLimits) => void) | undefined;
+  private readonly cacheMemo: CapabilityMemo<AnthropicCacheMemoEntry>;
 
   constructor(options: AnthropicMessagesTransportOptions) {
     this.apiKey = options.apiKey;
@@ -742,6 +960,7 @@ export class AnthropicMessagesTransport implements Transport {
     this.modelsById = new Map(
       (options.models ?? []).map((model) => [model.id, snapshotModel(model)]),
     );
+    this.cacheMemo = options.cacheMemo ?? new CapabilityMemo<AnthropicCacheMemoEntry>();
   }
 
   private buildHeaders(
@@ -785,7 +1004,7 @@ export class AnthropicMessagesTransport implements Transport {
     route: Route,
     request: Readonly<CompletionRequest>,
     stream: boolean,
-  ): AnthropicRequestBody {
+  ): BuiltAnthropicRequest {
     if (request.responseFormat !== undefined && request.responseFormat.type !== "text") {
       throw new PelenError("unsupported_capability", { route });
     }
@@ -807,7 +1026,39 @@ export class AnthropicMessagesTransport implements Transport {
       ...(stream ? { stream: true as const } : {}),
     };
 
-    return body;
+    const effectiveCache = resolvePromptCache({
+      ...(request.promptCache !== undefined ? { request: request.promptCache } : {}),
+      ...(request.promptCacheKey !== undefined ? { requestKey: request.promptCacheKey } : {}),
+    });
+    const modelCapabilities = this.modelsById.get(route.model)?.capabilities;
+    if (effectiveCache.mode === "off" || modelCapabilities?.promptCache === false) {
+      return { body, placement: "none", sentTtl: false };
+    }
+
+    const memo = this.cacheMemo.get(route.model) ?? { placement: "top-level" };
+    if (memo.placement === "none") {
+      return { body, placement: "none", sentTtl: false };
+    }
+
+    const sentTtl = effectiveCache.retention === "extended" && memo.ttlUnsupported !== true;
+    const cacheControl: AnthropicCacheControl = sentTtl
+      ? { type: "ephemeral", ttl: "1h" }
+      : { type: "ephemeral" };
+
+    if (memo.placement === "top-level") {
+      return {
+        body: { ...body, cache_control: cacheControl },
+        placement: "top-level",
+        sentTtl,
+      };
+    }
+
+    const blockLevel = applyBlockLevelCacheControl(body, cacheControl);
+    return {
+      body: blockLevel.body,
+      placement: blockLevel.applied ? "block-level" : "none",
+      sentTtl: blockLevel.applied ? sentTtl : false,
+    };
   }
 
   private normalizeCompletion(
@@ -899,38 +1150,96 @@ export class AnthropicMessagesTransport implements Transport {
     }
   }
 
+  private async sendMessagesRequest(
+    route: Route,
+    request: Readonly<CompletionRequest>,
+    requestHeaders: Readonly<Record<string, string>> | undefined,
+    stream: boolean,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    let headers: Headers | undefined;
+
+    for (let attempt = 0; attempt < MAX_CACHE_FALLBACK_ATTEMPTS; attempt += 1) {
+      if (signal.aborted) {
+        throw new PelenError("aborted", { route });
+      }
+
+      const built = this.buildRequestBody(route, request, stream);
+      headers ??= this.buildHeaders(requestHeaders, {
+        contentType: "application/json",
+        accept: stream ? "text/event-stream" : "application/json",
+        route,
+      });
+
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.baseURL}/messages`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(built.body),
+          redirect: "manual",
+          signal,
+        });
+      } catch (error) {
+        throw mapTransportError(error, route, signal);
+      }
+
+      await rejectIfRedirect(response, route);
+      this.reportRateLimits(response.headers);
+
+      if (response.ok) {
+        return response;
+      }
+
+      if (signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new PelenError("aborted", { route });
+      }
+
+      const details = await readErrorDetails(response);
+
+      if (signal.aborted) {
+        throw new PelenError("aborted", { route });
+      }
+
+      if (
+        this.providerKind === "opencode-go" &&
+        response.status === 400 &&
+        isOpenCodeGoMissingSession(details.errorPayload)
+      ) {
+        throw new PelenError("configuration", { route, status: response.status });
+      }
+
+      if (
+        (response.status === 400 || response.status === 422) &&
+        attempt + 1 < MAX_CACHE_FALLBACK_ATTEMPTS
+      ) {
+        const nextMemo = resolveCacheFallbackMemo(
+          this.cacheMemo.get(route.model) ?? { placement: "top-level" },
+          built,
+          details,
+        );
+        if (nextMemo !== undefined) {
+          this.cacheMemo.set(route.model, nextMemo);
+          continue;
+        }
+      }
+
+      throw classifyErrorDetails(details, response.status, route, signal, this.providerKind);
+    }
+
+    throw new PelenError("internal", { route });
+  }
+
   async complete(transportRequest: TransportRequest): Promise<Completion> {
     const { route, request, signal, headers: requestHeaders } = transportRequest;
-    if (signal.aborted) {
-      throw new PelenError("aborted", { route });
-    }
-
-    const body = this.buildRequestBody(route, request, false);
-    const headers = this.buildHeaders(requestHeaders, {
-      contentType: "application/json",
-      accept: "application/json",
+    const response = await this.sendMessagesRequest(
       route,
-    });
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseURL}/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        redirect: "manual",
-        signal,
-      });
-    } catch (error) {
-      throw mapTransportError(error, route, signal);
-    }
-
-    await rejectIfRedirect(response, route);
-    this.reportRateLimits(response.headers);
-
-    if (!response.ok) {
-      throw await classifyResponseFailure(response, route, signal, this.providerKind);
-    }
+      request,
+      requestHeaders,
+      false,
+      signal,
+    );
 
     const payload = await readJsonResponse(response, route, signal);
 
@@ -939,36 +1248,13 @@ export class AnthropicMessagesTransport implements Transport {
 
   async *stream(transportRequest: TransportRequest): AsyncIterable<StreamEvent> {
     const { route, request, signal, headers: requestHeaders } = transportRequest;
-    if (signal.aborted) {
-      throw new PelenError("aborted", { route });
-    }
-
-    const body = this.buildRequestBody(route, request, true);
-    const headers = this.buildHeaders(requestHeaders, {
-      contentType: "application/json",
-      accept: "text/event-stream",
+    const response = await this.sendMessagesRequest(
       route,
-    });
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseURL}/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        redirect: "manual",
-        signal,
-      });
-    } catch (error) {
-      throw mapTransportError(error, route, signal);
-    }
-
-    await rejectIfRedirect(response, route);
-    this.reportRateLimits(response.headers);
-
-    if (!response.ok) {
-      throw await classifyResponseFailure(response, route, signal, this.providerKind);
-    }
+      request,
+      requestHeaders,
+      true,
+      signal,
+    );
 
     if (response.body === null) {
       throw new PelenError("invalid_output", { route });
