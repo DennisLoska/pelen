@@ -5,6 +5,7 @@ import {
   deepEqual,
   isRecord,
 } from "./helpers.js";
+import { NESTED_QUANTIFIER_REASON, hasNestedUnboundedQuantifier } from "./safe-regex.js";
 
 function matchesSchemaType(value: unknown, expectedType: string): boolean {
   switch (expectedType) {
@@ -78,6 +79,8 @@ function validateJsonSchemaNode(
     if (typeof schema.pattern === "string") {
       if (schema.pattern.length > MAX_REGEX_LENGTH) {
         errors.push(`Schema regex pattern at ${path} exceeds maximum length (${MAX_REGEX_LENGTH}).`);
+      } else if (hasNestedUnboundedQuantifier(schema.pattern)) {
+        errors.push(`Schema regex pattern at ${path} ${NESTED_QUANTIFIER_REASON}`);
       } else {
         try {
           const re = new RegExp(schema.pattern);
@@ -184,7 +187,7 @@ function validateJsonSchemaNode(
  * @param value - Parsed JSON value to validate.
  * @param schema - JSON Schema object.
  * @returns Human-readable error messages with `$`-rooted paths; empty when the value conforms.
- * @remarks Supports `type`, `const`, `enum`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minItems`, `maxItems`, `items`, `required`, `properties` and `additionalProperties`. Nesting is limited to 16 levels and patterns to 512 characters; `$ref` and combinators are not supported.
+ * @remarks Supports `type`, `const`, `enum`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minItems`, `maxItems`, `items`, `required`, `properties` and `additionalProperties`. Nesting is limited to 16 levels and patterns to 512 characters without nested unbounded quantifiers such as `(a+)+`; `$ref` and combinators are not supported.
  * @example
  * ```ts
  * import { validateJsonSchema } from "@pelen/kit/eval/server";

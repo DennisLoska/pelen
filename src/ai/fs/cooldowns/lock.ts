@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -22,7 +22,7 @@ interface LockSnapshot {
 type LockReadResult =
   | { status: "present"; snapshot: LockSnapshot }
   | { status: "missing" }
-  | { status: "invalid" };
+  | { status: "invalid"; error?: unknown };
 
 const MIN_RETRY_DELAY_MS = 10;
 const RETRY_JITTER_MS = 25;
@@ -123,11 +123,18 @@ async function createExclusiveMetadataFile(
   }
 }
 
-async function readLockSnapshot(filePath: string): Promise<LockReadResult> {
+/** With `expectedIdentity`, any other file at the path is `invalid` and is never opened. */
+async function readLockSnapshot(
+  filePath: string,
+  expectedIdentity?: FileIdentity,
+): Promise<LockReadResult> {
   let handle: FileHandle | undefined;
   try {
     const linkStats = await lstat(filePath, { bigint: true });
-    if (!linkStats.isFile()) {
+    if (
+      !linkStats.isFile() ||
+      (expectedIdentity !== undefined && !sameFileIdentity(linkStats, expectedIdentity))
+    ) {
       return { status: "invalid" };
     }
 
@@ -153,7 +160,7 @@ async function readLockSnapshot(filePath: string): Promise<LockReadResult> {
     if (getErrorCode(error) === "ENOENT") {
       return { status: "missing" };
     }
-    return { status: "invalid" };
+    return { status: "invalid", error };
   } finally {
     if (handle !== undefined) {
       await handle.close().catch(() => {});
@@ -235,17 +242,25 @@ async function releaseLock(
   expectedToken: string,
   expectedIdentity: FileIdentity,
 ): Promise<void> {
-  try {
-    const current = await lstat(filePath, { bigint: true });
-    if (!sameFileIdentity(current, expectedIdentity)) {
-      return;
-    }
+  const current = await readLockSnapshot(filePath, expectedIdentity);
+  if (
+    current.status === "invalid" &&
+    current.error !== undefined &&
+    // A symlink that replaced the lock is not ours: leave it alone, like any other foreign file.
+    getErrorCode(current.error) !== "ELOOP"
+  ) {
+    throw current.error;
+  }
+  if (
+    current.status !== "present" ||
+    !sameFileIdentity(current.snapshot.identity, expectedIdentity) ||
+    current.snapshot.owner.token !== expectedToken
+  ) {
+    return;
+  }
 
-    const raw = await readFile(filePath, "utf8");
-    const owner = parseLockMetadata(raw);
-    if (owner?.token === expectedToken) {
-      await unlink(filePath);
-    }
+  try {
+    await unlink(filePath);
   } catch (error) {
     if (getErrorCode(error) === "ENOENT") {
       return;

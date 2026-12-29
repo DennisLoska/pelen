@@ -1,4 +1,5 @@
-import { mkdir, open, readdir, readFile, rename, unlink, type FileHandle } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
 import type {
@@ -32,6 +33,11 @@ export interface FileEvalStoreOptions {
 }
 
 const DEFAULT_MAX_BYTES_PER_FILE = 20_971_520;
+// Zero where the platform has no such flag. `O_NONBLOCK` keeps a FIFO from blocking `open`.
+const NO_FOLLOW_FLAG = constants.O_NOFOLLOW ?? 0;
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | NO_FOLLOW_FLAG;
+/** How often a read without `O_NOFOLLOW` starts over when the record is replaced while it opens. */
+const MAX_OPEN_ATTEMPTS = 5;
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function getFsErrorCode(err: unknown): string | undefined {
@@ -40,6 +46,21 @@ function getFsErrorCode(err: unknown): string | undefined {
     return typeof code === "string" ? code : undefined;
   }
   return undefined;
+}
+
+/** No valid ID starts with a dot, but editors leave such files, often dangling symlinks like `.#name.json`. */
+function isHiddenFile(name: string): boolean {
+  return name.startsWith(".");
+}
+
+function notARegularFile(cause?: unknown): EvalEngineError {
+  return new EvalEngineError({
+    code: "internal",
+    status: 500,
+    message: "Eval store record must be a regular file.",
+    retryable: false,
+    cause,
+  });
 }
 
 function assertValidId(id: string, label = "id"): string {
@@ -65,6 +86,8 @@ function assertValidId(id: string, label = "id"): string {
  * @throws {@link EvalEngineError} with code `bad_request` when `options.dir` is empty.
  * @remarks Store methods reject invalid IDs with `bad_request` and oversized writes
  * with `payload_too_large`. Reading malformed JSON rejects with a `SyntaxError`.
+ * A record that is a symlink or not a regular file rejects with `internal`; the store
+ * directory itself may be a symlink.
  * Each write uses a temporary file and an atomic rename.
  *
  * @example
@@ -129,13 +152,39 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
 
   async function readJsonFile<T>(filePath: string): Promise<T | null> {
     let raw: string;
+    let handle: FileHandle | undefined;
     try {
-      raw = await readFile(filePath, "utf8");
+      for (let attempt = 1; ; attempt += 1) {
+        // Without the flag, `open` follows a symlink: check the entry first, then that the same file was opened.
+        const entry = NO_FOLLOW_FLAG === 0 ? await lstat(filePath, { bigint: true }) : undefined;
+        if (entry && !entry.isFile()) {
+          throw notARegularFile();
+        }
+        handle = await open(filePath, READ_FLAGS);
+        const opened = await handle.stat({ bigint: true });
+        if (!opened.isFile()) {
+          throw notARegularFile();
+        }
+        if (!entry || (entry.dev === opened.dev && entry.ino === opened.ino)) {
+          break;
+        }
+        // Usually a concurrent save that renamed a new file into place. A symlink fails the next check.
+        if (attempt === MAX_OPEN_ATTEMPTS) {
+          throw notARegularFile();
+        }
+        await handle.close();
+        handle = undefined;
+      }
+      raw = await handle.readFile("utf8");
     } catch (err) {
-      if (getFsErrorCode(err) === "ENOENT") {
+      const code = getFsErrorCode(err);
+      if (code === "ENOENT") {
         return null;
       }
-      throw err;
+      // `O_NOFOLLOW` reports a symlink as the last path component with this code.
+      throw code === "ELOOP" ? notARegularFile(err) : err;
+    } finally {
+      await handle?.close().catch(() => {});
     }
     return JSON.parse(raw) as T;
   }
@@ -233,6 +282,7 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
     const result: EvalRun[] = [];
     for (const name of entries) {
       if (
+        isHiddenFile(name) ||
         !name.endsWith(".json") ||
         name.endsWith(".results.json") ||
         name.endsWith(".reviews.json")
@@ -263,7 +313,7 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
 
       const result: EvalDataset[] = [];
       for (const name of entries) {
-        if (!name.endsWith(".json") || name.endsWith(".cases.json")) {
+        if (isHiddenFile(name) || !name.endsWith(".json") || name.endsWith(".cases.json")) {
           continue;
         }
         const filePath = resolveSafePath("datasets", name);

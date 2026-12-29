@@ -3,6 +3,7 @@
 // allowlisted environment, so host credentials can never switch it out of Offline Mode.
 // Every server is recorded on disk, so a later run can stop what a crashed one left behind.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
@@ -75,6 +76,11 @@ export function buildToolEnv(hostEnv) {
   );
 }
 
+/** The `dbId` that the demo reports in `/api/health` for a database path; see `demo/server/app.ts`. */
+export function databaseId(dbPath) {
+  return createHash("sha256").update(resolve(dbPath)).digest("hex").slice(0, 12);
+}
+
 export function assertHealth(body, { dbPath, live }) {
   const mode = live ? "live" : "offline";
   // Never quote the body: only these two words may reach a message.
@@ -84,7 +90,9 @@ export function assertHealth(body, { dbPath, live }) {
   };
   if (body?.status !== "ok") fail("status is not ok");
   if (body.mode !== mode) fail("wrong mode");
-  if (body.dbPath !== dbPath) fail("the server does not use the isolated database");
+  // `verify:demo --before` also starts base commits that still report `dbPath` instead of `dbId`.
+  const isolated = body.dbId === undefined ? body.dbPath === dbPath : body.dbId === databaseId(dbPath);
+  if (!isolated) fail("the server does not use the isolated database");
   const providers = live ? [live, LOCAL_PROVIDER] : [LOCAL_PROVIDER];
   const active = body.activeProviders;
   if (!Array.isArray(active) || active.length !== providers.length || providers.some((id, i) => active[i] !== id)) {
