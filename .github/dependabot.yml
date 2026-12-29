@@ -23,8 +23,9 @@ updates:
       # Majors also change ranges that must match the Starter App (`npm run template:write`).
       npm:
         patterns: ["*"]
-        # Pinned exactly in tests/verification-setup.test.ts.
-        exclude-patterns: ["@playwright/test", "axe-core"]
+        # The first two are pinned exactly in tests/verification-setup.test.ts. The others are still
+        # 0.x, so their minor updates also change the Starter App and public peer ranges.
+        exclude-patterns: ["@playwright/test", "axe-core", "@kobalte/core", "class-variance-authority"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm

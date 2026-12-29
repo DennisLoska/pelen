@@ -132,7 +132,12 @@ describe("workflow hardening", () => {
       // Other strategies also rewrite public peerDependencies ranges that already allow the update.
       expect(update["versioning-strategy"]).toBe("increase-if-necessary");
     }
-    expect(config.updates[1]?.groups?.npm?.["exclude-patterns"]).toEqual(["@playwright/test", "axe-core"]);
+    expect(config.updates[1]?.groups?.npm?.["exclude-patterns"]).toEqual([
+      "@playwright/test",
+      "axe-core",
+      "@kobalte/core",
+      "class-variance-authority",
+    ]);
     expect(config.updates[2]?.groups?.["npm-demo"]?.["exclude-patterns"]).toEqual(["@hono/vite-dev-server"]);
     expect(config.updates[2]?.ignore).toEqual([{ "dependency-name": "@pelen/kit" }]);
   });
