@@ -36,10 +36,12 @@ test("shows the prompts and the packaged skills", async ({ page, open, checkA11y
 
 test("pins a live model, then disables and re-enables it", async ({ page, open, restart, checkA11y }) => {
   const row = page.getByRole("button", { name: /pelenloth-reasoning-v1/ });
+  const providerTabs = page.getByRole("tablist", { name: "Provider" });
   const control = page.getByRole("switch", { name: "Enable pelenloth-reasoning-v1 from pelenloth-local" });
   const pinned = page.getByText("Chat is pinned to pelenloth-reasoning-v1");
   await open("settings");
 
+  await expect(providerTabs.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
   await row.click();
   await page.getByRole("button", { name: "Save Override" }).click();
   await expect(pinned).toBeVisible();
@@ -117,6 +119,48 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await addGroup.getByRole("button", { name: "Add step" }).click();
   await expect(steps).toHaveCount(2);
   await expect(addToggle).toBeFocused();
+
+  // Every ladder step's model dropdown must share the exact same x position and width
+  const firstSelectBox = await steps.nth(0).getByRole("combobox").boundingBox();
+  const secondSelectBox = await steps.nth(1).getByRole("combobox").boundingBox();
+  expect(firstSelectBox).not.toBeNull();
+  expect(secondSelectBox).not.toBeNull();
+  expect(Math.abs(firstSelectBox!.x - secondSelectBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(firstSelectBox!.width - secondSelectBox!.width)).toBeLessThanOrEqual(1);
+
+  // Verify no horizontal overflow at narrow split/sidebar widths (~582px) and @2xl lower edge (~700px),
+  // and verify the default provider name does not truncate in the 672-767px @2xl band
+  const originalViewport = page.viewportSize();
+  for (const width of [920, 1080]) {
+    await page.setViewportSize({ width, height: originalViewport?.height ?? 800 });
+    const layoutCheck = await page.getByRole("list", { name: "Fallback routes" }).evaluate((ol) => {
+      const olRect = ol.getBoundingClientRect();
+      return {
+        olWidth: Math.round(olRect.width),
+        rows: Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
+          const rect = li.getBoundingClientRect();
+          const providerSpan = li.querySelector<HTMLElement>("span.truncate");
+          return {
+            rightOverflow: Math.round(rect.right - olRect.right),
+            scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
+            nameTruncated: providerSpan ? providerSpan.scrollWidth > providerSpan.clientWidth + 1 : null,
+          };
+        }),
+      };
+    });
+    if (width === 1080) {
+      expect(layoutCheck.olWidth).toBeGreaterThanOrEqual(672);
+      expect(layoutCheck.olWidth).toBeLessThanOrEqual(767);
+    }
+    for (const row of layoutCheck.rows) {
+      expect(row.rightOverflow).toBeLessThanOrEqual(1);
+      expect(row.scrollOverflow).toBeLessThanOrEqual(1);
+      if (width === 1080) {
+        expect(row.nameTruncated).toBe(false);
+      }
+    }
+  }
+  if (originalViewport) await page.setViewportSize(originalViewport);
 
   await page.getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 up" }).click();
   await page.getByRole("button", { name: "Save ladder" }).click();

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AiModelSettings, AiProviderModels } from "../../src/chat/index.js";
 import type { AiModelsController, AiProviderDiscoveryState } from "../../src/ui/ai/create-models-controller.js";
 import { ModelManager } from "../../src/ui/ai/model-manager.js";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../src/ui/primitives/tabs.js";
 
 const CHECKED_AT = "2026-12-23T10:00:00.000Z";
 const providers = [
@@ -46,12 +47,34 @@ function setup(modelSettings = settings, patch: Partial<AiModelsController> = {}
 }
 
 describe("ModelManager", () => {
-  it("lists discovered and saved models with enabled counts", async () => {
-    const { container } = setup();
+  it("renders providers as a single tab row and shows only the active provider's scrollable list", async () => {
+    const { container, user } = setup();
+    const tablist = screen.getByRole("tablist", { name: "Provider" });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    expect(tabs[0]).toHaveAccessibleName("OpenAI");
+    expect(tabs[1]).toHaveAccessibleName("Anthropic");
+    expect(tabs[0]).toHaveTextContent("2/3");
+    expect(tabs[1]).toHaveTextContent("1/1");
+
+    // Only the selected provider's list is visible at a time
     const openai = screen.getByRole("region", { name: "OpenAI models" });
     expect(openai).toHaveTextContent("2 of 3 enabled");
     expect(within(openai).getByText("gpt-retired").closest("li")).toHaveTextContent("Saved");
     expect(within(openai).getByRole("time")).toHaveAttribute("datetime", CHECKED_AT);
+    const list = within(openai).getByRole("list", { name: "OpenAI model list" });
+    expect(list).toHaveClass("max-h-80", "overflow-y-auto");
+    expect(screen.queryByRole("region", { name: "Anthropic models" })).not.toBeInTheDocument();
+    expect(screen.queryByText("claude-sonnet-5-5")).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+
+    // Switching tabs swaps the visible provider list
+    await user.click(tabs[1]!);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("region", { name: "OpenAI models" })).not.toBeInTheDocument();
+    const anthropic = screen.getByRole("region", { name: "Anthropic models" });
+    expect(anthropic).toHaveTextContent("1 of 1 enabled");
+    expect(within(anthropic).getByText("claude-sonnet-5-5")).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
   });
 
@@ -86,16 +109,69 @@ describe("ModelManager", () => {
     expect(models.setEnabled).toHaveBeenCalledWith({ ...route, enabled: true });
   });
 
-  it("searches, and reports a failed change inside its provider", async () => {
+  it("searches across tabs, switches to a matching provider tab, and preserves manual tab selection", async () => {
     const { user } = setup(settings, { error: (id) => (id === "openai" ? "Could not update this model. Try again." : undefined) });
     expect(within(screen.getByRole("region", { name: "OpenAI models" })).getByRole("alert"))
       .toHaveTextContent("Could not update this model. Try again.");
+
+    // Typing a query with 0 matches in OpenAI switches to Anthropic where it matches
     await user.type(screen.getByLabelText("Search models"), "sonnet");
+    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveTextContent("1");
+    expect(screen.getByRole("tab", { name: "OpenAI" })).toHaveTextContent("0");
     expect(screen.getByText("claude-sonnet-5-5")).toBeInTheDocument();
     expect(screen.queryByText("gpt-6.2-sol")).not.toBeInTheDocument();
+
+    // Manually clicking back to OpenAI stays there and shows the empty match state
+    await user.click(screen.getByRole("tab", { name: "OpenAI" }));
+    expect(screen.getByRole("tab", { name: "OpenAI" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("No models match")).toBeInTheDocument();
   });
 
-  it("refreshes every shown provider and announces completion once", async () => {
+  it("falls back to the first available provider tab when the selected provider is removed", async () => {
+    const user = userEvent.setup();
+    const [list, setList] = createSignal(providers);
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+    render(() => (
+      <ModelManager providers={list()} catalog={[]} modelSettings={settings} models={models} />
+    ));
+
+    await user.click(screen.getByRole("tab", { name: "Anthropic" }));
+    expect(screen.getByRole("region", { name: "Anthropic models" })).toBeInTheDocument();
+
+    setList([providers[0]!]);
+    expect(screen.getByRole("tab", { name: "OpenAI" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "OpenAI models" })).toBeInTheDocument();
+  });
+
+  it("handles an empty provider list without crashing", () => {
+    const models: AiModelsController = {
+      entry: () => ({ loading: false, refreshing: false, failed: false }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+    render(() => (
+      <ModelManager providers={[]} catalog={[]} modelSettings={settings} models={models} />
+    ));
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+  });
+
+  it("refreshes every provider and announces completion once", async () => {
     const { models, user } = setup();
     await user.click(screen.getByRole("button", { name: "Refresh models" }));
     expect(models.refresh).toHaveBeenCalledTimes(2);
@@ -107,6 +183,44 @@ describe("ModelManager", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByRole("list", { name: "OpenAI model list" })).toHaveAttribute("tabindex", "0");
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("keeps unselected tab count pill styling distinct when nested inside an outer selected TabsContent", async () => {
+    const user = userEvent.setup();
+    const models: AiModelsController = {
+      entry: (id) => ({
+        loading: false,
+        refreshing: false,
+        failed: false,
+        result: inventory(id, id === "openai" ? ["gpt-6-luna", "gpt-6.2-sol"] : ["claude-sonnet-5-5"]),
+      }),
+      ensure: vi.fn(),
+      refresh: vi.fn(async () => {}),
+      setEnabled: vi.fn(async () => true),
+      pending: () => false,
+      error: () => undefined,
+    };
+    render(() => (
+      <Tabs defaultValue="providers">
+        <TabsList>
+          <TabsTrigger value="providers">Providers</TabsTrigger>
+        </TabsList>
+        <TabsContent value="providers">
+          <ModelManager providers={providers} catalog={[]} modelSettings={settings} models={models} />
+        </TabsContent>
+      </Tabs>
+    ));
+
+    const openAiCount = screen.getByRole("tab", { name: "OpenAI" }).querySelector("[data-tab-count]")!;
+    const anthropicCount = screen.getByRole("tab", { name: "Anthropic" }).querySelector("[data-tab-count]")!;
+    expect(openAiCount).toHaveClass("bg-muted", "text-foreground");
+    expect(openAiCount).not.toHaveClass("bg-background/70");
+    expect(anthropicCount).toHaveClass("bg-background/70", "text-muted-foreground");
+    expect(anthropicCount).not.toHaveClass("bg-muted");
+
+    await user.click(screen.getByRole("tab", { name: "Anthropic" }));
+    expect(anthropicCount).toHaveClass("bg-muted", "text-foreground");
+    expect(openAiCount).toHaveClass("bg-background/70", "text-muted-foreground");
   });
 
   it("keeps focus and row order when discovery finishes", () => {

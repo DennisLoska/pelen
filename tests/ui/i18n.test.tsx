@@ -931,7 +931,7 @@ describe("AI Settings and Usage live localization", () => {
       setEnabled: vi.fn(async () => snap),
     };
 
-    const { container } = render(() => (
+    render(() => (
       <PelenUiProvider locale={locale()}>
         <AiSettingsPanel
           snapshot={snap}
@@ -969,17 +969,15 @@ describe("AI Settings and Usage live localization", () => {
       expect(screen.getAllByText("bereit").length).toBeGreaterThan(0);
       expect(screen.getAllByText("Abkühlzeit").length).toBeGreaterThan(0);
       expect(screen.getByText("nicht konfiguriert")).toBeInTheDocument();
-      // Provider filter Select hidden <option> updated live too!
-      const allProvidersOpt = container.querySelector<HTMLOptionElement>('select option[value="*"]');
-      expect(allProvidersOpt?.textContent).toBe("Alle Anbieter");
+      // Provider tablist label updates live too
+      expect(screen.getByRole("tablist", { name: "Anbieter" })).toBeInTheDocument();
     });
 
     setLocale("en");
     await waitFor(() => {
       expect(screen.getByText("Active AI Model")).toBeInTheDocument();
       expect(screen.getByText("Fallback ladder")).toBeInTheDocument();
-      const allProvidersOpt = container.querySelector<HTMLOptionElement>('select option[value="*"]');
-      expect(allProvidersOpt?.textContent).toBe("All providers");
+      expect(screen.getByRole("tablist", { name: "Provider" })).toBeInTheDocument();
     });
   });
 
@@ -1044,16 +1042,19 @@ describe("AI Settings and Usage live localization", () => {
       </PelenUiProvider>
     ));
 
+    const user = userEvent.setup();
     expect(
       screen.getByText(
         "Der Chat ist auf gpt-x fixiert. Modell-Überschreibung entfernen, um diese Kette zu verwenden.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText("In Verwendung")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "OpenAI" }));
+    expect(screen.getByText("Deaktiviert")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "OpenCode Go" }));
     expect(
       screen.getByText("Dieser Anbieter ist nicht für die Modellerkennung konfiguriert."),
     ).toBeInTheDocument();
-    expect(screen.getByText("In Verwendung")).toBeInTheDocument();
-    expect(screen.getByText("Deaktiviert")).toBeInTheDocument();
     expect(screen.getByText("Limit überschritten")).toBeInTheDocument();
     expect(screen.getByText("5/10 Anfr.")).toBeInTheDocument();
     expect(screen.getByText("2,4k Tok. übrig")).toBeInTheDocument();

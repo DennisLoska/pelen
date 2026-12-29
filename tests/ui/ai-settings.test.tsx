@@ -3100,6 +3100,7 @@ describe("AI Settings live models", () => {
     await user.click(row);
     expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
 
+    await user.click(screen.getByRole("tab", { name: "OpenAI" }));
     await user.click(screen.getByRole("switch", { name: "Enable gpt-new from OpenAI" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /gpt-new/ })).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Save Override" })).toBeDisabled();
@@ -3118,6 +3119,7 @@ describe("AI Settings live models", () => {
     const { models } = clientFor(managed);
     const [snapshot, setSnapshot] = createSignal(managed);
     render(() => <AiSettingsPanel snapshot={snapshot()} modelsClient={models} onModelsSaved={setSnapshot} />);
+    await user.click(await screen.findByRole("tab", { name: "OpenAI" }));
     const control = await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" });
     await user.click(control);
     await waitFor(() => expect(snapshot().modelSettings?.disabled).toEqual([live]));
@@ -3233,16 +3235,20 @@ describe("AI Settings without a models endpoint", () => {
     await waitFor(() => expect(modelsHeading()).not.toBeInTheDocument());
 
     setEndpoint("/new");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "OpenAI" }));
     expect(await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" })).toBeInTheDocument();
     expect(modelsHeading()).toBeInTheDocument();
   });
 
   it("resets the unsupported state when one controller switches its models client", async () => {
+    const user = userEvent.setup();
     const [client, setClient] = createSignal<AiModelsClient>(modelsClient(notFound));
     render(() => <AiSettingsPanel snapshot={managed} modelsClient={client()} />);
     await waitFor(() => expect(modelsHeading()).not.toBeInTheDocument());
 
     setClient(modelsClient(async (provider) => inventory(provider, "gpt-new")));
+    await user.click(await screen.findByRole("tab", { name: "OpenAI" }));
     expect(await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" })).toBeInTheDocument();
   });
 });

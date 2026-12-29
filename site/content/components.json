@@ -580,7 +580,7 @@
     "name": "ModelManager",
     "export": "ModelManager",
     "category": "ai",
-    "description": "Searchable list of every provider's Eligible Models with source badges, refresh, and switches that enable or disable each model for selection; models in use stay locked.",
+    "description": "Provider-tabbed, searchable list of Eligible Models with a single height-limited scroll container, source badges, refresh, and switches that enable or disable each model for selection; models in use stay locked.",
     "usage": "import { Show } from \"solid-js\";\nimport { createAiSettings, ModelManager } from \"@pelen/kit/ui\";\n\nexport function Models() {\n  const settings = createAiSettings({ apiBase: \"/api\" });\n  void settings.refresh().then(() => {\n    settings.models?.ensure(settings.snapshot()?.providers.map((provider) => provider.id) ?? []);\n  });\n  return (\n    <Show when={settings.snapshot()?.modelSettings}>\n      {(modelSettings) => (\n        <ModelManager\n          providers={settings.snapshot()?.providers ?? []}\n          catalog={settings.snapshot()?.catalog ?? []}\n          modelSettings={modelSettings()}\n          models={settings.models!}\n        />\n      )}\n    </Show>\n  );\n}",
     "propsInterface": "ModelManagerProps"
   },
