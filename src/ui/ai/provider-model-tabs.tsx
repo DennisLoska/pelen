@@ -1,8 +1,23 @@
-import { createMemo, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
+
+/**
+ * Re-triggers Kobalte's `TabsContent` tabbable-descendant check for any visible tabpanel inside
+ * `root` that still holds a stale `tabindex="0"` from when an ancestor was hidden.
+ */
+export function syncVisibleTabPanels(root: HTMLElement | undefined): void {
+  if (!root || root.closest("[hidden]")) return;
+  for (const panel of root.querySelectorAll<HTMLElement>('[role="tabpanel"][tabindex="0"]')) {
+    if (panel.hidden || panel.closest("[hidden]")) continue;
+    // Kobalte's TabsContent observes `attributeFilter: ["tabindex", "disabled"]` on the panel;
+    // writing `tabindex` prompts Kobalte to re-run `getFocusableTreeWalker` while visible so
+    // panels with focusable descendants drop `tabindex="0"` while non-focusable panels keep it.
+    panel.setAttribute("tabindex", "0");
+  }
+}
 
 /** Descriptor for a single provider tab in {@link ProviderModelTabs}. */
 export interface ProviderModelTabItem {
@@ -67,6 +82,20 @@ export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
   const searchId = createUniqueId();
   const [uncontrolledQuery, setUncontrolledQuery] = createSignal("");
   const [selectedProvider, setSelectedProvider] = createSignal<string | undefined>(undefined);
+  let rootEl: HTMLDivElement | undefined;
+
+  onMount(() => {
+    if (!rootEl || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => {
+      syncVisibleTabPanels(rootEl);
+    });
+    let ancestor = rootEl.parentElement;
+    while (ancestor && ancestor !== document.documentElement) {
+      observer.observe(ancestor, { attributes: true, attributeFilter: ["hidden"] });
+      ancestor = ancestor.parentElement;
+    }
+    onCleanup(() => observer.disconnect());
+  });
 
   const currentQuery = (): string => props.query ?? uncontrolledQuery();
 
@@ -130,7 +159,7 @@ export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
   const isSearching = (): boolean => currentQuery().trim() !== "";
 
   return (
-    <div class={cn("grid min-w-0 gap-3", props.class)}>
+    <div ref={(el) => { rootEl = el; }} class={cn("grid min-w-0 gap-3", props.class)}>
       <Show when={props.searchable !== false}>
         <div class="grid gap-1.5">
           <Label for={searchId}>{props.searchLabel}</Label>

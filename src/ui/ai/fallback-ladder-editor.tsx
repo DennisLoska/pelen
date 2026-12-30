@@ -61,6 +61,51 @@ export interface FallbackLadderEditorProps extends SettingsCardConfig {
   onReload?: () => void | Promise<void>;
 }
 
+/** Layout variant for {@link LadderEditorCore}. */
+export type LadderEditorCoreVariant = "card" | "embedded";
+
+/** Optional accessible and visible label overrides for {@link LadderEditorCore}. */
+export interface LadderEditorLabels {
+  /** Default card title when `variant` is `"card"` and `title` is not set. */
+  title?: string;
+  /** Accessible `aria-label` for the ordered route list (`<ol>`). */
+  routesList?: string;
+  /** Formats the notice shown when an active override supersedes the ladder. */
+  pinnedNotice?: (model: string) => string;
+  /** Label for the button that toggles the inline add-step form. */
+  addStepButton?: string;
+  /** Accessible `aria-label` for the inline add-step form group. */
+  addStepGroup?: string;
+  /** Label for the primary save button. */
+  saveButton?: string;
+  /** Label for the discard-changes button. */
+  discardButton?: string;
+  /** Label for the reset-to-defaults button. */
+  resetButton?: string;
+}
+
+/** Props for the internal capability-neutral {@link LadderEditorCore}. */
+export interface LadderEditorCoreProps extends FallbackLadderEditorProps {
+  /**
+   * Selects this capability's ladder state from the snapshot returned by `client.save`.
+   * Defaults to `(snapshot) => snapshot.ladderSettings`.
+   */
+  stateOf?: (snapshot: AiSettingsSnapshot) => AiLadderState | undefined;
+  /**
+   * Provider IDs eligible to be added to this ladder, even if not present in `state.deployment`.
+   * When omitted, falls back to unique providers from `state.deployment`.
+   */
+  eligibleProviders?: readonly string[];
+  /** Optional accessible and visible label overrides for capability-specific contexts. */
+  labels?: LadderEditorLabels;
+  /**
+   * `"card"` wraps the editor in {@link SettingsCard}; `"embedded"` renders the body directly
+   * for composition inside a collapsible capability card section.
+   * @default "card"
+   */
+  variant?: LadderEditorCoreVariant;
+}
+
 const statusVariants = { ready: "success", cooldown: "warning", unconfigured: "outline" } as const;
 
 type WriteFailure = "conflict" | "invalid" | "unavailable";
@@ -150,19 +195,10 @@ function writeFailure(cause: unknown): WriteFailure {
 }
 
 /**
- * Displays the Route Ladder and lets users configure a Ladder Override with a Ladder client.
- *
- * @remarks Eligible Models load on interaction, and changes stay in the draft until saved.
- * @example
- * ```tsx
- * import { FallbackLadderEditor } from "@pelen/kit/ui";
- * import type { AiLadderState } from "@pelen/kit/chat";
- *
- * declare const state: AiLadderState;
- * const view = <FallbackLadderEditor state={state} providers={[]} activeOverride={null} />;
- * ```
+ * Internal capability-neutral Route Ladder editor shared by {@link FallbackLadderEditor}
+ * and multi-capability settings cards.
  */
-export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Element {
+export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
   let nextStepId = 0;
@@ -255,19 +291,38 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     }
     return unique;
   });
+  const eligibleProviderIds = createMemo(() => {
+    const explicit = props.eligibleProviders;
+    if (explicit === undefined) {
+      return deploymentProviders().map((route) => route.provider);
+    }
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const id of explicit) {
+      if (id.trim().length > 0 && !seen.has(id)) {
+        seen.add(id);
+        unique.push(id);
+      }
+    }
+    return unique;
+  });
+  const eligibleProviderSet = createMemo(() => new Set(eligibleProviderIds()));
   const removed = createMemo(() => {
     const active = providerCounts();
-    return deploymentProviders().filter((route) => !active.has(route.provider));
+    const allowed = eligibleProviderSet();
+    return deploymentProviders().filter(
+      (route) => !active.has(route.provider) && allowed.has(route.provider),
+    );
   });
   const canAddForProvider = (provider: string): boolean => {
     const uniqueAfter = providerCounts().size + (providerCounts().has(provider) ? 0 : 1);
     return draft().length + 1 <= Math.max(MAX_LADDER_ROUTES, uniqueAfter);
   };
   const addableProviders = createMemo(() =>
-    deploymentProviders().filter((route) => canAddForProvider(route.provider)),
+    eligibleProviderIds().filter((provider) => canAddForProvider(provider)),
   );
   const stepLimit = () => Math.max(MAX_LADDER_ROUTES, providerCounts().size);
-  const atLimit = () => deploymentProviders().length > 0 && addableProviders().length === 0;
+  const atLimit = () => eligibleProviderIds().length > 0 && addableProviders().length === 0;
   const showLimitNote = () =>
     atLimit() || removed().some((route) => !canAddForProvider(route.provider));
 
@@ -279,7 +334,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   });
 
   createEffect(() => {
-    if ((atLimit() || deploymentProviders().length === 0) && adding()) setAdding(false);
+    if ((atLimit() || eligibleProviderIds().length === 0) && adding()) setAdding(false);
   });
 
   createEffect(on(() => props.state, (state) => {
@@ -390,7 +445,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
       for (const [provider, refresh] of pending) {
         if (
           providerCounts().has(provider) ||
-          deploymentProviders().some((route) => route.provider === provider)
+          eligibleProviderSet().has(provider)
         ) {
           void loadModels(provider, refresh);
         }
@@ -458,7 +513,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
         if (isCurrent()) setSaving(false);
       }
     }
-    resetDraft(snapshot.ladderSettings ?? props.state);
+    const nextState = props.stateOf ? props.stateOf(snapshot) : snapshot.ladderSettings;
+    resetDraft(nextState ?? props.state);
     props.onSaved?.(snapshot);
   };
 
@@ -706,25 +762,22 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     };
   };
 
-  return (
-    <SettingsCard
-      defaultTitle={t().fallbackLadderTitle}
-      headerClass="pb-4 sm:pb-6"
-      defaultContentClass="grid gap-3 px-4 pb-4 pt-0 sm:gap-4 sm:px-6 sm:pb-6"
-      collapsible={props.collapsible}
-      defaultOpen={props.defaultOpen}
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-      title={props.title}
-      description={props.description}
-      headerActions={props.headerActions}
-      class={props.class}
-      contentClass={props.contentClass}
-    >
+  const titleLabel = () => props.labels?.title ?? t().fallbackLadderTitle;
+  const routesListLabel = () => props.labels?.routesList ?? t().fallbackRoutesList;
+  const pinnedNoticeText = (model: string) =>
+    props.labels?.pinnedNotice ? props.labels.pinnedNotice(model) : t().pinnedNotice(model);
+  const addStepButtonLabel = () => props.labels?.addStepButton ?? t().addFallbackStep;
+  const addStepGroupLabel = () => props.labels?.addStepGroup ?? addStepButtonLabel();
+  const saveButtonLabel = () => props.labels?.saveButton ?? t().saveLadder;
+  const discardButtonLabel = () => props.labels?.discardButton ?? t().discardChanges;
+  const resetButtonLabel = () => props.labels?.resetButton ?? t().resetLadderToDefaults;
+
+  const renderBody = (): JSX.Element => (
+    <>
         <Show when={props.activeOverride}>
           {(pin) => (
             <p class="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
-              {t().pinnedNotice(pin().model)}
+              {pinnedNoticeText(pin().model)}
             </p>
           )}
         </Show>
@@ -737,7 +790,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
         <div class="@container min-w-0">
           <ol
             role="list"
-            aria-label={t().fallbackRoutesList}
+            aria-label={routesListLabel()}
             class={cn(
               "grid gap-y-2 gap-x-1.5 @2xl:gap-x-3",
               props.client
@@ -1116,10 +1169,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               aria-expanded={adding()}
               aria-controls={adding() ? addFormId : undefined}
               aria-describedby={atLimit() ? limitNoteId : undefined}
-              disabled={saving() || atLimit() || deploymentProviders().length === 0}
+              disabled={saving() || atLimit() || eligibleProviderIds().length === 0}
               onClick={() => setAdding((open) => !open)}
             >
-              {t().addFallbackStep}
+              {addStepButtonLabel()}
             </Button>
             <Show when={showLimitNote()}>
               <span id={limitNoteId} class="text-xs text-muted-foreground">
@@ -1130,7 +1183,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
           <Show when={adding()}>
             <AddLadderStep
               id={addFormId}
-              providers={addableProviders().map((route) => route.provider)}
+              groupLabel={addStepGroupLabel()}
+              providers={addableProviders()}
               providerName={providerName}
               deployment={props.state.deployment}
               draft={draft()}
@@ -1221,12 +1275,57 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 void save(plainRoutes(draft()));
               }}
             >
-              {t().saveLadder}
+              {saveButtonLabel()}
             </Button>
-            <Button size="sm" variant="outline" disabled={(!dirty() && !hasSettlingReorder()) || saving()} onClick={() => resetDraft(props.state)}>{t().discardChanges}</Button>
-            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>{t().resetLadderToDefaults}</Button>
+            <Button size="sm" variant="outline" disabled={(!dirty() && !hasSettlingReorder()) || saving()} onClick={() => resetDraft(props.state)}>{discardButtonLabel()}</Button>
+            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>{resetButtonLabel()}</Button>
           </div>
         </Show>
-    </SettingsCard>
+    </>
   );
+
+  return (
+    <Show
+      when={(props.variant ?? "card") === "card"}
+      fallback={
+        <div class={cn("grid min-w-0 gap-3 sm:gap-4", props.class, props.contentClass)}>
+          {renderBody()}
+        </div>
+      }
+    >
+      <SettingsCard
+        defaultTitle={titleLabel()}
+        headerClass="pb-4 sm:pb-6"
+        defaultContentClass="grid gap-3 px-4 pb-4 pt-0 sm:gap-4 sm:px-6 sm:pb-6"
+        collapsible={props.collapsible}
+        defaultOpen={props.defaultOpen}
+        open={props.open}
+        onOpenChange={props.onOpenChange}
+        title={props.title}
+        description={props.description}
+        headerActions={props.headerActions}
+        class={props.class}
+        contentClass={props.contentClass}
+      >
+        {renderBody()}
+      </SettingsCard>
+    </Show>
+  );
+}
+
+/**
+ * Displays the Route Ladder and lets users configure a Ladder Override with a Ladder client.
+ *
+ * @remarks Eligible Models load on interaction, and changes stay in the draft until saved.
+ * @example
+ * ```tsx
+ * import { FallbackLadderEditor } from "@pelen/kit/ui";
+ * import type { AiLadderState } from "@pelen/kit/chat";
+ *
+ * declare const state: AiLadderState;
+ * const view = <FallbackLadderEditor state={state} providers={[]} activeOverride={null} />;
+ * ```
+ */
+export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Element {
+  return <LadderEditorCore {...props} variant="card" />;
 }

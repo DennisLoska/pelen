@@ -1,4 +1,4 @@
-import { render, screen } from "@solidjs/testing-library";
+import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
@@ -16,7 +16,13 @@ import { AiSettingsPanel } from "../../src/ui/ai/ai-settings-panel.js";
 import type { AiModelsController } from "../../src/ui/ai/create-models-controller.js";
 import { FallbackLadderEditor } from "../../src/ui/ai/fallback-ladder-editor.js";
 import { ModelManager } from "../../src/ui/ai/model-manager.js";
+import { ProviderModelTabs } from "../../src/ui/ai/provider-model-tabs.js";
 import { ChatSettingsPanel } from "../../src/ui/chat/chat-settings-panel.js";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "../../src/ui/primitives/collapsible.js";
 import { createMemoryModelStore } from "../../src/ui/voice/local-models.js";
 import { VoiceSettingsCard } from "../../src/ui/voice/voice-settings-card.js";
 import { defaultsSnapshot } from "./fixtures/ai-settings.js";
@@ -558,5 +564,168 @@ describe("Collapsible settings cards across all 7 cards", () => {
     expect(chatHeader.querySelector('[data-slot="settings-card-actions"]')).toBeNull();
     // Voice card still renders its actions wrapper (mode badge + VoiceAction)
     expect(chatContainer.querySelectorAll('[data-slot="settings-card-actions"]').length).toBe(1);
+  });
+
+  it("defers mounting initially closed collapsible content and avoids stale tabindex='0' on nested TabsContent after expanding", async () => {
+    const user = userEvent.setup();
+    const [voiceOpen, setVoiceOpen] = createSignal(false);
+    const onIgnoredOpenChange = vi.fn();
+
+    const { container } = render(() => (
+      <main>
+        <ModelManager
+          providers={defaultsSnapshot.providers}
+          catalog={defaultsSnapshot.catalog}
+          modelSettings={modelSettings}
+          models={makeModelsController()}
+          collapsible
+          defaultOpen={false}
+        />
+        <VoiceSettingsCard
+          defaultMode="provider"
+          persistMode={false}
+          voiceSettings={voiceSettings}
+          collapsible
+          open={voiceOpen()}
+          onOpenChange={onIgnoredOpenChange}
+          title="Dictation"
+        />
+      </main>
+    ));
+
+    // Before first open, collapsible content is not mounted into the DOM
+    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(0);
+
+    // Clicking a controlled closed trigger whose parent does not open it keeps content unmounted
+    await user.click(screen.getByRole("button", { name: "Dictation" }));
+    expect(onIgnoredOpenChange).toHaveBeenCalledWith(true);
+    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(0);
+
+    // Expanding uncontrolled ModelManager mounts ProviderModelTabs visible -> no stale tabindex="0"
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    const modelTabPanels = screen.getAllByRole("tabpanel");
+    expect(modelTabPanels).toHaveLength(1);
+    expect(modelTabPanels[0]).not.toHaveAttribute("tabindex");
+
+    // Expanding controlled VoiceSettingsCard mounts outer mode Tabs and inner STT ProviderModelTabs cleanly
+    setVoiceOpen(true);
+    await waitFor(() => expect(screen.getAllByRole("tabpanel").length).toBeGreaterThanOrEqual(3));
+    for (const panel of screen.getAllByRole("tabpanel")) {
+      expect(panel).not.toHaveAttribute("tabindex");
+    }
+
+    // Collapsing after first open still preserves mounted state (forceMount stays active once opened)
+    const searchInput = screen.getByRole("textbox", { name: "Search models" });
+    await user.type(searchInput, "claude");
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    expect(screen.getByRole("textbox", { name: "Search models" })).toHaveValue("claude");
+  });
+
+  it("clears stale tabindex='0' on nested tabpanels mutated while collapsed, and preserves tabindex='0' on non-focusable panels", async () => {
+    const user = userEvent.setup();
+    const [extraItems, setExtraItems] = createSignal(false);
+
+    render(() => (
+      <main>
+        <Collapsible forceMount defaultOpen={false}>
+          <CollapsibleTrigger>Toggle provider tabs</CollapsibleTrigger>
+          <CollapsibleContent>
+            <ProviderModelTabs
+              tabs={[
+                { id: "openai", label: "OpenAI", countText: "1/1", matchedCount: 1 },
+                { id: "empty", label: "Empty", countText: "0/0", matchedCount: 0 },
+              ]}
+              searchLabel="Search providers"
+              searchPlaceholder="Filter"
+              tabsLabel="Capability providers"
+              renderPanel={(providerId) =>
+                providerId === "openai" ? (
+                  <div>
+                    <button type="button">Select gpt-6.2-sol</button>
+                    {extraItems() ? <button type="button">Select gpt-6-luna</button> : null}
+                  </div>
+                ) : (
+                  <p>No interactive controls here</p>
+                )
+              }
+            />
+          </CollapsibleContent>
+        </Collapsible>
+      </main>
+    ));
+
+    // Expanding a forceMount collapsible with nested ProviderModelTabs must clear stale tabindex="0"
+    const toggle = screen.getByRole("button", { name: "Toggle provider tabs" });
+    await user.click(toggle);
+    await waitFor(() => {
+      const panel = screen.getByRole("tabpanel");
+      expect(panel).not.toHaveAttribute("tabindex");
+    });
+
+    // Collapse, mutate panel DOM while hidden (triggers Kobalte MutationObserver to set tabindex="0"), then re-expand
+    await user.click(toggle);
+    setExtraItems(true);
+    await waitFor(() => {
+      const hiddenPanel = document.querySelector('[role="tabpanel"]');
+      expect(hiddenPanel).toHaveAttribute("tabindex", "0");
+    });
+
+    await user.click(toggle);
+    await waitFor(() => {
+      const panel = screen.getByRole("tabpanel");
+      expect(panel).not.toHaveAttribute("tabindex");
+    });
+
+    // Switching to a tabpanel with zero tabbable descendants keeps tabindex="0" for keyboard accessibility
+    await user.click(screen.getByRole("tab", { name: /Empty/ }));
+    await waitFor(() => {
+      const emptyPanel = screen.getByRole("tabpanel");
+      expect(emptyPanel).toHaveAttribute("tabindex", "0");
+    });
+  });
+
+  it("preserves unsaved card state after a controlled open prop transitions from false to undefined", async () => {
+    const user = userEvent.setup();
+    const [lockedClosed, setLockedClosed] = createSignal(true);
+    const onSaveOverride = vi.fn();
+
+    render(() => (
+      <AiSettingsPanel
+        snapshot={fullSnapshot}
+        onSaveOverride={onSaveOverride}
+        cards={{
+          modelOverride: {
+            collapsible: true,
+            open: lockedClosed() ? false : undefined,
+          },
+        }}
+      />
+    ));
+
+    const overrideTrigger = screen.getByRole("button", { name: "Model override" });
+    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Search models" })).toBeNull();
+
+    // Release controlled open (false -> undefined): card opens via defaultOpen=true
+    setLockedClosed(false);
+    await waitFor(() => expect(overrideTrigger).toHaveAttribute("aria-expanded", "true"));
+
+    const pickerSearch = screen.getByRole("textbox", { name: "Search models" });
+    await user.type(pickerSearch, "gpt-mini");
+    await user.click(screen.getByText("gpt-mini"));
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+
+    // Collapse and re-expand: hasOpened must have latched so unsaved state survives
+    await user.click(overrideTrigger);
+    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(overrideTrigger);
+    expect(overrideTrigger).toHaveAttribute("aria-expanded", "true");
+
+    expect(screen.getByRole("textbox", { name: "Search models" })).toHaveValue("gpt-mini");
+    const saveBtn = screen.getByRole("button", { name: "Save Override" });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    expect(onSaveOverride).toHaveBeenCalledWith({ provider: "openai", model: "gpt-mini" });
   });
 });
