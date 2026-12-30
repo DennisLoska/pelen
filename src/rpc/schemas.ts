@@ -25,6 +25,10 @@ import {
   type AiProviderUsage,
   type AiQuickPick,
   type AiSettingsSnapshot,
+  type AiVoiceCatalogModel,
+  type AiVoiceOverride,
+  type AiVoiceProviderStatus,
+  type AiVoiceSettingsSnapshot,
   type ChatAttachmentRef,
   type ChatEvent,
   type ChatRequest,
@@ -585,6 +589,57 @@ const AiQuickPickSchema = z.object({
   capabilities: z.array(AiCapabilityTagSchema).optional(),
 }) satisfies z.ZodType<AiQuickPick>;
 
+/** Zod v4 schema for an {@link AiVoiceOverride} with trimmed, non-empty `provider` and `model`. */
+export const AiVoiceOverrideSchema = z.object({
+  provider: z.string().trim().min(1).max(MAX_ID_LEN),
+  model: z.string().trim().min(1).max(MAX_ID_LEN),
+}) satisfies z.ZodType<AiVoiceOverride>;
+
+/**
+ * Zod v4 schema for a strict {@link AiVoiceOverride} write payload with trimmed IDs and no extra
+ * keys.
+ */
+export const AiVoiceOverrideWriteSchema = z.strictObject({
+  provider: trimmedLadderId,
+  model: trimmedLadderId,
+}) satisfies z.ZodType<AiVoiceOverride, AiVoiceOverride>;
+
+/** Zod v4 schema for an {@link AiVoiceProviderStatus}. */
+export const AiVoiceProviderStatusSchema = z.object({
+  id: boundedId,
+  kind: boundedId,
+  configured: z.boolean(),
+  state: z.enum(["ready", "cooldown", "unconfigured"]),
+  cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+  defaultModel: boundedId,
+}) satisfies z.ZodType<AiVoiceProviderStatus>;
+
+/** Zod v4 schema for an {@link AiVoiceCatalogModel}. */
+export const AiVoiceCatalogModelSchema = z.object({
+  provider: boundedId,
+  model: boundedId,
+  label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+  description: z.string().max(2_000).optional(),
+  default: z.boolean().optional(),
+}) satisfies z.ZodType<AiVoiceCatalogModel>;
+
+/** Zod v4 schema for an {@link AiVoiceSettingsSnapshot}. */
+export const AiVoiceSettingsSnapshotSchema = z.object({
+  source: z.enum(["override", "defaults"]),
+  editable: z.boolean(),
+  effective: AiVoiceOverrideSchema.nullable(),
+  effectiveStatus: z
+    .object({
+      state: z.enum(["ready", "cooldown", "unconfigured"]),
+      cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+    })
+    .optional(),
+  override: AiVoiceOverrideSchema.nullable(),
+  providers: z.array(AiVoiceProviderStatusSchema),
+  catalog: z.array(AiVoiceCatalogModelSchema),
+  routes: z.array(AiVoiceOverrideSchema),
+}) satisfies z.ZodType<AiVoiceSettingsSnapshot>;
+
 /** Zod v4 schema for an {@link AiSettingsSnapshot}. */
 export const AiSettingsSnapshotSchema = z.object({
   source: z.enum(["override", "defaults"]),
@@ -603,5 +658,6 @@ export const AiSettingsSnapshotSchema = z.object({
   quickPicks: z.array(AiQuickPickSchema),
   ladderSettings: AiLadderStateSchema.optional(),
   modelSettings: AiModelSettingsSchema.optional(),
+  voiceSettings: AiVoiceSettingsSnapshotSchema.optional(),
   updatedAt: z.string().max(MAX_ID_LEN),
 }) satisfies z.ZodType<AiSettingsSnapshot>;

@@ -7,6 +7,7 @@ import {
   AiProviderModelsInputSchema,
   AiProviderModelsSchema,
   AiSettingsSnapshotSchema,
+  AiVoiceOverrideWriteSchema,
 } from "../../schemas.js";
 import {
   createPelenTrpc,
@@ -32,6 +33,7 @@ export interface CreateAiSettingsTrpcRouterOptions<Ctx extends object | undefine
 
 const LADDER_NOT_ENABLED_MESSAGE = "Fallback ladder settings are not enabled.";
 const MODELS_NOT_AVAILABLE_MESSAGE = "AI Settings model management is unavailable.";
+const VOICE_NOT_AVAILABLE_MESSAGE = "AI Settings voice override editing is unavailable.";
 
 function requireLadderService<Ctx>(service: AiSettingsService<Ctx>) {
   if (service.ladder === undefined) {
@@ -45,6 +47,13 @@ function requireModelsService<Ctx>(service: AiSettingsService<Ctx>, write = fals
     throw new TRPCError({ code: "NOT_FOUND", message: MODELS_NOT_AVAILABLE_MESSAGE });
   }
   return service.models;
+}
+
+function requireVoiceService<Ctx>(service: AiSettingsService<Ctx>) {
+  if (service.voice === undefined || !service.voice.editable) {
+    throw new TRPCError({ code: "NOT_FOUND", message: VOICE_NOT_AVAILABLE_MESSAGE });
+  }
+  return service.voice;
 }
 
 function mapAiSettingsError(err: unknown): TRPCError {
@@ -76,7 +85,8 @@ function mapAiSettingsError(err: unknown): TRPCError {
     }
     if (
       err.name === "AiSettingsReadOnlyError" ||
-      err.message === "setOverride callback is not configured."
+      err.message === "setOverride callback is not configured." ||
+      err.message === "setVoiceOverride callback is not configured."
     ) {
       return new TRPCError({
         code: "FORBIDDEN",
@@ -93,8 +103,9 @@ function mapAiSettingsError(err: unknown): TRPCError {
 
 /**
  * Creates an AI Settings RPC Router exposing `get`, `setOverride`, `resetOverride`, the nested
- * `ladder` sub-router (`save`, `models` and `refreshModels`), and the nested `models` sub-router
- * (`list`, `refresh` and `setEnabled`).
+ * `ladder` sub-router (`save`, `models` and `refreshModels`), the nested `models` sub-router
+ * (`list`, `refresh` and `setEnabled`), and the nested `voice` sub-router (`setOverride` and
+ * `resetOverride`).
  *
  * @typeParam Ctx - AI Settings Service context type.
  * @param opts - AI Settings Service and optional shared root instance.
@@ -102,12 +113,14 @@ function mapAiSettingsError(err: unknown): TRPCError {
  * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. `setOverride` input
  * is validated with {@link AiModelOverrideSchema}, `ladder.save` with {@link AiLadderWriteSchema},
  * `ladder.models` / `ladder.refreshModels` / `models.list` / `models.refresh` with
- * {@link AiProviderModelsInputSchema}, and `models.setEnabled` with
- * {@link AiModelEnabledWriteSchema}. When Ladder editing is not enabled on the service, every
- * `ladder.*` procedure fails with `NOT_FOUND`. When model management is unavailable on the
- * service, every `models.*` procedure fails with `NOT_FOUND`, and `models.setEnabled` also fails
- * with `NOT_FOUND` when Disabled Models are read-only. Service errors fail the procedure with a
- * safe tRPC error: an {@link AiSettingsError} becomes `CONFLICT` (`conflict` and `model_in_use`),
+ * {@link AiProviderModelsInputSchema}, `models.setEnabled` with {@link AiModelEnabledWriteSchema},
+ * and `voice.setOverride` with {@link AiVoiceOverrideWriteSchema}. When Ladder editing is not
+ * enabled on the service, every `ladder.*` procedure fails with `NOT_FOUND`. When model management
+ * is unavailable on the service, every `models.*` procedure fails with `NOT_FOUND`, and
+ * `models.setEnabled` also fails with `NOT_FOUND` when Disabled Models are read-only. When voice
+ * override editing is unavailable or read-only on the service, `voice.setOverride` and
+ * `voice.resetOverride` fail with `NOT_FOUND`. Service errors fail the procedure with a safe tRPC
+ * error: an {@link AiSettingsError} becomes `CONFLICT` (`conflict` and `model_in_use`),
  * `SERVICE_UNAVAILABLE` (`unavailable`) or `BAD_REQUEST` (`model_disabled`, validation and
  * unknown models), an unavailable service `SERVICE_UNAVAILABLE`, read-only overrides `FORBIDDEN`,
  * and anything else `INTERNAL_SERVER_ERROR`.
@@ -242,6 +255,31 @@ export function createAiSettingsTrpcRouter<Ctx extends object | undefined = unde
           try {
             const models = requireModelsService(opts.service, true);
             return await models.setEnabled(resolveServiceContext<Ctx>(ctx), input, signal);
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+    }),
+
+    voice: t.router({
+      setOverride: t.procedure
+        .input(AiVoiceOverrideWriteSchema)
+        .output(AiSettingsSnapshotSchema)
+        .mutation(async ({ ctx, input, signal }) => {
+          try {
+            const voice = requireVoiceService(opts.service);
+            return await voice.setOverride(resolveServiceContext<Ctx>(ctx), input, signal);
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+
+      resetOverride: t.procedure
+        .output(AiSettingsSnapshotSchema)
+        .mutation(async ({ ctx }) => {
+          try {
+            const voice = requireVoiceService(opts.service);
+            return await voice.resetOverride(resolveServiceContext<Ctx>(ctx));
           } catch (err) {
             throw mapAiSettingsError(err);
           }
