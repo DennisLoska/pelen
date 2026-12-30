@@ -16,6 +16,7 @@ import {
   type AiModelEnabledWrite,
   type AiModelOverride,
   type AiSettingsClient,
+  type AiVoiceOverride,
   type ChatErrorCode,
   type ChatEvent,
   type ChatRequest,
@@ -331,7 +332,9 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
  * When `client.aiSettings.ladder` is present, the returned client also exposes `ladder`
  * (`save`, `models` and `refreshModels`); otherwise `ladder` is omitted. When
  * `client.aiSettings.models` is present, the returned client also exposes `models` (`list`,
- * `refresh` and `setEnabled`); otherwise `models` is omitted.
+ * `refresh` and `setEnabled`); otherwise `models` is omitted. When `client.aiSettings.voice`
+ * is present, the returned client also exposes `voice` (`save` and `reset`); otherwise `voice`
+ * is omitted.
  *
  * @param client - tRPC client exposing the `aiSettings` procedures.
  * @returns An AI Settings Client for the AI Settings UI.
@@ -391,6 +394,18 @@ export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettin
       },
       setEnabled(input: AiModelEnabledWrite, signal?: AbortSignal) {
         return modelsProc.setEnabled.mutate(input, signal ? { signal } : undefined);
+      },
+    };
+  }
+
+  if (client.aiSettings.voice !== undefined) {
+    const voiceProc = client.aiSettings.voice;
+    result.voice = {
+      save(override: AiVoiceOverride, signal?: AbortSignal) {
+        return voiceProc.setOverride.mutate(override, signal ? { signal } : undefined);
+      },
+      reset(signal?: AbortSignal) {
+        return voiceProc.resetOverride.mutate(undefined, signal ? { signal } : undefined);
       },
     };
   }

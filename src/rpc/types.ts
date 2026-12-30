@@ -6,6 +6,7 @@ import type {
   AiModelOverride,
   AiProviderModels,
   AiSettingsSnapshot,
+  AiVoiceOverride,
   ChatRequest,
   UsageSnapshot,
   UsageSnapshotQuery,
@@ -133,6 +134,19 @@ export interface AiSettingsTrpcClientLike {
       setEnabled: {
         /** Saves the change and resolves to the updated {@link AiSettingsSnapshot}. */
         mutate(input: AiModelEnabledWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+      };
+    };
+    /** Optional nested sub-client for saving and resetting server-side voice transcription overrides. */
+    voice?: {
+      /** Mutation procedure saving a server-side voice transcription override. */
+      setOverride: {
+        /** Saves the voice override and resolves to the updated {@link AiSettingsSnapshot}. */
+        mutate(input: AiVoiceOverride, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+      };
+      /** Mutation procedure clearing the server-side voice transcription override. */
+      resetOverride: {
+        /** Clears the voice override and resolves to the updated {@link AiSettingsSnapshot}. */
+        mutate(input?: void, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
       };
     };
   };
