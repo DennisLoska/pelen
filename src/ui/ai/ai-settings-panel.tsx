@@ -139,6 +139,7 @@ export interface AiSettingsPanelProps {
   /**
    * Shows one {@link AiCapabilityCard} per listed AI Capability, in this order, instead of the
    * `activeModel`, `modelOverride` and `fallbackLadder` cards. `modelManager` and `providers` stay.
+   * `sections.modelOverride` and `sections.fallbackLadder` still hide those parts of the chat card.
    * All cards share the panel's snapshot and requests.
    * @default undefined
    * The panel shows only the chat cards.
@@ -581,7 +582,13 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                         snapshot={hasOwnTarget() ? (extra()?.snapshot ?? props.snapshot) : undefined}
                         sections={{
                           // The panel already lists the chat providers.
-                          ...(capability === "chat" && showProviders() ? { providers: false } : {}),
+                          ...(capability === "chat"
+                            ? {
+                                model: showModelOverride(),
+                                fallbackLadder: showFallbackLadder(),
+                                ...(showProviders() ? { providers: false } : {}),
+                              }
+                            : {}),
                           ...extra()?.sections,
                         }}
                         collapsible={extra()?.collapsible ?? props.collapsible}

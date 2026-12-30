@@ -109,13 +109,16 @@ export function routesSummary(routes: readonly AiModelOverride[]): string {
 
 /**
  * Merges the models of a Capability State with models discovered since. The newer source wins for a
- * model both know, for example when a local server has loaded it in the meantime.
+ * model both know, for example when a local server has loaded it in the meantime. A model that was
+ * disabled after its discovery stays out, unless the state still lists it as an active step.
  */
 export function capabilityCatalog(
   state: AiCapabilityState,
   updatedAt: string,
   entryFor: (provider: string) => { result?: AiProviderModels },
+  disabled: readonly AiModelOverride[] = [],
 ): AiCapabilityModel[] {
+  const hidden = new Set(disabled.map(routeKey));
   const rows = new Map<string, AiCapabilityModel>(state.catalog.map((row) => [routeKey(row), row]));
   for (const { id } of state.providers) {
     const result = entryFor(id).result;
@@ -124,6 +127,7 @@ export function capabilityCatalog(
     for (const option of result.models as readonly AiCapabilityModel[]) {
       const key = routeKey(option);
       const known = rows.get(key);
+      if (known === undefined && hidden.has(key)) continue;
       rows.set(key, known === undefined ? option : newer ? { ...known, ...option, loaded: option.loaded } : known);
     }
   }

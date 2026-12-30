@@ -332,8 +332,9 @@ function isCapabilityModel(value: unknown): value is AiCapabilityModel {
     (value.default === undefined || typeof value.default === "boolean") &&
     (value.source === undefined || MODEL_SOURCES.has(value.source)) &&
     (value.loaded === undefined || typeof value.loaded === "boolean") &&
-    isOptionalFiniteNumber(value.dimensions) &&
-    isOptionalString(value.space)
+    (value.dimensions === undefined ||
+      (Number.isSafeInteger(value.dimensions) && (value.dimensions as number) > 0)) &&
+    (value.space === undefined || isNonEmptyString(value.space))
   );
 }
 

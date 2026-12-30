@@ -289,6 +289,8 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   const resolvedCapabilitiesClient = (): AiCapabilitiesClient | null | undefined => {
     const extra = voiceCardExtra();
     if (extra?.capabilitiesClient !== undefined) return extra.capabilitiesClient;
+    // A custom (or disabled) voice client also decides where the ladder may be written.
+    if (props.voiceClient !== undefined) return null;
     const ctrl = aiController();
     if (ctrl !== undefined) return ctrl.capabilities ?? null;
     // Like the voice client, a controlled card talks only to a target it was given.

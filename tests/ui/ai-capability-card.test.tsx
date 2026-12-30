@@ -1,8 +1,8 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, Show } from "solid-js";
 import { axe } from "vitest-axe";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   capabilityState,
   type AiCapabilitiesClient,
@@ -12,14 +12,14 @@ import {
 import { AiCapabilityCard } from "../../src/ui/ai/ai-capability-card.js";
 import { AiSettingsPanel } from "../../src/ui/ai/ai-settings-panel.js";
 import { createAiSettings, type AiSettingsController } from "../../src/ui/ai/create-ai-settings.js";
-import { requiresReindex, withFirstStep } from "../../src/ui/ai/embedding-ladder.js";
+import { requiresReindex, sharesEveryStep, withFirstStep } from "../../src/ui/ai/embedding-ladder.js";
 import { isAiSettingsSnapshot } from "../../src/ui/ai/validate-snapshot.js";
 import { PelenApiProvider } from "../../src/ui/api/pelen-api.js";
 import { ChatSettingsPanel } from "../../src/ui/chat/chat-settings-panel.js";
 import { PelenUiProvider } from "../../src/ui/i18n/index.js";
 import { VoiceSettingsCard } from "../../src/ui/voice/voice-settings-card.js";
 import { defaultsSnapshot } from "./fixtures/ai-settings.js";
-import { CAPABILITIES, capabilityServer, SETTINGS } from "./helpers/capability-server.js";
+import { CAPABILITIES, capabilityServer, SETTINGS, type CapabilityServer } from "./helpers/capability-server.js";
 
 const embedding: AiCapabilityState = {
   editable: true,
@@ -46,6 +46,32 @@ const embedding: AiCapabilityState = {
 const withEmbedding: AiSettingsSnapshot = { ...defaultsSnapshot, capabilities: { embedding } };
 
 const radio = (name: RegExp) => screen.getByRole("radio", { name });
+
+/** Holds the first request that matches `call` until `release()`; the server has already applied it. */
+function lateAnswer(server: CapabilityServer, call: string) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const applied = new Promise<void>((resolve) => {
+    server.intercept(async (current, body) => {
+      if (current !== call) return undefined;
+      server.intercept(undefined);
+      const [method, path] = call.split(" ") as [string, string];
+      const answer = await server.fetch(path, { method, ...(body ? { body, headers: { "content-type": "application/json" } } : {}) });
+      const text = await answer.text();
+      resolve();
+      await gate;
+      return new Response(text, { status: answer.status, headers: { "content-type": "application/json" } });
+    });
+  });
+  return { applied, release };
+}
+
+const putLadder = (server: CapabilityServer, capability: string, expectedRevision: string, routes: object[]) =>
+  server.fetch(CAPABILITIES, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ capability, expectedRevision, routes }),
+  });
 
 describe("AiCapabilityCard", () => {
   it("shares one initial request between all cards of a controller", async () => {
@@ -273,6 +299,214 @@ describe("AiCapabilityCard", () => {
     expect(radio(/Other Embed/)).not.toHaveTextContent("Not loaded");
   });
 
+  it("keeps a picked model when another tab changed the ladder", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    render(() => <AiCapabilityCard capability="image" endpoint={SETTINGS} fetch={server.fetch} />);
+    await screen.findByText("alpha / paint-1");
+    await putLadder(server, "image", "0", [{ provider: "alpha", model: "paint-1" }]);
+    await user.click(screen.getByRole("tab", { name: "beta" }));
+    await user.click(radio(/Sketch/));
+    const save = screen.getByRole("button", { name: "Save image model" });
+    await user.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The saved ladder changed");
+    await waitFor(() => expect(server.count(`GET ${SETTINGS}`)).toBe(2));
+    await screen.findByText("Saved ladder");
+    expect(radio(/Sketch/)).toHaveAttribute("aria-checked", "true");
+    await user.click(save);
+    expect(await screen.findByText("beta / sketch-1")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+  });
+
+  it("brings a save that outlives its card into the shared controller", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    let settings!: AiSettingsController;
+    const [shown, setShown] = createSignal(true);
+    render(() => {
+      settings = createAiSettings({ endpoint: SETTINGS, fetch: server.fetch });
+      return <Show when={shown()}><AiCapabilityCard capability="image" controller={settings} ladderDefaultOpen /></Show>;
+    });
+    await screen.findByText("alpha / paint-1");
+    const effective = () => capabilityState(settings.snapshot()!, "image")!.effective;
+
+    let late = lateAnswer(server, `PUT ${CAPABILITIES}`);
+    await user.click(screen.getByRole("tab", { name: "beta" }));
+    await user.click(radio(/Sketch/));
+    await user.click(screen.getByRole("button", { name: "Save image model" }));
+    await late.applied;
+    setShown(false);
+    late.release();
+    await waitFor(() => expect(effective()).toEqual({ provider: "beta", model: "sketch-1" }));
+
+    // The ladder editor of the card behaves the same.
+    setShown(true);
+    late = lateAnswer(server, `PUT ${CAPABILITIES}`);
+    await user.click(await screen.findByRole("button", { name: "Reset image ladder to defaults" }));
+    await late.applied;
+    setShown(false);
+    late.release();
+    await waitFor(() => expect(effective()).toEqual({ provider: "alpha", model: "paint-1" }));
+  });
+
+  it("does not bring back a disabled model from an earlier refresh", async () => {
+    const user = userEvent.setup();
+    const [snapshot, setSnapshot] = createSignal(withEmbedding);
+    const other = { provider: "lmstudio", model: "nomic-embed", label: "Nomic Embed", capabilities: [], source: "live" as const };
+    const capabilities: AiCapabilitiesClient = {
+      save: vi.fn(),
+      models: vi.fn(),
+      refreshModels: async (capability, provider) => ({
+        capability, provider, models: [other], issues: [], checkedAt: "2026-12-30T10:00:00.000Z",
+      }),
+    };
+    const client = { get: vi.fn(), save: vi.fn(), reset: vi.fn(), capabilities };
+    render(() => <AiCapabilityCard capability="embedding" snapshot={snapshot()} client={client} ladderDefaultOpen />);
+    await user.click(screen.getByRole("button", { name: "Refresh embedding models from lmstudio" }));
+    await waitFor(() => expect(radio(/Nomic Embed/)).not.toHaveTextContent("Not loaded"));
+    setSnapshot({
+      ...withEmbedding,
+      modelSettings: { editable: true, disabled: [{ provider: "lmstudio", model: "nomic-embed" }], inUse: [] },
+      capabilities: { embedding: { ...embedding, catalog: embedding.catalog.filter((row) => row.model !== "nomic-embed") } },
+    });
+    expect(screen.queryByRole("radio", { name: /Nomic Embed/ })).not.toBeInTheDocument();
+    expect(radio(/Qwen Embed/)).toBeInTheDocument();
+    // The ladder does not offer it either.
+    await user.click(screen.getByRole("button", { name: "Add embedding fallback step" }));
+    expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
+  });
+
+  it("keeps its controller when an unrelated prop changes", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const [count, setCount] = createSignal(1);
+    render(() => (
+      <AiSettingsPanel
+        endpoint={SETTINGS}
+        fetch={server.fetch}
+        capabilities={["image"]}
+        sections={{ modelManager: false }}
+        capabilityCards={{ image: { endpoint: SETTINGS, fetch: server.fetch, title: `Images ${count()}` } }}
+      />
+    ));
+    await screen.findByRole("heading", { name: "Images 1" });
+    await screen.findByText("alpha / paint-1");
+    const before = server.count(`GET ${SETTINGS}`);
+    await user.click(screen.getByRole("tab", { name: "beta" }));
+    await user.click(radio(/Sketch/));
+    setCount(2);
+    await screen.findByRole("heading", { name: "Images 2" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(server.count(`GET ${SETTINGS}`)).toBe(before);
+    expect(radio(/Sketch/)).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("reports nothing when the host of a controlled panel saves nothing", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    render(() => (
+      <AiSettingsPanel snapshot={defaultsSnapshot} capabilities={["chat"]} capabilityCards={{ chat: { onSaved } }} />
+    ));
+    const model = defaultsSnapshot.catalog.at(-1)!;
+    await user.click(screen.getByRole("button", { name: new RegExp(model.model) }));
+    await user.click(screen.getByRole("button", { name: "Save Override" }));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("leaves conflict recovery of a controlled snapshot to the host", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const load = async () => (await (await server.fetch(SETTINGS)).json()) as AiSettingsSnapshot;
+    const [snapshot, setSnapshot] = createSignal(await load());
+    const get = vi.fn(load);
+    const client = createRoot((dispose) => {
+      const { capabilities } = createAiSettings({ endpoint: SETTINGS, fetch: server.fetch });
+      onTestFinished(dispose);
+      return { get, save: vi.fn(), reset: vi.fn(), capabilities };
+    });
+    const onReload = vi.fn(async () => { setSnapshot(await load()); });
+    render(() => (
+      <AiCapabilityCard capability="image" snapshot={snapshot()} client={client} onSaved={setSnapshot} onReload={onReload} />
+    ));
+    await putLadder(server, "image", "0", [{ provider: "alpha", model: "paint-1" }]);
+    await user.click(screen.getByRole("tab", { name: "beta" }));
+    await user.click(radio(/Sketch/));
+    await user.click(screen.getByRole("button", { name: "Save image model" }));
+    await screen.findByRole("alert");
+    await screen.findByText("Saved ladder");
+    expect(onReload).toHaveBeenCalledOnce();
+    expect(get).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save image model" }));
+    expect(await screen.findByText("beta / sketch-1")).toBeInTheDocument();
+  });
+
+  it("starts fresh when it shows another capability", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const [capability, setCapability] = createSignal<"embedding" | "image">("embedding");
+    render(() => <AiCapabilityCard capability={capability()} endpoint={SETTINGS} fetch={server.fetch} />);
+    await screen.findByText("alpha / embed-small");
+    const late = lateAnswer(server, `PUT ${CAPABILITIES}`);
+    await user.click(screen.getByRole("tab", { name: "beta" }));
+    await user.click(radio(/Small Q8/));
+    await user.click(screen.getByRole("button", { name: "Save embedding model" }));
+    await late.applied;
+    setCapability("image");
+    await user.click(await screen.findByRole("tab", { name: "beta" }));
+    await user.click(radio(/Sketch/));
+    const save = screen.getByRole("button", { name: "Save image model" });
+    expect(save).toBeEnabled();
+    late.release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(radio(/Sketch/)).toHaveAttribute("aria-checked", "true");
+    await user.click(save);
+    expect(await screen.findByText("beta / sketch-1")).toBeInTheDocument();
+  });
+
+  it("offers a transcription refresh only while the server lists models", async () => {
+    for (const transcription of [true, false]) {
+      const server = capabilityServer({ capabilities: transcription ? { transcription } : { image: true } });
+      const { unmount } = render(() => (
+        <AiCapabilityCard capability="transcription" endpoint={SETTINGS} fetch={server.fetch} />
+      ));
+      await screen.findByText("alpha / hear-1");
+      expect(screen.queryAllByRole("button", { name: /^Refresh transcription models/ })).toHaveLength(transcription ? 1 : 0);
+      unmount();
+    }
+  });
+
+  it("moves focus to the new route after the ladder was replaced", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    render(() => <AiCapabilityCard capability="embedding" endpoint={SETTINGS} fetch={server.fetch} />);
+    await screen.findByText("alpha / embed-small");
+    await user.click(radio(/Large/));
+    await user.click(screen.getByRole("button", { name: "Save embedding model" }));
+    await user.click(await screen.findByRole("button", { name: "Replace ladder" }));
+    await screen.findByText("alpha / embed-large");
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("alpha / embed-large"));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("answers an open confirmation with no when the card goes away", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const [shown, setShown] = createSignal(true);
+    render(() => (
+      <Show when={shown()}>
+        <AiCapabilityCard capability="embedding" endpoint={SETTINGS} fetch={server.fetch} ladderDefaultOpen />
+      </Show>
+    ));
+    await screen.findByText("alpha / embed-small");
+    await user.click(radio(/Large/));
+    await user.click(screen.getByRole("button", { name: "Save embedding model" }));
+    await screen.findByRole("dialog");
+    setShown(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(server.count(`PUT ${CAPABILITIES}`)).toBe(0);
+  });
+
   it("pauses the collapsed ladder while a model is pinned", async () => {
     const user = userEvent.setup();
     const server = capabilityServer();
@@ -467,6 +701,19 @@ describe("AiSettingsPanel capabilities", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Could not update AI settings.");
   });
 
+  it("still hides the parts of the chat card that the panel's sections turn off", async () => {
+    const server = capabilityServer();
+    render(() => (
+      <AiSettingsPanel
+        endpoint={SETTINGS} fetch={server.fetch} capabilities={["chat"]}
+        sections={{ fallbackLadder: false, modelOverride: false }}
+      />
+    ));
+    await screen.findByRole("heading", { name: "Chat model" });
+    expect(screen.queryByRole("button", { name: "Fallback ladder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save Override" })).not.toBeInTheDocument();
+  });
+
   it("edits the chat ladder of a controlled snapshot with the panel's ladder client", async () => {
     const user = userEvent.setup();
     const ladder = { revision: "1", deployment: [{ provider: "anthropic", model: "claude-x" }, { provider: "openai", model: "gpt-x" }], saved: null, invalid: false };
@@ -503,6 +750,36 @@ describe("VoiceSettingsCard speech-to-text ladder", () => {
     expect(screen.getByText("beta / listen-1")).toBeInTheDocument();
     expect(screen.getByText("Saved ladder")).toBeInTheDocument();
     expect(server.count(`GET ${SETTINGS}`)).toBe(1);
+  });
+
+  it("keeps the ladder read-only when the host passes its own or no voice client", async () => {
+    const server = capabilityServer();
+    for (const voiceClient of [null, { save: vi.fn(), reset: vi.fn() }]) {
+      const { unmount } = render(() => (
+        <ChatSettingsPanel
+          endpoint={SETTINGS} fetch={server.fetch} persist={false} voiceClient={voiceClient}
+          voiceCardProps={{ defaultMode: "provider", persistMode: false, ladderDefaultOpen: true }}
+        />
+      ));
+      expect(await screen.findByRole("list", { name: "Transcription fallback routes" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save transcription ladder" })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("keeps a ladder draft when unrelated voice card props change", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const [language, setLanguage] = createSignal("en-US");
+    render(() => (
+      <ChatSettingsPanel
+        endpoint={SETTINGS} fetch={server.fetch} persist={false}
+        voiceCardProps={{ defaultMode: "provider", persistMode: false, ladderDefaultOpen: true, class: language() }}
+      />
+    ));
+    await user.click(await screen.findByRole("button", { name: "Move beta up" }));
+    setLanguage("de-DE");
+    expect(screen.getByRole("button", { name: "Save transcription ladder" })).toBeEnabled();
   });
 
   it("derives a ladder client from the API Base and stays read-only with a custom client", async () => {
@@ -591,6 +868,113 @@ describe("createAiSettings capabilities", () => {
     }
   });
 
+  const pinVoice = { provider: "beta", model: "listen-1" };
+  const others = {
+    voice: {
+      call: `PUT ${SETTINGS}/voice`,
+      run: (settings: AiSettingsController) => settings.voice!.save(pinVoice),
+      check: (settings: AiSettingsController) => expect(settings.snapshot()!.voiceSettings!.override).toEqual(pinVoice),
+    },
+    ladder: {
+      call: `PUT ${SETTINGS}/ladder`,
+      run: (settings: AiSettingsController) => settings.ladder!.save({
+        expectedRevision: settings.snapshot()!.ladderSettings!.revision,
+        routes: [{ provider: "beta", model: "chat-b" }],
+      }),
+      check: (settings: AiSettingsController) =>
+        expect(settings.snapshot()!.ladderSettings!.saved).toEqual([{ provider: "beta", model: "chat-b" }]),
+    },
+    image: {
+      call: `PUT ${CAPABILITIES}`,
+      run: (settings: AiSettingsController) => settings.capabilities!.save({
+        capability: "image", expectedRevision: "0", routes: [{ provider: "beta", model: "sketch-1" }],
+      }),
+      check: (settings: AiSettingsController) =>
+        expect(capability(settings, "image").effective).toEqual({ provider: "beta", model: "sketch-1" }),
+    },
+  };
+
+  it.each(Object.keys(others) as (keyof typeof others)[])(
+    "keeps a finished %s write when an older embedding or transcription response arrives later",
+    async (name) => {
+      for (const late of ["embedding", "transcription"] as const) {
+        const { server, settings, dispose } = await setup();
+        const other = others[name];
+        const route = late === "embedding"
+          ? { provider: "alpha", model: "embed-large" }
+          : { provider: "beta", model: "listen-1" };
+        const held = lateAnswer(server, `PUT ${CAPABILITIES}`);
+        const first = settings.capabilities!.save({ capability: late, expectedRevision: "0", routes: [route] });
+        await held.applied;
+        await other.run(settings);
+        other.check(settings);
+        const reads = server.count(`GET ${SETTINGS}`);
+        held.release();
+        await first;
+        // Before the final read: the late response must change only its own capability.
+        other.check(settings);
+        expect(capability(settings, late).ladder!.saved).toEqual([route]);
+        await waitFor(() => expect(server.count(`GET ${SETTINGS}`)).toBe(reads + 1));
+        await waitFor(() => expect(settings.loading()).toBe(false));
+        other.check(settings);
+        expect(capability(settings, late).ladder!.saved).toEqual([route]);
+        dispose();
+      }
+    },
+  );
+
+  it.each(Object.keys(others) as (keyof typeof others)[])(
+    "keeps a finished embedding write when an older %s response arrives later",
+    async (name) => {
+      const { server, settings, dispose } = await setup();
+      const other = others[name];
+      const held = lateAnswer(server, other.call);
+      const first = other.run(settings);
+      await held.applied;
+      const route = { provider: "alpha", model: "embed-large" };
+      const reads = server.count(`GET ${SETTINGS}`);
+      await settings.capabilities!.save({ capability: "embedding", expectedRevision: "0", routes: [route] });
+      // The final read waits until no write is running any more.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(server.count(`GET ${SETTINGS}`)).toBe(reads);
+      held.release();
+      await first;
+      // The late response was read before the embedding write and must not bring back the old ladder.
+      expect(capability(settings, "embedding").ladder!.saved).toEqual([route]);
+      await waitFor(() => expect(server.count(`GET ${SETTINGS}`)).toBe(reads + 1));
+      await waitFor(() => {
+        other.check(settings);
+        expect(capability(settings, "embedding").ladder!.saved).toEqual([route]);
+      });
+      dispose();
+    },
+  );
+
+  it("keeps both writes that start before the first snapshot", async () => {
+    const server = capabilityServer();
+    const { settings, dispose } = createRoot((disposeRoot) => ({
+      settings: createAiSettings({ endpoint: SETTINGS, fetch: server.fetch }),
+      dispose: disposeRoot,
+    }));
+    const pin = { provider: "beta", model: "chat-b" };
+    const route = { provider: "beta", model: "sketch-1" };
+    const held = lateAnswer(server, `PUT ${SETTINGS}`);
+    const first = settings.save(pin);
+    await held.applied;
+    await settings.capabilities!.save({ capability: "image", expectedRevision: "0", routes: [route] });
+    held.release();
+    await first;
+    const check = () => {
+      expect(settings.snapshot()!.override).toEqual(pin);
+      expect(capability(settings, "image").effective).toEqual(route);
+    };
+    check();
+    await waitFor(() => expect(server.count(`GET ${SETTINGS}`)).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    check();
+    dispose();
+  });
+
   it("follows the client's support and rejects malformed responses", async () => {
     const get = vi.fn(async () => withEmbedding);
     const base = { get, save: vi.fn(), reset: vi.fn() };
@@ -614,6 +998,9 @@ describe("isAiSettingsSnapshot capabilities", () => {
     expect(snapshot.voiceSettings?.ladderSettings).toBeDefined();
     expect(isAiSettingsSnapshot(snapshot)).toBe(true);
     expect(isAiSettingsSnapshot({ ...withEmbedding, capabilities: { video: 1 } })).toBe(true);
+    for (const patch of [{ dimensions: -5 }, { dimensions: 0 }, { dimensions: 1.5 }, { space: "" }]) {
+      expect(isAiSettingsSnapshot(withState({ catalog: [{ ...embedding.catalog[0]!, ...patch }] }))).toBe(false);
+    }
     expect(isAiSettingsSnapshot(withState({ ladder: { ...embedding.ladder, saved: [], invalid: true } }))).toBe(true);
   });
 
@@ -643,6 +1030,23 @@ describe("embedding ladder", () => {
     expect(withFirstStep([a, b], c)).toEqual([c, b]);
     expect(withFirstStep([a, b], b)).toEqual([b, a]);
     expect(withFirstStep([], a)).toEqual([a]);
+  });
+
+  it("compares a pick with every active step", () => {
+    const row = (model: string, dimensions?: number) => ({
+      provider: "p", model, space: "one", capabilities: [], ...(dimensions ? { dimensions } : {}),
+    });
+    const catalog = [row("a"), row("b", 8), row("c", 16)];
+    const step = (model: string) => ({ provider: "p", model });
+    expect(requiresReindex(catalog, [step("a"), step("b")], [step("c")])).toBe(true);
+    expect(requiresReindex(catalog, [step("a"), step("b")], [step("b"), step("a")])).toBe(false);
+    // The first new step may be the one without dimensions.
+    expect(requiresReindex(catalog, [step("b")], [step("a"), step("c")])).toBe(true);
+    // The server rejects this one, so there is nothing to confirm.
+    expect(requiresReindex(catalog, [step("z")], [step("a"), step("b"), step("c")])).toBe(false);
+    expect(requiresReindex(catalog, [step("models/b")], [step("b")])).toBe(false);
+    expect(sharesEveryStep(catalog, [step("a"), step("b")], step("c"))).toBe(false);
+    expect(sharesEveryStep(catalog, [step("a"), step("b")], step("b"))).toBe(true);
   });
 
   it("requires a new index for another space or vector length", () => {

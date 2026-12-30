@@ -321,7 +321,7 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     resetModel: (capability) => `${PREFIXES[capability]}-Modell auf Standard zurücksetzen`,
     readOnly: (capability) => `Das ${PREFIXES[capability]}-Modell ist hier schreibgeschützt.`,
     notLoaded: "Nicht geladen",
-    dimensions: (count) => `${count} Dimensionen`,
+    dimensions: (count) => `${count} ${count === 1 ? "Dimension" : "Dimensionen"}`,
     reindexTitle: "Neuindizierung erforderlich",
     reindexDescription: (model) =>
       `${model} verwendet einen anderen Embedding-Raum. Seine Vektoren sind nicht mit den bereits gespeicherten vergleichbar. Die Suche funktioniert daher erst wieder, wenn der Index neu aufgebaut ist. Außerdem werden alle Schritte der aktuellen Embedding-Kette ersetzt.`,

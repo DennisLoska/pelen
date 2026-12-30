@@ -411,11 +411,13 @@ test("collapses and expands settings cards across AI Providers & Ladder and Chat
 });
 
 test("confirms a new Embedding Space and keeps the embedding and image ladders across a restart", async ({ page, open, restart, checkA11y }) => {
+  const capabilities = page.getByRole("tab", { name: "Capabilities", exact: true });
   const embeddingRoute = page.getByText("pelenloth-local / pelenloth-embed-large", { exact: true });
   const imageRoute = page.getByText("pelenloth-local / pelenloth-image-detailed", { exact: true });
   const saveEmbedding = page.getByRole("button", { name: "Save embedding model" });
   const dialog = page.getByRole("dialog", { name: "Re-index required" });
   await open("settings");
+  await capabilities.click();
 
   await expect(page.getByRole("tablist", { name: "Embedding model sources" })).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Image model sources" })).toBeVisible();
@@ -431,6 +433,8 @@ test("confirms a new Embedding Space and keeps the embedding and image ladders a
   await saveEmbedding.click();
   await dialog.getByRole("button", { name: "Replace ladder" }).click();
   await expect(embeddingRoute).toBeVisible();
+  // The save button is disabled now, so the focus moves to the route that changed.
+  await expect(page.locator(":focus")).toContainText("pelenloth-embed-large");
 
   await page.getByRole("radio", { name: /Pelenloth Local Image Detailed/ }).click();
   await page.getByRole("button", { name: "Save image model" }).click();
@@ -438,18 +442,21 @@ test("confirms a new Embedding Space and keeps the embedding and image ladders a
   await expect(dialog).toHaveCount(0);
 
   await restart("settings");
+  await capabilities.click();
   await expect(embeddingRoute).toBeVisible();
   await expect(imageRoute).toBeVisible();
   await checkA11y("settings");
 });
 
 test("edits the embedding ladder without touching a pinned chat model or its ladder", async ({ page, open, restart, checkA11y, guard }) => {
+  const capabilities = page.getByRole("tab", { name: "Capabilities", exact: true });
   // The refused save below is a deliberate 400.
   guard.expectFailure("/api/ai/settings/capabilities");
   const trigger = page.getByRole("button", { name: "Embedding fallback ladder" });
   const steps = page.getByRole("list", { name: "Embedding fallback routes" }).getByRole("listitem");
   const summary = page.getByText("pelenloth-local/pelenloth-embed-small → pelenloth-local/pelenloth-embed-small-q8");
   await open("settings");
+  await capabilities.click();
 
   await page.getByRole("button", { name: /pelenloth-fast-v1/ }).click();
   await page.getByRole("button", { name: "Save Override" }).click();
@@ -474,14 +481,16 @@ test("edits the embedding ladder without touching a pinned chat model or its lad
 
   await add("pelenloth-embed-small-q8");
   await expect(summary).toBeVisible();
-  await expect(page.getByText("Chat is pinned to pelenloth-fast-v1")).toBeVisible();
+  await expect(page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true })).toBeVisible();
   await checkA11y("settings");
 
   await restart("settings");
+  await capabilities.click();
   await expect(summary).toBeVisible();
   await trigger.click();
   await page.getByRole("button", { name: "Reset embedding ladder to defaults" }).click();
   await expect(steps).toHaveCount(1);
+  await expect(steps.first()).toContainText("pelenloth-local");
   await page.getByRole("button", { name: "Reset to Defaults", exact: true }).click();
   await expect(page.getByText("Paused while a model is pinned")).toHaveCount(0);
 });

@@ -459,22 +459,25 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     });
   });
 
-  const ladderClient = createMemo(() => {
-    const explicit = props.capabilitiesClient;
-    if (explicit === null) return undefined;
-    if (explicit !== undefined) return capabilityLadderClient(explicit, "transcription");
-    const apiBase = props.apiBase ?? api?.apiBase;
-    if (
+  // A new ladder client discards the draft, so rerun only for a target that really changed.
+  const capabilitiesClient = createMemo(() => props.capabilitiesClient);
+  const ladderApiBase = createMemo(() => props.apiBase ?? api?.apiBase);
+  const ladderFetch = createMemo(() => props.fetch);
+  const hasOwnVoiceTarget = createMemo(
+    () =>
       props.voiceClient !== undefined ||
       props.voiceEndpoint !== undefined ||
       props.onSaveVoiceOverride !== undefined ||
-      props.onResetVoiceOverride !== undefined ||
-      apiBase === undefined
-    ) {
-      return undefined;
-    }
+      props.onResetVoiceOverride !== undefined,
+  );
+  const ladderClient = createMemo(() => {
+    const explicit = capabilitiesClient();
+    if (explicit === null) return undefined;
+    if (explicit !== undefined) return capabilityLadderClient(explicit, "transcription");
+    const apiBase = ladderApiBase();
+    if (hasOwnVoiceTarget() || apiBase === undefined) return undefined;
     const url = aiSettingsCapabilitiesEndpoint(chatEndpoints(apiBase).aiSettings);
-    const fetchFn: typeof fetch = props.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    const fetchFn: typeof fetch = ladderFetch() ?? ((input, init) => globalThis.fetch(input, init));
     return capabilityLadderClient(httpCapabilitiesClient(() => url, fetchFn), "transcription");
   });
 

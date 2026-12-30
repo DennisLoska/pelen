@@ -28,9 +28,14 @@ interface VectorShape {
   readonly known: boolean;
 }
 
+/** Gemini accepts `models/<id>` and `<id>` for the same model. */
+function canonicalKey({ provider, model }: AiModelOverride): string {
+  return routeKey({ provider, model: model.replace(/^models\//, "") });
+}
+
 function shapeOf(catalog: readonly AiCapabilityModel[], route: AiModelOverride): VectorShape {
-  const key = routeKey(route);
-  const entry = catalog.find((model) => routeKey(model) === key);
+  const key = canonicalKey(route);
+  const entry = catalog.find((model) => canonicalKey(model) === key);
   return {
     space: entry?.space ?? route.model,
     ...(entry?.dimensions !== undefined ? { dimensions: entry.dimensions } : {}),
@@ -38,20 +43,29 @@ function shapeOf(catalog: readonly AiCapabilityModel[], route: AiModelOverride):
   };
 }
 
-function comparable(a: VectorShape, b: VectorShape): boolean {
-  return (
-    a.space === b.space &&
-    (a.dimensions === undefined || b.dimensions === undefined || a.dimensions === b.dimensions)
-  );
+/** The server's rule: one space, and no two different known vector lengths. */
+function fitOneIndex(shapes: readonly VectorShape[]): boolean {
+  const lengths = shapes.flatMap(({ dimensions }) => (dimensions === undefined ? [] : [dimensions]));
+  return new Set(shapes.map(({ space }) => space)).size <= 1 && new Set(lengths).size <= 1;
 }
 
-/** Whether vectors of two routes can live in one index, as far as the catalog tells. */
-export function sharesEmbeddingSpace(
+/** Shapes that tell where a ladder's vectors live; the space of an unlisted model is only a guess. */
+function shapesOf(
   catalog: readonly AiCapabilityModel[],
-  a: AiModelOverride,
-  b: AiModelOverride,
+  steps: readonly AiModelOverride[],
+): VectorShape[] {
+  const shapes = steps.map((step) => shapeOf(catalog, step));
+  const known = shapes.filter((shape) => shape.known);
+  return known.length > 0 ? known : shapes.slice(0, 1);
+}
+
+/** Whether vectors of `route` can live in one index with those of `steps`, as far as the catalog tells. */
+export function sharesEveryStep(
+  catalog: readonly AiCapabilityModel[],
+  steps: readonly AiModelOverride[],
+  route: AiModelOverride,
 ): boolean {
-  return comparable(shapeOf(catalog, a), shapeOf(catalog, b));
+  return fitOneIndex([...shapesOf(catalog, steps), shapeOf(catalog, route)]);
 }
 
 /**
@@ -63,9 +77,7 @@ export function requiresReindex(
   active: readonly AiModelOverride[],
   next: readonly AiModelOverride[],
 ): boolean {
-  const [from] = active;
-  const [to] = next;
-  if (from === undefined || to === undefined || sharesEmbeddingSpace(catalog, from, to)) return false;
-  const shapes = next.map((route) => shapeOf(catalog, route)).filter((shape) => shape.known);
-  return shapes.every((shape) => comparable(shapes[0]!, shape));
+  if (active.length === 0 || next.length === 0) return false;
+  const target = shapesOf(catalog, next);
+  return fitOneIndex(target) && !fitOneIndex([...shapesOf(catalog, active), ...target]);
 }

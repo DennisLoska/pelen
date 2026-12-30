@@ -397,7 +397,7 @@ Programmatic access via `listSkills()` and `getSkill("pelen-ui")` is exported fr
 
 ## Local Demo & Development
 
-From a repo clone, run the local demo app (**Pelenloth**, private and excluded from the npm tarball) to explore `<AppShell>`, 20 built-in themes, `<ChatPanel>` with custom cards and artifacts, `<AiSettingsPanel>` with chat, embedding and image cards, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence.
+From a repo clone, run the local demo app (**Pelenloth**, private and excluded from the npm tarball) to explore `<AppShell>`, 20 built-in themes, `<ChatPanel>` with custom cards and artifacts, `<AiSettingsPanel>` with a card per AI capability, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence.
 
 ```bash
 npm run demo

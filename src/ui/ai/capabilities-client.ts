@@ -5,6 +5,7 @@ import type {
   AiLadderClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
+import { isAiCapabilityModels } from "./validate-snapshot.js";
 
 /** Sends one AI Settings JSON request; HTTP errors carry a numeric `status` and never the response text. */
 export async function requestSettingsJson(
@@ -53,14 +54,27 @@ export function httpCapabilitiesClient(url: () => string, fetchImpl: typeof fetc
   };
 }
 
-/** Narrows a Capability Ladder client to the ladder of one capability, as the ladder editor expects it. */
+/**
+ * Narrows a Capability Ladder client to the ladder of one capability, as the ladder editor expects it.
+ *
+ * Saves ignore the editor's signal: the server may already have applied the write when the editor goes
+ * away, and a shared controller still has to learn the result.
+ */
 export function capabilityLadderClient(
   client: AiCapabilitiesClient,
   capability: AiLadderCapability,
 ): AiLadderClient {
+  const checked = async (request: Promise<unknown>, provider: string): Promise<AiCapabilityModels> => {
+    const data = await request;
+    if (!isAiCapabilityModels(data, capability, provider)) {
+      throw new Error("Invalid provider models response.");
+    }
+    return data;
+  };
   return {
-    save: (input, signal) => client.save({ capability, ...input }, signal),
-    models: (provider, signal) => client.models(capability, provider, signal),
-    refreshModels: (provider, signal) => client.refreshModels(capability, provider, signal),
+    save: (input) => client.save({ capability, ...input }),
+    models: (provider, signal) => checked(client.models(capability, provider, signal), provider),
+    refreshModels: (provider, signal) =>
+      checked(client.refreshModels(capability, provider, signal), provider),
   };
 }

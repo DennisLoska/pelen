@@ -313,7 +313,7 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
     resetModel: (capability) => `Reset ${capability} model to defaults`,
     readOnly: (capability) => `The ${capability} model is read-only here.`,
     notLoaded: "Not loaded",
-    dimensions: (count) => `${count} dimensions`,
+    dimensions: (count) => `${count} ${count === 1 ? "dimension" : "dimensions"}`,
     reindexTitle: "Re-index required",
     reindexDescription: (model) =>
       `${model} uses a different Embedding Space. Its vectors cannot be compared with the ones you already stored, so search stops working until you rebuild your index. This also replaces every step of the current embedding ladder.`,

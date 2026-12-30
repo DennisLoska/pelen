@@ -585,6 +585,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   let ladderWrites = 0;
   let voiceWrites = 0;
   let capabilityWrites = 0;
+  /** Last write that had started when a save of the capability was committed. */
+  const capabilityCommits = new Map<AiLadderCapability, number>();
   let reconcileNeeded = false;
 
   const providerModelsUrl = (): string =>
@@ -614,6 +616,20 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         signal,
         input,
       )) as AiSettingsSnapshot,
+  };
+
+  /**
+   * The response of write `seq` may predate capability saves that were committed while it was running.
+   * Keeps their state, so that nothing jumps back until the final read.
+   */
+  const withNewerCapabilities = (data: AiSettingsSnapshot, seq: number): AiSettingsSnapshot => {
+    const current = snapshot();
+    if (current === undefined) return data;
+    let merged = data;
+    for (const [capability, committedAt] of capabilityCommits) {
+      if (committedAt >= seq) merged = withCapabilityFrom(merged, current, capability);
+    }
+    return merged;
   };
 
   /** Reads the snapshot once, after every overlapping write has finished. */
@@ -722,7 +738,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
         if (myWriteSeq > committedWriteSeq) {
           // The panel can forward this response to applySnapshot after another write has committed.
-          const result = { ...data };
+          const result = { ...withNewerCapabilities(data, myWriteSeq) };
           ladderResults.add(result);
           detach();
           recordSupersededLadderRevision(input.expectedRevision, result);
@@ -824,7 +840,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       }
       if (myWriteSeq > committedWriteSeq) {
         // Clone and register so panel onVoiceSettingsSaved -> applySnapshot skips double-commit.
-        const result = { ...data };
+        const result = { ...withNewerCapabilities(data, myWriteSeq) };
         ladderResults.add(result);
         detach();
         commitWrite(result, myWriteSeq);
@@ -895,17 +911,20 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       }
       const current = snapshot();
       const overlapped =
-        current !== undefined &&
-        (versionAtStart !== snapshotVersion ||
-          activeMutationController !== undefined ||
-          ladderWrites > 0 ||
-          voiceWrites > 0 ||
-          capabilityWrites > 1 ||
-          models.busy());
+        versionAtStart !== snapshotVersion ||
+        activeMutationController !== undefined ||
+        ladderWrites > 0 ||
+        voiceWrites > 0 ||
+        capabilityWrites > 1 ||
+        models.busy();
       // Clone and register so onSaved -> applySnapshot skips the double commit.
-      const result = overlapped ? withCapabilityFrom(current, data, input.capability) : { ...data };
+      const result =
+        overlapped && current !== undefined
+          ? withCapabilityFrom(current, data, input.capability)
+          : { ...data };
       ladderResults.add(result);
       detach();
+      capabilityCommits.set(input.capability, writeSeq);
       if (overlapped) {
         // Either response may predate the other write, so read the final state once both are done.
         reconcileNeeded = true;
@@ -1095,7 +1114,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           }
         }
       }
-      commitWrite(resolved, myWriteSeq);
+      commitWrite(withNewerCapabilities(resolved, myWriteSeq), myWriteSeq);
       return true;
     } catch {
       if (!isCurrentMutation()) {

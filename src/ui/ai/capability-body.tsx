@@ -65,9 +65,15 @@ export function ActiveRoute(props: {
   source: ActiveRouteSource;
   effective: AiCapabilityState["effective"];
   status: AiCapabilityState["effectiveStatus"];
+  /** Receives the root and makes it focusable from code. */
+  ref?: (element: HTMLDivElement) => void;
 }): JSX.Element {
   return (
-    <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/25 p-3">
+    <div
+      ref={(element) => props.ref?.(element)}
+      tabIndex={props.ref ? -1 : undefined}
+      class="flex flex-col gap-2 rounded-lg border border-border bg-muted/25 p-3 focus-visible:outline-2 focus-visible:outline-ring"
+    >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-sm font-medium text-foreground">{props.label}</span>
         <Badge variant={props.source.chosen ? "default" : "secondary"}>{props.source.label}</Badge>
@@ -165,6 +171,8 @@ export interface CapabilityBodyProps {
   onReset?: () => void;
   /** Attribute that holds the provider and model of each choice. @default "data-capability-model" */
   modelAttribute?: `data-${string}`;
+  /** Receives the active route, which can take the focus. */
+  activeRouteRef?: (element: HTMLDivElement) => void;
   /** Embedded ladder section. */
   children?: JSX.Element;
 }
@@ -429,6 +437,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
         source={props.source}
         effective={props.state.effective}
         status={props.state.effectiveStatus}
+        ref={props.activeRouteRef}
       />
 
       <Show when={props.showProviders}>
@@ -441,7 +450,9 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
               {(provider) => (
                 <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
                   <div class="flex min-w-0 items-center gap-2">
-                    <span class="truncate font-medium text-foreground">{provider.id}</span>
+                    <span class="truncate font-medium text-foreground">
+                      {provider.label ?? provider.id}
+                    </span>
                     <Show when={provider.kind}>
                       <span class="font-mono text-xs text-muted-foreground">{provider.kind}</span>
                     </Show>

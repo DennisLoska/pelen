@@ -58,7 +58,7 @@ import {
 import {
   activeSteps,
   requiresReindex,
-  sharesEmbeddingSpace,
+  sharesEveryStep,
   withFirstStep,
 } from "./embedding-ladder.js";
 import { writeFailure, writeMessageFor, type WriteFailure } from "./fallback-ladder-editor.js";
@@ -88,8 +88,9 @@ export interface AiCapabilityCardProps extends SettingsCardConfig {
    */
   controller?: AiSettingsController;
   /**
-   * Controlled AI Settings Snapshot. The card never loads one itself; update it from `onSaved`.
-   * Without `controller`, `client`, `endpoint` or `apiBase` the card is read-only.
+   * Controlled AI Settings Snapshot; update it from `onSaved`. The card does not load settings while
+   * it is defined, so render the card only once you have one. Without `controller`, `client`,
+   * `endpoint` or `apiBase` the card is read-only.
    */
   snapshot?: AiSettingsSnapshot;
   /** Custom AI Settings client transport (e.g. tRPC/RPC adapter). */
@@ -112,6 +113,11 @@ export interface AiCapabilityCardProps extends SettingsCardConfig {
   notice?: JSX.Element;
   /** Called with the updated AI Settings Snapshot after the card changed a setting. */
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
+  /**
+   * Loads the latest settings, for example after somebody else changed the ladder. Pass it with a
+   * controlled `snapshot`; without it, only the card's own controller is refreshed.
+   */
+  onReload?: () => void | Promise<void>;
 }
 
 /**
@@ -148,23 +154,32 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   const aiT = () => ui.messages().aiSettings;
 
   let disposed = false;
-  let activeSave: AbortController | undefined;
   onCleanup(() => {
     disposed = true;
-    activeSave?.abort();
   });
 
   // --- Target --------------------------------------------------------------------------------
 
   const controlled = createMemo(() => props.snapshot !== undefined);
+  // One memo per prop: with spread props, a change of any of them would otherwise create a new
+  // controller, which reloads the settings and drops unsaved changes.
+  const givenController = createMemo(() => props.controller);
+  const givenClient = createMemo(() => props.client);
+  const givenEndpoint = createMemo(() => props.endpoint);
+  const givenFetch = createMemo(() => props.fetch);
+  const targetApiBase = createMemo(
+    () => props.apiBase ?? (controlled() ? undefined : api?.apiBase),
+  );
   const controller = createMemo<AiSettingsController | undefined>(() => {
-    if (props.controller !== undefined) return props.controller;
-    const { client, endpoint } = props;
+    const given = givenController();
+    if (given !== undefined) return given;
+    const client = givenClient();
     if (client !== undefined) return untrack(() => createAiSettings({ client }));
-    const fetchFn = props.fetch;
+    const endpoint = givenEndpoint();
+    const fetchFn = givenFetch();
     const fetchOpt = fetchFn !== undefined ? { fetch: fetchFn } : {};
     if (endpoint !== undefined) return untrack(() => createAiSettings({ endpoint, ...fetchOpt }));
-    const apiBase = props.apiBase ?? (controlled() ? undefined : api?.apiBase);
+    const apiBase = targetApiBase();
     return apiBase === undefined
       ? undefined
       : untrack(() => createAiSettings({ apiBase, ...fetchOpt }));
@@ -194,8 +209,10 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
     const client = controller()?.capabilities;
     return client && capabilityLadderClient(client, capability);
   });
+  // The server lists the models of a capability only while it has a ladder.
+  const hasLadder = createMemo(() => state()?.ladder !== undefined);
   const discoveryClient = createMemo<AiModelsClient | undefined>(() => {
-    const client = props.capability === "chat" ? undefined : ladderClient();
+    const client = props.capability === "chat" || !hasLadder() ? undefined : ladderClient();
     return client && {
       list: (provider, signal) => client.models(provider, signal),
       refresh: (provider, signal) => client.refreshModels(provider, signal),
@@ -226,7 +243,12 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
     const current = state();
     return current === undefined
       ? []
-      : capabilityCatalog(current, snapshot()?.updatedAt ?? "", (id) => discovery.entry(id));
+      : capabilityCatalog(
+          current,
+          snapshot()?.updatedAt ?? "",
+          (id) => discovery.entry(id),
+          snapshot()?.modelSettings?.disabled,
+        );
   });
 
   const providerName = (id: string): string =>
@@ -243,9 +265,12 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   const [reindexModel, setReindexModel] = createSignal("");
   const [reindexOpen, setReindexOpen] = createSignal(false);
   let answerReindex: ((confirmed: boolean) => void) | undefined;
+  let reindexConfirmed = false;
+  let activeRoute: HTMLDivElement | undefined;
   const closeReindex = (confirmed: boolean): void => {
     const answer = answerReindex;
     answerReindex = undefined;
+    reindexConfirmed = confirmed;
     setReindexOpen(false);
     answer?.(confirmed);
   };
@@ -273,7 +298,36 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   const saving = (): boolean =>
     localSaving() || (props.capability === "chat" && (controller()?.saving() ?? false));
 
-  const reload = (): Promise<void> => controller()?.refresh() ?? Promise.resolve();
+  /** Changes with the capability or the target, so that a late result does not touch the new state. */
+  let scope = {};
+  createEffect(
+    on(
+      [() => props.capability, controller],
+      () => {
+        scope = {};
+        closeReindex(false);
+        setFailure(undefined);
+        setLocalSaving(false);
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      snapshot,
+      () => {
+        // The other failures ask the user to review their choice, which a new snapshot does not do.
+        if (failure() === "unavailable") setFailure(undefined);
+      },
+      { defer: true },
+    ),
+  );
+
+  const reload = async (): Promise<void> => {
+    if (props.onReload !== undefined) await props.onReload();
+    // A private controller cannot update a controlled snapshot.
+    else if (!controlled() || givenController() !== undefined) await controller()?.refresh();
+  };
   const handleLadderSaved = (next: AiSettingsSnapshot): void => {
     controller()?.applySnapshot(next);
     props.onSaved?.(next);
@@ -282,7 +336,9 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   const changeChat = async (override: AiModelOverride | null): Promise<void> => {
     const ctrl = controller();
     if (ctrl === undefined || saving()) return;
+    const current = scope;
     setFailure(undefined);
+    const before = ctrl.snapshot();
     const actions = getAiSettingsInternalActions(ctrl);
     let ok: boolean;
     if (actions !== undefined) {
@@ -291,34 +347,35 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
       await (override === null ? ctrl.reset() : ctrl.save(override));
       ok = !ctrl.error();
     }
-    if (disposed || controller() !== ctrl) return;
+    if (disposed || scope !== current) return;
     const next = ctrl.snapshot();
     if (!ok) setFailure(ctrl.error() ? "unavailable" : undefined);
-    else if (next !== undefined) props.onSaved?.(next);
+    // The host of a controlled panel may ignore the request.
+    else if (next !== undefined && next !== before) props.onSaved?.(next);
   };
 
-  const run = async (
-    ctrl: AiSettingsController,
-    request: (signal: AbortSignal) => Promise<AiSettingsSnapshot>,
-  ): Promise<void> => {
-    const abort = new AbortController();
-    activeSave = abort;
+  // Never aborted by the card: the server may have applied the write already, and other cards of the
+  // controller need the result. A controller that the card created aborts with it.
+  const run = async (request: () => Promise<AiSettingsSnapshot>): Promise<void> => {
+    const current = scope;
+    const stale = (): boolean => disposed || scope !== current;
     setFailure(undefined);
     setLocalSaving(true);
     let next: AiSettingsSnapshot;
     try {
-      next = await request(abort.signal);
+      next = await request();
     } catch (cause) {
-      if (disposed || controller() !== ctrl) return;
+      if (stale()) return;
       const kind = writeFailure(cause);
       setFailure(kind);
       if (kind === "conflict") void reload();
       return;
     } finally {
-      activeSave = undefined;
-      if (!disposed) setLocalSaving(false);
+      if (!stale()) setLocalSaving(false);
     }
-    if (!disposed && controller() === ctrl) props.onSaved?.(next);
+    if (stale()) return;
+    picker.setSelected(null);
+    props.onSaved?.(next);
   };
 
   /** Saves the ladder of an embedding or image model; `null` returns to the deployment ladder. */
@@ -326,12 +383,12 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
     capability: "embedding" | "image",
     routes: readonly AiModelOverride[] | null,
   ): Promise<void> => {
-    const ctrl = controller();
-    const client = ctrl?.capabilities;
+    const client = controller()?.capabilities;
     const expectedRevision = state()?.ladder?.revision;
-    if (ctrl === undefined || client === undefined || expectedRevision === undefined) return;
-    if (!(await confirmRoutes(routes)) || disposed || controller() !== ctrl || saving()) return;
-    await run(ctrl, (signal) => client.save({ capability, expectedRevision, routes }, signal));
+    if (client === undefined || expectedRevision === undefined) return;
+    const current = scope;
+    if (!(await confirmRoutes(routes)) || disposed || scope !== current || saving()) return;
+    await run(() => client.save({ capability, expectedRevision, routes }));
   };
 
   const pick = async (route: AiModelOverride): Promise<void> => {
@@ -340,15 +397,11 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
     if (ctrl === undefined || saving() || capability === "chat") return;
     if (capability === "transcription") {
       const { voice } = ctrl;
-      if (voice !== undefined) await run(ctrl, (signal) => voice.save(route, signal));
+      if (voice !== undefined) await run(() => voice.save(route));
       return;
     }
     const steps = activeSteps(state()?.ladder ?? { revision: "", deployment: [], saved: null, invalid: false });
-    const first = steps[0];
-    const replaces =
-      capability === "embedding" &&
-      first !== undefined &&
-      !sharesEmbeddingSpace(catalog(), first, route);
+    const replaces = capability === "embedding" && !sharesEveryStep(catalog(), steps, route);
     await changeLadder(capability, replaces ? [route] : withFirstStep(steps, route));
   };
 
@@ -358,7 +411,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
     if (ctrl === undefined || saving() || capability === "chat") return;
     if (capability === "transcription") {
       const { voice } = ctrl;
-      if (voice !== undefined) await run(ctrl, (signal) => voice.reset(signal));
+      if (voice !== undefined) await run(() => voice.reset());
       return;
     }
     await changeLadder(capability, null);
@@ -381,11 +434,11 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
 
   // --- View ------------------------------------------------------------------------------------
 
+  // An embedding or image pick is dropped only after it was saved. When somebody else changes the
+  // ladder first, the user reviews the new ladder and can save the same pick again.
   const picker = createCapabilityPickerState(() => {
-    const current = state();
-    return props.capability === "transcription"
-      ? current?.override ? routeKey(current.override) : ""
-      : (current?.ladder?.revision ?? "");
+    const override = props.capability === "transcription" ? state()?.override : undefined;
+    return `${props.capability}:${override ? routeKey(override) : ""}`;
   });
 
   const showModel = (): boolean => props.sections?.model !== false;
@@ -569,6 +622,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
                       }
                     : undefined
                 }
+                activeRouteRef={(element) => { activeRoute = element; }}
                 showProviders={showProviders()}
                 showModels={showModel()}
                 canSelect={canPick()}
@@ -612,7 +666,14 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
           if (!open) closeReindex(false);
         }}
       >
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            // After a confirmation the save button is disabled and cannot take the focus back.
+            if (!reindexConfirmed || activeRoute === undefined) return;
+            event.preventDefault();
+            activeRoute.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{t().reindexTitle}</DialogTitle>
             <DialogDescription>{t().reindexDescription(reindexModel())}</DialogDescription>
