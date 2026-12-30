@@ -1,6 +1,13 @@
 import { matchesModel } from "./config.js";
-import { classifyDiscoveredSttModel, getDiscoveredModelMetadata } from "./discovery-metadata.js";
+import { supportsCapability, type LadderCapability } from "./capabilities.js";
+import {
+  classifyDiscoveredModel,
+  classifyDiscoveredSttModel,
+  getDiscoveredModelMetadata,
+  supportsGenerateContent,
+} from "./discovery-metadata.js";
 import { PelenError } from "./errors.js";
+import { listNativeModels, type NativeModel } from "./lmstudio-models.js";
 import { listKnownModels } from "./models.js";
 import {
   DEFAULT_ANTHROPIC_BASE_URL,
@@ -11,7 +18,7 @@ import {
   resolveOpenCodeProtocol,
 } from "./providers/index.js";
 import type { RuntimeProvider } from "./providers/index.js";
-import { cancellable, createDeadline } from "./router/deadline.js";
+import { cancellable, createAttemptDeadline, createDeadline } from "./router/deadline.js";
 import {
   KNOWN_TRANSCRIPTION_MODELS,
   type TranscriptionModelDefinition,
@@ -31,6 +38,8 @@ import type {
 } from "./types.js";
 
 const DEADLINE_MS = 5_000;
+/** The native LM Studio listing is optional, so a hanging one must not hold up `/v1/models`. */
+const NATIVE_DEADLINE_MS = 2_000;
 const FRESH_MS = 300_000;
 const STALE_MS = 900_000;
 const REFRESH_INTERVAL_MS = 5_000;
@@ -146,6 +155,7 @@ function eligibleModels(
     if (typeof model?.id !== "string" || model.id.length === 0 || model.id !== model.id.trim()) continue;
     const { id } = model;
     const configured = declared.get(id);
+    if (!supportsGenerateContent(config.kind, model)) continue;
     if (NON_CHAT_MODEL.test(id) && configured === undefined && id !== config.defaultModel) continue;
 
     const preferred = eligible.get(id);
@@ -226,7 +236,26 @@ export interface ProviderTranscriptionDiscovery {
   readonly source: "live" | "stale" | "catalog";
 }
 
-/** @internal Shared chat + STT model discovery controller for one Router. */
+/** @internal Live-discovered embedding or image model from provider discovery. */
+export interface DiscoveredCapabilityModel {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly source: "live" | "stale" | "catalog";
+  /** Reported only by servers with a native model API (LM Studio). */
+  readonly loaded?: boolean;
+}
+
+/** @internal Embedding or image discovery outcome for one provider. */
+export interface ProviderCapabilityDiscovery {
+  readonly provider: ProviderId;
+  readonly models: readonly DiscoveredCapabilityModel[];
+  readonly issues: readonly ProviderModelDiscoveryIssue[];
+  readonly checkedAt: string | null;
+  readonly source: "live" | "stale" | "catalog";
+}
+
+/** @internal Shared model discovery controller for one Router; every capability reads the same probe. */
 export interface ProviderDiscoveryController {
   readonly listProviderModels: RouterModelSettings["listProviderModels"];
   listProviderTranscriptionModels(
@@ -234,6 +263,15 @@ export interface ProviderDiscoveryController {
     options?: ProviderModelDiscoveryOptions,
   ): Promise<ProviderTranscriptionDiscovery>;
   getCachedTranscriptionModels(provider: ProviderId): ProviderTranscriptionDiscovery | undefined;
+  listProviderCapabilityModels(
+    capability: LadderCapability,
+    provider: ProviderId,
+    options?: ProviderModelDiscoveryOptions,
+  ): Promise<ProviderCapabilityDiscovery>;
+  getCachedCapabilityModels(
+    capability: LadderCapability,
+    provider: ProviderId,
+  ): ProviderCapabilityDiscovery | undefined;
 }
 
 function knownTranscriptionMap(
@@ -285,15 +323,47 @@ function eligibleTranscriptionModels(
   return [...discovered.values()];
 }
 
+function eligibleCapabilityModels(
+  capability: LadderCapability,
+  provider: RuntimeProvider,
+  models: readonly ModelDefinition[],
+  native: readonly NativeModel[] = [],
+): readonly DiscoveredCapabilityModel[] {
+  const { config } = provider;
+  if (!supportsCapability(capability, config)) return [];
+  const discovered = new Map<string, DiscoveredCapabilityModel>();
+  const nativeById = new Map(native.map((model) => [model.id, model]));
+  for (const model of models) {
+    if (typeof model?.id !== "string" || model.id.length === 0 || model.id !== model.id.trim()) continue;
+    // LM Studio's own model type beats every heuristic; its embedding models are added below.
+    if (discovered.has(model.id) || nativeById.has(model.id)) continue;
+    const metadata = getDiscoveredModelMetadata(model);
+    if (!classifyDiscoveredModel(capability, config.kind, model, metadata)) continue;
+    const configured = config.models?.find((entry) => entry.id === model.id);
+    discovered.set(model.id, {
+      id: model.id,
+      label: configured?.name ?? metadata?.displayName ?? model.name ?? model.id,
+      source: "live",
+    });
+  }
+  if (capability === "embedding") {
+    for (const { id, label, embedding, loaded } of nativeById.values()) {
+      if (embedding) discovered.set(id, { id, label, source: "live", loaded });
+    }
+  }
+  return [...discovered.values()];
+}
+
 interface ProbeBundle {
   readonly chat: ProviderModelDiscovery;
   readonly stt: ProviderTranscriptionDiscovery;
+  readonly embedding: ProviderCapabilityDiscovery;
+  readonly image: ProviderCapabilityDiscovery;
 }
 
 interface Inventory {
   at: number;
-  result: ProviderModelDiscovery;
-  stt: ProviderTranscriptionDiscovery;
+  bundle: ProbeBundle;
 }
 
 interface InFlight {
@@ -323,7 +393,7 @@ function copyResult(result: ProviderModelDiscovery): ProviderModelDiscovery {
   };
 }
 
-function copySttResult(result: ProviderTranscriptionDiscovery): ProviderTranscriptionDiscovery {
+function copyBucket<T extends ProviderTranscriptionDiscovery | ProviderCapabilityDiscovery>(result: T): T {
   return {
     ...result,
     issues: [...result.issues],
@@ -334,13 +404,28 @@ function copySttResult(result: ProviderTranscriptionDiscovery): ProviderTranscri
 function copyBundle(bundle: ProbeBundle): ProbeBundle {
   return {
     chat: copyResult(bundle.chat),
-    stt: copySttResult(bundle.stt),
+    stt: copyBucket(bundle.stt),
+    embedding: copyBucket(bundle.embedding),
+    image: copyBucket(bundle.image),
+  };
+}
+
+function staleBucket<T extends ProviderTranscriptionDiscovery | ProviderCapabilityDiscovery>(
+  prior: T,
+  issues: readonly ProviderModelDiscoveryIssue[],
+): T {
+  return {
+    ...prior,
+    models: prior.models.map((model) => ({ ...model, source: "stale" })),
+    issues: [...issues],
+    source: "stale",
   };
 }
 
 interface ProviderDiscoveryEntry {
   probe(options?: ProviderModelDiscoveryOptions): Promise<ProbeBundle>;
-  cachedStt(): ProviderTranscriptionDiscovery | undefined;
+  /** The last successful probe while it is still usable; never performs I/O. */
+  cached(): ProbeBundle | undefined;
 }
 
 function providerDiscovery(
@@ -348,7 +433,7 @@ function providerDiscovery(
   clock: Clock,
 ): ProviderDiscoveryEntry {
   let scope: Scope | undefined;
-  let customSttSuccess: { at: number; stt: ProviderTranscriptionDiscovery } | undefined;
+  let customSuccess: Inventory | undefined;
   let customLatestCompleted = 0;
   let credentialLookup = 0;
   let appliedCredential = 0;
@@ -357,6 +442,13 @@ function providerDiscovery(
 
   function fallback(issues: readonly ProviderModelDiscoveryIssue[]): ProbeBundle {
     const { defaultModel, models = [] } = provider.config;
+    const empty = (): ProviderCapabilityDiscovery => ({
+      provider: provider.id,
+      models: [],
+      issues: [...issues],
+      checkedAt: null,
+      source: "catalog",
+    });
     return {
       chat: {
         provider: provider.id,
@@ -371,6 +463,8 @@ function providerDiscovery(
         checkedAt: null,
         source: "catalog",
       },
+      embedding: empty(),
+      image: empty(),
     };
   }
 
@@ -385,7 +479,7 @@ function providerDiscovery(
         ? () => {
             if (currentAttempt === 0 || currentAttempt > customLatestCompleted) {
               if (currentAttempt > 0) customLatestCompleted = currentAttempt;
-              customSttSuccess = undefined;
+              customSuccess = undefined;
             }
           }
         : undefined;
@@ -405,7 +499,7 @@ function providerDiscovery(
       }, signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, signal]));
 
       if (deadline.signal.aborted || signal?.aborted) {
-        if (provider.config.kind === "custom") customSttSuccess = undefined;
+        if (provider.config.kind === "custom") customSuccess = undefined;
         return fallback(["timeout"]);
       }
       const { key, hash } = credential;
@@ -429,7 +523,7 @@ function providerDiscovery(
       const now = clock.now();
       const fresh = active?.success;
       if (!refresh && fresh !== undefined && now - fresh.at < FRESH_MS) {
-        return { chat: copyResult(fresh.result), stt: copySttResult(fresh.stt) };
+        return copyBundle(fresh.bundle);
       }
 
       let pending = active?.inFlight.get(refresh);
@@ -438,7 +532,7 @@ function providerDiscovery(
             (now < active.retryAfter ||
               (!refresh && now < active.failureBackoffUntil) ||
               (refresh && now < active.refreshAfter))) {
-          if (active.lastResult.chat.checkedAt !== null && active.lastResult.chat !== fresh?.result &&
+          if (active.lastResult.chat.checkedAt !== null && active.lastResult.chat !== fresh?.bundle.chat &&
               (fresh === undefined || now - fresh.at >= STALE_MS)) {
             return fallback(active.lastResult.chat.issues);
           }
@@ -449,8 +543,13 @@ function providerDiscovery(
         currentAttempt = attempt;
         if (refresh && active !== undefined) active.refreshAfter = now + REFRESH_INTERVAL_MS;
         const result = (async (): Promise<ProbeBundle> => {
-          const probes = await Promise.all(provider.discoveryAdapters(key)
-            .map(adapter => queryAdapter(adapter, deadline.signal)));
+          const nativeDeadline = createAttemptDeadline(deadline, NATIVE_DEADLINE_MS);
+          const [probes, native] = await Promise.all([
+            Promise.all(provider.discoveryAdapters(key).map(adapter => queryAdapter(adapter, deadline.signal))),
+            cancellable(() => listNativeModels(provider.config, key, nativeDeadline.signal), nativeDeadline.signal)
+              .catch(() => undefined)
+              .finally(() => nativeDeadline.dispose()),
+          ]);
           const inventories = probes.flatMap(probe => "models" in probe ? [probe.models] : []);
           const issues = [...new Set(probes.flatMap(probe => "issue" in probe ? [probe.issue] : []))];
           const unauthorized = issues.includes("unauthorized");
@@ -461,6 +560,13 @@ function providerDiscovery(
           if (inventories.length > 0) {
             const flattened = inventories.flat();
             const checkedAt = new Date(at).toISOString();
+            const bucket = (capability: LadderCapability): ProviderCapabilityDiscovery => ({
+              provider: provider.id,
+              models: eligibleCapabilityModels(capability, provider, flattened, native),
+              issues,
+              checkedAt,
+              source: "live",
+            });
             outcome = {
               chat: {
                 provider: provider.id,
@@ -475,25 +581,24 @@ function providerDiscovery(
                 checkedAt,
                 source: "live",
               },
+              embedding: bucket("embedding"),
+              image: bucket("image"),
             };
           } else if (prior !== undefined && at - prior.at < STALE_MS && !unauthorized &&
               issues.some(issue => issue === "rate_limited" || issue === "timeout" || issue === "unavailable")) {
             outcome = {
               chat: {
-                ...prior.result,
-                models: prior.result.models.map(model => ({
+                ...prior.bundle.chat,
+                models: prior.bundle.chat.models.map(model => ({
                   ...model,
                   ...(model.capabilities !== undefined ? { capabilities: { ...model.capabilities } } : {}),
                   source: "stale",
                 })),
                 issues: [...issues],
               },
-              stt: {
-                ...prior.stt,
-                models: prior.stt.models.map((model) => ({ ...model, source: "stale" })),
-                issues: [...issues],
-                source: "stale",
-              },
+              stt: staleBucket(prior.bundle.stt, issues),
+              embedding: staleBucket(prior.bundle.embedding, issues),
+              image: staleBucket(prior.bundle.image, issues),
             };
           } else {
             outcome = fallback(issues);
@@ -502,7 +607,7 @@ function providerDiscovery(
           if (provider.config.kind === "custom") {
             if (attempt > customLatestCompleted) {
               customLatestCompleted = attempt;
-              customSttSuccess = inventories.length > 0 ? { at, stt: outcome.stt } : undefined;
+              customSuccess = inventories.length > 0 ? { at, bundle: outcome } : undefined;
             }
           } else if (active !== undefined && scope === active) {
             for (const probe of probes) {
@@ -526,7 +631,7 @@ function providerDiscovery(
               active.lastResult = outcome;
               if (inventories.length > 0) {
                 active.failureBackoffUntil = -Infinity;
-                active.success = { at, result: outcome.chat, stt: outcome.stt };
+                active.success = { at, bundle: outcome };
               } else {
                 if (issues.includes("unsupported")) {
                   delete active.success;
@@ -573,19 +678,9 @@ function providerDiscovery(
 
   return {
     probe,
-    cachedStt() {
-      const now = clock.now();
-      if (provider.config.kind === "custom") {
-        if (customSttSuccess !== undefined && now - customSttSuccess.at < STALE_MS) {
-          return copySttResult(customSttSuccess.stt);
-        }
-        return undefined;
-      }
-      const success = scope?.success;
-      if (success !== undefined && now - success.at < STALE_MS) {
-        return copySttResult(success.stt);
-      }
-      return undefined;
+    cached() {
+      const success = provider.config.kind === "custom" ? customSuccess : scope?.success;
+      return success !== undefined && clock.now() - success.at < STALE_MS ? copyBundle(success.bundle) : undefined;
     },
   };
 }
@@ -626,7 +721,15 @@ export function createProviderDiscovery(
       return (await lookup.probe(options)).stt;
     },
     getCachedTranscriptionModels(provider) {
-      return lookups.get(provider)?.cachedStt();
+      return lookups.get(provider)?.cached()?.stt;
+    },
+    async listProviderCapabilityModels(capability, provider, options) {
+      const lookup = lookups.get(provider);
+      if (lookup === undefined) throw new PelenError("invalid_request");
+      return (await lookup.probe(options))[capability];
+    },
+    getCachedCapabilityModels(capability, provider) {
+      return lookups.get(provider)?.cached()?.[capability];
     },
   };
 }

@@ -1,6 +1,8 @@
 import { PelenError } from "../ai/errors.js";
 import type {
   Completion,
+  EmbeddingTransportRequest,
+  EmbeddingTransportResult,
   ErrorCode,
   FinishReason,
   Route,
@@ -22,6 +24,7 @@ export type ScriptOutcomeKind =
   | "reply.object"
   | "reply.invalidJson"
   | "reply.transcript"
+  | "reply.embedding"
   | "fail.rateLimited"
   | "fail.unavailable"
   | "fail.timeout"
@@ -72,6 +75,12 @@ export interface TranscriptReplyOptions {
   /** Audio duration in seconds on the {@link TranscriptionResult}. @default undefined */
   readonly durationSec?: number;
   /** Token usage on the {@link TranscriptionResult}. @default undefined */
+  readonly usage?: Usage;
+}
+
+/** Options for `reply.embedding`. */
+export interface EmbeddingReplyOptions {
+  /** Token usage reported by the provider; the Router always reports `outputTokens: 0`. @default undefined */
   readonly usage?: Usage;
 }
 
@@ -143,6 +152,13 @@ interface TranscriptSpec {
   readonly durationSec?: number;
   readonly usage?: Usage;
 }
+interface EmbeddingSpec {
+  readonly type: "embedding";
+  readonly vectors: readonly (readonly number[])[];
+  /** One vector was given: repeat it for every input text. */
+  readonly repeat: boolean;
+  readonly usage?: Usage;
+}
 interface FailSpec {
   readonly type: "fail";
   readonly error: () => unknown;
@@ -155,7 +171,7 @@ interface CutSpec {
 interface HangSpec {
   readonly type: "hang";
 }
-type OutcomeSpec = ReplySpec | TranscriptSpec | FailSpec | CutSpec | HangSpec;
+type OutcomeSpec = ReplySpec | TranscriptSpec | EmbeddingSpec | FailSpec | CutSpec | HangSpec;
 
 const ERROR_CODES = [
   "rate_limited",
@@ -307,6 +323,16 @@ export interface ReplyBuilders {
    * @remarks Throws a `TypeError` for non-string text or a `RangeError` when `durationSec` is negative or non-finite.
    */
   transcript(text: string, options?: TranscriptReplyOptions): ScriptOutcome;
+  /**
+   * Vectors for `router.embed()`: one vector repeated for every input text, or one vector per text.
+   * @param vectors - A single vector, or a list with one vector per input text.
+   * @param options - Optional token usage.
+   * @returns An embedding reply outcome.
+   * @remarks Throws a `TypeError` for an empty list or anything other than arrays of numbers. A list
+   * whose length differs from the input raises `invalid_output`, like a misbehaving provider. Only
+   * `router.embed()` accepts this outcome; any other call records a script violation.
+   */
+  embedding(vectors: readonly number[] | readonly (readonly number[])[], options?: EmbeddingReplyOptions): ScriptOutcome;
 }
 
 /** Failure outcome builders (see {@link fail}). Every failure throws a real `PelenError`. */
@@ -426,7 +452,35 @@ const replyBuilders: ReplyBuilders = {
       ...(options.usage !== undefined ? { usage: { ...options.usage } } : {}),
     });
   },
+  embedding(vectors, options = {}) {
+    const isVector = (value: unknown): value is readonly number[] =>
+      Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "number");
+    const repeat = isVector(vectors);
+    const list = (repeat ? [vectors] : vectors) as readonly (readonly number[])[];
+    if (!Array.isArray(list) || list.length === 0 || !list.every(isVector)) {
+      throw new TypeError("reply.embedding: vectors must be a non-empty number array or a list of them");
+    }
+    return outcome("reply.embedding", {
+      type: "embedding",
+      vectors: list.map((vector) => [...vector]),
+      repeat,
+      ...(options.usage !== undefined ? { usage: { ...options.usage } } : {}),
+    });
+  },
 };
+
+/**
+ * Whether an outcome can answer a call: embeddings only answer `embed()`, and `embed()` only accepts
+ * embeddings or failures (internal).
+ * @param value - Script Outcome.
+ * @param method - Transport method that was called.
+ * @returns `true` when the outcome fits.
+ */
+export function answers(value: ScriptOutcome, method: string): boolean {
+  const { type } = specOf(value);
+  if (type === "fail" || type === "cut" || type === "hang") return true;
+  return (type === "embedding") === (method === "embed");
+}
 
 const failBuilders: FailBuilders = {
   rateLimited(options = {}) {
@@ -558,6 +612,8 @@ export async function renderComplete(value: ScriptOutcome, request: TransportReq
         finishReason: "stop",
         ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
       };
+    case "embedding":
+      throw new PelenError("internal");
     case "fail":
       throw spec.error();
     case "cut":
@@ -594,6 +650,38 @@ export async function renderTranscribe(
         route: { provider: request.route.provider, model: request.route.model },
         ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
       };
+    case "embedding":
+      throw new PelenError("internal");
+    case "fail":
+      throw spec.error();
+    case "cut":
+      throw new PelenError(spec.code);
+    case "hang":
+      return untilAborted(request.signal);
+  }
+}
+
+/**
+ * Renders an outcome as a Transport `embed()` result (internal).
+ * @param value - Script Outcome.
+ * @param request - Embedding transport request (texts and attempt signal).
+ * @returns The vectors for embedding outcomes.
+ * @throws The outcome's `PelenError` (or scripted value) for failure outcomes.
+ */
+export async function renderEmbed(
+  value: ScriptOutcome,
+  request: EmbeddingTransportRequest,
+): Promise<EmbeddingTransportResult> {
+  const spec = specOf(value);
+  switch (spec.type) {
+    case "embedding":
+      return {
+        embeddings: spec.repeat ? request.input.map(() => [...spec.vectors[0]!]) : spec.vectors.map((vector) => [...vector]),
+        ...(spec.usage !== undefined ? { usage: { ...spec.usage } } : {}),
+      };
+    case "reply":
+    case "transcript":
+      throw new PelenError("internal");
     case "fail":
       throw spec.error();
     case "cut":
@@ -638,6 +726,8 @@ export async function* renderStream(value: ScriptOutcome, request: TransportRequ
       };
       return;
     }
+    case "embedding":
+      throw new PelenError("internal");
     case "fail":
       throw spec.error();
     case "cut": {

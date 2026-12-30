@@ -491,3 +491,82 @@ export function classifyDiscoveredSttModel(
 
   return matchesSttIdPattern(id);
 }
+
+interface CapabilityRules {
+  /** Tokens accepted in type, task, tasks and capability fields. */
+  readonly tokens: ReadonlySet<string>;
+  readonly endpoint: RegExp;
+  /** Gemini `supportedGenerationMethods` that can serve the capability. */
+  readonly geminiMethods: readonly string[];
+  readonly id: RegExp;
+}
+
+const CAPABILITY_RULES: Readonly<Record<"embedding" | "image", CapabilityRules>> = {
+  embedding: {
+    tokens: new Set([
+      "embed", "embedding", "embeddings", "text-embedding", "text-embeddings", "feature-extraction",
+      "sentence-similarity",
+    ]),
+    endpoint: /(?:^|\/)embeddings\/*$/i,
+    geminiMethods: ["embedContent", "batchEmbedContents"],
+    id: /(?:^|[-_/.:])(?:(?:text-)?embed(?:ding)?s?|bge|e5|gte|nomic-embed|mxbai-embed)(?:$|[-_/.:\d])/i,
+  },
+  image: {
+    tokens: new Set(["image", "images", "image-generation", "text-to-image", "image-to-image", "diffusion"]),
+    endpoint: /(?:^|\/)images\/(?:generations|edits)\/*$/i,
+    geminiMethods: ["generateContent", "predict"],
+    id: /(?:^|[-_/.:])(?:dall-e|gpt-image|chatgpt-image|imagen|nano-banana|flux|stable-diffusion|sdxl|midjourney|qwen-image|z-image)(?:$|[-_/.:\d])|^gemini-.*-image(?:$|[-_.:])/i,
+  },
+};
+
+/** Types and tasks that rule a model out for embedding and image generation unless a rule token is also present. */
+function isOtherKind(token: string): boolean {
+  return NON_STT_TYPES.has(token) || NON_STT_TASK_TOKENS.has(token) || STT_TOKENS.has(token);
+}
+
+/**
+ * Classifies whether a live-discovered model embeds text or generates images.
+ * Explicit provider metadata takes precedence over model ID family heuristics.
+ *
+ * @internal
+ */
+export function classifyDiscoveredModel(
+  capability: "embedding" | "image",
+  providerKind: ProviderConfig["kind"],
+  model: ModelDefinition,
+  metadata: DiscoveredModelMetadata | undefined = getDiscoveredModelMetadata(model),
+): boolean {
+  if (providerKind === "anthropic" || providerKind === "opencode-go") return false;
+  const rules = CAPABILITY_RULES[capability];
+
+  if (providerKind === "gemini") {
+    const methods = metadata?.supportedGenerationMethods;
+    if (methods !== undefined && !methods.some((method) => rules.geminiMethods.includes(method))) return false;
+    return rules.id.test(model.id) || (capability === "embedding" && methods !== undefined);
+  }
+
+  if (metadata?.endpoints !== undefined) return metadata.endpoints.some((endpoint) => rules.endpoint.test(endpoint));
+  const flags = metadata?.capabilities;
+  if (flags !== undefined && !Array.isArray(flags)) {
+    const flag = Object.entries(flags).find(([key]) => rules.tokens.has(normalizeToken(key)))?.[1];
+    if (typeof flag === "boolean") return flag;
+  }
+  const tokens = [
+    metadata?.type,
+    metadata?.task,
+    ...(metadata?.tasks ?? []),
+    ...(Array.isArray(flags) ? (flags as readonly string[]) : []),
+  ].flatMap((token) => (token === undefined ? [] : [normalizeToken(token)]));
+  if (tokens.some((token) => rules.tokens.has(token))) return true;
+  if (tokens.some(isOtherKind)) return false;
+  if (capability === "image" && metadata?.outputModalities?.some((entry) => normalizeToken(entry) === "image")) {
+    return true;
+  }
+  return rules.id.test(model.id);
+}
+
+/** Whether a Gemini listing entry can chat. Other providers do not report generation methods. @internal */
+export function supportsGenerateContent(providerKind: ProviderConfig["kind"], model: ModelDefinition): boolean {
+  const methods = getDiscoveredModelMetadata(model)?.supportedGenerationMethods;
+  return providerKind !== "gemini" || methods === undefined || methods.includes("generateContent");
+}

@@ -11,6 +11,7 @@ export { PelenAssertionError, PelenScriptError } from "./errors.js";
 export type { PelenAssertionErrorOptions, PelenScriptErrorOptions } from "./errors.js";
 export { fail, reply } from "./outcomes.js";
 export type {
+  EmbeddingReplyOptions,
   FailBuilders,
   FailStatusOptions,
   RateLimitedOptions,
@@ -30,6 +31,7 @@ export type {
   Script,
   ScriptedCall,
   ScriptedCallInfo,
+  ScriptedEmbeddingSnapshot,
   ScriptedModel,
   ScriptedProvider,
   ScriptedProviderOptions,

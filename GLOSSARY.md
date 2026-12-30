@@ -48,6 +48,12 @@ An ordered sequence of provider and model Routes (`RouteLadder`) used for automa
 
 _Considered_: Cascade, model chain, fallback list.
 
+### Capability Ladder
+
+The ordered Routes that serve one AI Capability. Each capability owns exactly one ladder on the Router: chat uses the Route Ladder, while embedding, image and transcription are configured with `RouterConfig.embedding`, `image` and `transcription` and exposed through `router.capabilitySettings`. There is no ladder shared by several capabilities.
+
+_Considered_: Global ladder, mini-ladder, modality chain.
+
 ### Ladder Override
 
 A persisted, principal-scoped Route Ladder stored via `AiLadderStore` that supersedes the deployment Ladder for automatic chat routing until reset.
@@ -142,6 +148,18 @@ The wire communication contract used to express generation requests and response
 
 _Considered_: Adapter, dialect.
 
+### AI Capability
+
+A kind of AI work with its own models and its own Capability Ladder: `AiCapability` is `"chat"`, `"embedding"`, `"image"` or `"transcription"`. Distinct from Capability, which is a feature of one route.
+
+_Considered_: Modality, task type, service.
+
+### Embedding Space
+
+The vector space an embedding model writes to, named by its `space` or, without one, its model ID, plus `@<dimensions>` when a request shortens the vectors. Vectors are comparable only within one space, so every step of an embedding Capability Ladder must share it, and changing it requires re-indexing.
+
+_Considered_: Vector family, index compatibility key, embedding version.
+
 ### Capability
 
 A feature supported by a route, such as native JSON schema enforcement, tool calling, image input, or temperature control.
@@ -165,6 +183,18 @@ _Considered_: Registry, inventory.
 A provider model ID that pelen ships static lifecycle metadata for in `KNOWN_MODELS` (`@pelen/kit/ai`).
 
 _Considered_: Model Registry, model list.
+
+### Known Embedding Model
+
+A curated text embedding model entry shipped in `KNOWN_EMBEDDING_MODELS` (`@pelen/kit/ai`) for `openai` and `gemini`, with its native vector length.
+
+_Considered_: Vector model table.
+
+### Known Image Model
+
+A curated image generation model entry shipped in `KNOWN_IMAGE_MODELS` (`@pelen/kit/ai`) for `openai` and `gemini`. The Router catalogs and validates image routes but does not generate images.
+
+_Considered_: Picture model table.
 
 ### Known Transcription Model
 

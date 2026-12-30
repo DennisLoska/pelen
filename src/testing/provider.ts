@@ -1,6 +1,7 @@
 import type {
   CompletionRequest,
   CustomProviderConfig,
+  EmbeddingTransportRequest,
   ModelDefinition,
   ProviderId,
   Route,
@@ -11,8 +12,10 @@ import type {
 } from "../ai/types.js";
 import { PelenAssertionError, PelenScriptError } from "./errors.js";
 import {
+  answers,
   isScriptOutcome,
   renderComplete,
+  renderEmbed,
   renderStream,
   renderTranscribe,
   type ScriptOutcome,
@@ -32,18 +35,28 @@ export interface ScriptedTranscriptionSnapshot {
   readonly prompt?: string;
 }
 
+/** Snapshot of an embedding request recorded on a {@link ScriptedCallInfo}. */
+export interface ScriptedEmbeddingSnapshot {
+  /** Texts sent to the Transport, always as a list. */
+  readonly input: readonly string[];
+  /** Requested vector length, when the caller set one. */
+  readonly dimensions?: number;
+}
+
 /** Facts about one scripted call, passed to script functions. */
 export interface ScriptedCallInfo {
   /** Zero-based position of the call on this provider. */
   readonly index: number;
   /** Router method that reached the Transport. */
-  readonly method: "complete" | "stream" | "transcribe";
+  readonly method: "complete" | "stream" | "transcribe" | "embed";
   /** Route the Router attempted. */
   readonly route: Route;
-  /** Deep-frozen `structuredClone` of the completion request, without `signal` (empty messages for transcription calls). */
+  /** Deep-frozen `structuredClone` of the completion request, without `signal` (empty messages for transcription and embedding calls). */
   readonly request: Readonly<CompletionRequest>;
   /** Frozen transcription metadata snapshot when `method` is `"transcribe"`. */
   readonly transcription?: ScriptedTranscriptionSnapshot;
+  /** Frozen embedding snapshot when `method` is `"embed"`. */
+  readonly embedding?: ScriptedEmbeddingSnapshot;
   /** Merged headers the Router sent to the Transport. */
   readonly headers: Readonly<Record<string, string>>;
 }
@@ -95,6 +108,18 @@ export interface ScriptedProviderOptions extends Omit<SharedProviderConfig, "id"
    * @default true
    */
   readonly supportsTranscription?: boolean;
+  /**
+   * Optional dedicated Script Outcome queue (or function) for `router.embed()` calls.
+   * @default undefined
+   * Shares the provider or per-model queue.
+   */
+  readonly embedding?: Script;
+  /**
+   * Whether the Scripted Provider exposes `Transport.embed`. Set `false` to simulate a provider
+   * without an embeddings API.
+   * @default true
+   */
+  readonly supportsEmbedding?: boolean;
   /** When a queue runs dry: record a `PelenScriptError` and fail the call, or repeat the last outcome. @default "throw" */
   readonly whenExhausted?: "throw" | "repeat-last";
 }
@@ -265,11 +290,16 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
     models = [],
     transcription: transcriptionOption,
     supportsTranscription = true,
+    embedding: embeddingOption,
+    supportsEmbedding = true,
     whenExhausted = "throw",
     ...shared
   } = options;
   if (transcriptionOption !== undefined) {
     validateScript(transcriptionOption, `scriptedProvider("${id}").transcription`);
+  }
+  if (embeddingOption !== undefined) {
+    validateScript(embeddingOption, `scriptedProvider("${id}").embedding`);
   }
   if (whenExhausted !== "throw" && whenExhausted !== "repeat-last") {
     throw new TypeError(`scriptedProvider("${id}"): whenExhausted must be "throw" or "repeat-last"`);
@@ -284,6 +314,7 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
   const defaultModel = defaultModelOption ?? models[0]?.model ?? DEFAULT_MODEL;
   const providerQueue = new OutcomeQueue(script);
   const transcriptionQueue = transcriptionOption !== undefined ? new OutcomeQueue(transcriptionOption) : undefined;
+  const embeddingQueue = embeddingOption !== undefined ? new OutcomeQueue(embeddingOption) : undefined;
   const modelQueues = new Map(models.map((entry) => [entry.model, new OutcomeQueue(entry.script)] as const));
   const definitions: ModelDefinition[] = models.map((entry) => ({ ...entry.definition }));
   const calls: ScriptedCall[] = [];
@@ -292,12 +323,13 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
   const EMPTY_COMPLETION_REQUEST: Readonly<CompletionRequest> = Object.freeze({ messages: Object.freeze([]) });
 
   const begin = (
-    method: "complete" | "stream" | "transcribe",
+    method: ScriptedCallInfo["method"],
     routeInput: Route,
     headersInput: Readonly<Record<string, string>>,
     signal: AbortSignal,
     requestInput?: Readonly<CompletionRequest>,
     transcriptionInput?: TranscriptionTransportRequest,
+    embeddingInput?: EmbeddingTransportRequest,
   ): Started => {
     const index = calls.length;
     const snapshot =
@@ -321,12 +353,18 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
       route,
       request: snapshot.value,
       ...(transcriptionSnapshot !== undefined ? { transcription: transcriptionSnapshot } : {}),
+      ...(embeddingInput !== undefined
+        ? {
+            embedding: Object.freeze({
+              input: Object.freeze([...embeddingInput.input]),
+              ...(embeddingInput.dimensions !== undefined ? { dimensions: embeddingInput.dimensions } : {}),
+            }),
+          }
+        : {}),
       headers: Object.freeze({ ...headersInput }),
     });
-    const queue =
-      method === "transcribe"
-        ? (transcriptionQueue ?? modelQueues.get(route.model) ?? providerQueue)
-        : (modelQueues.get(route.model) ?? providerQueue);
+    const dedicated = method === "transcribe" ? transcriptionQueue : method === "embed" ? embeddingQueue : undefined;
+    const queue = dedicated ?? modelQueues.get(route.model) ?? providerQueue;
     let chosen: ScriptOutcome | undefined;
     let violation: PelenScriptError | undefined;
     try {
@@ -334,6 +372,11 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
       if (chosen === undefined) {
         violation = new PelenScriptError(
           `scripted provider "${id}" has no outcome left for call #${index + 1} (${method} ${id}/${route.model}); add outcomes or use whenExhausted: "repeat-last"`,
+          { providerId: id, route },
+        );
+      } else if (!answers(chosen, method)) {
+        violation = new PelenScriptError(
+          `scripted provider "${id}" answered call #${index + 1} (${method}) with ${chosen.kind}; reply.embedding answers only embed(), and embed() accepts only reply.embedding or fail.*`,
           { providerId: id, route },
         );
       }
@@ -437,6 +480,19 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
           },
         }
       : {}),
+    ...(supportsEmbedding
+      ? {
+          async embed(request: EmbeddingTransportRequest) {
+            const started = begin("embed", request.route, request.headers, request.signal, undefined, undefined, request);
+            try {
+              if ("violation" in started) throw started.violation;
+              return await renderEmbed(started.outcome, request);
+            } finally {
+              started.settle();
+            }
+          },
+        }
+      : {}),
     async listModels() {
       return definitions.length > 0 ? definitions.map((entry) => ({ ...entry })) : [{ id: defaultModel }];
     },
@@ -445,6 +501,7 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
   const remainingKinds = (): string[] => [
     providerQueue,
     ...(transcriptionQueue !== undefined ? [transcriptionQueue] : []),
+    ...(embeddingQueue !== undefined ? [embeddingQueue] : []),
     ...modelQueues.values(),
   ].flatMap((queue) => queue.kinds());
 

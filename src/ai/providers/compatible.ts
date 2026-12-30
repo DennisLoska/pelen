@@ -38,6 +38,8 @@ export function openaiCompatible(config: Omit<CompatibleConfig, "kind">): Compat
  *
  * @param config - Default Model plus optional `id`, `baseURL` and other shared settings.
  * @returns A Provider config with `id` `lmstudio` and base URL `http://127.0.0.1:1234/v1` unless overridden.
+ * @remarks Model discovery also reads LM Studio's native `/api/v1/models`, so downloaded embedding
+ * models are listed even while they are not loaded.
  * @example
  * ```ts
  * import { lmstudio, openai, pelen } from "@pelen/kit/ai";
@@ -57,5 +59,6 @@ export function lmstudio(
     kind: "openai-compatible",
     id: config.id ?? "lmstudio",
     baseURL: config.baseURL ?? DEFAULT_LMSTUDIO_BASE_URL,
+    nativeDiscovery: config.nativeDiscovery ?? "lmstudio",
   };
 }

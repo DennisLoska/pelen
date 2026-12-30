@@ -10,7 +10,7 @@
 
 import { createBuilder } from "./builder.js";
 import { createRouter } from "./router/router.js";
-import type { Router, RouterBuilder, RouterConfig } from "./types.js";
+import type { Router, RouterBuilder, RouterConfig, TextEmbedder } from "./types.js";
 
 /**
  * Starts a fluent {@link RouterBuilder} that collects Providers, the Ladder, policy and stores
@@ -71,8 +71,8 @@ export function pelen(): RouterBuilder;
  * ```
  * @see {@link createRouter}
  */
-export function pelen(config: RouterConfig): Router;
-export function pelen(config?: RouterConfig): RouterBuilder | Router {
+export function pelen(config: RouterConfig): Router & TextEmbedder;
+export function pelen(config?: RouterConfig): RouterBuilder | (Router & TextEmbedder) {
   return config === undefined ? createBuilder(createRouter) : createRouter(config);
 }
 
@@ -213,3 +213,7 @@ export type {
   KnownTranscriptionProvider,
   TranscriptionModelDefinition,
 } from "./transcription-models.js";
+export { KNOWN_EMBEDDING_MODELS } from "./embedding-models.js";
+export type { KnownEmbeddingModelsTable, KnownEmbeddingProvider } from "./embedding-models.js";
+export { KNOWN_IMAGE_MODELS } from "./image-models.js";
+export type { KnownImageModelsTable, KnownImageProvider } from "./image-models.js";

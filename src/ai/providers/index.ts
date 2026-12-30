@@ -124,7 +124,9 @@ export function createRuntimeProvider(
         return new OpenAIChatTransport({
           ...baseInit,
           cacheMemo: openaiCacheMemo,
-          ...(config.kind === "opencode-go" ? { providerKind: config.kind } : {}),
+          ...(config.kind === "opencode-go" || config.kind === "openai-compatible"
+            ? { providerKind: config.kind }
+            : {}),
         });
       default: {
         const unreachable: never = protocol;

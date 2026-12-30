@@ -239,9 +239,10 @@ export class RoutesExhaustedError extends PelenError {
   /**
    * Creates the error from the recorded Attempts.
    * @param attempts - Skipped and failed Routes, in order.
+   * @param options - Optional static `hint` that tells the caller how to recover.
    */
-  constructor(attempts: readonly AttemptFailure[]) {
-    super("routes_exhausted");
+  constructor(attempts: readonly AttemptFailure[], options?: Pick<PelenErrorOptions, "hint">) {
+    super("routes_exhausted", options);
     this.name = "RoutesExhaustedError";
     this.attempts = Object.freeze(attempts.map(copyAttemptFailure));
   }

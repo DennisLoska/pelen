@@ -1,5 +1,5 @@
 import { createRouter } from "../ai/router/router.js";
-import type { ProviderConfig, ProviderId, Router, RouterConfig } from "../ai/types.js";
+import type { ProviderConfig, ProviderId, Router, RouterConfig, TextEmbedder } from "../ai/types.js";
 import { implicitUsageLedger } from "../ai/usage/ledger.js";
 import { testClock, type TestClock } from "./clock.js";
 import { PelenAssertionError, PelenScriptError } from "./errors.js";
@@ -49,7 +49,7 @@ export interface TestRouterOptions extends Omit<RouterConfig, "providers" | "clo
 /** A Test Router: a real Router plus every fake it is wired to. */
 export interface TestRouter {
   /** The traced Router (real routing, fallback, cooldown and retry logic). */
-  readonly router: Router;
+  readonly router: Router & TextEmbedder;
   /** The Test Clock. */
   readonly clock: TestClock;
   /** The cooldown store. */

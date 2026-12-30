@@ -36,6 +36,7 @@ import {
   PelenError,
   markNonResponseFormatCapabilityError,
 } from "../errors.js";
+import { unsupportedCapabilityError } from "../capabilities.js";
 import { withProcessEnvMasked } from "../env.js";
 import { resolvePromptCache } from "../prompt-cache.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
@@ -45,6 +46,8 @@ import type {
   Completion,
   CompletionRequest,
   ContentPart,
+  EmbeddingTransportRequest,
+  EmbeddingTransportResult,
   FinishReason,
   Message,
   ModelDefinition,
@@ -73,6 +76,7 @@ import {
   fetchMessageRule,
   isNetworkError,
   isRedirectResponse,
+  isRecord,
   isRedirectStatus,
   redirectError,
   sanitizeHeaders,
@@ -600,6 +604,25 @@ function mapTransportError(
   }
 
   return new PelenError("internal", route !== undefined ? { route } : undefined);
+}
+
+/** LM Studio reports a model that is not in memory with a generic 4xx and one of these messages. */
+const MODEL_NOT_LOADED_RE =
+  /\bno models? (?:is |are )?(?:currently )?loaded\b|\bmodel\b.{0,200}\b(?:is )?(?:not loaded|unloaded)\b|\bfailed to load model\b/i;
+/** Short, because loading the model by hand resolves the failure. */
+const MODEL_NOT_LOADED_RETRY_MS = 5_000;
+
+function modelNotLoadedError(error: unknown, route: Route): PelenError | undefined {
+  if (!(error instanceof APIError) || error.status === undefined || error.status === 401 || error.status === 403 ||
+      error.status === 429 || !MODEL_NOT_LOADED_RE.test(error.message)) {
+    return undefined;
+  }
+  return new PelenError("provider_unavailable", {
+    route,
+    status: error.status,
+    retryAfterMs: MODEL_NOT_LOADED_RETRY_MS,
+    hint: "The embedding model is not loaded. Load the model in LM Studio (for example with `lms load`) or enable just-in-time model loading.",
+  });
 }
 
 class IsolatedOpenAI extends OpenAI {
@@ -1143,6 +1166,56 @@ export class OpenAIChatTransport implements Transport {
       };
     } catch (error) {
       this.reportErrorRateLimits(error);
+      throw mapTransportError(error, route, signal, this.providerKind);
+    }
+  }
+
+  async embed(transportRequest: EmbeddingTransportRequest): Promise<EmbeddingTransportResult> {
+    const { route, signal, input, dimensions } = transportRequest;
+    if (this.providerKind === "opencode-go") throw unsupportedCapabilityError("embedding", route);
+    if (signal.aborted) throw new PelenError("aborted", { route });
+
+    const sanitized = sanitizeHeaders(transportRequest.headers, REQUEST_BLOCKED_HEADERS);
+    try {
+      // Rate-limit headers are not reported: they describe the embedding quota, not the chat quota
+      // that `router.status()` shows.
+      const response: unknown = await this.client.embeddings.create(
+        {
+          model: route.model,
+          input: [...input],
+          // The SDK defaults to base64, which many compatible servers do not implement.
+          encoding_format: "float",
+          ...(dimensions !== undefined ? { dimensions } : {}),
+        },
+        { signal, ...(Object.keys(sanitized).length > 0 ? { headers: sanitized } : {}) },
+      );
+      if (!isRecord(response) || !Array.isArray(response.data) || response.data.length !== input.length) {
+        throw new PelenError("invalid_output", { route });
+      }
+      const embeddings: (readonly number[])[] = [];
+      (response.data as readonly unknown[]).forEach((item, position) => {
+        if (!isRecord(item) || !Array.isArray(item.embedding)) throw new PelenError("invalid_output", { route });
+        const index = item.index === undefined ? position : item.index;
+        if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= input.length ||
+            embeddings[index] !== undefined) {
+          throw new PelenError("invalid_output", { route });
+        }
+        embeddings[index] = item.embedding as readonly number[];
+      });
+      const usage = isRecord(response.usage) ? response.usage : {};
+      const inputTokens = finiteNumber(usage.prompt_tokens);
+      const totalTokens = finiteNumber(usage.total_tokens);
+      return {
+        embeddings,
+        ...(inputTokens !== undefined
+          ? { usage: { inputTokens, outputTokens: 0, ...(totalTokens !== undefined ? { totalTokens } : {}) } }
+          : {}),
+      };
+    } catch (error) {
+      if (!signal.aborted && this.providerKind === "openai-compatible") {
+        const notLoaded = modelNotLoadedError(error, route);
+        if (notLoaded !== undefined) throw notLoaded;
+      }
       throw mapTransportError(error, route, signal, this.providerKind);
     }
   }

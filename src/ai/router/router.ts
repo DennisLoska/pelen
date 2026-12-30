@@ -12,8 +12,11 @@ import { isValidPromptCacheOption, resolvePromptCache } from "../prompt-cache.js
 import { describeMissingCredential } from "../providers/credentials.js";
 import { createRuntimeProvider } from "../providers/index.js";
 import type { RuntimeProvider } from "../providers/index.js";
+import { capabilityScope, unsupportedCapabilityError } from "../capabilities.js";
+import { createCapabilitySettings } from "../capability-settings.js";
 import { buildCatalog } from "../catalog.js";
 import { allowsRoute, createProviderDiscovery } from "../discovery.js";
+import { finishEmbedding, prepareEmbedding, type PreparedEmbedding } from "../embedding.js";
 import { buildStatus } from "../status.js";
 import { completeStructured } from "../structured/structured.js";
 import type { StructuredCapabilityMemo } from "../structured/structured.js";
@@ -31,9 +34,10 @@ import {
 } from "../transcription.js";
 import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type {
-  AttemptFailure, Clock, Completion, CompletionRequest, Cooldown, CooldownStore, ErrorCode, FallbackEvent,
+  AttemptFailure, Clock, Completion, CompletionRequest, Cooldown, CooldownStore, EmbeddingRequest,
+  EmbeddingResult, ErrorCode, FallbackEvent,
   ProviderId, RequestOptions, Route, Router, RouterConfig, RouterEvent, RouterHooks, StreamEvent,
-  TranscriptionRequest, TranscriptionResult, TranscriptionTransportRequest,
+  TextEmbedder, TranscriptionRequest, TranscriptionResult, TranscriptionTransportRequest,
   Transport, TransportRequest, Usage,
 } from "../types.js";
 import { normalizeUsageAttribution } from "../usage/attribution.js";
@@ -167,6 +171,10 @@ interface RunControl {
 }
 
 interface RequestRunHooks {
+  /** Cooldown key of a route. Defaults to the provider's `quotaScope`, else its ID. */
+  readonly scope?: (provider: NormalizedProviderConfig, route: Route) => string;
+  /** Repeats the hint of the last failure on `routes_exhausted`, where it would otherwise be lost. */
+  readonly keepFailureHint?: boolean;
   readonly deadline?: Deadline;
   readonly resolveRoute?: (route: Route) => Promise<Route | null>;
   readonly expandRoutes?: (tried: ReadonlySet<string>) => Promise<readonly Route[]>;
@@ -180,6 +188,9 @@ class RequestRun {
   private readonly resolveRoute?: (route: Route) => Promise<Route | null>;
   private readonly expandRoutes?: (tried: ReadonlySet<string>) => Promise<readonly Route[]>;
   private readonly attempts: AttemptFailure[] = [];
+  private readonly scope: (provider: NormalizedProviderConfig, route: Route) => string;
+  private readonly keepFailureHint: boolean;
+  private failureHint: string | undefined;
   private count = 0;
   private reason: TransitionReason = "unconfigured";
 
@@ -204,6 +215,8 @@ class RequestRun {
     this.attribution = normalizeUsageAttribution(options.attribution);
     this.resolveRoute = runHooks?.resolveRoute;
     this.expandRoutes = runHooks?.expandRoutes;
+    this.scope = runHooks?.scope ?? ((provider, route) => provider.quotaScope?.(route) ?? route.provider);
+    this.keepFailureHint = runHooks?.keepFailureHint ?? false;
     if (runHooks?.deadline !== undefined) {
       this.deadline = runHooks.deadline;
       this.ownsDeadline = false;
@@ -331,7 +344,7 @@ class RequestRun {
         }
         continue;
       }
-      const key = provider.quotaScope?.(route) ?? route.provider;
+      const key = this.scope(provider, route);
       if (await this.bounded(() => this.cooldowns.get(key))) {
         this.skip(route, "cooldown");
         continue;
@@ -345,7 +358,14 @@ class RequestRun {
     if (this.attempts.length === 0 && this.resolveRoute !== undefined) {
       throw new PelenError("unsupported_capability", { hint: NO_STT_PROVIDER_HINT });
     }
-    throw new RoutesExhaustedError(this.attempts);
+    throw this.exhausted();
+  }
+
+  private exhausted(): RoutesExhaustedError {
+    return new RoutesExhaustedError(
+      this.attempts,
+      this.failureHint !== undefined ? { hint: this.failureHint } : undefined,
+    );
   }
 
   async failure(candidate: Candidate, error: unknown, deadline: Deadline): Promise<PelenError> {
@@ -361,6 +381,7 @@ class RequestRun {
       markNonResponseFormatCapabilityError(normalized);
     }
     this.reason = normalized.code;
+    if (this.keepFailureHint) this.failureHint = normalized.hint;
     this.attempts.push({ route, outcome: "failed", code: normalized.code });
     this.emit({ type: "attempt-failed", route: safeRoute(route), code: normalized.code });
     if (cooldownReason(normalized.code) && this.config.policy.cooldownOn.includes(normalized.code) && this.deadline.remainingMs() > 0) {
@@ -527,6 +548,34 @@ class RequestRun {
     }
   }
 
+  async embed(candidate: Candidate, embedding: PreparedEmbedding): Promise<EmbeddingResult> {
+    for (let retries = 0; ; retries++) {
+      const deadline = this.start(candidate);
+      let failure: PelenError;
+      try {
+        const { route, provider, runtime } = candidate;
+        const transport = await cancellable(() => runtime.transportFor(route), deadline.signal);
+        if (typeof transport.embed !== "function") throw unsupportedCapabilityError("embedding", route);
+        const output = await cancellable(() => transport.embed!({
+          route,
+          input: embedding.input,
+          ...(embedding.dimensions !== undefined ? { dimensions: embedding.dimensions } : {}),
+          signal: deadline.signal,
+          headers: mergeHeaders(this.config.headers, provider.headers, this.options.headers),
+        }), deadline.signal);
+        checkDeadline(deadline, this.options.signal, route);
+        const result = finishEmbedding(this.config, embedding, route, output);
+        await this.recordUsage(route, { ...result.usage, outputTokens: 0 }, this.attribution);
+        return result;
+      } catch (error) {
+        failure = await this.failure(candidate, error, deadline);
+      } finally {
+        deadline.dispose();
+      }
+      if (!await this.retry(candidate, failure, retries)) throw failure;
+    }
+  }
+
   async *stream(candidate: Candidate, request: CompletionRequest): AsyncGenerator<StreamEvent> {
     for (let retries = 0; ; retries++) {
       const deadline = this.start(candidate);
@@ -590,7 +639,8 @@ class RequestRun {
  * @returns A ready Router.
  * @throws {@link PelenError} with `code` `"configuration"` when the config is invalid: no Providers,
  * duplicate Provider IDs, a default Model outside its Allowlist, an unknown or repeated Ladder
- * entry, or out-of-range policy, timeout, pricing or budget values.
+ * entry, embedding routes from different Embedding Spaces, or out-of-range policy, timeout, pricing
+ * or budget values.
  * @remarks The default clock uses wall time. The Router resolves credentials at request
  * time using the provided Env Source or the runtime environment. The config is
  * copied, so later mutation does not affect the Router. Without explicit stores the Router owns
@@ -627,7 +677,7 @@ class RequestRun {
  * ```
  * @see {@link pelen}
  */
-export function createRouter(input: RouterConfig): Router {
+export function createRouter(input: RouterConfig): Router & TextEmbedder {
   const config = normalizeConfig(input);
   const defaults: RouterConfig & UsageDefaults = input;
   // One opaque OpenCode Go default session for this Router's lifetime, shared by
@@ -1080,12 +1130,54 @@ export function createRouter(input: RouterConfig): Router {
     }
   }
 
+  async function runEmbed(request: EmbeddingRequest): Promise<EmbeddingResult> {
+    const prepared = prepareEmbedding(config, request, (provider) =>
+      discovery.getCachedCapabilityModels("embedding", provider));
+    const run = new RequestRun(
+      config,
+      runtimes,
+      cooldowns,
+      {
+        ...(request.signal !== undefined ? { signal: request.signal } : {}),
+        timeoutMs: request.timeoutMs ?? config.embedding.timeoutMs ?? config.timeoutMs,
+        ...(request.headers !== undefined ? { headers: request.headers } : {}),
+        ...(request.attribution !== undefined ? { attribution: request.attribution } : {}),
+      },
+      { routes: prepared.routes, pinned: prepared.pinned },
+      false,
+      emit,
+      fallback,
+      isBudgetBlocked,
+      recordUsage,
+      {
+        // Embedding and chat quotas are separate at every provider, so neither may cool down the other.
+        scope: (provider, route) => capabilityScope("embedding", provider, route),
+        keepFailureHint: true,
+      },
+    );
+    try {
+      for await (const candidate of run.candidates()) {
+        try {
+          return await run.embed(candidate, prepared);
+        } catch (error) {
+          if (!run.canFallback(error, candidate.route)) throw error;
+        }
+      }
+      throw new PelenError("internal");
+    } finally {
+      run.dispose();
+    }
+  }
+
   return {
     complete(request) {
       return execute(request, (run, candidate) => run.complete(candidate, request));
     },
     transcribe(request) {
       return runTranscribe(request);
+    },
+    embed(request) {
+      return runEmbed(request);
     },
     async *stream(request) {
       const run = runFor(request);
@@ -1150,6 +1242,7 @@ export function createRouter(input: RouterConfig): Router {
         return allowsTranscriptionRoute(config, route, discovery);
       },
     },
+    capabilitySettings: createCapabilitySettings({ runtimes: providers, config, cooldowns, discovery }),
     usage: routerUsage,
     listModels(options) { return buildCatalog(providers, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }, config.routes); },
     async status(options) {

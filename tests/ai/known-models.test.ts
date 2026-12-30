@@ -15,6 +15,7 @@ import {
   type KnownModelId,
   type ModelId,
 } from "../../src/ai/models.js";
+import { KNOWN_EMBEDDING_MODELS } from "../../src/ai/embedding-models.js";
 import { DEFAULT_MODEL_PRICING, estimateUsageCostUsd } from "../../src/ai/usage/pricing.js";
 
 const ids = (provider: "openai" | "anthropic" | "opencode-go" | "gemini", lifecycle?: "current" | "deprecated" | "retired") =>
@@ -193,8 +194,10 @@ describe("Known Models", () => {
     expect(estimateUsageCostUsd("models/", 1_000_000, 1_000_000)).toBe(0);
   });
 
-  it("names only Known Models in DEFAULT_MODEL_PRICING", () => {
+  it("names only Known Models and Known Embedding Models in DEFAULT_MODEL_PRICING", () => {
+    const embeddingIds = new Set(Object.values(KNOWN_EMBEDDING_MODELS).flat().map((model) => model.id));
     for (const key of Object.keys(DEFAULT_MODEL_PRICING)) {
+      if (embeddingIds.has(key)) continue;
       expect(findKnownModels(key).length, `pricing key ${key} is not in KNOWN_MODELS`).toBeGreaterThan(0);
     }
   });

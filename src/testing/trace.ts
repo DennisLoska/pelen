@@ -4,6 +4,7 @@ import type {
   CatalogOptions,
   CompletionRequest,
   Cooldown,
+  EmbeddingRequest,
   ErrorCode,
   FallbackEvent,
   Route,
@@ -13,6 +14,7 @@ import type {
   StatusOptions,
   StreamEvent,
   StructuredRequest,
+  TextEmbedder,
   ToolCall,
   TranscriptionRequest,
   Usage,
@@ -50,7 +52,7 @@ export type AttemptRecord =
     };
 
 /** Router method a trace belongs to. */
-export type TracedMethod = "complete" | "stream" | "completeObject" | "transcribe";
+export type TracedMethod = "complete" | "stream" | "completeObject" | "transcribe" | "embed";
 
 /** The Attempt Trace of one Router call. Every array getter returns a frozen copy. */
 export interface CallTrace {
@@ -584,6 +586,9 @@ function maskedRoutes(error: unknown, state: TraceState): readonly Route[] {
   return [];
 }
 
+/** A traced Router; it can embed text when the wrapped Router can. */
+export type Traced<T extends Router> = T extends TextEmbedder ? Router & TextEmbedder : Router;
+
 /**
  * Wraps a Router so every call is traced and registered; optionally resurfaces script violations (internal).
  * @param router - Router built with `recorder.hooks`.
@@ -592,7 +597,11 @@ function maskedRoutes(error: unknown, state: TraceState): readonly Route[] {
  * @returns The traced Router.
  * @remarks Throws a `TypeError` when `recorder` was not created by `attemptRecorder()`.
  */
-export function instrumentRouter(router: Router, recorder: AttemptRecorder, options: InstrumentOptions = {}): Router {
+export function instrumentRouter<T extends Router & Partial<TextEmbedder>>(
+  router: T,
+  recorder: AttemptRecorder,
+  options: InstrumentOptions = {},
+): Traced<T> {
   const internals = internalsOf(recorder);
   const surfaced = new WeakSet<PelenScriptError>();
   const snapshotViolations = (): ReadonlySet<PelenScriptError> => new Set(options.violations?.() ?? []);
@@ -686,7 +695,7 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
           },
         })
       : undefined;
-  return {
+  const traced: Router & Partial<TextEmbedder> = {
     complete(request: CompletionRequest) {
       return run("complete", () => router.complete(request), registerTrace);
     },
@@ -700,6 +709,13 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
     transcribe(request: TranscriptionRequest) {
       return run("transcribe", () => router.transcribe(request), registerTrace);
     },
+    ...(typeof router.embed === "function"
+      ? {
+          embed(request: EmbeddingRequest) {
+            return run("embed", () => router.embed!(request), registerTrace);
+          },
+        }
+      : {}),
     listModels(catalogOptions?: CatalogOptions) {
       return router.listModels(catalogOptions);
     },
@@ -709,19 +725,21 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
     ...(router.transcriptionSettings !== undefined
       ? { transcriptionSettings: router.transcriptionSettings }
       : {}),
+    ...(router.capabilitySettings !== undefined ? { capabilitySettings: router.capabilitySettings } : {}),
     status(statusOptions?: StatusOptions) {
       return router.status(statusOptions);
     },
   };
+  return traced as Traced<T>;
 }
 
 /**
- * Wraps a Router built with `recorder.hooks` so every `complete`, `stream` and `completeObject`
- * call records its own Attempt Trace and registers its results for {@link expectRoutes}.
+ * Wraps a Router built with `recorder.hooks` so every `complete`, `stream`, `completeObject`,
+ * `transcribe` and `embed` call records its own Attempt Trace and registers its results for {@link expectRoutes}.
  *
  * @param router - Router whose `hooks` are `recorder.hooks`.
  * @param recorder - The Attempt Recorder.
- * @returns A Router with the same behavior plus tracing.
+ * @returns A Router with the same behavior plus tracing, including `embed` when `router` has it.
  * @remarks Throws a `TypeError` when `recorder` was not created by `attemptRecorder()`.
  * @example
  * ```ts
@@ -736,6 +754,15 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
  * expectRoutes(await router.complete({ messages: [{ role: "user", content: "hi" }] })).toHaveSucceededOn("anthropic");
  * ```
  */
+export function traceRouter(router: Router & TextEmbedder, recorder: AttemptRecorder): Router & TextEmbedder;
+/**
+ * Wraps a Router without `embed`, such as an object-literal fake.
+ *
+ * @param router - Router whose `hooks` are `recorder.hooks`.
+ * @param recorder - The Attempt Recorder.
+ * @returns A Router with the same behavior plus tracing.
+ */
+export function traceRouter(router: Router, recorder: AttemptRecorder): Router;
 export function traceRouter(router: Router, recorder: AttemptRecorder): Router {
   return instrumentRouter(router, recorder);
 }

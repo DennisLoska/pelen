@@ -15,6 +15,7 @@ import type {
   RouterConfig,
   RouterHooks,
   StreamEvent,
+  TextEmbedder,
   Transport,
 } from "../../src/ai/types.js";
 import { createRecordingFetch } from "./helpers/fetch.js";
@@ -50,11 +51,11 @@ function createStore(): CooldownStore {
 
 function createSpy(): {
   calls: RouterConfig[];
-  router: Router;
-  create: (config: RouterConfig) => Router;
+  router: Router & TextEmbedder;
+  create: (config: RouterConfig) => Router & TextEmbedder;
 } {
   const calls: RouterConfig[] = [];
-  const router = { spy: "router" } as unknown as Router;
+  const router = { spy: "router" } as unknown as Router & TextEmbedder;
   return {
     calls,
     router,

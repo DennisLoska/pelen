@@ -5,6 +5,8 @@ import {
 import { PelenError } from "../errors.js";
 import type {
   Completion,
+  EmbeddingTransportRequest,
+  EmbeddingTransportResult,
   ModelCapabilities,
   ModelDefinition,
   Route,
@@ -48,6 +50,8 @@ export interface GoogleGeminiTransportOptions {
 const MODELS_PREFIX = "models/";
 const MAX_LIST_MODELS_PAGES = 10;
 const MAX_LIST_MODELS_ITEMS = 1_000;
+/** Texts per `batchEmbedContents` call; larger inputs are split into sequential calls. */
+const MAX_EMBED_BATCH = 100;
 
 const BLOCKED_HEADERS = new Set([
   "authorization",
@@ -205,6 +209,24 @@ export class GoogleGeminiTransport implements Transport {
     const capabilities = this.findCapabilities(route.model, normalizedModel);
     const body = buildGeminiRequest(transportRequest, capabilities);
 
+    return this.post(
+      `${encodeURIComponent(normalizedModel)}${
+        options.action === "streamGenerateContent" ? ":streamGenerateContent?alt=sse" : ":generateContent"
+      }`,
+      body,
+      { route, signal, headers: requestHeaders },
+      { accept: options.accept },
+    );
+  }
+
+  /** Sends one JSON request to `/models/<path>` and throws a classified error for every non-2xx answer. */
+  private async post(
+    path: string,
+    body: unknown,
+    request: Pick<TransportRequest, "route" | "signal" | "headers">,
+    { accept = "application/json", reportRateLimits = true }: { accept?: string; reportRateLimits?: boolean } = {},
+  ): Promise<Response> {
+    const { route, signal } = request;
     let serializedBody: string;
     try {
       serializedBody = JSON.stringify(body);
@@ -212,20 +234,15 @@ export class GoogleGeminiTransport implements Transport {
       throw new PelenError("invalid_request", { route });
     }
 
-    const headers = this.buildHeaders(requestHeaders, {
+    const headers = this.buildHeaders(request.headers, {
       contentType: "application/json",
-      accept: options.accept,
+      accept,
       route,
     });
-    const suffix =
-      options.action === "streamGenerateContent"
-        ? ":streamGenerateContent?alt=sse"
-        : ":generateContent";
-    const url = `${this.baseURL}/models/${encodeURIComponent(normalizedModel)}${suffix}`;
 
     let response: Response;
     try {
-      response = await this.fetchImpl(url, {
+      response = await this.fetchImpl(`${this.baseURL}/models/${path}`, {
         method: "POST",
         headers,
         body: serializedBody,
@@ -237,8 +254,7 @@ export class GoogleGeminiTransport implements Transport {
     }
 
     rejectIfRedirect(response, route);
-    this.reportRateLimits(response.headers);
-
+    if (reportRateLimits) this.reportRateLimits(response.headers);
     if (!response.ok) {
       const errorPayload = await readGeminiErrorBody(response);
       throw classifyGeminiFailure({
@@ -249,7 +265,6 @@ export class GoogleGeminiTransport implements Transport {
         signal,
       });
     }
-
     return response;
   }
 
@@ -423,46 +438,11 @@ export class GoogleGeminiTransport implements Transport {
       },
     };
 
-    let serializedBody: string;
-    try {
-      serializedBody = JSON.stringify(body);
-    } catch {
-      throw new PelenError("invalid_request", { route });
-    }
-
-    const headers = this.buildHeaders(requestHeaders, {
-      contentType: "application/json",
-      accept: "application/json",
+    const response = await this.post(`${encodeURIComponent(normalizedModel)}:generateContent`, body, {
       route,
+      signal,
+      headers: requestHeaders,
     });
-    const url = `${this.baseURL}/models/${encodeURIComponent(normalizedModel)}:generateContent`;
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        method: "POST",
-        headers,
-        body: serializedBody,
-        redirect: "manual",
-        signal,
-      });
-    } catch (error) {
-      throw mapGeminiTransportError(error, { route, signal });
-    }
-
-    rejectIfRedirect(response, route);
-    this.reportRateLimits(response.headers);
-
-    if (!response.ok) {
-      const errorPayload = await readGeminiErrorBody(response);
-      throw classifyGeminiFailure({
-        status: response.status,
-        payload: errorPayload,
-        retryAfterHeader: response.headers.get("retry-after"),
-        route,
-        signal,
-      });
-    }
 
     const payload = await readJsonResponse(response, route, (error) =>
       mapGeminiTransportError(error, { route, signal }),
@@ -478,6 +458,47 @@ export class GoogleGeminiTransport implements Transport {
       text: completion.text.trim(),
       route: { provider: route.provider, model: route.model },
       ...(completion.usage !== undefined ? { usage: completion.usage } : {}),
+    };
+  }
+
+  async embed(transportRequest: EmbeddingTransportRequest): Promise<EmbeddingTransportResult> {
+    const { route, signal, input, dimensions } = transportRequest;
+    const model = normalizeGeminiModelId(route.model, route);
+    const embeddings: (readonly number[])[] = [];
+    let inputTokens: number | undefined;
+
+    for (let offset = 0; offset < input.length; offset += MAX_EMBED_BATCH) {
+      if (signal.aborted) throw new PelenError("aborted", { route });
+      // One request per text: several contents in one embedContent call would be merged into one vector.
+      const requests = input.slice(offset, offset + MAX_EMBED_BATCH).map((text) => ({
+        model: `${MODELS_PREFIX}${model}`,
+        content: { parts: [{ text }] },
+        ...(dimensions !== undefined ? { outputDimensionality: dimensions } : {}),
+      }));
+      // Rate-limit headers are not reported: `router.status()` shows the chat quota.
+      const response = await this.post(
+        `${encodeURIComponent(model)}:batchEmbedContents`,
+        { requests },
+        transportRequest,
+        { reportRateLimits: false },
+      );
+      const payload = await readJsonResponse(response, route, (error) =>
+        mapGeminiTransportError(error, { route, signal }),
+      );
+      if (!isRecord(payload) || !Array.isArray(payload.embeddings) || payload.embeddings.length !== requests.length) {
+        throw new PelenError("invalid_output", { route });
+      }
+      for (const item of payload.embeddings as readonly unknown[]) {
+        if (!isRecord(item) || !Array.isArray(item.values)) throw new PelenError("invalid_output", { route });
+        embeddings.push(item.values as readonly number[]);
+      }
+      const tokens = isRecord(payload.usageMetadata) ? payload.usageMetadata.promptTokenCount : undefined;
+      if (typeof tokens === "number" && Number.isFinite(tokens)) inputTokens = (inputTokens ?? 0) + tokens;
+    }
+
+    return {
+      embeddings,
+      ...(inputTokens !== undefined ? { usage: { inputTokens, outputTokens: 0, totalTokens: inputTokens } } : {}),
     };
   }
 
@@ -546,7 +567,8 @@ export class GoogleGeminiTransport implements Transport {
           continue;
         }
         const methods = item.supportedGenerationMethods;
-        if (!Array.isArray(methods) || !methods.includes("generateContent")) {
+        // Keep embedding and image models; discovery filters each capability by its methods.
+        if (!Array.isArray(methods) || !methods.some((method) => nonEmptyString(method) !== undefined)) {
           continue;
         }
 
