@@ -103,6 +103,14 @@ export function prepareEmbedding(
   return { ...shared, routes: steps, pinned: false };
 }
 
+/** Indexed on purpose: `every()` skips the holes of a sparse array. */
+function isFiniteVector(vector: readonly unknown[]): boolean {
+  for (let index = 0; index < vector.length; index += 1) {
+    if (!Number.isFinite(vector[index])) return false;
+  }
+  return true;
+}
+
 /**
  * Checks the vectors a Transport returned. A wrong count or length would silently corrupt an index,
  * so it is an `invalid_output` failure for built-in and custom Transports alike.
@@ -123,7 +131,7 @@ export function finishEmbedding(
   if (
     length === 0 ||
     !Array.from(vectors).every((vector) =>
-      Array.isArray(vector) && vector.length === length && vector.every((value) => Number.isFinite(value)))
+      Array.isArray(vector) && vector.length === length && isFiniteVector(vector))
   ) {
     throw invalid("The provider returned malformed embedding vectors.");
   }

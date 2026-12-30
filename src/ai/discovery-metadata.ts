@@ -546,13 +546,19 @@ export function classifyDiscoveredModel(
   }
 
   if (metadata?.endpoints !== undefined) return metadata.endpoints.some((endpoint) => rules.endpoint.test(endpoint));
+  if (capability === "image" && metadata?.outputModalities?.some((entry) => normalizeToken(entry) === "image")) {
+    return true;
+  }
   const flags = metadata?.capabilities;
-  const type = metadata?.type === undefined ? undefined : normalizeToken(metadata.type);
-  // `{ type: "vlm", capabilities: { images: true } }` reads images; it does not generate them.
-  if (type !== undefined && !rules.tokens.has(type) && isOtherKind(type)) return false;
   if (flags !== undefined && !Array.isArray(flags)) {
-    const flag = Object.entries(flags).find(([key]) => rules.tokens.has(normalizeToken(key)))?.[1];
-    if (typeof flag === "boolean") return flag;
+    // `{ type: "vlm", capabilities: { images: true } }` reads images; it does not generate them.
+    const readsImages = metadata?.type !== undefined && isOtherKind(normalizeToken(metadata.type));
+    const values = Object.entries(flags).flatMap(([key, value]) => {
+      const token = normalizeToken(key);
+      const ambiguous = readsImages && (token === "image" || token === "images");
+      return rules.tokens.has(token) && !ambiguous && typeof value === "boolean" ? [value] : [];
+    });
+    if (values.length > 0) return values.includes(true);
   }
   const tokens = [
     metadata?.type,
@@ -562,9 +568,6 @@ export function classifyDiscoveredModel(
   ].flatMap((token) => (token === undefined ? [] : [normalizeToken(token)]));
   if (tokens.some((token) => rules.tokens.has(token))) return true;
   if (tokens.some(isOtherKind)) return false;
-  if (capability === "image" && metadata?.outputModalities?.some((entry) => normalizeToken(entry) === "image")) {
-    return true;
-  }
   // Rerankers share family names with embedding models but return scores, not vectors.
   if (/rerank/i.test(model.id)) return false;
   return rules.id.test(model.id);

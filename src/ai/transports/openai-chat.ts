@@ -1181,8 +1181,9 @@ export class OpenAIChatTransport implements Transport {
 
     const sanitized = sanitizeHeaders(transportRequest.headers, REQUEST_BLOCKED_HEADERS);
     const embeddings: (readonly number[])[] = [];
-    let inputTokens: number | undefined;
-    let totalTokens: number | undefined;
+    let inputTokens = 0;
+    let totalTokens: number | undefined = 0;
+    let reported = true;
     try {
       for (let offset = 0; offset < input.length; offset += MAX_EMBED_INPUTS) {
         if (signal.aborted) throw new PelenError("aborted", { route });
@@ -1202,10 +1203,12 @@ export class OpenAIChatTransport implements Transport {
         const usage = isRecord(response) && isRecord(response.usage) ? response.usage : {};
         const batchInput = finiteNumber(usage.prompt_tokens);
         const batchTotal = finiteNumber(usage.total_tokens);
-        if (batchTotal !== undefined) totalTokens = (totalTokens ?? 0) + batchTotal;
+        totalTokens = totalTokens === undefined || batchTotal === undefined ? undefined : totalTokens + batchTotal;
         if (batchInput !== undefined) {
-          inputTokens = (inputTokens ?? 0) + batchInput;
+          inputTokens += batchInput;
           noteEmbeddingTokens(transportRequest, inputTokens);
+        } else {
+          reported = false;
         }
         if (!isRecord(response) || !Array.isArray(response.data) || response.data.length !== batch.length) {
           throw new PelenError("invalid_output", { route });
@@ -1222,7 +1225,8 @@ export class OpenAIChatTransport implements Transport {
       }
       return {
         embeddings,
-        ...(inputTokens !== undefined
+        // A sum that misses a batch would look like a complete count.
+        ...(reported
           ? { usage: { inputTokens, outputTokens: 0, ...(totalTokens !== undefined ? { totalTokens } : {}) } }
           : {}),
       };

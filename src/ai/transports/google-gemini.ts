@@ -464,9 +464,11 @@ export class GoogleGeminiTransport implements Transport {
 
   async embed(transportRequest: EmbeddingTransportRequest): Promise<EmbeddingTransportResult> {
     const { route, signal, input, dimensions } = transportRequest;
+    if (signal.aborted) throw new PelenError("aborted", { route });
     const model = normalizeGeminiModelId(route.model, route);
     const embeddings: (readonly number[])[] = [];
-    let inputTokens: number | undefined;
+    let inputTokens = 0;
+    let reported = true;
 
     for (let offset = 0; offset < input.length; offset += MAX_EMBED_BATCH) {
       if (signal.aborted) throw new PelenError("aborted", { route });
@@ -489,9 +491,11 @@ export class GoogleGeminiTransport implements Transport {
       const tokens = isRecord(payload) && isRecord(payload.usageMetadata)
         ? payload.usageMetadata.promptTokenCount
         : undefined;
-      if (typeof tokens === "number" && Number.isFinite(tokens)) {
-        inputTokens = (inputTokens ?? 0) + tokens;
+      if (typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens >= 0) {
+        inputTokens += tokens;
         noteEmbeddingTokens(transportRequest, inputTokens);
+      } else {
+        reported = false;
       }
       if (!isRecord(payload) || !Array.isArray(payload.embeddings) || payload.embeddings.length !== requests.length) {
         throw new PelenError("invalid_output", { route });
@@ -504,7 +508,8 @@ export class GoogleGeminiTransport implements Transport {
 
     return {
       embeddings,
-      ...(inputTokens !== undefined ? { usage: { inputTokens, outputTokens: 0, totalTokens: inputTokens } } : {}),
+      // A sum that misses a batch would look like a complete count.
+      ...(reported ? { usage: { inputTokens, outputTokens: 0, totalTokens: inputTokens } } : {}),
     };
   }
 
@@ -572,11 +577,9 @@ export class GoogleGeminiTransport implements Transport {
         if (!isRecord(item)) {
           continue;
         }
-        const methods = item.supportedGenerationMethods;
         // Keep embedding and image models; discovery filters each capability by its methods.
-        if (!Array.isArray(methods) || !methods.some((method) => nonEmptyString(method) !== undefined)) {
-          continue;
-        }
+        const metadata = extractGeminiDiscoveryMetadata(item);
+        if (metadata?.supportedGenerationMethods === undefined) continue;
 
         const id = normalizeListedModelId(item.name);
         if (id === undefined || seenIds.has(id)) {
@@ -596,7 +599,7 @@ export class GoogleGeminiTransport implements Transport {
             ? { capabilities: { ...configured.capabilities } }
             : {}),
         };
-        models.push(attachDiscoveredModelMetadata(model, extractGeminiDiscoveryMetadata(item)));
+        models.push(attachDiscoveredModelMetadata(model, metadata));
       }
 
       const nextPageToken = payload.nextPageToken;

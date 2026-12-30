@@ -232,6 +232,51 @@ describe("embedding and image buckets", () => {
     expect(http.requests).toHaveLength(2);
   });
 
+  it("labels stale models as stale in status() of every capability", async () => {
+    const clock = testClock();
+    const http = createRecordingFetch([
+      page("text-embedding-3-small", KNOWN_IMAGE_MODELS.openai.find((model) => model.default)!.id, "gpt-4o-mini-transcribe"),
+      { status: 503, json: {} },
+    ]);
+    const router = createRouter({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "k", fetch: http.fetch })],
+      clock,
+    });
+    const settings = router.capabilitySettings!;
+    const sources = async () => Promise.all((["embedding", "image", "transcription"] as const).map(async (capability) =>
+      [...new Set((await settings[capability].status()).catalog.map((model) => model.source))]));
+    expect(await sources()).toEqual([["live"], ["live"], ["live"]]);
+    clock.advance(400_000);
+    expect(await sources()).toEqual([["stale"], ["stale"], ["stale"]]);
+  });
+
+  it("does not name a default model that the live listing lacks", async () => {
+    const http = createRecordingFetch([page("text-embedding-3-large")]);
+    const router = createRouter({
+      providers: [
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "k", fetch: async () => { throw new TypeError("fetch failed"); } }),
+        openai({ defaultModel: "gpt-6-luna", apiKey: "k", fetch: http.fetch }),
+      ],
+    });
+    const status = await router.capabilitySettings!.embedding.status();
+    expect(status.catalog.filter((model) => model.provider === "openai").map((model) => model.id))
+      .toEqual(["text-embedding-3-large"]);
+    expect(status.providers.find((provider) => provider.provider === "openai")).not.toHaveProperty("defaultModel");
+  });
+
+  it("lists transcription models of a provider outside the configured ladder", async () => {
+    const http = createRecordingFetch([page("gpt-4o-mini-transcribe")]);
+    const router = createRouter({
+      providers: [
+        gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "k" }),
+        openai({ defaultModel: "gpt-6-luna", apiKey: "k", fetch: http.fetch }),
+      ],
+      transcription: { routes: ["gemini"] },
+    });
+    const { models } = await router.capabilitySettings!.transcription.listProviderModels("openai");
+    expect(models).toMatchObject([{ id: "gpt-4o-mini-transcribe", source: "live" }]);
+  });
+
   it("serves stale buckets while the provider is down", async () => {
     const clock = testClock();
     const http = createRecordingFetch([page("text-embedding-3-small"), { status: 503, json: {} }]);
@@ -313,5 +358,12 @@ describe("classifyDiscoveredModel()", () => {
   it("does not list a vision model as an image generator", () => {
     expect(classify("image", "some-vlm", { type: "vlm", capabilities: { images: true } })).toBe(false);
     expect(classify("image", "painter", { capabilities: { images: true } })).toBe(true);
+  });
+
+  it("reads every capability flag and output modality", () => {
+    expect(classify("image", "m1", { capabilities: { image: false, image_generation: true } })).toBe(true);
+    expect(classify("image", "m2", { type: "vlm", outputModalities: ["text", "image"] })).toBe(true);
+    expect(classify("image", "flux-off", { capabilities: { image: false } })).toBe(false);
+    expect(classify("embedding", "m3", { type: "llm", capabilities: { embedding: true } })).toBe(true);
   });
 });

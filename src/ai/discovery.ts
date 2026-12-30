@@ -685,7 +685,20 @@ function providerDiscovery(
     probe,
     cached() {
       const success = provider.config.kind === "custom" ? customSuccess : scope?.success;
-      return success !== undefined && clock.now() - success.at < STALE_MS ? copyBundle(success.bundle) : undefined;
+      if (success === undefined) return undefined;
+      const age = clock.now() - success.at;
+      if (age >= STALE_MS) return undefined;
+      // A probe that failed after the last success already produced a stale copy with its issues.
+      const last = scope?.lastResult;
+      if (provider.config.kind !== "custom" && last?.stt.source === "stale") return copyBundle(last);
+      if (age < FRESH_MS) return copyBundle(success.bundle);
+      const { chat, stt, embedding, image } = success.bundle;
+      return copyBundle({
+        chat,
+        stt: staleBucket(stt, stt.issues),
+        embedding: staleBucket(embedding, embedding.issues),
+        image: staleBucket(image, image.issues),
+      });
     },
   };
 }

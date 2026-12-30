@@ -37,6 +37,8 @@ const UNSUPPORTED_HINTS: Readonly<Record<LadderCapability, string>> = {
 export const MIXED_SPACE_HINT =
   "All embedding routes must share one Embedding Space. Use the same model on every step, or declare the same `space` and `dimensions` in embedding.models for identical model weights.";
 
+const INVALID_GEMINI_ID_HINT = "A Gemini model ID must look like \"<id>\" or \"models/<id>\".";
+
 export interface NormalizedCapabilityConfig {
   readonly capability: LadderCapability;
   /** Deployment ladder; empty when nothing is configured and no registered provider has a known model. */
@@ -87,6 +89,17 @@ function canonicalId(provider: NormalizedProviderConfig, model: string): string 
     return normalizeGeminiModelId(model);
   } catch {
     return model;
+  }
+}
+
+/** Whether a Transport of `provider` accepts the model ID; only Gemini puts it into the request path. */
+function isUsableModelId(provider: NormalizedProviderConfig, model: string): boolean {
+  if (provider.kind !== "gemini") return true;
+  try {
+    normalizeGeminiModelId(model);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -221,6 +234,9 @@ export function normalizeCapabilityConfig(
         hint: UNSUPPORTED_HINTS[capability],
       });
     }
+    if (model !== undefined && !isUsableModelId(provider, model)) {
+      throw new PelenError("configuration", { hint: INVALID_GEMINI_ID_HINT });
+    }
     return provider;
   };
 
@@ -312,6 +328,9 @@ export function validateCapabilityRoutes(
     const provider = providersById.get(route.provider);
     if (provider === undefined) throw new PelenError("route_unresolved");
     if (!supportsCapability(capability, provider)) throw unsupportedCapabilityError(capability, route);
+    if (!isUsableModelId(provider, route.model)) {
+      throw new PelenError("invalid_request", { hint: INVALID_GEMINI_ID_HINT });
+    }
     return route;
   });
   if (hasDuplicates(providersById, checked)) {

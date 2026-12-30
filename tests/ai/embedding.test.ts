@@ -235,7 +235,45 @@ describe("embed() with Google Gemini", () => {
     const result = await t.router.embed({ input: Array.from({ length: 130 }, (_, index) => `text ${index}`) });
     expect(result.embeddings.map(([value]) => value)).toEqual(Array.from({ length: 130 }, (_, index) => index));
     expect(result.usage?.inputTokens).toBe(130);
-    expect(t.http.requests).toHaveLength(2);
+    const texts = t.http.requests.map((request) =>
+      (request.body as { requests: { content: { parts: { text: string }[] } }[] }).requests
+        .map((entry) => entry.content.parts[0]?.text));
+    expect(texts.map((batch) => [batch.length, batch[0], batch.at(-1)])).toEqual([
+      [100, "text 0", "text 99"],
+      [30, "text 100", "text 129"],
+    ]);
+  });
+
+  it.each([
+    ["negative", -5],
+    ["fractional", 1.5],
+  ])("does not report a %s token count", async (_name, promptTokenCount) => {
+    const t = router([{ json: { embeddings: [{ values: [1] }], usageMetadata: { promptTokenCount } } }]);
+    expect(await embed(t.router)).not.toHaveProperty("usage");
+  });
+
+  it("does not report a token sum that misses a batch", async () => {
+    const values = (count: number) => Array.from({ length: count }, () => ({ values: [1] }));
+    const t = router([
+      { json: { embeddings: values(100) } },
+      { json: { embeddings: values(30), usageMetadata: { promptTokenCount: 30 } } },
+    ]);
+    expect(await t.router.embed({ input: Array.from({ length: 130 }, () => "text") })).not.toHaveProperty("usage");
+  });
+
+  it("rejects model IDs that are not valid in a Gemini path", () => {
+    const providers = [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "AIza-test" })];
+    for (const model of ["models/../../etc", "models/", "foo?bar=1"]) {
+      const route = { provider: "gemini", model };
+      expect(() => createRouter({ providers, embedding: { routes: [route] } }))
+        .toThrow(expect.objectContaining({ code: "configuration" }));
+      expect(() => createRouter({ providers, image: { models: [{ provider: "gemini", id: model, label: "X" }] } }))
+        .toThrow(expect.objectContaining({ code: "configuration" }));
+      const settings = createRouter({ providers }).capabilitySettings!;
+      for (const capability of [settings.embedding, settings.image]) {
+        expect(() => capability.validateRoutes([route])).toThrow(expect.objectContaining({ code: "invalid_request" }));
+      }
+    }
   });
 
   it("records the tokens of batches that finished before a failure", async () => {
@@ -514,6 +552,29 @@ describe("cooldown isolation between chat and embeddings", () => {
     expect((await t.router.status()).providers[0]?.cooldowns).toEqual([]);
     await expect(t.router.complete(ask)).resolves.toMatchObject({ text: "hi" });
     await expect(embed(t.router)).rejects.toMatchObject({ attempts: [{ outcome: "skipped", reason: "cooldown" }] });
+  });
+
+  it("enforces budgets before calling the provider", async () => {
+    const http = createRecordingFetch([]);
+    const router = createRouter({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-test", fetch: http.fetch })],
+      budget: { mode: "enforce", providerCapsUsd: { openai: 0 } },
+    });
+    await expect(embed(router)).rejects.toMatchObject({
+      code: "routes_exhausted",
+      attempts: [{ outcome: "skipped", reason: "budget" }],
+    });
+    expect(http.requests).toHaveLength(0);
+  });
+
+  it("rejects a sparse vector from a custom Transport", async () => {
+    const sparse = Object.assign(new Array<number>(3), { 0: 1 });
+    const transport = { embed: () => Promise.resolve({ embeddings: [sparse] }) } as unknown as Transport;
+    const router = createRouter({
+      providers: [custom({ id: "house", defaultModel: "chat", transport })],
+      embedding: { routes: [{ provider: "house", model: "vectors" }] },
+    });
+    await expect(embed(router)).rejects.toMatchObject({ code: "invalid_output" });
   });
 
   it("lets an explicit quotaScope join both capabilities", async () => {

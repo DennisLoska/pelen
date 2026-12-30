@@ -1,6 +1,5 @@
 import {
   capabilityScope,
-  defaultCapabilityModel,
   resolveCapabilityCatalog,
   supportsCapability,
   unsupportedCapabilityError,
@@ -71,7 +70,8 @@ function ladderSettings(capability: LadderCapability, context: CapabilityContext
           const catalog = resolveCapabilityCatalog(ladder, provider, discovered);
           if (catalog.length === 0) return undefined;
 
-          const defaultModel = defaultCapabilityModel(ladder, provider);
+          // A live listing can lack the known default; never name a default that cannot be selected.
+          const defaultModel = catalog.find((model) => model.default === true)?.id;
           const steps = ladder.routes.filter((route) => route.provider === provider.id);
           const models = steps.length > 0 ? steps.map((route) => route.model) : [defaultModel ?? catalog[0]!.id];
           // The provider is cooling down only when every one of its steps is; report the first to recover.
@@ -152,10 +152,12 @@ function transcriptionCapability(context: CapabilityContext): CapabilitySettings
         throw new PelenError("unsupported_capability", { hint: unsupportedTranscriptionHint(provider) });
       }
       const discovered = await discovery.listProviderTranscriptionModels(id, options);
+      // Like the other capabilities, list any provider that `validateRoutes` accepts, on the ladder or not.
+      const listed = { ...config.transcription, restrictedProviders: new Set([id]) };
       const sources = new Map(discovered.models.map((model) => [model.id, model.source]));
       return {
         provider: id,
-        models: resolveProviderTranscriptionCatalog(provider, config.transcription, discovered)
+        models: resolveProviderTranscriptionCatalog(provider, listed, discovered)
           .map((entry) => ({ ...entry, source: sources.get(entry.id) ?? "catalog" })),
         issues: discovered.issues,
         checkedAt: discovered.checkedAt,

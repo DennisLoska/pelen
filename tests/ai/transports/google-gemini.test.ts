@@ -1321,6 +1321,7 @@ describe("GoogleGeminiTransport.listModels", () => {
             supportedGenerationMethods: ["generateContent"],
           },
           { name: "models/no-methods", displayName: "No methods" },
+          { name: "models/bad-methods", supportedGenerationMethods: ["\u0007embedContent"] },
           null,
           { name: "", supportedGenerationMethods: ["generateContent"] },
         ],
