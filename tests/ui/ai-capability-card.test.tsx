@@ -534,6 +534,58 @@ describe("AiCapabilityCard", () => {
       capabilities: { embedding: { ...embedding, catalog: embedding.catalog.filter((row) => row.model !== "nomic-embed") } },
     });
     expect(screen.getByRole("button", { name: "Save embedding model" })).toBeDisabled();
+    expect(radio(/Qwen Embed/)).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("names providers like the rest of the settings", async () => {
+    const named = { ...withEmbedding, providers: [{ id: "lmstudio", label: "LM Studio", state: "ready" as const }] };
+    render(() => <AiCapabilityCard capability="embedding" snapshot={named} />);
+    expect(within(screen.getByRole("list", { name: "Embedding provider status" })).getByText("LM Studio")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "LM Studio" })).toBeInTheDocument();
+  });
+
+  it("reloads a controlled snapshot only through its host", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const snapshot = (await (await server.fetch(SETTINGS)).json()) as AiSettingsSnapshot;
+    const conflict = () => Promise.reject(Object.assign(new Error("conflict"), { status: 409 }));
+    const image = { endpoint: SETTINGS, fetch: server.fetch, ladderDefaultOpen: true };
+    const reloadButton = () => screen.findByRole("button", { name: "Reload and review latest" });
+    await putLadder(server, "image", "0", [{ provider: "beta", model: "sketch-1" }]);
+
+    const alone = render(() => <AiCapabilityCard capability="image" snapshot={snapshot} {...image} />);
+    await user.click(screen.getByRole("button", { name: "Reset image ladder to defaults" }));
+    expect(await reloadButton()).toBeDisabled();
+    alone.unmount();
+
+    // A controlled panel refreshes through its own callback, for shared cards and for cards with a target.
+    for (const capability of ["image", "chat"] as const) {
+      const onRefresh = vi.fn();
+      const panel = render(() => (
+        <AiSettingsPanel
+          snapshot={snapshot} onRefresh={onRefresh} capabilities={[capability]} sections={{ modelManager: false, providers: false }}
+          ladderClient={{ save: conflict, models: vi.fn(), refreshModels: vi.fn() }}
+          capabilityCards={{ image, chat: { ladderDefaultOpen: true } }}
+        />
+      ));
+      await user.click(screen.getByRole("button", {
+        name: capability === "chat" ? "Reset to defaults" : "Reset image ladder to defaults",
+      }));
+      const button = await reloadButton();
+      const before = onRefresh.mock.calls.length;
+      await user.click(button);
+      expect(onRefresh).toHaveBeenCalledTimes(before + 1);
+      panel.unmount();
+    }
+    render(() => (
+      <AiSettingsPanel
+        snapshot={snapshot} capabilities={["chat"]} capabilityCards={{ chat: { ladderDefaultOpen: true } }}
+        sections={{ modelManager: false, providers: false }}
+        ladderClient={{ save: conflict, models: vi.fn(), refreshModels: vi.fn() }}
+      />
+    ));
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(await reloadButton()).toBeDisabled();
   });
 
   it("survives a reload of the host that fails", async () => {
@@ -1086,6 +1138,24 @@ describe("createAiSettings capabilities", () => {
     dispose();
   });
 
+  it("keeps the newest of two saves of one capability", async () => {
+    const { server, settings, dispose } = await setup();
+    const held = lateAnswer(server, `PUT ${CAPABILITIES}`);
+    const save = (expectedRevision: string, model: string) => settings.capabilities!.save({
+      capability: "embedding", expectedRevision, routes: [{ provider: "alpha", model }],
+    });
+    const first = save("0", "embed-large");
+    await held.applied;
+    await settings.refresh();
+    await save(capability(settings, "embedding").ladder!.revision, "embed-small");
+    held.release();
+    await first;
+    expect(capability(settings, "embedding").effective).toEqual({ provider: "alpha", model: "embed-small" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(capability(settings, "embedding").effective).toEqual({ provider: "alpha", model: "embed-small" });
+    dispose();
+  });
+
   it("keeps both writes that start before the first snapshot", async () => {
     const server = capabilityServer();
     const { settings, dispose } = createRoot((disposeRoot) => ({
@@ -1166,6 +1236,9 @@ describe("embedding ladder", () => {
     expect(withFirstStep([a, b], c)).toEqual([c, b]);
     expect(withFirstStep([a, b], b)).toEqual([b, a]);
     expect(withFirstStep([], a)).toEqual([a]);
+    // Gemini treats both IDs as one model, and the server rejects duplicate steps.
+    expect(withFirstStep([a, { provider: "gemini", model: "models/embed" }], { provider: "gemini", model: "embed" }))
+      .toEqual([{ provider: "gemini", model: "embed" }, a]);
   });
 
   it("compares a pick with every active step", () => {

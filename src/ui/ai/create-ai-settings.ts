@@ -920,10 +920,14 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         capabilityWrites > 1 ||
         models.busy();
       // Clone and register so onSaved -> applySnapshot skips the double commit.
+      // A newer save of the same capability may have been committed while this one was running.
+      const superseded = (capabilityCommits.get(input.capability) ?? 0) >= myWriteSeq;
       const result =
-        overlapped && current !== undefined
-          ? withCapabilityFrom(current, data, input.capability)
-          : { ...data };
+        !overlapped || current === undefined
+          ? { ...data }
+          : superseded
+            ? { ...current }
+            : withCapabilityFrom(current, data, input.capability);
       ladderResults.add(result);
       detach();
       capabilityCommits.set(input.capability, writeSeq);

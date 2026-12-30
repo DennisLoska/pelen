@@ -579,7 +579,15 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                         {...(extra() ?? {})}
                         capability={capability}
                         controller={hasOwnTarget() ? undefined : sharedController}
-                        snapshot={hasOwnTarget() ? (extra()?.snapshot ?? props.snapshot) : undefined}
+                        snapshot={extra()?.snapshot ?? props.snapshot}
+                        onReload={
+                          extra()?.onReload ??
+                          (extra()?.snapshot === undefined &&
+                          props.snapshot !== undefined &&
+                          props.onRefresh !== undefined
+                            ? handleRefresh
+                            : undefined)
+                        }
                         sections={{
                           // The panel already lists the chat providers.
                           ...(capability === "chat"

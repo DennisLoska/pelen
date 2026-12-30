@@ -6,6 +6,11 @@ export function activeSteps(ladder: AiLadderState): readonly AiModelOverride[] {
   return ladder.invalid ? ladder.deployment : (ladder.saved ?? ladder.deployment);
 }
 
+/** Gemini accepts `models/<id>` and `<id>` for the same model. */
+function canonicalKey({ provider, model }: AiModelOverride): string {
+  return routeKey({ provider, model: model.replace(/^models\//, "") });
+}
+
 /**
  * Builds the ladder that serves `route` first. A model that already is a step moves to the front, so
  * no step is lost; any other model replaces the first step.
@@ -14,9 +19,9 @@ export function withFirstStep(
   steps: readonly AiModelOverride[],
   route: AiModelOverride,
 ): AiModelOverride[] {
-  const key = routeKey(route);
-  const known = steps.some((step) => routeKey(step) === key);
-  const rest = known ? steps.filter((step) => routeKey(step) !== key) : steps.slice(1);
+  const key = canonicalKey(route);
+  const known = steps.some((step) => canonicalKey(step) === key);
+  const rest = known ? steps.filter((step) => canonicalKey(step) !== key) : steps.slice(1);
   return [route, ...rest].map(({ provider, model }) => ({ provider, model }));
 }
 
@@ -26,11 +31,6 @@ interface VectorShape {
   readonly dimensions?: number;
   /** Whether the model is in the catalog, so its space is certain. */
   readonly known: boolean;
-}
-
-/** Gemini accepts `models/<id>` and `<id>` for the same model. */
-function canonicalKey({ provider, model }: AiModelOverride): string {
-  return routeKey({ provider, model: model.replace(/^models\//, "") });
 }
 
 function shapeOf(catalog: readonly AiCapabilityModel[], route: AiModelOverride): VectorShape {

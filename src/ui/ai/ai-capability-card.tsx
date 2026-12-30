@@ -114,9 +114,8 @@ export interface AiCapabilityCardProps extends SettingsCardConfig {
   /** Called with the updated AI Settings Snapshot after the card changed a setting. */
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
   /**
-   * Loads the latest settings after somebody else changed the ladder. Without it, the card refreshes
-   * its controller, but a card with a controlled `snapshot` and no `controller` cannot recover from
-   * such a conflict on its own.
+   * Loads the latest settings after somebody else changed the ladder. A card with a controlled
+   * `snapshot` needs it to recover from such a conflict; any other card refreshes its controller.
    */
   onReload?: () => void | Promise<void>;
 }
@@ -199,8 +198,18 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
 
   const snapshot = (): AiSettingsSnapshot | undefined => props.snapshot ?? controller()?.snapshot();
   const state = createMemo<AiCapabilityState | undefined>(() => {
-    const current = snapshot();
-    return current && capabilityState(current, props.capability);
+    const settings = snapshot();
+    const current = settings && capabilityState(settings, props.capability);
+    if (current === undefined) return undefined;
+    // The server names providers only in the list of the whole snapshot.
+    const labels = new Map(settings?.providers.map((provider) => [provider.id, provider.label]));
+    return {
+      ...current,
+      providers: current.providers.map((provider) => ({
+        ...provider,
+        label: provider.label ?? labels.get(provider.id),
+      })),
+    };
   });
 
   // --- Models --------------------------------------------------------------------------------
@@ -264,9 +273,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   });
 
   const providerName = (id: string): string =>
-    state()?.providers.find((provider) => provider.id === id)?.label ??
-    snapshot()?.providers.find((provider) => provider.id === id)?.label ??
-    id;
+    state()?.providers.find((provider) => provider.id === id)?.label ?? id;
   const namedProviders = createMemo<AiProviderStatus[]>(
     () =>
       state()?.providers.map((provider) => ({ ...provider, label: providerName(provider.id) })) ?? [],
@@ -341,8 +348,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   const reload = async (): Promise<void> => {
     try {
       if (props.onReload !== undefined) await props.onReload();
-      // A private controller cannot update a controlled snapshot.
-      else if (!controlled() || givenController() !== undefined) await controller()?.refresh();
+      else if (!controlled()) await controller()?.refresh();
     } catch {
       // The conflict message stays, and the user can try again.
     }
@@ -533,7 +539,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
           defaultOpen={props.ladderDefaultOpen}
           confirmSave={confirmRoutes}
           onSaved={handleLadderSaved}
-          onReload={reload}
+          onReload={props.onReload !== undefined || !controlled() ? reload : undefined}
         />
       )}
     </Show>

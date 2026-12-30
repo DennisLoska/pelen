@@ -225,7 +225,12 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
     });
   });
 
-  const checkedRoute = (): AiModelOverride | null => props.picker.selected() ?? props.current;
+  /** Unsaved choice, unless its model was disabled in the meantime. */
+  const selected = createMemo(() => {
+    const route = props.picker.selected();
+    return route !== null && catalog().some((entry) => sameRoute(entry, route)) ? route : null;
+  });
+  const checkedRoute = (): AiModelOverride | null => selected() ?? props.current;
   const defaultProvider = createMemo(() => {
     const preferred = checkedRoute()?.provider;
     const order = providerOrder();
@@ -238,17 +243,8 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
 
   const select = ({ provider, model }: AiModelOverride): void =>
     props.picker.setSelected({ provider, model });
-  const canSave = (): boolean => {
-    const selected = props.picker.selected();
-    return (
-      props.canSelect &&
-      !props.saving &&
-      selected !== null &&
-      !sameRoute(selected, props.pinned) &&
-      // The model can be disabled after it was picked.
-      catalog().some((entry) => sameRoute(entry, selected))
-    );
-  };
+  const canSave = (): boolean =>
+    props.canSelect && !props.saving && selected() !== null && !sameRoute(selected(), props.pinned);
 
   const renderPanel = (providerId: string, activeQuery: () => string): JSX.Element => {
     const info = () => providerById().get(providerId);
