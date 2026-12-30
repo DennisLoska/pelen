@@ -45,7 +45,7 @@ const STALE_MS = 900_000;
 const REFRESH_INTERVAL_MS = 5_000;
 const FAILURE_BACKOFF_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 60_000;
-const NON_CHAT_MODEL = /^(?:text-embedding|whisper|tts|dall-e|gpt-image|omni-moderation|text-moderation|babbage|davinci|sora)-/;
+const NON_CHAT_MODEL = /(?:^(?:text-embedding|whisper|tts|dall-e|gpt-image|omni-moderation|text-moderation|babbage|davinci|sora)-|(?:^|[-_/.:])embeddings?(?:$|[-_/.:\d]))/i;
 const CAPABILITY_RECORD: Record<keyof ModelCapabilities, true> = {
   jsonSchema: true,
   jsonObject: true,
@@ -156,7 +156,9 @@ function eligibleModels(
     const { id } = model;
     const configured = declared.get(id);
     if (!supportsGenerateContent(config.kind, model)) continue;
-    if (NON_CHAT_MODEL.test(id) && configured === undefined && id !== config.defaultModel) continue;
+    const discoveredType = getDiscoveredModelMetadata(model)?.type?.toLowerCase();
+    const isNonChatType = discoveredType === "embedding" || discoveredType === "embeddings";
+    if ((NON_CHAT_MODEL.test(id) || isNonChatType) && configured === undefined && id !== config.defaultModel) continue;
 
     const preferred = eligible.get(id);
     let protocol = configured?.protocol ?? preferred?.protocol ?? model.protocol;

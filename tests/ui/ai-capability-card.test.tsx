@@ -314,6 +314,89 @@ describe("AiCapabilityCard", () => {
     expect(radio(/Other Embed/)).not.toHaveTextContent("Not loaded");
   });
 
+  it("does not mark a local provider as ready when its active embedding model is not loaded", async () => {
+    const user = userEvent.setup();
+    const unloadedEmbedding: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      capabilities: {
+        embedding: {
+          editable: true,
+          effective: null,
+          override: null,
+          providers: [
+            { id: "lmstudio", kind: "openai-compatible", state: "ready", loaded: false },
+            { id: "opencode-go", kind: "opencode-go", state: "ready" },
+          ],
+          catalog: [
+            {
+              provider: "lmstudio",
+              model: "text-embedding-qwen3-embedding-8b",
+              label: "Qwen3 Embedding 8B",
+              capabilities: [],
+              loaded: false,
+              space: "text-embedding-qwen3-embedding-8b",
+              dimensions: 4096,
+            },
+            {
+              provider: "opencode-go",
+              model: "qwen3-embedding-8b",
+              label: "Qwen3 Embedding 8B",
+              capabilities: [],
+              space: "qwen3-embedding-8b",
+              dimensions: 4096,
+            },
+          ],
+          routes: [{ provider: "lmstudio", model: "text-embedding-qwen3-embedding-8b", state: "ready", loaded: false }],
+          ladder: {
+            revision: "e2",
+            deployment: [{ provider: "lmstudio", model: "text-embedding-qwen3-embedding-8b" }],
+            saved: null,
+            invalid: false,
+          },
+        },
+      },
+    };
+    expect(isAiSettingsSnapshot(unloadedEmbedding)).toBe(true);
+    const capabilities: AiCapabilitiesClient = {
+      save: vi.fn(),
+      models: vi.fn(),
+      refreshModels: vi.fn(async (capability, provider) => ({
+        capability,
+        provider,
+        models: [
+          {
+            provider,
+            model: "text-embedding-qwen3-embedding-8b",
+            label: "Qwen3 Embedding 8B",
+            capabilities: [],
+            source: "live" as const,
+            loaded: true,
+          },
+        ],
+        issues: [],
+        checkedAt: "2026-12-30T10:05:00.000Z",
+      })),
+    };
+    const client = { get: vi.fn(async () => unloadedEmbedding), save: vi.fn(), reset: vi.fn(), capabilities };
+    render(() => <AiCapabilityCard capability="embedding" client={client} ladderDefaultOpen />);
+
+    expect(await screen.findByText("No ready embedding route")).toBeInTheDocument();
+    const providerList = screen.getByRole("list", { name: "Embedding provider status" });
+    const [lmRow, goRow] = within(providerList).getAllByRole("listitem");
+    expect(lmRow).toHaveTextContent("Not loaded");
+    expect(lmRow).not.toHaveTextContent("ready");
+    expect(goRow).toHaveTextContent("ready");
+
+    const ladderList = screen.getByRole("list", { name: "Embedding fallback routes" });
+    expect(ladderList).toHaveTextContent("Not loaded");
+    expect(ladderList).not.toHaveTextContent("ready");
+
+    // Refreshing lmstudio once the model is loaded flips the provider badge back to ready.
+    await user.click(screen.getByRole("button", { name: "Refresh embedding models from lmstudio" }));
+    await waitFor(() => expect(lmRow).toHaveTextContent("ready"));
+    expect(lmRow).not.toHaveTextContent("Not loaded");
+  });
+
   it("keeps a picked model when another tab changed the ladder", async () => {
     const user = userEvent.setup();
     const server = capabilityServer();

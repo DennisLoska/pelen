@@ -1770,7 +1770,7 @@ export interface EmbeddingConfig {
   /**
    * Extra {@link EmbeddingModelDefinition} entries, or overrides that declare a shared `space`.
    * @default undefined
-   * Uses {@link KNOWN_EMBEDDING_MODELS} for OpenAI and Gemini providers.
+   * Uses {@link KNOWN_EMBEDDING_MODELS} for OpenAI, Gemini, and OpenCode Go providers.
    */
   models?: readonly EmbeddingModelDefinition[];
   /**

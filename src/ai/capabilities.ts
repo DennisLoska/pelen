@@ -23,13 +23,17 @@ export type LadderCapability = Extract<AiCapability, "embedding" | "image">;
 type ModelEntry = EmbeddingModelDefinition;
 
 const KNOWN: Readonly<Record<LadderCapability, Readonly<Partial<Record<ProviderConfig["kind"], readonly ModelEntry[]>>>>> = {
-  embedding: { openai: KNOWN_EMBEDDING_MODELS.openai, gemini: KNOWN_EMBEDDING_MODELS.gemini },
+  embedding: {
+    openai: KNOWN_EMBEDDING_MODELS.openai,
+    gemini: KNOWN_EMBEDDING_MODELS.gemini,
+    "opencode-go": KNOWN_EMBEDDING_MODELS["opencode-go"],
+  },
   image: { openai: KNOWN_IMAGE_MODELS.openai, gemini: KNOWN_IMAGE_MODELS.gemini },
 };
 
 const UNSUPPORTED_HINTS: Readonly<Record<LadderCapability, string>> = {
   embedding:
-    "This provider does not support text embeddings. Use OpenAI, Google Gemini, an OpenAI-compatible provider, or a custom transport with embed().",
+    "This provider does not support text embeddings. Use OpenAI, Google Gemini, OpenCode Go, an OpenAI-compatible provider, or a custom transport with embed().",
   image:
     "This provider does not support image generation. Use OpenAI, Google Gemini, an OpenAI-compatible provider, or a custom transport.",
 };
@@ -53,10 +57,11 @@ export function supportsCapability(capability: LadderCapability, provider: Provi
     case "gemini":
     case "openai-compatible":
       return true;
+    case "opencode-go":
+      return capability === "embedding";
     case "custom":
       return capability === "image" || typeof provider.transport.embed === "function";
     case "anthropic":
-    case "opencode-go":
       return false;
   }
 }

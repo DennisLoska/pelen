@@ -826,6 +826,8 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                     : providerName(provider());
                 const status = () =>
                   stepStatusByKey().get(routeKey(step()))?.state ?? providerStatus(provider())?.state;
+                const stepNotLoaded = () =>
+                  status() === "ready" && stepStatusByKey().get(routeKey(step()))?.loaded === false;
                 const savedModels = createMemo(
                   () =>
                     new Set(
@@ -1010,30 +1012,42 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                         >
                           {(value) => (
                             <Show
-                              when={statusNote()}
+                              when={!stepNotLoaded()}
                               fallback={
-                                <Badge variant={statusVariants[value()]} class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
-                                  {providerStateLabel(value(), t())}
+                                <Badge
+                                  variant="outline"
+                                  class="shrink-0 border-warning/50 px-1.5 py-0 text-[11px] leading-5 text-warning"
+                                >
+                                  {ui.messages().aiCapabilities.notLoaded}
                                 </Badge>
                               }
                             >
-                              {(note) => (
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    data-no-drag=""
-                                    title={note()}
-                                    class="inline-flex shrink-0 cursor-help rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                  >
-                                    <Badge
-                                      variant={statusVariants[value()]}
-                                      class="border-dashed px-1.5 py-0 text-[11px] leading-5"
+                              <Show
+                                when={statusNote()}
+                                fallback={
+                                  <Badge variant={statusVariants[value()]} class="shrink-0 px-1.5 py-0 text-[11px] leading-5">
+                                    {providerStateLabel(value(), t())}
+                                  </Badge>
+                                }
+                              >
+                                {(note) => (
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      data-no-drag=""
+                                      title={note()}
+                                      class="inline-flex shrink-0 cursor-help rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                     >
-                                      {providerStateLabel(value(), t())}
-                                    </Badge>
-                                  </TooltipTrigger>
-                                  <TooltipContent>{note()}</TooltipContent>
-                                </Tooltip>
-                              )}
+                                      <Badge
+                                        variant={statusVariants[value()]}
+                                        class="border-dashed px-1.5 py-0 text-[11px] leading-5"
+                                      >
+                                        {providerStateLabel(value(), t())}
+                                      </Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{note()}</TooltipContent>
+                                  </Tooltip>
+                                )}
+                              </Show>
                             </Show>
                           )}
                         </Show>

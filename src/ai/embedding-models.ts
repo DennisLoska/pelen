@@ -9,7 +9,7 @@
 import type { EmbeddingModelDefinition } from "./types.js";
 
 /** Built-in provider kinds with curated Known Embedding Models. */
-export type KnownEmbeddingProvider = "openai" | "gemini";
+export type KnownEmbeddingProvider = "openai" | "gemini" | "opencode-go";
 
 /** Shape of {@link KNOWN_EMBEDDING_MODELS}: curated text embedding models by provider kind. */
 export interface KnownEmbeddingModelsTable {
@@ -17,6 +17,8 @@ export interface KnownEmbeddingModelsTable {
   readonly openai: readonly EmbeddingModelDefinition[];
   /** Google Gemini embedding models (`gemini()`). */
   readonly gemini: readonly EmbeddingModelDefinition[];
+  /** OpenCode Go embedding models (`opencodeGo()`). */
+  readonly "opencode-go": readonly EmbeddingModelDefinition[];
 }
 
 function freezeAll(models: readonly EmbeddingModelDefinition[]): readonly EmbeddingModelDefinition[] {
@@ -27,7 +29,7 @@ function freezeAll(models: readonly EmbeddingModelDefinition[]): readonly Embedd
  * Curated text embedding models for built-in providers with an embeddings API, keyed by provider
  * kind. Deep-frozen.
  *
- * Anthropic and OpenCode Go are intentionally excluded because they do not offer an embeddings API.
+ * Anthropic is intentionally excluded because it does not offer an embeddings API.
  *
  * @example
  * ```ts
@@ -70,6 +72,16 @@ export const KNOWN_EMBEDDING_MODELS: KnownEmbeddingModelsTable = Object.freeze({
       label: "Gemini Embedding 001",
       description: "Previous-generation Gemini text embeddings.",
       dimensions: 3072,
+    },
+  ]),
+  "opencode-go": freezeAll([
+    {
+      provider: "opencode-go",
+      id: "qwen3-embedding-8b",
+      label: "Qwen3 Embedding 8B",
+      description: "OpenCode Go multilingual text embeddings.",
+      dimensions: 4096,
+      default: true,
     },
   ]),
 });

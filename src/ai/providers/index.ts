@@ -47,7 +47,7 @@ export interface RuntimeProvider {
   isConfigured(): Promise<boolean>;
   credential(): Promise<string | undefined>;
   discoveryAdapters(apiKey: string | undefined): readonly (() => Transport)[];
-  transportFor(route: Route, options?: { session?: string }): Promise<Transport>;
+  transportFor(route: Route, options?: { session?: string; protocol?: Protocol }): Promise<Transport>;
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -195,18 +195,20 @@ export function createRuntimeProvider(
       ];
     },
 
-    async transportFor(route: Route, options?: { session?: string }): Promise<Transport> {
+    async transportFor(route: Route, options?: { session?: string; protocol?: Protocol }): Promise<Transport> {
       if (config.kind === "custom") return config.transport;
       if (config.kind === "openai-compatible" && nonEmpty(config.baseURL) === undefined) {
         throw new PelenError("configuration", { route });
       }
-      const protocol: Protocol = config.kind === "opencode-go"
-        ? resolveOpenCodeProtocol(config, route.model)
-        : config.kind === "anthropic"
-          ? "anthropic-messages"
-          : config.kind === "gemini"
-            ? "google-gemini"
-            : "openai-chat";
+      const protocol: Protocol = options?.protocol ?? (
+        config.kind === "opencode-go"
+          ? resolveOpenCodeProtocol(config, route.model)
+          : config.kind === "anthropic"
+            ? "anthropic-messages"
+            : config.kind === "gemini"
+              ? "google-gemini"
+              : "openai-chat"
+      );
       const apiKey = await credential();
       if (apiKey === undefined) {
         throw new PelenError("auth", {

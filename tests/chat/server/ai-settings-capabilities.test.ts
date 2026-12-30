@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { anthropic, createRouter, custom, gemini, memoryCooldownStore } from "../../../src/ai/index.js";
+import { anthropic, createRouter, custom, gemini, lmstudio, memoryCooldownStore, opencodeGo } from "../../../src/ai/index.js";
 import { capabilityState, type AiLadderCapability, type AiVoiceOverride } from "../../../src/chat/index.js";
 import {
   createAiSettingsCapabilitiesHandler,
@@ -574,5 +574,90 @@ describe("createAiSettingsCapabilitiesHandler", () => {
     expect(response.status).toBe(503);
     expect(await response.text()).not.toContain("SECRET");
     expect(onError).toHaveBeenCalledExactlyOnceWith(broken.error, undefined);
+  });
+});
+
+describe("unloaded local embedding models", () => {
+  const QWEN = "text-embedding-qwen3-embedding-8b";
+  const lmStudioFetch = (loaded: boolean): typeof fetch => (input) => {
+    if (String(input).endsWith("/api/v1/models")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        models: [
+          {
+            type: "embedding",
+            key: QWEN,
+            display_name: "Qwen3 Embedding 8B",
+            loaded_instances: loaded ? [{ id: QWEN, config: {} }] : [],
+          },
+        ],
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    return Promise.resolve(new Response(JSON.stringify({
+      object: "list",
+      data: [{ id: "qwen4-35b-a3b", object: "model" }],
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+  };
+
+  it("does not report an unloaded local embedding route as effective ready", async () => {
+    const router = createRouter({
+      providers: [lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: lmStudioFetch(false) })],
+      embedding: { routes: [{ provider: "lmstudio", model: QWEN }] },
+    });
+    const service = createAiSettingsService({ router, capabilityLadders: { embedding: memoryLadderStore() } });
+    const snapshot = await service.get(ctx);
+    expect(AiSettingsSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    const embedding = snapshot.capabilities!.embedding!;
+    expect(embedding.effective).toBeNull();
+    expect(embedding).not.toHaveProperty("effectiveStatus");
+    expect(embedding.providers).toContainEqual(expect.objectContaining({ id: "lmstudio", state: "ready", loaded: false }));
+    expect(embedding.routes).toEqual([{ provider: "lmstudio", model: QWEN, state: "ready", loaded: false }]);
+  });
+
+  it("falls through to a ready cloud embedding step when the local step is not loaded", async () => {
+    const ocFetch: typeof fetch = () => Promise.resolve(new Response(JSON.stringify({
+      object: "list",
+      data: [{ id: "qwen3-embedding-8b", object: "model" }],
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    const router = createRouter({
+      providers: [
+        lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: lmStudioFetch(false) }),
+        opencodeGo({ defaultModel: "glm-5.4", apiKey: "oc-key", fetch: ocFetch }),
+      ],
+      embedding: {
+        models: [
+          { provider: "lmstudio", id: QWEN, label: "Qwen3 Embedding 8B", space: "qwen3-embedding-8b", dimensions: 4096 },
+          { provider: "opencode-go", id: "qwen3-embedding-8b", label: "Qwen3 Embedding 8B", space: "qwen3-embedding-8b", dimensions: 4096 },
+        ],
+        routes: [
+          { provider: "lmstudio", model: QWEN },
+          { provider: "opencode-go", model: "qwen3-embedding-8b" },
+        ],
+      },
+    });
+    const service = createAiSettingsService({ router, capabilityLadders: { embedding: memoryLadderStore() } });
+    const snapshot = await service.get(ctx);
+    expect(AiSettingsSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    const embedding = snapshot.capabilities!.embedding!;
+    expect(embedding.effective).toEqual({ provider: "opencode-go", model: "qwen3-embedding-8b" });
+    expect(embedding.effectiveStatus).toEqual({ state: "ready" });
+    expect(embedding.providers).toContainEqual(expect.objectContaining({ id: "lmstudio", loaded: false }));
+    expect(embedding.routes).toEqual([
+      { provider: "lmstudio", model: QWEN, state: "ready", loaded: false },
+      { provider: "opencode-go", model: "qwen3-embedding-8b", state: "ready" },
+    ]);
+  });
+
+  it("reports loaded: true once the local embedding model is loaded", async () => {
+    const router = createRouter({
+      providers: [lmstudio({ defaultModel: "qwen4-35b-a3b", fetch: lmStudioFetch(true) })],
+      embedding: { routes: [{ provider: "lmstudio", model: QWEN }] },
+    });
+    const service = createAiSettingsService({ router, capabilityLadders: { embedding: memoryLadderStore() } });
+    const snapshot = await service.get(ctx);
+    const embedding = snapshot.capabilities!.embedding!;
+    expect(embedding.effective).toEqual({ provider: "lmstudio", model: QWEN });
+    expect(embedding.effectiveStatus).toEqual({ state: "ready" });
+    expect(embedding.providers).toContainEqual(expect.objectContaining({ id: "lmstudio", state: "ready", loaded: true }));
+    expect(embedding.routes).toEqual([{ provider: "lmstudio", model: QWEN, state: "ready", loaded: true }]);
   });
 });

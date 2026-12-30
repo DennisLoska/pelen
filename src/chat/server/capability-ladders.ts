@@ -261,6 +261,23 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
     };
   }
 
+  function providerLoaded(
+    providerId: string,
+    active: readonly AiModelOverride[],
+    catalog: readonly AiCapabilityModel[],
+  ): boolean | undefined {
+    const models = catalog.filter((entry) => entry.provider === providerId);
+    if (!models.some((entry) => entry.loaded !== undefined)) return undefined;
+    const steps = active.filter((route) => route.provider === providerId);
+    if (steps.length > 0) {
+      const known = steps.map((step) => models.find((entry) => entry.model === step.model)?.loaded);
+      if (known.some((loaded) => loaded === true)) return true;
+      if (known.every((loaded) => loaded === false)) return false;
+      return undefined;
+    }
+    return models.some((entry) => entry.loaded === true);
+  }
+
   function state(
     capability: "embedding" | "image",
     { status, stored }: LoadedCapability,
@@ -269,27 +286,33 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
   ): AiCapabilityState {
     // Without a status, no step can be reported as ready.
     const active = status === undefined ? [] : activeRoutes(capability, stored, status.routes) ?? [];
-    const providers = (status?.providers ?? []).map((entry) => ({
-      id: entry.provider,
-      kind: entry.kind,
-      state: entry.state,
-      ...(entry.cooldownUntil !== undefined ? { cooldownUntil: entry.cooldownUntil } : {}),
-      ...(entry.defaultModel !== undefined ? { defaultModel: entry.defaultModel } : {}),
-    }));
     const catalog: AiCapabilityModel[] = (status?.catalog ?? [])
       .filter((entry) => isLadderId(entry.id))
       .map(toCapabilityModel)
       .filter((entry) => !includesRoute(disabled, entry) || includesRoute(active, entry));
+    const providers = (status?.providers ?? []).map((entry) => {
+      const loaded = providerLoaded(entry.provider, active, catalog);
+      return {
+        id: entry.provider,
+        kind: entry.kind,
+        state: entry.state,
+        ...(entry.cooldownUntil !== undefined ? { cooldownUntil: entry.cooldownUntil } : {}),
+        ...(entry.defaultModel !== undefined ? { defaultModel: entry.defaultModel } : {}),
+        ...(loaded !== undefined ? { loaded } : {}),
+      };
+    });
     const routes = active.map((route): AiLadderRouteStatus => {
       const provider = providers.find((entry) => entry.id === route.provider);
+      const model = catalog.find((entry) => entry.provider === route.provider && entry.model === route.model);
       return {
         ...cloneOverride(route),
         // A provider without any listed model is absent from the status but can still serve a saved step.
         state: provider?.state ?? (isConfigured(route.provider) ? "ready" : "unconfigured"),
         ...(provider?.cooldownUntil !== undefined ? { cooldownUntil: provider.cooldownUntil } : {}),
+        ...(model?.loaded !== undefined ? { loaded: model.loaded } : {}),
       };
     });
-    const effective = routes.find((route) => route.state === "ready");
+    const effective = routes.find((route) => route.state === "ready" && route.loaded !== false);
     const ladder = status !== undefined && stored !== undefined
       ? ladderState(capability, stored, status.routes)
       : undefined;

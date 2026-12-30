@@ -558,7 +558,10 @@ class RequestRun {
       let billed: Usage | undefined;
       let recorded = false;
       try {
-        const transport = await cancellable(() => runtime.transportFor(route), deadline.signal);
+        const transport = await cancellable(
+          () => runtime.transportFor(route, provider.kind === "opencode-go" ? { protocol: "openai-chat" } : undefined),
+          deadline.signal,
+        );
         if (typeof transport.embed !== "function") throw unsupportedCapabilityError("embedding", route);
         const sent: EmbeddingTransportRequest = {
           route,

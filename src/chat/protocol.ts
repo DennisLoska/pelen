@@ -492,6 +492,8 @@ export interface AiLadderRouteStatus extends AiModelOverride {
   state: AiProviderStatus["state"];
   /** ISO 8601 end of the active Cooldown, when `state` is `"cooldown"`. */
   cooldownUntil?: string;
+  /** Whether a local server has this step's model loaded in memory; absent when not reported. */
+  loaded?: boolean;
 }
 
 /**
@@ -633,6 +635,11 @@ export interface AiCapabilityProviderStatus
   kind?: string;
   /** Default model of the provider for the capability, when known. */
   defaultModel?: string;
+  /**
+   * Whether a local provider has its active capability model (or any model for this capability)
+   * loaded in memory; absent when the provider does not report load state.
+   */
+  loaded?: boolean;
 }
 
 /** Selectable model of an AI Capability in {@link AiCapabilityState}. */
