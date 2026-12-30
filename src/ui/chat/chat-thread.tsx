@@ -234,12 +234,23 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
     Boolean(props.streaming) ||
     props.messages.some((message) => message.role === "assistant" && message.status === "streaming");
 
+  const updateObservedMaxScroll = (maxScroll: number): void => {
+    if (
+      logEl &&
+      maxScroll < lastObservedMaxScroll - 0.5 &&
+      Math.abs(logEl.scrollTop - maxScroll) <= 2
+    ) {
+      markProgrammaticScroll(logEl.scrollTop);
+    }
+    lastObservedMaxScroll = maxScroll;
+  };
+
   const syncScrollMetrics = (): void => {
     if (!logEl) {
       return;
     }
     const maxScroll = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
-    lastObservedMaxScroll = maxScroll;
+    updateObservedMaxScroll(maxScroll);
     const distance = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight;
     setIsNearBottom(distance <= STICK_THRESHOLD);
   };
@@ -250,7 +261,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
     }
     const target = logEl.scrollHeight;
     const maxScroll = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
-    lastObservedMaxScroll = maxScroll;
+    updateObservedMaxScroll(maxScroll);
     const expected = Math.min(target, maxScroll);
     if (Math.abs(logEl.scrollTop - expected) > 0.5) {
       markProgrammaticScroll(expected);
@@ -264,7 +275,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
       return;
     }
     const maxScroll = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
-    lastObservedMaxScroll = maxScroll;
+    updateObservedMaxScroll(maxScroll);
     const clamped = Math.max(0, Math.min(target, maxScroll));
     if (Math.abs(logEl.scrollTop - clamped) > 0.5) {
       markProgrammaticScroll(clamped);
@@ -391,6 +402,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
         hasInitializedMessages = false;
         lastUserMessageId = undefined;
         anchorMessageId = undefined;
+        lastObservedMaxScroll = 0;
         streamingIds.clear();
         clearCompletionTimer();
         setJustCompletedId(undefined);
@@ -427,11 +439,13 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
     lastUserMessageId = latestUser?.id;
     hasInitializedMessages = true;
 
+    let hasStreamingAssistant = false;
     for (const message of messages) {
       if (message.role !== "assistant") {
         continue;
       }
       if (message.status === "streaming") {
+        hasStreamingAssistant = true;
         streamingIds.add(message.id);
         if (untrack(followMode) === "bottom") {
           anchorMessageId = latestUser?.id ?? message.id;
@@ -445,7 +459,29 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
       }
     }
 
+    if (
+      !hasStreamingAssistant &&
+      !untrack(() => Boolean(props.streaming)) &&
+      untrack(followMode) === "pinned-bottom"
+    ) {
+      setFollowMode("bottom");
+    }
+
     applyFollowScroll();
+  });
+
+  createEffect(() => {
+    if (
+      !props.streaming &&
+      !untrack(() =>
+        props.messages.some(
+          (message) => message.role === "assistant" && message.status === "streaming",
+        ),
+      ) &&
+      untrack(followMode) === "pinned-bottom"
+    ) {
+      setFollowMode("bottom");
+    }
   });
 
   // Layout growth that no message field reflects (expanded tool details,

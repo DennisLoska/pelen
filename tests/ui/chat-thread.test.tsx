@@ -494,4 +494,150 @@ describe("ChatThread", () => {
     expect(log.scrollTop).toBe(390);
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
   });
+
+  it("preserves follow mode across retry truncation followed by an async clamp scroll event (R2 F1)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Earlier question", "user", "done"),
+      message("a1", "Earlier answer", "assistant", "done"),
+      message("u2", "Regenerated prompt", "user", "done"),
+      message("a2", "Long previous reply", "assistant", "done"),
+    ]);
+    const [streaming, setStreaming] = createSignal(false);
+    const { container } = render(() => <ChatThread messages={messages()} streaming={streaming()} />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
+    const u2Row = container.querySelector<HTMLElement>('[data-message-id="u2"]')!;
+    mockRowTop(u2Row, 616, log, 48);
+
+    // Sync initial maxScroll = 1600 via a benign scroll at bottom.
+    fireEvent.scroll(log);
+
+    // Retry truncates a2 and starts streaming: scrollHeight shrinks 2000 -> 800,
+    // browser clamps scrollTop to 400 before effect runs, and queues async scroll event.
+    metrics.setScrollHeight(800);
+    log.scrollTop = 400;
+    batch(() => {
+      setStreaming(true);
+      setMessages([
+        message("u1", "Earlier question", "user", "done"),
+        message("a1", "Earlier answer", "assistant", "done"),
+        message("u2", "Regenerated prompt", "user", "done"),
+        message("a2-retry", "", "assistant", "streaming"),
+      ]);
+    });
+
+    // Async browser clamp scroll event arrives on the next frame.
+    fireEvent.scroll(log);
+
+    // Regenerated answer grows: thread must keep following up to anchor (600), not stay stuck at 400.
+    metrics.setScrollHeight(950);
+    setMessages([
+      message("u1", "Earlier question", "user", "done"),
+      message("a1", "Earlier answer", "assistant", "done"),
+      message("u2", "Regenerated prompt", "user", "done"),
+      message("a2-retry", "Regenerated streaming reply...", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(550);
+  });
+
+  it("preserves anchor mode across ResizeObserver shrink followed by an async clamp scroll event (R2 F1)", () => {
+    let resizeCallback: ResizeObserverCallback | undefined;
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      const [messages, setMessages] = createSignal<UiMessage[]>([
+        message("u1", "Earlier", "user", "done"),
+        message("a1", "Earlier reply", "assistant", "done"),
+        message("u2", "Prompt", "user", "done"),
+        message("a2", "Streaming...", "assistant", "streaming"),
+      ]);
+      const { container } = render(() => <ChatThread messages={messages()} streaming />);
+      const log = container.querySelector('[role="log"]') as HTMLElement;
+      const metrics = mockScrollMetrics(log, { scrollHeight: 960, clientHeight: 400, scrollTop: 560 });
+      const u2Row = container.querySelector<HTMLElement>('[data-message-id="u2"]')!;
+      mockRowTop(u2Row, 616, log, 48);
+
+      // Sync baseline maxScroll = 560 (anchorTarget = 600).
+      metrics.setScrollHeight(960);
+      resizeCallback?.([], {} as ResizeObserver);
+      expect(log.scrollTop).toBe(560);
+
+      // Sidebar widens mid-stream: scrollHeight shrinks 960 -> 860, browser clamps scrollTop -> 460.
+      // ResizeObserver fires in the same frame before the async scroll event.
+      metrics.setScrollHeight(860);
+      log.scrollTop = 460;
+      resizeCallback?.([], {} as ResizeObserver);
+
+      // Async scroll event for the clamp arrives on the next frame.
+      fireEvent.scroll(log);
+
+      // Next streaming token grows scrollHeight -> 950 (maxScroll = 550 <= anchor 600):
+      // thread must still follow, not stay stuck in manual at 460.
+      metrics.setScrollHeight(950);
+      setMessages([
+        message("u1", "Earlier", "user", "done"),
+        message("a1", "Earlier reply", "assistant", "done"),
+        message("u2", "Prompt", "user", "done"),
+        message("a2", "Streaming more...", "assistant", "streaming"),
+      ]);
+      expect(log.scrollTop).toBe(550);
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+
+  it("resets pinned-bottom when a stream finishes so a subsequent regenerate anchors at the prompt (R2 F2)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Prompt", "user", "done"),
+      message("a1", "Chunk 1", "assistant", "streaming"),
+    ]);
+    const [streaming, setStreaming] = createSignal(true);
+    const { container } = render(() => <ChatThread messages={messages()} streaming={streaming()} />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 1600, clientHeight: 400, scrollTop: 100 });
+    const u1Row = container.querySelector<HTMLElement>('[data-message-id="u1"]')!;
+    mockRowTop(u1Row, 16, log, 48);
+
+    // User scrolls up mid-stream and clicks Jump to latest -> enters pinned-bottom.
+    fireEvent.scroll(log);
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(log.scrollTop).toBe(1600);
+
+    // Stream completes -> pinned-bottom must reset back to bottom.
+    batch(() => {
+      setStreaming(false);
+      setMessages([
+        message("u1", "Prompt", "user", "done"),
+        message("a1", "Chunk 1 done", "assistant", "done"),
+      ]);
+    });
+
+    // User clicks Regenerate (keeps same u1 ID, replaces a1 with new streaming message).
+    metrics.setScrollHeight(500);
+    log.scrollTop = 0;
+    batch(() => {
+      setStreaming(true);
+      setMessages([
+        message("u1", "Prompt", "user", "done"),
+        message("a2", "Regenerated chunk 1", "assistant", "streaming"),
+      ]);
+    });
+
+    // Regenerated reply grows far past viewport: must anchor at u1 (top = 0), NOT scroll to bottom (2000).
+    metrics.setScrollHeight(2000);
+    setMessages([
+      message("u1", "Prompt", "user", "done"),
+      message("a2", "Very long regenerated reply...", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(0);
+  });
 });
