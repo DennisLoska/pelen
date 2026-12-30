@@ -17,6 +17,7 @@ export interface AddLadderStepDiscovery {
 /** Props for the internal {@link AddLadderStep} inline form. */
 export interface AddLadderStepProps {
   id: string;
+  groupLabel?: string;
   providers: readonly string[];
   providerName: (id: string) => string;
   deployment: readonly AiModelOverride[];
@@ -127,7 +128,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
     <div
       id={props.id}
       role="group"
-      aria-label={t().addFallbackStep}
+      aria-label={props.groupLabel ?? t().addFallbackStep}
       class="@container grid gap-3 rounded-lg border border-border bg-muted/30 p-3"
     >
       <div class="grid gap-3 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] @xl:items-end">
