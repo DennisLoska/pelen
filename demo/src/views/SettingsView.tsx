@@ -53,7 +53,18 @@ export function SettingsView(props: { store: Workspace; voice?: VoiceController 
           <TabsTrigger value="prompts">Prompts & Guardrails</TabsTrigger>
           <TabsTrigger value="skills">Pelen Skills</TabsTrigger>
         </TabsList>
-        <TabsContent value="providers"><AiSettingsPanel collapsible /></TabsContent>
+        <TabsContent value="providers">
+          {/* The speech-to-text ladder lives in the voice card of the Chat tab. */}
+          <AiSettingsPanel
+            collapsible
+            capabilities={["chat", "embedding", "image"]}
+            capabilityCards={{
+              chat: { ladderDefaultOpen: true },
+              embedding: { sections: { providers: false } },
+              image: { sections: { providers: false } },
+            }}
+          />
+        </TabsContent>
         <TabsContent value="chat"><ChatSettingsPanel voiceController={props.voice} collapsible /></TabsContent>
         <TabsContent value="usage"><UsageCostPanel /></TabsContent>
         <TabsContent value="prompts">

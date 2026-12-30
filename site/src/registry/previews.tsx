@@ -1,5 +1,6 @@
 import type { UiMessage, UsageClient, UsageSnapshot } from "@pelen/kit/chat";
 import {
+  AiCapabilityCard,
   AiSettingsPanel,
   Alert,
   AlertDescription,
@@ -157,13 +158,17 @@ import {
 } from "@pelen/kit/ui";
 import { PALETTES } from "@pelen/kit/themes";
 import type {
+  AiCapabilityModel,
   AiCatalogModel,
+  AiLadderCapability,
   AiLadderClient,
   AiLadderState,
   AiModelOverride,
   AiModelSettings,
   AiProviderModels,
   AiProviderStatus,
+  AiSettingsClient,
+  AiSettingsSnapshot,
   AiVoiceSettingsSnapshot,
 } from "@pelen/kit/chat";
 import {
@@ -1069,6 +1074,68 @@ export function DemoAiSettings() {
   const [snapshot, setSnapshot] = createSignal(demoSnapshot);
   return <AiSettingsPanel class="w-full" snapshot={snapshot()} onSaveOverride={override => { setSnapshot(s => withOverride(s, override)); }}
     onResetOverride={() => { setSnapshot(s => withOverride(s, null)); }} onRefresh={() => { setSnapshot(s => ({...s, updatedAt: new Date().toISOString()})); }} />;
+}
+
+const EMBEDDING_CATALOG: readonly AiCapabilityModel[] = [
+  { provider: "openai", model: "text-embedding-3-small", label: "Text Embedding 3 Small", description: "Low-cost general-purpose text embeddings.", dimensions: 1536, default: true, capabilities: [] },
+  { provider: "openai", model: "text-embedding-3-large", label: "Text Embedding 3 Large", description: "Higher-accuracy text embeddings.", dimensions: 3072, capabilities: [] },
+  { provider: "lmstudio", model: "text-embedding-nomic-embed-text-v1.5", label: "Nomic Embed Text v1.5", description: "Runs on your own machine.", dimensions: 768, loaded: false, default: true, capabilities: [] },
+];
+
+/** In-memory AI Settings client whose embedding ladder can be edited, without a server. */
+function createEmbeddingDemoClient(): AiSettingsClient {
+  const deployment: AiModelOverride[] = [{ provider: "openai", model: "text-embedding-3-small" }];
+  let saved: AiModelOverride[] | null = null;
+  let revision = 0;
+  const snapshot = (): AiSettingsSnapshot => {
+    const routes = (saved ?? deployment).map((route) => ({ ...route, state: "ready" as const }));
+    return {
+      ...demoSnapshot,
+      capabilities: {
+        embedding: {
+          editable: true,
+          effective: { provider: routes[0]!.provider, model: routes[0]!.model },
+          effectiveStatus: { state: "ready" },
+          override: null,
+          providers: [
+            { id: "openai", label: "OpenAI", state: "ready", defaultModel: "text-embedding-3-small" },
+            { id: "lmstudio", label: "LM Studio", state: "ready", defaultModel: "text-embedding-nomic-embed-text-v1.5" },
+          ],
+          catalog: [...EMBEDDING_CATALOG],
+          routes,
+          ladder: { revision: String(revision), deployment, saved, invalid: false },
+        },
+      },
+    };
+  };
+  const models = (capability: AiLadderCapability, provider: string) => Promise.resolve({
+    capability,
+    provider,
+    models: EMBEDDING_CATALOG
+      .filter((entry) => entry.provider === provider)
+      .map((entry) => ({ ...entry, source: "catalog" as const })),
+    issues: [],
+    checkedAt: null,
+  });
+  return {
+    get: () => Promise.resolve(snapshot()),
+    save: () => Promise.resolve(snapshot()),
+    reset: () => Promise.resolve(snapshot()),
+    capabilities: {
+      save: ({ routes }) => {
+        saved = routes && [...routes];
+        revision += 1;
+        return Promise.resolve(snapshot());
+      },
+      models,
+      refreshModels: models,
+    },
+  };
+}
+
+function AiCapabilityCardPreview() {
+  const client = createEmbeddingDemoClient();
+  return <AiCapabilityCard class="w-full" capability="embedding" client={client} />;
 }
 
 function Picker() {
@@ -2197,6 +2264,7 @@ export const previews: Record<string, Component> = {
   "chat-settings-panel": ChatSettingsPanelPreview,
   "chat-settings-provider": ChatSettingsProviderPreview,
   "ai-settings-panel": DemoAiSettings,
+  "ai-capability-card": AiCapabilityCardPreview,
   "voice-settings-card": VoiceSettingsCardPreview,
   "cost-badge": CostBadgePreview,
   "fallback-ladder-editor": LadderEditorPreview,

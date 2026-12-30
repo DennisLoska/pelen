@@ -8,6 +8,7 @@ import {
   type JSX,
 } from "solid-js";
 import type {
+  AiCapabilitiesClient,
   AiProviderStatus,
   AiSettingsSnapshot,
   AiVoiceSettingsClient,
@@ -285,6 +286,18 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
     return null;
   };
 
+  const resolvedCapabilitiesClient = (): AiCapabilitiesClient | null | undefined => {
+    const extra = voiceCardExtra();
+    if (extra?.capabilitiesClient !== undefined) return extra.capabilitiesClient;
+    const ctrl = aiController();
+    if (ctrl !== undefined) return ctrl.capabilities ?? null;
+    // Like the voice client, a controlled card talks only to a target it was given.
+    return extra?.apiBase !== undefined ? undefined : null;
+  };
+
+  const resolvedOnReload = (): (() => void | Promise<void>) | undefined =>
+    voiceCardExtra()?.onReloadVoiceSettings ?? aiController()?.refresh;
+
   const resolvedOnVoiceSettingsSaved = createMemo<
     ((snapshot: AiSettingsSnapshot) => void) | undefined
   >(() => {
@@ -453,6 +466,8 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
                 {...(resolvedVoiceClient() !== undefined
                   ? { voiceClient: resolvedVoiceClient()! }
                   : {})}
+                capabilitiesClient={resolvedCapabilitiesClient()}
+                onReloadVoiceSettings={resolvedOnReload()}
                 {...(resolvedOnVoiceSettingsSaved() !== undefined
                   ? { onVoiceSettingsSaved: resolvedOnVoiceSettingsSaved()! }
                   : {})}

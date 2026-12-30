@@ -2,6 +2,7 @@
 
 exports[`UI public API > exports the documented component and helper surface 1`] = `
 [
+  "AiCapabilityCard",
   "AiSettingsPanel",
   "Alert",
   "AlertDescription",

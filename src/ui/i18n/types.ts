@@ -1,4 +1,5 @@
 import type { JSX } from "solid-js";
+import type { AiCapability, AiLadderCapability } from "../../chat/index.js";
 import type { ThemePreference } from "../../themes/index.js";
 
 /** Built-in locale identifiers with bundled `@pelen/kit/ui` dictionaries. */
@@ -1030,6 +1031,79 @@ export interface PelenUiChatSettingsMessages {
   readonly sttDescription: string;
 }
 
+/**
+ * Localized copy for {@link AiCapabilityCard}; most entries are formatted per AI Capability. The chat
+ * ladder and the chat model picker keep their {@link PelenUiAiSettingsMessages} copy.
+ */
+export interface PelenUiAiCapabilityMessages {
+  /** Formats the default card title. */
+  readonly title: (capability: AiCapability) => string;
+  /** Formats the default card description. */
+  readonly description: (capability: AiCapability) => string;
+  /** Formats the label of the route that currently serves the capability. */
+  readonly activeRoute: (capability: AiCapability) => string;
+  /** Formats the text shown when no route is ready. */
+  readonly noActiveRoute: (capability: AiCapability) => string;
+  /** Badge label when a saved ladder is active. */
+  readonly sourceSavedLadder: string;
+  /** Formats the heading of the provider availability list. */
+  readonly providerStatus: (capability: AiCapability) => string;
+  /** Formats the accessible label of the provider tab list. */
+  readonly providerTabs: (capability: AiCapability) => string;
+  /** Formats the heading and accessible label of the model choices. */
+  readonly models: (capability: AiCapability) => string;
+  /** Formats the label of the model search field. */
+  readonly searchModels: (capability: AiCapability) => string;
+  /** Formats the text shown when no provider has a model for the capability. */
+  readonly noModels: (capability: AiCapability) => string;
+  /** Formats the text shown when no model matches the search. */
+  readonly noModelsMatch: (capability: AiCapability) => string;
+  /** Formats the number of models shown for a provider. */
+  readonly modelsCount: (count: number) => string;
+  /** Formats the accessible label of the button that checks a provider for new models. */
+  readonly refreshModels: (capability: AiCapability, provider: string) => string;
+  /** Formats the label of the button that saves the picked model. */
+  readonly saveModel: (capability: AiCapability) => string;
+  /** Formats the label of the button that returns to the deployment ladder. */
+  readonly resetModel: (capability: AiCapability) => string;
+  /** Formats the notice shown when the model cannot be changed. */
+  readonly readOnly: (capability: AiCapability) => string;
+  /** Badge label for a local model that its server has not loaded into memory. */
+  readonly notLoaded: string;
+  /** Formats the badge with the vector length of an embedding model. */
+  readonly dimensions: (count: number) => string;
+  /** Title of the confirmation shown before the Embedding Space changes. */
+  readonly reindexTitle: string;
+  /** Formats the explanation shown before the Embedding Space changes. */
+  readonly reindexDescription: (model: string) => string;
+  /** Label of the button that confirms the new Embedding Space. */
+  readonly reindexConfirm: string;
+  /** Error shown when the steps of an embedding ladder do not share one Embedding Space. */
+  readonly mixedSpaces: string;
+  /** Formats the title shown when the server does not expose the capability. */
+  readonly unavailableTitle: (capability: AiCapability) => string;
+  /** Formats the explanation shown when the server does not expose the capability. */
+  readonly unavailableDescription: (capability: AiCapability) => string;
+  /** Formats the heading of the embedded ladder section. */
+  readonly ladderTitle: (capability: AiLadderCapability) => string;
+  /** Formats the accessible label of the route list. */
+  readonly ladderRoutes: (capability: AiLadderCapability) => string;
+  /** Ladder summary shown while a pinned model bypasses the ladder. */
+  readonly ladderPaused: string;
+  /** Ladder summary shown when the ladder has no active steps. */
+  readonly ladderEmpty: string;
+  /** Formats the notice inside the transcription ladder while a Voice Override bypasses it. */
+  readonly voicePinnedNotice: (model: string) => string;
+  /** Formats the label of the button that opens the add-step form. */
+  readonly addStep: (capability: AiLadderCapability) => string;
+  /** Formats the label of the button that saves the ladder. */
+  readonly saveLadder: (capability: AiLadderCapability) => string;
+  /** Formats the label of the button that discards ladder changes. */
+  readonly discardLadder: (capability: AiLadderCapability) => string;
+  /** Formats the label of the button that resets the ladder. */
+  readonly resetLadder: (capability: AiLadderCapability) => string;
+}
+
 /** Complete `@pelen/kit/ui` localization message catalog grouped by UI domain. */
 export interface PelenUiMessages {
   /** Copy for UI Primitives. */
@@ -1044,6 +1118,8 @@ export interface PelenUiMessages {
   readonly chatSettings: PelenUiChatSettingsMessages;
   /** Copy for AI Settings components. */
   readonly aiSettings: PelenUiAiSettingsMessages;
+  /** Copy for {@link AiCapabilityCard}. */
+  readonly aiCapabilities: PelenUiAiCapabilityMessages;
   /** Copy for {@link VoiceSettingsCard}. */
   readonly voice: PelenUiVoiceMessages;
   /** Copy for usage and cost components. */

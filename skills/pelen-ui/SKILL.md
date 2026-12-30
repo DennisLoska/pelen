@@ -5,7 +5,7 @@ description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in
 
 # @pelen/kit/ui
 
-`@pelen/kit/ui`: SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (65+ components): primitives, 68 icons (`ICON_CATALOG`), `<AppShell>`, chat/voice, media/code, data, telemetry, `<AiSettingsPanel>`, and `<EvalLab>`.
+`@pelen/kit/ui`: SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (65+ components, 68 icons).
 
 ## When to use
 
@@ -42,7 +42,7 @@ Import Tailwind v4 bridges in your app CSS:
 - Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`layout="default" | "minimal"`, waveform, `onError`), `VideoPlayer` (`safeArtifactUrl` + `blob:`, `maxHeight`, `autoplay`, `ref`, `onLoadedMetadata`, floating controls, settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, fallback), `MediaCard` (inline playback, `MediaCardSection`, `footer`, `onImageError`), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart` (`barWidth`), `DiffView`, `CompareBar`.
 - Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip`, `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
-- AI Settings & Usage: `AiSettingsPanel` (`endpoint`, `client`, or `snapshot` + `ladderClient`/`modelsClient`; `sections`, `collapsible`, `defaultOpen`, `cards` via `SettingsCardConfig`, `modelManagerProps`, `fallbackLadderProps`), `FallbackLadderEditor`, `ModelPicker`, `ModelManager` (`searchable`, `showRefreshButton`), `ProviderStatusList`, `createAiSettings` (`ladder`, `models`, `voice`), `UsageCostPanel` (`24h`/`7d`/`30d`/`all`, budgets, breakdowns), `CostBadge`, `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target order: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
+- AI Settings & Usage: `AiSettingsPanel` (`endpoint`, `client`, or `snapshot` + `ladderClient`/`modelsClient`; `sections`, `collapsible`, `defaultOpen`, `cards` via `SettingsCardConfig`, `capabilities`, `capabilityCards`), `AiCapabilityCard` (`capability`, `controller`, `ladderDefaultOpen`, `onSaved`; re-index confirmation), `FallbackLadderEditor`, `ModelPicker`, `ModelManager` (`searchable`, `showRefreshButton`), `ProviderStatusList`, `createAiSettings` (`ladder`, `models`, `voice`, `capabilities`), `UsageCostPanel` (`24h`/`7d`/`30d`/`all`, budgets, breakdowns), `CostBadge`, `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target order: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
 - Eval Lab (`@pelen/kit/eval`): `createEvalLab`, `EvalLab` (Overview, Datasets, Scorers, Runs, Compare, `copilotTransport`, target/scorer/combined spend).
 
 ### Pelen API & UI Context

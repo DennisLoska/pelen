@@ -43,7 +43,7 @@ const slugs = [
   "toast", "alert", "empty-state", "skeleton", "spinner", "divider", "h-stack", "v-stack", "grid", "table", "kbd",
   "theme-switcher", "app-shell", "app-header", "top-nav", "sidebar-nav", "mobile-topbar", "mobile-bottom-nav", "page-header", "markdown",
   "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
-  "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "chat-settings-panel", "chat-settings-provider", "ai-settings-panel", "voice-settings-card",
+  "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "chat-settings-panel", "chat-settings-provider", "ai-settings-panel", "ai-capability-card", "voice-settings-card",
   "fallback-ladder-editor", "model-picker", "model-manager", "provider-status-list", "cost-badge", "usage-cost-panel",
   "code-block", "data-table", "sequence-card", "audio-player", "image-viewer", "media-card",
   "asset-grid", "chat-activity-indicator", "system-status-strip", "hardware-card", "cpu-card",

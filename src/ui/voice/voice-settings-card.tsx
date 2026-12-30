@@ -9,10 +9,14 @@ import {
   type JSX,
 } from "solid-js";
 import {
+  aiSettingsCapabilitiesEndpoint,
+  capabilityState,
+  chatEndpoints,
   createVoiceSettingsClient,
+  type AiCapabilitiesClient,
+  type AiCapabilityState,
   type AiProviderStatus,
   type AiSettingsSnapshot,
-  type AiVoiceCatalogModel,
   type AiVoiceOverride,
   type AiVoiceSettingsClient,
   type AiVoiceSettingsSnapshot,
@@ -39,12 +43,14 @@ import { Select } from "../primitives/select.js";
 import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
 import { Switch } from "../primitives/switch.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
+import { capabilityLadderClient, httpCapabilitiesClient } from "../ai/capabilities-client.js";
 import {
-  matchesProviderModelQuery,
-  ProviderModelTabs,
-  type ProviderModelTabItem,
-} from "../ai/provider-model-tabs.js";
-import { formatCooldownTime } from "../ai/provider-status-list.js";
+  CapabilityBody,
+  createCapabilityPickerState,
+  type CapabilityBodyLabels,
+} from "../ai/capability-body.js";
+import { CapabilityLadderSection } from "../ai/capability-ladder-section.js";
+import { routeKey, routesSummary } from "../ai/merge-models.js";
 import {
   checkMicrophonePermission,
   checkOnDeviceSpeechAvailability,
@@ -146,6 +152,16 @@ export interface VoiceSettingsCardProps extends SettingsCardConfig {
   fetch?: typeof fetch;
   /** Called with the updated {@link AiSettingsSnapshot} after saving or resetting a server voice override. */
   onVoiceSettingsSaved?: (snapshot: AiSettingsSnapshot) => void;
+  /**
+   * Client for the speech-to-text ladder shown in Option 2 when `voiceSettings.ladderSettings` is
+   * present. When omitted, it is derived from `apiBase` or `PelenApiProvider`, unless a custom voice
+   * client, endpoint or handler is set. Without a client, or with `null`, the ladder is read-only.
+   */
+  capabilitiesClient?: AiCapabilitiesClient | null;
+  /** Called to fetch a current AI Settings Snapshot when a ladder write conflicts. */
+  onReloadVoiceSettings?: () => void | Promise<void>;
+  /** Expands the speech-to-text ladder in Option 2 initially. @default false */
+  ladderDefaultOpen?: boolean;
   /** Custom save handler for controlled Option 2 usage when `voiceClient` is omitted. */
   onSaveVoiceOverride?: (override: AiVoiceOverride) => void | Promise<void>;
   /** Custom reset handler for controlled Option 2 usage when `voiceClient` is omitted. */
@@ -225,15 +241,22 @@ function browserDisplayName(family: string): string {
   }
 }
 
-function routeKey(route: { provider: string; model: string }): string {
-  return `${route.provider}\0${route.model}`;
-}
-
-function isSameOverride(
-  a: AiVoiceOverride | null,
-  b: AiVoiceOverride | null,
-): boolean {
-  return a !== null && b !== null && a.provider === b.provider && a.model === b.model;
+/** Projects standalone voice settings into the shape shared by all capabilities. */
+function voiceCapabilityState(voiceSettings: AiVoiceSettingsSnapshot): AiCapabilityState | undefined {
+  return capabilityState(
+    {
+      source: "defaults",
+      effective: null,
+      override: null,
+      ladder: [],
+      providers: [],
+      catalog: [],
+      quickPicks: [],
+      voiceSettings,
+      updatedAt: "",
+    },
+    "transcription",
+  );
 }
 
 /**
@@ -258,7 +281,6 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
   const api = usePelenApi();
   const ui = usePelenUi();
   const t = () => ui.messages().voice;
-  const aiT = () => ui.messages().aiSettings;
 
   const storageKey = () => props.storageKey ?? DEFAULT_VOICE_MODE_STORAGE_KEY;
   const shouldPersist = () => props.persistMode !== false;
@@ -437,121 +459,66 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     });
   });
 
-  const [selectedRoute, setSelectedRoute] = createSignal<AiVoiceOverride | null>(null);
-  const [voiceModelQuery, setVoiceModelQuery] = createSignal("");
-  const [selectedVoiceProvider, setSelectedVoiceProvider] = createSignal<string | undefined>(undefined);
+  const ladderClient = createMemo(() => {
+    const explicit = props.capabilitiesClient;
+    if (explicit === null) return undefined;
+    if (explicit !== undefined) return capabilityLadderClient(explicit, "transcription");
+    const apiBase = props.apiBase ?? api?.apiBase;
+    if (
+      props.voiceClient !== undefined ||
+      props.voiceEndpoint !== undefined ||
+      props.onSaveVoiceOverride !== undefined ||
+      props.onResetVoiceOverride !== undefined ||
+      apiBase === undefined
+    ) {
+      return undefined;
+    }
+    const url = aiSettingsCapabilitiesEndpoint(chatEndpoints(apiBase).aiSettings);
+    const fetchFn: typeof fetch = props.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    return capabilityLadderClient(httpCapabilitiesClient(() => url, fetchFn), "transcription");
+  });
+
   const [providerSaving, setProviderSaving] = createSignal(false);
   const [providerError, setProviderError] = createSignal(false);
   let activeVoiceAbort: AbortController | undefined;
 
-  const effectiveVoiceQuery = (): string =>
-    props.searchable === false ? "" : voiceModelQuery();
-
-  const providerLabelById = createMemo(() => {
-    const map = new Map<string, string>();
-    for (const provider of props.allProviders ?? []) {
-      if (provider.label) {
-        map.set(provider.id, provider.label);
-      }
-    }
-    return map;
+  const voiceState = createMemo(() => props.voiceSettings && voiceCapabilityState(props.voiceSettings));
+  const usesSavedLadder = (): boolean => {
+    const ladder = voiceState()?.ladder;
+    return ladder !== undefined && ladder.saved !== null && !ladder.invalid;
+  };
+  // Lives here because switching the voice mode unmounts the picker.
+  const picker = createCapabilityPickerState(() => {
+    const override = props.voiceSettings?.override;
+    return override ? routeKey(override) : "";
   });
 
-  const voiceProviderName = (providerId: string): string =>
-    providerLabelById().get(providerId) ?? providerId;
-
-  const voiceCatalogByProvider = createMemo(() => {
-    const vs = props.voiceSettings;
-    const grouped = new Map<string, AiVoiceCatalogModel[]>();
-    if (!vs) return grouped;
-    for (const entry of vs.catalog) {
-      const list = grouped.get(entry.provider);
-      if (list) {
-        list.push(entry);
-      } else {
-        grouped.set(entry.provider, [entry]);
-      }
-    }
-    return grouped;
-  });
-
-  const voiceProviderOrder = createMemo(() => {
-    const vs = props.voiceSettings;
-    if (!vs) return [];
-    const grouped = voiceCatalogByProvider();
-    const order: string[] = [];
-    const seen = new Set<string>();
-    for (const provider of vs.providers) {
-      if (grouped.has(provider.id) && !seen.has(provider.id)) {
-        seen.add(provider.id);
-        order.push(provider.id);
-      }
-    }
-    for (const providerId of grouped.keys()) {
-      if (!seen.has(providerId)) {
-        seen.add(providerId);
-        order.push(providerId);
-      }
-    }
-    return order;
-  });
-
-  const voiceProviderTabs = createMemo<ProviderModelTabItem[]>(() => {
-    const needle = effectiveVoiceQuery().trim().toLowerCase();
-    const grouped = voiceCatalogByProvider();
-    return voiceProviderOrder().map((providerId) => {
-      const label = voiceProviderName(providerId);
-      const items = grouped.get(providerId) ?? [];
-      const matchedCount = needle === ""
-        ? items.length
-        : items.filter((entry) =>
-            matchesProviderModelQuery(
-              [label, entry.provider, entry.model, entry.label, entry.description],
-              needle,
-            ),
-          ).length;
-      return {
-        id: providerId,
-        label,
-        countText: String(items.length),
-        matchedCount,
-      };
-    });
-  });
-
-  const defaultVoiceProvider = createMemo(() => {
-    const order = voiceProviderOrder();
-    const preferred =
-      selectedRoute()?.provider ??
-      props.voiceSettings?.override?.provider ??
-      props.voiceSettings?.effective?.provider;
-    if (preferred && order.includes(preferred)) {
-      return preferred;
-    }
-    return order[0];
-  });
-
-  const activeVoiceProvider = createMemo(() => {
-    const current = selectedVoiceProvider();
-    const order = voiceProviderOrder();
-    if (current !== undefined && order.includes(current)) {
-      return current;
-    }
-    return defaultVoiceProvider() ?? "";
-  });
-
-  createEffect(
-    on(
-      () => {
-        const vs = props.voiceSettings;
-        return vs ? `${vs.source}:${vs.override?.provider ?? ""}/${vs.override?.model ?? ""}` : "";
-      },
-      () => {
-        const current = props.voiceSettings?.override ?? null;
-        setSelectedRoute(current ? { provider: current.provider, model: current.model } : null);
-      },
-    ),
+  const providerLabelById = createMemo(
+    () => new Map((props.allProviders ?? []).map((provider) => [provider.id, provider.label])),
   );
+  const voiceProviderName = (providerId: string): string =>
+    providerLabelById().get(providerId) || providerId;
+  const isVoiceProviderConfigured = (providerId: string): boolean =>
+    props.voiceSettings?.providers.find((provider) => provider.id === providerId)?.configured ?? true;
+
+  const providerLabels = createMemo<CapabilityBodyLabels>(() => ({
+    activeRoute: t().activeVoiceRouteLabel,
+    noActiveRoute: t().noReadyVoiceRoute,
+    providers: t().sttProvidersLabel,
+    configured: t().configuredBadge,
+    notConfigured: t().notConfiguredBadge,
+    models: t().sttModelsLabel,
+    providerTabs: t().sttProvidersTabsLabel,
+    searchModels: t().searchSttModels,
+    filterPlaceholder: t().filterSttModelsPlaceholder,
+    noModels: t().noSttModels,
+    noModelsMatch: t().noSttModelsMatch,
+    modelsCount: t().sttModelsCount,
+    defaultModel: t().defaultModelBadge,
+    save: t().saveVoiceOverride,
+    reset: t().resetVoiceOverride,
+    readOnly: t().readOnlyVoiceNotice,
+  }));
 
   const hasSaveTransport = (): boolean =>
     resolvedVoiceClient() !== undefined || props.onSaveVoiceOverride !== undefined;
@@ -564,13 +531,6 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
 
   const canSelectRoute = (): boolean =>
     Boolean(props.voiceSettings?.editable) && hasSaveTransport();
-
-  const canSaveVoice = (): boolean => {
-    const sel = selectedRoute();
-    const vs = props.voiceSettings;
-    if (!vs?.editable || !hasSaveTransport() || !sel || providerSaving()) return false;
-    return !isSameOverride(sel, vs.override);
-  };
 
   const canResetVoice = (): boolean => {
     const vs = props.voiceSettings;
@@ -586,9 +546,8 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     return all.filter((provider) => !sttIds.has(provider.id));
   });
 
-  const handleSaveVoice = async (): Promise<void> => {
-    const sel = selectedRoute();
-    if (!sel || !canSaveVoice()) return;
+  const handleSaveVoice = async (sel: AiVoiceOverride): Promise<void> => {
+    if (!canSelectRoute() || providerSaving()) return;
     activeVoiceAbort?.abort();
     const abort = new AbortController();
     activeVoiceAbort = abort;
@@ -880,47 +839,6 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
     }
   };
 
-  const providerStatusById = createMemo(() => {
-    const map = new Map<string, AiVoiceSettingsSnapshot["providers"][number]>();
-    for (const provider of props.voiceSettings?.providers ?? []) {
-      map.set(provider.id, provider);
-    }
-    return map;
-  });
-
-  const providerStateLabel = (state: "ready" | "cooldown" | "unconfigured"): string => {
-    switch (state) {
-      case "ready":
-        return aiT().providerStateReady;
-      case "cooldown":
-        return aiT().providerStateCooldown;
-      case "unconfigured":
-        return aiT().providerStateUnconfigured;
-    }
-  };
-
-  const providerStateVariant = (
-    state: "ready" | "cooldown" | "unconfigured",
-  ): "success" | "warning" | "outline" => {
-    switch (state) {
-      case "ready":
-        return "success";
-      case "cooldown":
-        return "warning";
-      case "unconfigured":
-        return "outline";
-    }
-  };
-
-  const isCatalogEntryChecked = (entry: AiVoiceCatalogModel): boolean => {
-    const sel = selectedRoute();
-    if (sel !== null) {
-      return sel.provider === entry.provider && sel.model === entry.model;
-    }
-    const eff = props.voiceSettings?.effective;
-    return eff !== null && eff !== undefined && eff.provider === entry.provider && eff.model === entry.model;
-  };
-
   return (
     <SettingsCard
       defaultTitle={t().title}
@@ -1080,7 +998,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
             <p class="text-sm text-muted-foreground">{t().modeProviderDescription}</p>
 
             <Show
-              when={props.voiceSettings}
+              when={voiceState()}
               fallback={
                 <div class="rounded-lg border border-dashed border-border p-4 text-sm">
                   <p class="font-medium text-foreground">{t().providerNotConfiguredTitle}</p>
@@ -1090,320 +1008,66 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                 </div>
               }
             >
-              {(vs) => (
-                <>
-                  <Show when={providerError()}>
-                    <Alert variant="destructive">
-                      <IconAlert size={16} />
-                      <AlertTitle>{t().voiceUpdateErrorTitle}</AlertTitle>
-                      <AlertDescription>{t().voiceUpdateErrorDescription}</AlertDescription>
-                    </Alert>
-                  </Show>
-
-                  <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/25 p-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <span class="text-sm font-medium text-foreground">
-                        {t().activeVoiceRouteLabel}
-                      </span>
-                      <Badge variant={vs().source === "override" ? "default" : "secondary"}>
-                        {vs().source === "override"
-                          ? t().voiceSourceOverride
-                          : t().voiceSourceDefaults}
-                      </Badge>
-                    </div>
-                    <div class="font-mono text-xs text-foreground">
-                      {vs().effective !== null
-                        ? `${vs().effective!.provider} / ${vs().effective!.model}`
-                        : t().noReadyVoiceRoute}
-                    </div>
-                    <Show
-                      when={
-                        vs().effective === null ||
-                        (vs().effectiveStatus !== undefined &&
-                          vs().effectiveStatus!.state !== "ready")
-                      }
-                    >
-                      <Show when={vs().effectiveStatus?.cooldownUntil}>
-                        {(until) => (
-                          <p class="text-xs text-warning">
-                            {aiT().cooldownUntil}{" "}
-                            <time datetime={until()}>
-                              {formatCooldownTime(until(), ui.formatLocale())}
-                            </time>
-                          </p>
-                        )}
-                      </Show>
-                    </Show>
-                  </div>
-
-                  {/* STT-capable providers + excluded non-STT providers */}
-                  <div class="flex flex-col gap-2">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <span class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                        {t().sttProvidersLabel}
-                      </span>
-                    </div>
-                    <ul class="grid gap-2">
-                      <For each={vs().providers}>
-                        {(provider) => (
-                          <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-                            <div class="flex min-w-0 items-center gap-2">
-                              <span class="truncate font-medium text-foreground">{provider.id}</span>
-                              <span class="font-mono text-xs text-muted-foreground">
-                                {provider.kind}
-                              </span>
-                            </div>
-                            <div class="flex flex-wrap items-center gap-1.5">
-                              <Badge variant={provider.configured ? "success" : "outline"}>
-                                {provider.configured
-                                  ? t().configuredBadge
-                                  : t().notConfiguredBadge}
-                              </Badge>
-                              <Badge variant={providerStateVariant(provider.state)}>
-                                {providerStateLabel(provider.state)}
-                              </Badge>
-                              <Show when={provider.cooldownUntil}>
-                                {(until) => (
-                                  <span class="text-xs text-muted-foreground">
-                                    {aiT().cooldownUntil}{" "}
-                                    <time datetime={until()}>
-                                      {formatCooldownTime(until(), ui.formatLocale())}
-                                    </time>
-                                  </span>
-                                )}
-                              </Show>
-                            </div>
-                          </li>
-                        )}
-                      </For>
-                      <For each={unsupportedProviders()}>
-                        {(provider) => (
-                          <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-sm opacity-75">
-                            <span class="truncate font-medium text-muted-foreground">
-                              {provider.label ?? provider.id}
-                            </span>
-                            <Badge variant="outline">{t().unsupportedSttBadge}</Badge>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                    <p class="text-xs text-muted-foreground">{t().unsupportedProvidersNote}</p>
-                  </div>
-
-                  {/* Catalog picker */}
-                  <div class="flex flex-col gap-2">
-                    <span class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      {t().sttModelsLabel}
-                    </span>
-                    <Show
-                      when={vs().catalog.length > 0}
-                      fallback={
-                        <p class="text-sm text-muted-foreground">{t().noSttModels}</p>
-                      }
-                    >
-                      <ProviderModelTabs
-                        tabs={voiceProviderTabs()}
-                        query={effectiveVoiceQuery()}
-                        onQueryChange={setVoiceModelQuery}
-                        activeProvider={activeVoiceProvider()}
-                        onActiveProviderChange={setSelectedVoiceProvider}
-                        searchable={props.searchable}
-                        searchLabel={t().searchSttModels}
-                        searchPlaceholder={t().filterSttModelsPlaceholder}
-                        tabsLabel={t().sttProvidersTabsLabel}
-                        defaultProvider={defaultVoiceProvider()}
-                        renderPanel={(providerId, activeQuery) => {
-                          const providerName = () => voiceProviderName(providerId);
-                          const providerInfo = () => providerStatusById().get(providerId);
-                          const shownItems = createMemo(() => {
-                            const needle = activeQuery().trim().toLowerCase();
-                            const label = providerName();
-                            const items = voiceCatalogByProvider().get(providerId) ?? [];
-                            return items.filter((entry) =>
-                              matchesProviderModelQuery(
-                                [label, entry.provider, entry.model, entry.label, entry.description],
-                                needle,
-                              ),
-                            );
-                          });
-
-                          return (
-                            <div class="grid min-w-0 gap-2">
-                              <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                                <span>{t().sttModelsCount(shownItems().length)}</span>
-                                <Show when={providerInfo()}>
-                                  {(info) => (
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                      <Badge variant={providerStateVariant(info().state)}>
-                                        {providerStateLabel(info().state)}
-                                      </Badge>
-                                    </div>
-                                  )}
-                                </Show>
-                              </div>
-                              <Show
-                                when={shownItems().length > 0}
-                                fallback={
-                                  <p class="text-sm text-muted-foreground">{t().noSttModelsMatch}</p>
-                                }
-                              >
-                                <div
-                                  role="radiogroup"
-                                  aria-label={t().sttModelsLabel}
-                                  tabIndex={canSelectRoute() ? undefined : 0}
-                                  class="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring"
-                                  onKeyDown={(e) => {
-                                    const list = shownItems();
-                                    if (!canSelectRoute() || providerSaving() || list.length === 0) return;
-                                    const forward = e.key === "ArrowRight" || e.key === "ArrowDown";
-                                    const backward = e.key === "ArrowLeft" || e.key === "ArrowUp";
-                                    const isHome = e.key === "Home";
-                                    const isEnd = e.key === "End";
-                                    if (!forward && !backward && !isHome && !isEnd) return;
-                                    e.preventDefault();
-                                    let nextIndex: number;
-                                    if (isHome) {
-                                      nextIndex = 0;
-                                    } else if (isEnd) {
-                                      nextIndex = list.length - 1;
-                                    } else {
-                                      const currentIndex = list.findIndex((item) =>
-                                        isCatalogEntryChecked(item),
-                                      );
-                                      const baseIndex =
-                                        currentIndex >= 0 ? currentIndex : forward ? -1 : 0;
-                                      nextIndex =
-                                        (baseIndex + (forward ? 1 : -1) + list.length) % list.length;
-                                    }
-                                    const nextItem = list[nextIndex];
-                                    if (!nextItem) return;
-                                    setSelectedRoute({
-                                      provider: nextItem.provider,
-                                      model: nextItem.model,
-                                    });
-                                    const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                                      '[role="radio"]',
-                                    );
-                                    buttons[nextIndex]?.focus();
-                                  }}
-                                >
-                                  <For each={shownItems()}>
-                                    {(entry) => {
-                                      const checked = () => isCatalogEntryChecked(entry);
-                                      const isUnconfigured = () => {
-                                        const info = providerInfo();
-                                        return info !== undefined && !info.configured;
-                                      };
-                                      return (
-                                        <button
-                                          type="button"
-                                          role="radio"
-                                          aria-checked={checked()}
-                                          disabled={providerSaving() || !canSelectRoute()}
-                                          onClick={() =>
-                                            setSelectedRoute({
-                                              provider: entry.provider,
-                                              model: entry.model,
-                                            })
-                                          }
-                                          data-voice-model={routeKey(entry)}
-                                          class={cn(
-                                            "flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-                                            checked()
-                                              ? "bg-primary/5"
-                                              : "bg-card hover:bg-muted/40",
-                                          )}
-                                        >
-                                          <span class="grid min-w-0 gap-0.5">
-                                            <span class="flex flex-wrap items-center gap-1.5">
-                                              <span class="text-sm font-medium text-foreground">
-                                                {entry.label}
-                                              </span>
-                                              <Show when={entry.default}>
-                                                {" "}
-                                                <Badge variant="secondary">
-                                                  {t().defaultModelBadge}
-                                                </Badge>
-                                              </Show>
-                                              <Show when={isUnconfigured()}>
-                                                {" "}
-                                                <Badge
-                                                  variant="outline"
-                                                  class="border-warning/50 text-warning"
-                                                >
-                                                  {t().notConfiguredBadge}
-                                                </Badge>
-                                              </Show>
-                                            </span>
-                                            {" "}
-                                            <span class="break-all font-mono text-xs text-muted-foreground">
-                                              {entry.model}
-                                            </span>
-                                            <Show when={entry.description}>
-                                              {(desc) => (
-                                                <>
-                                                  {" "}
-                                                  <span class="text-xs text-muted-foreground">
-                                                    {desc()}
-                                                  </span>
-                                                </>
-                                              )}
-                                            </Show>
-                                          </span>
-                                          <span
-                                            aria-hidden="true"
-                                            class={cn(
-                                              "flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors motion-reduce:transition-none",
-                                              checked()
-                                                ? "border-primary bg-primary text-primary-foreground"
-                                                : "border-input bg-background",
-                                            )}
-                                          >
-                                            <Show when={checked()}>
-                                              <IconCheck size={12} />
-                                            </Show>
-                                          </span>
-                                        </button>
-                                      );
-                                    }}
-                                  </For>
-                                </div>
-                              </Show>
-                            </div>
-                          );
-                        }}
+              {(state) => (
+                <CapabilityBody
+                  state={state()}
+                  labels={providerLabels()}
+                  picker={picker}
+                  source={
+                    state().override !== null
+                      ? { label: t().voiceSourceOverride, chosen: true }
+                      : usesSavedLadder()
+                        ? { label: ui.messages().aiCapabilities.sourceSavedLadder, chosen: true }
+                        : { label: t().voiceSourceDefaults, chosen: false }
+                  }
+                  pinned={state().override}
+                  current={state().override ?? state().effective}
+                  providerName={voiceProviderName}
+                  isConfigured={isVoiceProviderConfigured}
+                  showProviders
+                  unsupported={{
+                    providers: unsupportedProviders(),
+                    badge: t().unsupportedSttBadge,
+                    note: t().unsupportedProvidersNote,
+                  }}
+                  showModels
+                  searchable={props.searchable}
+                  modelAttribute="data-voice-model"
+                  canSelect={canSelectRoute()}
+                  canReset={canResetVoice()}
+                  canMutate={canMutateVoice()}
+                  saving={providerSaving()}
+                  error={
+                    providerError()
+                      ? {
+                          title: t().voiceUpdateErrorTitle,
+                          description: t().voiceUpdateErrorDescription,
+                        }
+                      : undefined
+                  }
+                  onSave={(route) => void handleSaveVoice(route)}
+                  onReset={() => void handleResetVoice()}
+                >
+                  <Show when={state().ladder}>
+                    {(ladder) => (
+                      <CapabilityLadderSection
+                        capability="transcription"
+                        ladder={ladder()}
+                        summary={routesSummary(state().routes)}
+                        routes={state().routes}
+                        providers={state().providers.map((provider) => ({
+                          ...provider,
+                          label: voiceProviderName(provider.id),
+                        }))}
+                        activeOverride={state().override}
+                        client={ladderClient()}
+                        defaultOpen={props.ladderDefaultOpen}
+                        onSaved={props.onVoiceSettingsSaved}
+                        onReload={props.onReloadVoiceSettings}
                       />
-                    </Show>
-                  </div>
-
-                  <Show
-                    when={canMutateVoice()}
-                    fallback={
-                      <p class="text-xs text-muted-foreground">{t().readOnlyVoiceNotice}</p>
-                    }
-                  >
-                    <div class="flex flex-wrap items-center gap-2 pt-1">
-                      <Button
-                        type="button"
-                        size="sm"
-                        loading={providerSaving()}
-                        disabled={!canSaveVoice()}
-                        onClick={() => void handleSaveVoice()}
-                      >
-                        {t().saveVoiceOverride}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!canResetVoice()}
-                        onClick={() => void handleResetVoice()}
-                      >
-                        {t().resetVoiceOverride}
-                      </Button>
-                    </div>
+                    )}
                   </Show>
-                </>
+                </CapabilityBody>
               )}
             </Show>
           </TabsContent>

@@ -1,6 +1,11 @@
 import type {
+  AiCapabilityModel,
+  AiCapabilityModels,
+  AiCapabilityProviderStatus,
+  AiCapabilityState,
   AiCapabilityTag,
   AiCatalogModel,
+  AiLadderCapability,
   AiLadderRouteStatus,
   AiLadderState,
   AiModelOverride,
@@ -120,6 +125,22 @@ function isLadderState(value: unknown): value is AiLadderState {
     typeof value.invalid === "boolean" &&
     isRouteList(value.deployment) &&
     (value.saved === null || (isRouteList(value.saved) && value.saved.length > 0))
+  );
+}
+
+/**
+ * Validates the ladder of a capability other than chat. The server reports a stored ladder it cannot
+ * use as `invalid` with the stored steps, which may be empty or repeated, so that it can be reset.
+ */
+function isCapabilityLadderState(value: unknown): value is AiLadderState {
+  return (
+    isLadderState(value) ||
+    (isRecord(value) &&
+      value.invalid === true &&
+      isNonEmptyString(value.revision) &&
+      isRouteList(value.deployment) &&
+      Array.isArray(value.saved) &&
+      value.saved.every(isModelOverride))
   );
 }
 
@@ -285,6 +306,82 @@ function isVoiceCatalogModel(value: unknown): value is AiVoiceCatalogModel {
   );
 }
 
+function isRouteStatusList(value: unknown): value is AiLadderRouteStatus[] {
+  return Array.isArray(value) && Array.from(value).every(isLadderRouteStatus);
+}
+
+function isCapabilityProviderStatus(value: unknown): value is AiCapabilityProviderStatus {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isOptionalString(value.label) &&
+    isOptionalString(value.kind) &&
+    isOptionalString(value.defaultModel) &&
+    typeof value.state === "string" &&
+    AI_PROVIDER_STATES.has(value.state) &&
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil))
+  );
+}
+
+function isCapabilityModel(value: unknown): value is AiCapabilityModel {
+  return (
+    isRecord(value) &&
+    isModelOverride(value) &&
+    isCatalogModel(value) &&
+    isOptionalString(value.description) &&
+    (value.default === undefined || typeof value.default === "boolean") &&
+    (value.source === undefined || MODEL_SOURCES.has(value.source)) &&
+    (value.loaded === undefined || typeof value.loaded === "boolean") &&
+    isOptionalFiniteNumber(value.dimensions) &&
+    isOptionalString(value.space)
+  );
+}
+
+function isCapabilityState(value: unknown): value is AiCapabilityState {
+  return (
+    isRecord(value) &&
+    typeof value.editable === "boolean" &&
+    (value.effective === null || isModelOverride(value.effective)) &&
+    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
+    (value.override === null || isModelOverride(value.override)) &&
+    Array.isArray(value.providers) &&
+    value.providers.every(isCapabilityProviderStatus) &&
+    Array.isArray(value.catalog) &&
+    value.catalog.every(isCapabilityModel) &&
+    isRouteStatusList(value.routes) &&
+    (value.ladder === undefined || isCapabilityLadderState(value.ladder))
+  );
+}
+
+/** Capabilities this version does not know are ignored, so a newer server keeps working. */
+function isCapabilities(value: unknown): value is NonNullable<AiSettingsSnapshot["capabilities"]> {
+  return (
+    isRecord(value) &&
+    (value.embedding === undefined || isCapabilityState(value.embedding)) &&
+    (value.image === undefined || isCapabilityState(value.image))
+  );
+}
+
+/**
+ * Validates an untrusted model discovery response of one AI Capability.
+ *
+ * @param value - Discovery response to check.
+ * @param capability - AI Capability requested by the caller.
+ * @param provider - Provider ID requested by the caller.
+ * @returns Whether the response matches the contract, capability and provider.
+ */
+export function isAiCapabilityModels(
+  value: unknown,
+  capability: AiLadderCapability,
+  provider: string,
+): value is AiCapabilityModels {
+  return (
+    isAiProviderModels(value, provider) &&
+    (value as { capability?: unknown }).capability === capability &&
+    value.models.every(isCapabilityModel)
+  );
+}
+
 function isVoiceSettingsSnapshot(value: unknown): value is AiVoiceSettingsSnapshot {
   return (
     isRecord(value) &&
@@ -298,7 +395,9 @@ function isVoiceSettingsSnapshot(value: unknown): value is AiVoiceSettingsSnapsh
     Array.isArray(value.catalog) &&
     value.catalog.every(isVoiceCatalogModel) &&
     Array.isArray(value.routes) &&
-    value.routes.every(isModelOverride)
+    value.routes.every(isModelOverride) &&
+    (value.ladderRoutes === undefined || isRouteStatusList(value.ladderRoutes)) &&
+    (value.ladderSettings === undefined || isCapabilityLadderState(value.ladderSettings))
   );
 }
 
@@ -314,8 +413,7 @@ export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapsho
     (value.override === null || isModelOverride(value.override)) &&
     Array.isArray(value.ladder) &&
     value.ladder.every((item) => typeof item === "string") &&
-    (value.ladderRoutes === undefined ||
-      (Array.isArray(value.ladderRoutes) && Array.from(value.ladderRoutes).every(isLadderRouteStatus))) &&
+    (value.ladderRoutes === undefined || isRouteStatusList(value.ladderRoutes)) &&
     Array.isArray(value.providers) &&
     value.providers.every(isProviderStatus) &&
     Array.isArray(value.catalog) &&
@@ -325,6 +423,7 @@ export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapsho
     (value.ladderSettings === undefined || isLadderState(value.ladderSettings)) &&
     (value.modelSettings === undefined || isModelSettings(value.modelSettings)) &&
     (value.voiceSettings === undefined || isVoiceSettingsSnapshot(value.voiceSettings)) &&
+    (value.capabilities === undefined || isCapabilities(value.capabilities)) &&
     isIsoTimestamp(value.updatedAt)
   );
 }
