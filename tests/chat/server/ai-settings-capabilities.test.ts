@@ -189,8 +189,7 @@ describe("a failing capability", () => {
     expect((await service.get(ctx)).capabilities![capability]).toMatchObject({ editable: true });
   });
 
-  it("degrades a capability with malformed stored data or a failing status", async () => {
-    const malformed = { read: () => ({ revision: "1", routes: [null] }), compareAndSet: () => ({ ok: false }) };
+  it("degrades a capability with a failing status, even when the error callback throws", async () => {
     const router = capabilityRouter();
     const settings = router.capabilitySettings!;
     const service = capabilityService({
@@ -201,41 +200,52 @@ describe("a failing capability", () => {
           image: { ...settings.image, status: async () => { throw new Error("status down"); } },
         },
       },
-      capabilityLadders: { embedding: malformed as unknown as AiLadderStore, image: memoryLadderStore() },
       onCapabilityError: () => { throw new Error("logger down"); },
     });
     const { capabilities } = await service.get(ctx);
-    expect(capabilities!.embedding).toMatchObject({ editable: false, routes: [] });
+    expect(capabilities!.embedding).toMatchObject({ editable: true, effective: small });
     expect(capabilities!.image).toMatchObject({ editable: false, routes: [], catalog: [], providers: [] });
   });
 
   it.each([[[{}]], [[{ provider: "", model: "x" }]], [[null]]])(
-    "treats the malformed row %j as unreadable, and lets a write replace it",
+    "reports the malformed row %j as an invalid ladder that a client can reset",
     async (routes) => {
-      const inner = memoryLadderStore();
-      let malformed = true;
+      const revision = "7f3c";
+      let row: unknown = { revision, routes };
       const store = {
-        read: (c: undefined) => malformed ? { revision: "0", routes } : inner.read(c),
-        compareAndSet: (c: undefined, input: Parameters<AiLadderStore["compareAndSet"]>[1]) => {
-          malformed = false;
-          return inner.compareAndSet(c, input);
+        read: () => row,
+        compareAndSet: (_ctx: undefined, input: Parameters<AiLadderStore["compareAndSet"]>[1]) => {
+          if (input.expectedRevision !== revision) return { ok: false };
+          row = { revision: "next", routes: input.routes };
+          return { ok: true, value: row };
         },
       } as unknown as AiLadderStore;
-      const service = capabilityService({ capabilityLadders: { embedding: store, image: memoryLadderStore() } });
-      const saved = await service.capabilities!.save(ctx, {
-        capability: "image", expectedRevision: "0", routes: [sketch],
+      const onCapabilityError = vi.fn();
+      const service = capabilityService({
+        capabilityLadders: { embedding: store, image: memoryLadderStore() },
+        onCapabilityError,
       });
+      const { save, models, resolveRoutes } = service.capabilities!;
+      const saved = await save(ctx, { capability: "image", expectedRevision: "0", routes: [sketch] });
       expect(AiSettingsSnapshotSchema.safeParse(saved).success).toBe(true);
-      expect(saved.capabilities!.embedding).toMatchObject({ editable: false, routes: [] });
-      await expect(service.capabilities!.resolveRoutes(ctx, "embedding")).rejects.toMatchObject({ code: "unavailable" });
-      await expect(service.capabilities!.models(ctx, "embedding", "alpha")).rejects.toMatchObject({ code: "unavailable" });
+      expect(onCapabilityError).toHaveBeenCalledWith(expect.any(TypeError), ctx, "embedding");
+      const { ladder, effective } = saved.capabilities!.embedding!;
+      expect(ladder).toMatchObject({ revision, saved: [], invalid: true });
+      expect(effective).toEqual(small);
+      expect(await resolveRoutes(ctx, "embedding")).toBeUndefined();
+      expect((await models(ctx, "embedding", "alpha")).models).toHaveLength(2);
 
-      const replaced = await service.capabilities!.save(ctx, {
-        capability: "embedding", expectedRevision: "0", routes: [small],
-      });
-      expect(replaced.capabilities!.embedding).toMatchObject({ editable: true, effective: small });
+      const reset = await save(ctx, { capability: "embedding", expectedRevision: ladder!.revision, routes: [small] });
+      expect(reset.capabilities!.embedding!.ladder).toMatchObject({ revision: "next", saved: [small], invalid: false });
     },
   );
+
+  it("degrades a capability whose store returns no usable revision", async () => {
+    const store = { read: () => ({ routes: null }), compareAndSet: () => ({ ok: false }) } as unknown as AiLadderStore;
+    const snapshot = await capabilityService({ capabilityLadders: { embedding: store } }).get(ctx);
+    expect(AiSettingsSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(snapshot.capabilities!.embedding).toMatchObject({ editable: false, effective: null });
+  });
 
   it("does not claim that a saved step is ready when the capability status fails", async () => {
     const router = capabilityRouter();
@@ -402,6 +412,30 @@ describe("Disabled Models across capabilities", () => {
       router,
       disabledModelStore: memoryDisabledModelStore(),
       capabilityLadders: { image: memoryLadderStore() },
+    });
+    await expect(service.models!.setEnabled(ctx, disabling({ provider: "gemini", model: image })))
+      .rejects.toMatchObject({ code: "model_in_use" });
+  });
+
+  it("recognizes both spellings of a saved Gemini model without a capability status", async () => {
+    const image = "gemini-nano-banana-3";
+    const router = createRouter({ providers: [gemini({ defaultModel: "gemini-4-hydrogen" })], env: {} });
+    const settings = router.capabilitySettings!;
+    const service = createAiSettingsService({
+      router: {
+        ...router,
+        capabilitySettings: {
+          ...settings,
+          image: { ...settings.image, status: async () => { throw new Error("status down"); } },
+        },
+      },
+      disabledModelStore: memoryDisabledModelStore(),
+      capabilityLadders: {
+        image: {
+          read: () => ({ revision: "1", routes: [{ provider: "gemini", model: `models/${image}` }] }),
+          compareAndSet: () => ({ ok: false }),
+        },
+      },
     });
     await expect(service.models!.setEnabled(ctx, disabling({ provider: "gemini", model: image })))
       .rejects.toMatchObject({ code: "model_in_use" });

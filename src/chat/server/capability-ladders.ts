@@ -160,17 +160,19 @@ function toCapabilityModel(entry: CapabilityModel): AiCapabilityModelOption {
   };
 }
 
-/** Whether every stored step has usable IDs. Stores return data that nothing has checked yet. */
-function isWellFormed(routes: StoredAiLadder["routes"]): boolean {
-  return routes === null || (Array.isArray(routes) && routes.every((route: AiModelOverride | null) =>
+/**
+ * Replaces steps without usable IDs by an empty ladder, which is invalid but keeps its revision, so
+ * a client can still reset it. Stores return data that nothing has checked yet.
+ */
+function withUsableSteps(stored: StoredAiLadder): StoredAiLadder {
+  const routes: unknown = stored.routes;
+  const usable = routes === null || (Array.isArray(routes) && routes.every((route: Partial<AiModelOverride> | null) =>
     isLadderId(route?.provider) && isLadderId(route?.model)));
+  return usable ? stored : { revision: stored.revision, routes: [] };
 }
 
-/** Reads a ladder and treats malformed steps like a store failure. */
 async function readCapabilityLadder<Ctx>(store: AiLadderStore<Ctx>, ctx: Ctx): Promise<StoredAiLadder> {
-  const stored = await readStoredLadder(store, ctx);
-  if (!isWellFormed(stored.routes)) throw ladderUnavailable(new TypeError("Malformed saved Ladder."));
-  return stored;
+  return withUsableSteps(await readStoredLadder(store, ctx));
 }
 
 function notConfigured(): AiSettingsError {
@@ -224,8 +226,10 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
           ? undefined
           : attempt(() => settings[capability].status(signal === undefined ? undefined : { signal })),
         known[capability] ?? attempt(async (): Promise<StoredAiLadder> => {
-          const { revision, routes } = await stores[capability]!.read(ctx);
-          if (!isWellFormed(routes)) throw new TypeError("Malformed saved Ladder.");
+          const stored = await stores[capability]!.read(ctx);
+          if (typeof stored.revision !== "string") throw new TypeError("Malformed Ladder revision.");
+          const { revision, routes } = withUsableSteps(stored);
+          if (routes !== stored.routes) report(new TypeError("Malformed saved Ladder."), ctx, capability);
           return { revision, routes: routes === null ? null : routes.map(cloneOverride) };
         }),
       ]);
@@ -344,9 +348,9 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
         const active = activeRoutes(capability, entry?.stored, status?.routes);
         if (active === undefined) throw ladderUnavailable(undefined);
         if (includesRoute(active, route)) return true;
-        // Gemini accepts `models/<id>` and `<id>` for the same model.
+        // Gemini accepts `models/<id>` and `<id>` for the same model. Without a status, the kind is unknown.
         const kind = status?.providers.find((provider) => provider.provider === route.provider)?.kind;
-        if (kind !== "gemini") return false;
+        if (kind !== undefined && kind !== "gemini") return false;
         const bare = route.model.replace(/^models\//, "");
         return includesRoute(active, { ...route, model: bare }) ||
           includesRoute(active, { ...route, model: `models/${bare}` });
@@ -383,9 +387,7 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
           const store = stores[capability];
           if (store === undefined) throw notConfigured();
 
-          const stored = await readStoredLadder(store, ctx);
-          // A malformed ladder stays replaceable.
-          const current = isWellFormed(stored.routes) ? stored : { ...stored, routes: null };
+          const current = await readCapabilityLadder(store, ctx);
           if (current.revision !== ladder.expectedRevision) throw ladderConflict();
           signal?.throwIfAborted();
           if (ladder.routes !== null) {
