@@ -115,7 +115,7 @@ export interface CapabilityPickerState {
   query: Accessor<string>;
   setQuery: (query: string) => void;
   provider: Accessor<string | undefined>;
-  setProvider: (provider: string) => void;
+  setProvider: (provider: string | undefined) => void;
   /** Unsaved choice, or `null` when nothing was picked. */
   selected: Accessor<AiModelOverride | null>;
   setSelected: (route: AiModelOverride | null) => void;
@@ -240,7 +240,14 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
     props.picker.setSelected({ provider, model });
   const canSave = (): boolean => {
     const selected = props.picker.selected();
-    return props.canSelect && !props.saving && selected !== null && !sameRoute(selected, props.pinned);
+    return (
+      props.canSelect &&
+      !props.saving &&
+      selected !== null &&
+      !sameRoute(selected, props.pinned) &&
+      // The model can be disabled after it was picked.
+      catalog().some((entry) => sameRoute(entry, selected))
+    );
   };
 
   const renderPanel = (providerId: string, activeQuery: () => string): JSX.Element => {

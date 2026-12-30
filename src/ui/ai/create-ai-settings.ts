@@ -752,6 +752,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           data.ladderSettings.revision !== input.expectedRevision
         ) {
           const writeAtReconcileStart = committedWriteSeq;
+          // Saves that start from now on, or still run, may be missing in the response.
+          const seqAtReconcileStart = writeSeq;
           const versionAtReconcileStart = snapshotVersion;
           let reconciled: AiSettingsSnapshot;
           try {
@@ -776,7 +778,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
             if (reconciled.ladderSettings?.revision === input.expectedRevision) {
               throw new Error("Could not reconcile the saved fallback ladder.");
             }
-            const result = { ...reconciled };
+            const result = { ...withNewerCapabilities(reconciled, seqAtReconcileStart) };
             ladderResults.add(result);
             detach();
             recordSupersededLadderRevision(input.expectedRevision, result);

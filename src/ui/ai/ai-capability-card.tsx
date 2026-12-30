@@ -114,8 +114,9 @@ export interface AiCapabilityCardProps extends SettingsCardConfig {
   /** Called with the updated AI Settings Snapshot after the card changed a setting. */
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
   /**
-   * Loads the latest settings, for example after somebody else changed the ladder. Pass it with a
-   * controlled `snapshot`; without it, only the card's own controller is refreshed.
+   * Loads the latest settings after somebody else changed the ladder. Without it, the card refreshes
+   * its controller, but a card with a controlled `snapshot` and no `controller` cannot recover from
+   * such a conflict on its own.
    */
   onReload?: () => void | Promise<void>;
 }
@@ -163,6 +164,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   const controlled = createMemo(() => props.snapshot !== undefined);
   // One memo per prop: with spread props, a change of any of them would otherwise create a new
   // controller, which reloads the settings and drops unsaved changes.
+  const capability = createMemo(() => props.capability);
   const givenController = createMemo(() => props.controller);
   const givenClient = createMemo(() => props.client);
   const givenEndpoint = createMemo(() => props.endpoint);
@@ -203,16 +205,26 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
 
   // --- Models --------------------------------------------------------------------------------
 
+  const chatLadder = createMemo(() => controller()?.ladder);
+  const capabilitiesClient = createMemo(() => controller()?.capabilities);
   const ladderClient = createMemo<AiLadderClient | undefined>(() => {
-    const { capability } = props;
-    if (capability === "chat") return controller()?.ladder;
-    const client = controller()?.capabilities;
-    return client && capabilityLadderClient(client, capability);
+    const current = capability();
+    if (current !== "chat") {
+      const client = capabilitiesClient();
+      return client && capabilityLadderClient(client, current);
+    }
+    const client = chatLadder();
+    // Like the other ladders, a save goes on when the card goes away.
+    return client && {
+      save: (input) => client.save(input),
+      models: (provider, signal) => client.models(provider, signal),
+      refreshModels: (provider, signal) => client.refreshModels(provider, signal),
+    };
   });
   // The server lists the models of a capability only while it has a ladder.
   const hasLadder = createMemo(() => state()?.ladder !== undefined);
   const discoveryClient = createMemo<AiModelsClient | undefined>(() => {
-    const client = props.capability === "chat" || !hasLadder() ? undefined : ladderClient();
+    const client = capability() === "chat" || !hasLadder() ? undefined : ladderClient();
     return client && {
       list: (provider, signal) => client.models(provider, signal),
       refresh: (provider, signal) => client.refreshModels(provider, signal),
@@ -302,9 +314,12 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   let scope = {};
   createEffect(
     on(
-      [() => props.capability, controller],
+      [capability, controller],
       () => {
         scope = {};
+        picker.setSelected(null);
+        picker.setQuery("");
+        picker.setProvider(undefined);
         closeReindex(false);
         setFailure(undefined);
         setLocalSaving(false);
@@ -324,9 +339,13 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   );
 
   const reload = async (): Promise<void> => {
-    if (props.onReload !== undefined) await props.onReload();
-    // A private controller cannot update a controlled snapshot.
-    else if (!controlled() || givenController() !== undefined) await controller()?.refresh();
+    try {
+      if (props.onReload !== undefined) await props.onReload();
+      // A private controller cannot update a controlled snapshot.
+      else if (!controlled() || givenController() !== undefined) await controller()?.refresh();
+    } catch {
+      // The conflict message stays, and the user can try again.
+    }
   };
   const handleLadderSaved = (next: AiSettingsSnapshot): void => {
     controller()?.applySnapshot(next);
@@ -438,7 +457,7 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   // ladder first, the user reviews the new ladder and can save the same pick again.
   const picker = createCapabilityPickerState(() => {
     const override = props.capability === "transcription" ? state()?.override : undefined;
-    return `${props.capability}:${override ? routeKey(override) : ""}`;
+    return override ? routeKey(override) : "";
   });
 
   const showModel = (): boolean => props.sections?.model !== false;
