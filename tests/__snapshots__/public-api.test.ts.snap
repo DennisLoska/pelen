@@ -4,6 +4,8 @@ exports[`public package API > exports stable entrypoint surfaces 1`] = `
 [
   "DEFAULT_GEMINI_BASE_URL",
   "DEFAULT_MODEL_PRICING",
+  "KNOWN_EMBEDDING_MODELS",
+  "KNOWN_IMAGE_MODELS",
   "KNOWN_MODELS",
   "KNOWN_MODEL_PATTERNS",
   "KNOWN_TRANSCRIPTION_MODELS",
@@ -56,6 +58,8 @@ exports[`public package API > exports stable entrypoint surfaces 2`] = `
 [
   "DEFAULT_GEMINI_BASE_URL",
   "DEFAULT_MODEL_PRICING",
+  "KNOWN_EMBEDDING_MODELS",
+  "KNOWN_IMAGE_MODELS",
   "KNOWN_MODELS",
   "KNOWN_MODEL_PATTERNS",
   "KNOWN_TRANSCRIPTION_MODELS",

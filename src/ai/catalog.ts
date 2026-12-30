@@ -1,4 +1,5 @@
 import { matchesModel } from "./config.js";
+import { supportsGenerateContent } from "./discovery-metadata.js";
 import { resolveOpenCodeProtocol } from "./providers/index.js";
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
@@ -26,6 +27,7 @@ export async function buildCatalog(
           checkDeadline(deadline, options.signal);
           if (!attempt.signal.aborted && attempt.remainingMs() > 0) {
             for (const model of discovered) {
+              if (!supportsGenerateContent(provider.config.kind, model)) continue;
               entries.set(model.id, model);
             }
           }

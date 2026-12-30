@@ -179,6 +179,62 @@ const result = await router.completeObject({
 });
 ```
 
+## Embeddings
+
+`router.embed()` turns text into vectors on its own ladder, separate from the chat ladder:
+
+```ts
+import { lmstudio, openaiCompatible, pelen } from "@pelen/kit/ai";
+
+const router = pelen()
+  .use(lmstudio({ defaultModel: "local-chat-model" }))
+  .use(openaiCompatible({ id: "cloud", baseURL: "https://example.com/v1", defaultModel: "chat-model" }))
+  .embedding({
+    routes: [
+      { provider: "lmstudio", model: "text-embedding-nomic-embed-text-v1.5" },
+      { provider: "cloud", model: "nomic-embed-text-v1.5" },
+    ],
+    models: [
+      { provider: "lmstudio", id: "text-embedding-nomic-embed-text-v1.5", label: "Local", space: "nomic-v1.5" },
+      { provider: "cloud", id: "nomic-embed-text-v1.5", label: "Cloud", space: "nomic-v1.5" },
+    ],
+  })
+  .build();
+
+const { embeddings, space, route } = await router.embed({ input: ["first text", "second text"] });
+```
+
+- **One Embedding Space per ladder.** Vectors from different models cannot be compared, so all steps must share one space. It defaults to the model ID, or `id@dimensions` when you request `dimensions`. Declare the same `space` only for hosts that serve the same model weights. A mixed ladder throws `configuration` at build time and `invalid_request` per request.
+- **Store `space` with your index.** When it changes, re-index before you query.
+- **Defaults.** Without `routes`, the ladder has one step: your `models` entry marked `default`, else your first entry, else the first registered provider with a known embedding model (`KNOWN_EMBEDDING_MODELS`). A chat `defaultModel` is never used. Anthropic and OpenCode Go have no embeddings API and reject with `unsupported_capability`.
+- **Separate cooldowns.** `embed()` cools down `provider:embedding`, so a chat rate limit does not block embeddings or the reverse. An explicit `quotaScope` always wins, and its cooldowns then also show in `router.status()`.
+- **Allowlists.** A provider's `allow` list covers chat models only. Restrict embedding models with `embedding.routes`.
+- **Pinning.** Pass `provider` or `model` (also `provider/model`) to use exactly one route, or `routes` for a ladder of your own.
+- **Usage.** Calls are recorded in the usage ledger with `outputTokens: 0`, including the reported tokens of failed calls. Long lists are split into batches (2,048 texts for OpenAI-style APIs, 100 for Gemini).
+- **Gemini.** `gemini-embedding-001` does not normalize shortened vectors. Normalize them yourself before comparing by dot product.
+
+LM Studio must have the model loaded or just-in-time loading enabled. Otherwise the route fails with `provider_unavailable` and a hint to load the model. Loading a large model can take a while, so raise `embedding.timeoutMs` when you rely on just-in-time loading.
+
+## Capability settings
+
+`router.capabilitySettings` exposes `embedding`, `image` and `transcription` with the same three operations, so a settings page can treat them alike:
+
+```ts
+import { openai, pelen } from "@pelen/kit/ai";
+
+const router = pelen()
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .image({ routes: [{ provider: "openai", model: "gpt-image-2.6-sunburst" }] })
+  .build();
+
+const settings = router.capabilitySettings?.embedding;
+const status = await settings?.status(); // providers, catalog and ladder
+const discovered = await settings?.listProviderModels("openai", { refresh: true });
+settings?.validateRoutes([{ provider: "openai", model: "text-embedding-3-large" }]); // throws when invalid
+```
+
+All capabilities share one `/v1/models` probe and its cache with chat discovery. `lmstudio()` also reads LM Studio's native `/api/v1/models`, so embedding models that are downloaded but not loaded appear with `loaded: false`. The Router lists and validates image models (`KNOWN_IMAGE_MODELS`), but your application generates the images.
+
 ## Environment
 
 Providers resolve keys in order:

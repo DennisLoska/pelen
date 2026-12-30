@@ -1,3 +1,4 @@
+import { isCapabilityScope } from "./capabilities.js";
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
 import type { ProviderRateLimits } from "./transports/rate-limits.js";
@@ -106,7 +107,8 @@ export async function buildStatus(
       const scopeKey = provider.config.quotaScope?.({ provider: provider.id, model }) ?? provider.id;
       const matched = new Map(
         active
-          .filter(entry => entry.until > now && (entry.provider === provider.id || entry.key === scopeKey))
+          .filter(entry => entry.until > now && (entry.key === scopeKey ||
+            (entry.provider === provider.id && !isCapabilityScope(provider.id, entry.key))))
           .map(entry => [entry.key, { ...entry }] as const),
       );
       let usageStatus: ProviderUsageStatus | undefined;

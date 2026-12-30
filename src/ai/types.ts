@@ -618,7 +618,8 @@ export interface SharedProviderConfig {
   /** Model used when a request names none; must pass the Allowlist. */
   defaultModel: string;
   /**
-   * Allowlist of Models the Router may select for this Provider.
+   * Allowlist of chat Models the Router may select for this Provider. It does not cover transcription
+   * or embedding models.
    * @default undefined — every Model is allowed; an empty array allows none.
    */
   allow?: readonly ModelMatcher[];
@@ -800,6 +801,14 @@ export interface GeminiConfig extends SharedProviderConfig {
  * Config for an OpenAI-compatible server, created by {@link openaiCompatible} or {@link lmstudio}.
  */
 export interface CompatibleConfig extends SharedProviderConfig {
+  /**
+   * Native model API queried next to `/v1/models` during discovery. `"lmstudio"` reads LM Studio's
+   * `/api/v1/models`, which also lists embedding models that are downloaded but not loaded.
+   * {@link lmstudio} sets it; a missing or failing native API is ignored.
+   * @default undefined
+   * Only the OpenAI-compatible `/v1/models` endpoint is queried.
+   */
+  nativeDiscovery?: "lmstudio";
   /** Provider kind discriminant. */
   kind: "openai-compatible";
   /** Base URL of the server's OpenAI-compatible API, such as `http://127.0.0.1:1234/v1`. */
@@ -922,6 +931,18 @@ export interface RouterConfig {
    * Automatically derives a transcription mini-ladder from STT-capable registered providers.
    */
   transcription?: TranscriptionConfig;
+  /**
+   * Dedicated text embedding ladder, models and Deadline for {@link TextEmbedder.embed}.
+   * @default undefined
+   * Uses one step: the first registered Provider with a Known Embedding Model.
+   */
+  embedding?: EmbeddingConfig;
+  /**
+   * Image generation ladder and models exposed through {@link RouterCapabilitySettings.image}.
+   * @default undefined
+   * Uses one step: the first registered Provider with a Known Image Model.
+   */
+  image?: ImageConfig;
   /**
    * Router-level default Prompt Cache setting applied to every Route unless overridden by a
    * Provider or request.
@@ -1057,6 +1078,28 @@ export interface RouterBuilder {
    */
   transcription(config: TranscriptionConfig): RouterBuilder;
   /**
+   * Sets the text embedding ladder, models and Deadline, kept separate from the chat Ladder.
+   * @param config - Embedding routes, model definitions and timeout.
+   * @returns The same builder for chaining.
+   * @example
+   * ```ts
+   * import { lmstudio, pelen } from "@pelen/kit/ai";
+   *
+   * const router = pelen()
+   *   .use(lmstudio({ defaultModel: "local-chat-model" }))
+   *   .embedding({ routes: [{ provider: "lmstudio", model: "text-embedding-nomic-embed-text-v1.5" }] })
+   *   .build();
+   * const { embeddings, space } = await router.embed({ input: ["first text", "second text"] });
+   * ```
+   */
+  embedding(config: EmbeddingConfig): RouterBuilder;
+  /**
+   * Sets the image generation ladder and models used for settings and route validation.
+   * @param config - Image routes and model definitions.
+   * @returns The same builder for chaining.
+   */
+  image(config: ImageConfig): RouterBuilder;
+  /**
    * Sets the Router-level default Prompt Cache option (`RouterConfig.promptCache`).
    *
    * @param option - Boolean shorthand, mode string, or {@link PromptCacheConfig} object.
@@ -1078,7 +1121,7 @@ export interface RouterBuilder {
    * @returns A ready Router.
    * @throws {@link PelenError} with `code` `"configuration"` when the collected config is invalid.
    */
-  build(): Router;
+  build(): Router & TextEmbedder;
 }
 
 /**
@@ -1685,6 +1728,291 @@ export interface RouterTranscriptionSettings {
 }
 
 /**
+ * Kind of AI work with its own models and its own Capability Ladder.
+ */
+export type AiCapability = "chat" | "embedding" | "image" | "transcription";
+
+/** Metadata describing a text embedding model. */
+export interface EmbeddingModelDefinition {
+  /** Provider ID or built-in provider kind that serves this model. */
+  readonly provider: string;
+  /** Model ID sent to the provider's embeddings API. */
+  readonly id: string;
+  /** Human-readable display label. */
+  readonly label: string;
+  /** Optional concise description of accuracy, speed, or cost trade-offs. */
+  readonly description?: string;
+  /** Native vector length. It is never sent to the provider; ladder steps must not declare different lengths. */
+  readonly dimensions?: number;
+  /**
+   * Embedding Space the vectors belong to; defaults to `id`. Give two entries the same `space` only
+   * when they serve the same model weights, so their vectors can share one index.
+   */
+  readonly space?: string;
+  /** Whether this is the provider's default embedding model. */
+  readonly default?: boolean;
+}
+
+/**
+ * Text embedding configuration for a {@link Router}, separate from the chat Ladder.
+ *
+ * Every step must share one Embedding Space, because vectors from different models cannot be compared.
+ */
+export interface EmbeddingConfig {
+  /**
+   * Ordered embedding ladder. Each entry is a Provider ID (using its default embedding model) or an
+   * explicit {@link Route}.
+   * @default undefined
+   * Uses one step: the configured `models` entry marked `default`, else the first configured entry, else
+   * the first registered Provider with a known embedding model.
+   */
+  routes?: readonly (ProviderId | Route)[];
+  /**
+   * Extra {@link EmbeddingModelDefinition} entries, or overrides that declare a shared `space`.
+   * @default undefined
+   * Uses {@link KNOWN_EMBEDDING_MODELS} for OpenAI and Gemini providers.
+   */
+  models?: readonly EmbeddingModelDefinition[];
+  /**
+   * Default Deadline in milliseconds for embedding requests.
+   * @default undefined
+   * Inherits {@link RouterConfig.timeoutMs}.
+   */
+  timeoutMs?: number;
+}
+
+/** Text embedding request for {@link TextEmbedder.embed}. */
+export interface EmbeddingRequest {
+  /**
+   * One text or a non-empty list of texts; empty strings are rejected. Long lists are sent in batches
+   * (2,048 texts for OpenAI-style APIs, 100 for Gemini). Providers may also limit the tokens per batch.
+   */
+  input: string | readonly string[];
+  /**
+   * Vector length to request from models that support shortened embeddings. It becomes part of the
+   * Embedding Space (`id@dimensions`).
+   * @default undefined
+   * Uses the model's native length.
+   */
+  dimensions?: number;
+  /**
+   * Explicit embedding ladder for this request; every step must share one Embedding Space.
+   * @default undefined
+   * Uses the configured embedding ladder.
+   */
+  routes?: readonly Route[];
+  /**
+   * Provider ID to pin the request to.
+   * @default undefined
+   */
+  provider?: ProviderId;
+  /**
+   * Embedding model ID to pin the request to, optionally prefixed with `provider/`.
+   * @default undefined
+   * Uses the selected ladder step or the provider's default embedding model.
+   */
+  model?: string;
+  /**
+   * Signal that aborts the request with `code` `"aborted"`.
+   * @default undefined
+   */
+  signal?: AbortSignal;
+  /**
+   * Request Deadline in milliseconds covering every Attempt.
+   * @default undefined
+   * Uses `EmbeddingConfig.timeoutMs`, else `RouterConfig.timeoutMs`.
+   */
+  timeoutMs?: number;
+  /**
+   * Extra request headers merged over Router and Provider headers (reserved auth headers are dropped).
+   * @default undefined
+   */
+  headers?: HeadersInit;
+  /**
+   * Usage Attribution recorded with the call. Stripped before sending to any Provider Transport.
+   * @default undefined
+   */
+  attribution?: UsageAttribution;
+}
+
+/** Normalized result returned by {@link TextEmbedder.embed}. */
+export interface EmbeddingResult {
+  /** One vector per input text, in input order (also for a single string input). */
+  readonly embeddings: readonly (readonly number[])[];
+  /** Route (provider and model) that produced the vectors. */
+  readonly route: Route;
+  /** Length of every returned vector. */
+  readonly dimensions: number;
+  /** Embedding Space of the vectors. Store it with an index and compare it before querying. */
+  readonly space: string;
+  /** Token usage when reported by the provider; `outputTokens` is always `0`. */
+  readonly usage?: Usage;
+}
+
+/** Minimal contract for turning text into vectors, implemented by the Router from {@link createRouter}. */
+export interface TextEmbedder {
+  /**
+   * Embeds text with the Router's embedding ladder, or with an explicit `provider` or `model`.
+   * It never uses a chat `defaultModel` and never crosses Embedding Spaces.
+   * @param request - Input text, optional dimensions and routing options.
+   * @returns Resolves to the vectors, the Route used and their Embedding Space.
+   * @throws {@link RoutesExhaustedError} Rejects when every embedding route was skipped or failed
+   * with a Fallback-eligible error, or `policy.maxAttempts` was reached.
+   * @throws {@link PelenError} Rejects with `code` `"invalid_request"` for empty input, invalid
+   * options or mixed Embedding Spaces; `"unsupported_capability"` when the provider has no embeddings
+   * API or no embedding model is configured; `"route_unresolved"` when `provider` or `model` cannot
+   * be resolved; `"invalid_output"` when the provider returns malformed vectors; `"auth"` when a
+   * pinned provider has no credentials; `"aborted"` on cancellation; `"timeout"` on Deadline expiry;
+   * or the Transport error code for other failures.
+   */
+  embed(request: EmbeddingRequest): Promise<EmbeddingResult>;
+}
+
+/** Metadata describing an image generation model. */
+export interface ImageModelDefinition {
+  /** Provider ID or built-in provider kind that serves this model. */
+  readonly provider: string;
+  /** Model ID sent to the provider's image API. */
+  readonly id: string;
+  /** Human-readable display label. */
+  readonly label: string;
+  /** Optional concise description of quality, speed, or cost trade-offs. */
+  readonly description?: string;
+  /** Whether this is the provider's default image model. */
+  readonly default?: boolean;
+}
+
+/**
+ * Image generation ladder and catalog for a {@link Router}.
+ *
+ * The Router lists, validates and reports image routes for settings; the application generates images.
+ */
+export interface ImageConfig {
+  /**
+   * Ordered image ladder. Each entry is a Provider ID (using its default image model) or an explicit
+   * {@link Route}.
+   * @default undefined
+   * Uses one step: the configured `models` entry marked `default`, else the first configured entry, else
+   * the first registered Provider with a known image model.
+   */
+  routes?: readonly (ProviderId | Route)[];
+  /**
+   * Extra {@link ImageModelDefinition} entries added to the image catalog.
+   * @default undefined
+   * Uses {@link KNOWN_IMAGE_MODELS} for OpenAI and Gemini providers.
+   */
+  models?: readonly ImageModelDefinition[];
+}
+
+/** One selectable model of a non-chat capability. */
+export interface CapabilityModel {
+  /** Registered Provider ID that serves the model. */
+  readonly provider: ProviderId;
+  /** Model ID sent to the provider. */
+  readonly id: string;
+  /** Human-readable display label. */
+  readonly label: string;
+  /** Concise description, when known. */
+  readonly description?: string;
+  /** Whether this is the provider's default model for the capability. */
+  readonly default?: boolean;
+  /** Where the entry came from: a live listing, a stale cached listing, or configuration and static catalogs. */
+  readonly source: "live" | "stale" | "catalog";
+  /** Whether a local server has the model in memory; absent when the server does not report it. */
+  readonly loaded?: boolean;
+  /** Native vector length, when known (`"embedding"` only). */
+  readonly dimensions?: number;
+  /** Embedding Space of the model's native vectors (`"embedding"` only). */
+  readonly space?: string;
+}
+
+/** Availability of one Provider for a non-chat capability. */
+export interface CapabilityProviderStatus {
+  /** Registered Provider ID. */
+  readonly provider: ProviderId;
+  /** Provider kind (for example `"openai"` or `"openai-compatible"`). */
+  readonly kind: ProviderConfig["kind"];
+  /** Whether credentials resolve for this provider (`true` or `false` only; never secrets). */
+  readonly configured: boolean;
+  /** Availability state in the capability's own Quota Scope. */
+  readonly state: "ready" | "cooldown" | "unconfigured";
+  /** ISO 8601 expiry timestamp of the active Cooldown, when `state` is `"cooldown"`. */
+  readonly cooldownUntil?: string;
+  /** Default model for the capability; absent when none is configured or known. */
+  readonly defaultModel?: string;
+}
+
+/** Sanitized status, catalog and deployment Capability Ladder of one non-chat capability. */
+export interface RouterCapabilityStatus {
+  /** Capability the status describes. */
+  readonly capability: Exclude<AiCapability, "chat">;
+  /** Providers with at least one model for the capability. */
+  readonly providers: readonly CapabilityProviderStatus[];
+  /** Models available for the capability across those providers. */
+  readonly catalog: readonly CapabilityModel[];
+  /** Deployment Capability Ladder in priority order; empty when none is configured or known. */
+  readonly routes: readonly Route[];
+}
+
+/** Model discovery outcome of one Provider for a non-chat capability. */
+export interface CapabilityModelDiscovery {
+  /** Provider that was queried. */
+  readonly provider: ProviderId;
+  /** Models for the capability, merged with configured and known models. */
+  readonly models: readonly CapabilityModel[];
+  /** Problems met while querying the provider. */
+  readonly issues: readonly ProviderModelDiscoveryIssue[];
+  /** ISO 8601 time of the live listing, or `null` when only static entries are available. */
+  readonly checkedAt: string | null;
+}
+
+/** Status, route validation and model discovery for one non-chat capability. */
+export interface CapabilitySettings {
+  /**
+   * Reports provider availability, the model catalog and the deployment ladder.
+   * @param options - Optional abort signal, Deadline and discovery refresh.
+   * @returns Resolves to the sanitized {@link RouterCapabilityStatus}.
+   */
+  status(options?: Pick<StatusOptions, "signal" | "timeoutMs"> & {
+    /**
+     * Whether to bypass a fresh live-discovery cache entry, subject to discovery throttling and backoff.
+     * @default false
+     */
+    refresh?: boolean;
+  }): Promise<RouterCapabilityStatus>;
+  /**
+   * Validates a ladder for the capability before it is saved or used. Performs no I/O.
+   * @param routes - Ladder steps in priority order.
+   * @throws {@link PelenError} with `code` `"invalid_request"` for an empty or malformed ladder,
+   * repeated steps or mixed Embedding Spaces, `"route_unresolved"` for an unknown Provider, and
+   * `"unsupported_capability"` when a Provider does not support the capability.
+   */
+  validateRoutes(routes: readonly Route[]): void;
+  /**
+   * Lists one Provider's models for the capability, sharing the chat discovery probe and cache.
+   * @param provider - Registered Provider ID.
+   * @param options - Refresh and abort options.
+   * @returns Resolves to the models and discovery issues.
+   * @throws {@link PelenError} Rejects with `code` `"invalid_request"` for an unknown Provider and
+   * `"unsupported_capability"` when the Provider does not support the capability.
+   */
+  listProviderModels(
+    provider: ProviderId,
+    options?: ProviderModelDiscoveryOptions,
+  ): Promise<CapabilityModelDiscovery>;
+}
+
+/** Settings facade for every capability that has its own ladder besides chat. */
+export interface RouterCapabilitySettings {
+  /** Text embedding settings; `validateRoutes` also enforces one Embedding Space. */
+  readonly embedding: CapabilitySettings;
+  /** Image generation settings. */
+  readonly image: CapabilitySettings;
+  /** Speech-to-text settings, backed by the same ladder as {@link Router.transcriptionSettings}. */
+  readonly transcription: CapabilitySettings;
+}
+
+/**
  * Quota-aware LLM Router that walks Routes with Fallback, Retries and Cooldowns.
  *
  * @remarks Create one with {@link pelen} or {@link createRouter}. Resolve credentials on the server.
@@ -1762,6 +2090,8 @@ export interface Router extends SpeechTranscriber {
   readonly usage?: RouterUsage;
   /** Speech-to-text provider availability, catalog, and route validation facade, when implemented by the Router. */
   readonly transcriptionSettings?: RouterTranscriptionSettings;
+  /** Per-capability status, ladder validation and model discovery, when implemented by the Router. */
+  readonly capabilitySettings?: RouterCapabilitySettings;
   /**
    * Transcribes an audio payload using the Router's dedicated speech-to-text mini-ladder (or an
    * explicit `provider`/`model`), reusing existing Provider credentials and Cooldowns without
@@ -1825,6 +2155,28 @@ export interface TranscriptionTransportRequest {
   readonly headers: Readonly<Record<string, string>>;
 }
 
+/** Single-route embedding request handed to {@link Transport.embed}. */
+export interface EmbeddingTransportRequest {
+  /** Embedding route to execute. */
+  readonly route: Route;
+  /** Non-empty list of non-empty texts. */
+  readonly input: readonly string[];
+  /** Requested vector length, when the caller set one. */
+  readonly dimensions?: number;
+  /** Attempt Deadline signal; abort the Provider call when it fires. */
+  readonly signal: AbortSignal;
+  /** Merged Router, Provider, and request headers, lower-cased, without reserved auth headers. */
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/** Vectors returned by {@link Transport.embed}. */
+export interface EmbeddingTransportResult {
+  /** One vector per input text, in input order. The Router checks count, length and values. */
+  readonly embeddings: readonly (readonly number[])[];
+  /** Token usage, when reported by the provider. */
+  readonly usage?: Usage;
+}
+
 /**
  * Module boundary that executes one Route against a Provider and normalizes its results.
  *
@@ -1850,6 +2202,12 @@ export interface Transport {
    * @returns Resolves to the {@link TranscriptionResult}.
    */
   transcribe?(request: TranscriptionTransportRequest): Promise<TranscriptionResult>;
+  /**
+   * Embeds texts for {@link TextEmbedder.embed}. Omit it when the Provider has no embeddings API.
+   * @param request - Route, texts, optional dimensions, signal, and headers.
+   * @returns Resolves to one vector per text.
+   */
+  embed?(request: EmbeddingTransportRequest): Promise<EmbeddingTransportResult>;
   /**
    * Lists the Provider's live Models for {@link CatalogOptions.refresh}.
    * @param options - Abort signal.

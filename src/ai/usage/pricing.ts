@@ -47,6 +47,14 @@ export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
     outputPerMillionUsd: 4.4,
     cachedInputPerMillionUsd: 0.275,
   }),
+  "text-embedding-3-small": Object.freeze({
+    inputPerMillionUsd: 0.02,
+    outputPerMillionUsd: 0,
+  }),
+  "text-embedding-3-large": Object.freeze({
+    inputPerMillionUsd: 0.13,
+    outputPerMillionUsd: 0,
+  }),
   // Anthropic
   "claude-sonnet-4-5": Object.freeze({
     inputPerMillionUsd: 3,
@@ -125,6 +133,14 @@ export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
     inputPerMillionUsd: 0.1,
     outputPerMillionUsd: 0.4,
     cachedInputPerMillionUsd: 0.01,
+  }),
+  "gemini-embedding-2": Object.freeze({
+    inputPerMillionUsd: 0.2,
+    outputPerMillionUsd: 0,
+  }),
+  "gemini-embedding-001": Object.freeze({
+    inputPerMillionUsd: 0.15,
+    outputPerMillionUsd: 0,
   }),
 });
 

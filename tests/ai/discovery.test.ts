@@ -812,27 +812,26 @@ describe("listProviderModels compatible and custom providers", () => {
   });
 
   it("discovers LM Studio models with the local placeholder credential", async () => {
-    const recording = createRecordingFetch([openaiPage(["lmstudio-live"])]);
+    // The optional native API is missing on older LM Studio versions.
+    const lmStudio = createUrlFetch((url) =>
+      url.pathname === "/v1/models" ? openaiPage(["lmstudio-live"]) : { text: "", status: 404 });
     const settings = settingsOf(
       buildRouter([
         lmstudio({
           defaultModel: "local-model",
           models: [{ id: "declared-model" }],
-          fetch: recording.fetch,
+          fetch: lmStudio.fetch,
         }),
       ]),
     );
 
     const result = await settings.listProviderModels("lmstudio", { refresh: true });
 
-    expect(recording.requests).toHaveLength(1);
-    const sent = requestAt(recording.requests, 0);
-    expect(new URL(sent.url).pathname).toBe("/v1/models");
-    expect(recording.requests[0]?.headers.authorization).toBe("Bearer local");
+    expect(lmStudio.calls.map((call) => new URL(call.url).pathname).sort()).toEqual(["/api/v1/models", "/v1/models"]);
+    expect(lmStudio.calls.map((call) => call.headers.authorization)).toEqual(["Bearer local", "Bearer local"]);
     expect(result.models.map((model) => model.id)).toEqual(["lmstudio-live"]);
     expect(result.models.every((model) => model.source === "live")).toBe(true);
     expect(result.issues).toEqual([]);
-    recording.assertExhausted();
   });
 
   it("returns unconfigured plus the catalog fallback when a built-in credential is missing", async () => {

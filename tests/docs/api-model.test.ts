@@ -429,7 +429,7 @@ describe("overload and parameter documentation", () => {
 describe("loadApiModel on the real @pelen/kit package", { timeout: 30_000 }, () => {
   it("reports both pelen return types in overload order", () => {
     const real = loadApiModel({ packageRoot: repoRoot });
-    expect(real.symbols["ai#pelen"]?.returns?.type).toBe("RouterBuilder | Router");
+    expect(real.symbols["ai#pelen"]?.returns?.type).toBe("RouterBuilder | Router & TextEmbedder");
   });
 
   it("loads every Entry Point within budget with Canonical Homes, aliases and collision-safe anchors", () => {

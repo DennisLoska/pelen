@@ -1,3 +1,8 @@
+import {
+  normalizeCapabilityConfig,
+  snapshotCapabilityConfig,
+  type NormalizedCapabilityConfig,
+} from "./capabilities.js";
 import type { EnvSource } from "./env.js";
 import { PelenError } from "./errors.js";
 import { isValidPromptCacheOption, snapshotPromptCacheOption } from "./prompt-cache.js";
@@ -77,6 +82,8 @@ export interface NormalizedRouterConfig {
   readonly clock: Clock;
   readonly env?: EnvSource;
   readonly transcription: NormalizedTranscriptionConfig;
+  readonly embedding: NormalizedCapabilityConfig;
+  readonly image: NormalizedCapabilityConfig;
   readonly promptCache?: PromptCacheOption;
 }
 
@@ -353,6 +360,12 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   if (config.transcription !== undefined) {
     snapshot.transcription = snapshotTranscriptionConfig(config.transcription);
   }
+  if (config.embedding !== undefined) {
+    snapshot.embedding = snapshotCapabilityConfig(config.embedding);
+  }
+  if (config.image !== undefined) {
+    snapshot.image = snapshotCapabilityConfig(config.image);
+  }
   if (config.promptCache !== undefined) {
     snapshot.promptCache = snapshotPromptCacheOption(config.promptCache);
   }
@@ -590,6 +603,8 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
   }
 
   const transcription = normalizeTranscriptionConfig(snapshot.transcription, normalizedProviders);
+  const embedding = normalizeCapabilityConfig("embedding", snapshot.embedding, normalizedProviders);
+  const image = normalizeCapabilityConfig("image", snapshot.image, normalizedProviders);
 
   const normalized: NormalizedRouterConfig = {
     providers: normalizedProviders,
@@ -600,6 +615,8 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     headers: mergeHeaders(snapshot.headers),
     clock,
     transcription,
+    embedding,
+    image,
     ...(snapshot.cooldowns !== undefined ? { cooldowns: snapshot.cooldowns } : {}),
     ...(snapshot.usage !== undefined ? { usage: snapshot.usage } : {}),
     ...(snapshot.pricing !== undefined ? { pricing: snapshot.pricing } : {}),

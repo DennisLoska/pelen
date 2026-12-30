@@ -15,6 +15,7 @@ import type {
   RouterConfig,
   RouterHooks,
   StreamEvent,
+  TextEmbedder,
   Transport,
 } from "../../src/ai/types.js";
 import { createRecordingFetch } from "./helpers/fetch.js";
@@ -50,11 +51,11 @@ function createStore(): CooldownStore {
 
 function createSpy(): {
   calls: RouterConfig[];
-  router: Router;
-  create: (config: RouterConfig) => Router;
+  router: Router & TextEmbedder;
+  create: (config: RouterConfig) => Router & TextEmbedder;
 } {
   const calls: RouterConfig[] = [];
-  const router = { spy: "router" } as unknown as Router;
+  const router = { spy: "router" } as unknown as Router & TextEmbedder;
   return {
     calls,
     router,
@@ -280,6 +281,24 @@ describe("createBuilder", () => {
     } finally {
       globalFetch.mockRestore();
     }
+  });
+
+  it("copies the embedding and image config", () => {
+    const spy = createSpy();
+    const step = { provider: "openai", model: "text-embedding-3-small" };
+    const entry = { provider: "openai", id: "house-style", label: "House style" };
+    const builder = createBuilder(spy.create)
+      .use(openaiProvider)
+      .embedding({ routes: [step], timeoutMs: 5 })
+      .image({ models: [entry] });
+    step.model = "changed-before-build";
+    entry.label = "changed-before-build";
+    builder.build();
+    expect(spy.calls[0]?.embedding).toEqual({
+      routes: [{ provider: "openai", model: "text-embedding-3-small" }],
+      timeoutMs: 5,
+    });
+    expect(spy.calls[0]?.image).toEqual({ models: [{ provider: "openai", id: "house-style", label: "House style" }] });
   });
 
   it("copies Route steps passed to fallback", () => {

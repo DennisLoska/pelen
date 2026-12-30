@@ -1321,6 +1321,7 @@ describe("GoogleGeminiTransport.listModels", () => {
             supportedGenerationMethods: ["generateContent"],
           },
           { name: "models/no-methods", displayName: "No methods" },
+          { name: "models/bad-methods", supportedGenerationMethods: ["\u0007embedContent"] },
           null,
           { name: "", supportedGenerationMethods: ["generateContent"] },
         ],
@@ -1339,8 +1340,8 @@ describe("GoogleGeminiTransport.listModels", () => {
 
     const models = await transport.listModels({ signal: new AbortController().signal });
 
-    expect(models.map((model) => model.id)).toEqual(["gemini-2.5-flash", "gemini-2.5-pro"]);
-    expect(models.map((model) => model.protocol)).toEqual(["google-gemini", "google-gemini"]);
+    expect(models.map((model) => model.id)).toEqual(["gemini-2.5-flash", "text-embedding-004", "gemini-2.5-pro"]);
+    expect(models.every((model) => model.protocol === "google-gemini")).toBe(true);
     expect(models[0]?.name).toBe("Gemini 2.5 Flash");
 
     expect(stub.requests).toHaveLength(2);
@@ -1489,7 +1490,7 @@ describe("GoogleGeminiTransport.listModels", () => {
     expect(models).toHaveLength(10);
   });
 
-  it("stops scanning after 1,000 items even when every entry is filtered out", async () => {
+  it("stops scanning after 1,000 items even when no entry can chat", async () => {
     const items = Array.from({ length: 1_000 }, (_unused, index) => ({
       name: `models/embed-${index}`,
       supportedGenerationMethods: ["embedContent"],
@@ -1502,7 +1503,7 @@ describe("GoogleGeminiTransport.listModels", () => {
     const models = await transport.listModels({ signal: new AbortController().signal });
 
     expect(stub.requests).toHaveLength(1);
-    expect(models).toEqual([]);
+    expect(models).toHaveLength(1_000);
   });
 
   it("throws invalid_output on a malformed payload", async () => {

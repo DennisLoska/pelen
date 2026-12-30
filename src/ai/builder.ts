@@ -4,6 +4,8 @@ import { snapshotPromptCacheOption } from "./prompt-cache.js";
 import type {
   Clock,
   CooldownStore,
+  EmbeddingConfig,
+  ImageConfig,
   PromptCacheOption,
   ProviderConfig,
   ProviderId,
@@ -13,11 +15,12 @@ import type {
   RouterConfig,
   RouterHooks,
   RoutingPolicy,
+  TextEmbedder,
   TranscriptionConfig,
 } from "./types.js";
 import type { BudgetPolicy, ProviderPricingTable, UsageLedger } from "./usage/types.js";
 
-export function createBuilder(create: (config: RouterConfig) => Router): RouterBuilder {
+export function createBuilder(create: (config: RouterConfig) => Router & TextEmbedder): RouterBuilder {
   const providers: ProviderConfig[] = [];
   let fallbackOrder: RouterConfig["fallback"];
   let routingPolicy: Partial<RoutingPolicy> | undefined;
@@ -31,6 +34,8 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
   let routerClock: Clock | undefined;
   let envSource: EnvSource | undefined;
   let transcriptionConfig: TranscriptionConfig | undefined;
+  let embeddingConfig: EmbeddingConfig | undefined;
+  let imageConfig: ImageConfig | undefined;
   let promptCacheOption: PromptCacheOption | undefined;
 
   const builder: RouterBuilder = {
@@ -119,12 +124,22 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
+    embedding(config: EmbeddingConfig): RouterBuilder {
+      embeddingConfig = snapshotConfig({ providers: [], embedding: config }).embedding;
+      return builder;
+    },
+
+    image(config: ImageConfig): RouterBuilder {
+      imageConfig = snapshotConfig({ providers: [], image: config }).image;
+      return builder;
+    },
+
     promptCache(option: PromptCacheOption): RouterBuilder {
       promptCacheOption = snapshotPromptCacheOption(option);
       return builder;
     },
 
-    build(): Router {
+    build(): Router & TextEmbedder {
       const draft: RouterConfig = {
         providers,
       };
@@ -164,6 +179,12 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       }
       if (transcriptionConfig !== undefined) {
         draft.transcription = transcriptionConfig;
+      }
+      if (embeddingConfig !== undefined) {
+        draft.embedding = embeddingConfig;
+      }
+      if (imageConfig !== undefined) {
+        draft.image = imageConfig;
       }
       if (promptCacheOption !== undefined) {
         draft.promptCache = promptCacheOption;

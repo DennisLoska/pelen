@@ -491,3 +491,87 @@ export function classifyDiscoveredSttModel(
 
   return matchesSttIdPattern(id);
 }
+
+interface CapabilityRules {
+  /** Tokens accepted in type, task, tasks and capability fields. */
+  readonly tokens: ReadonlySet<string>;
+  readonly endpoint: RegExp;
+  /** Gemini `supportedGenerationMethods` that can serve the capability. */
+  readonly geminiMethods: readonly string[];
+  readonly id: RegExp;
+}
+
+const CAPABILITY_RULES: Readonly<Record<"embedding" | "image", CapabilityRules>> = {
+  embedding: {
+    tokens: new Set([
+      "embed", "embedding", "embeddings", "text-embedding", "text-embeddings", "feature-extraction",
+      "sentence-similarity",
+    ]),
+    endpoint: /(?:^|\/)embeddings\/*$/i,
+    geminiMethods: ["embedContent", "batchEmbedContents"],
+    id: /(?:^|[-_/.:])(?:(?:text-)?embed(?:ding)?s?|bge|e5|gte|nomic-embed|mxbai-embed)(?:$|[-_/.:\d])/i,
+  },
+  image: {
+    tokens: new Set(["image", "images", "image-generation", "text-to-image", "image-to-image", "diffusion"]),
+    endpoint: /(?:^|\/)images\/(?:generations|edits)\/*$/i,
+    geminiMethods: ["generateContent", "predict"],
+    id: /(?:^|[-_/.:])(?:dall-e|gpt-image|chatgpt-image|imagen|nano-banana|flux|stable-diffusion|sdxl|midjourney|qwen-image|z-image)(?:$|[-_/.:\d])|^gemini-.*-image(?:$|[-_.:])/i,
+  },
+};
+
+/** Types and tasks that rule a model out for embedding and image generation unless a rule token is also present. */
+function isOtherKind(token: string): boolean {
+  return NON_STT_TYPES.has(token) || NON_STT_TASK_TOKENS.has(token) || STT_TOKENS.has(token);
+}
+
+/**
+ * Classifies whether a live-discovered model embeds text or generates images.
+ * Explicit provider metadata takes precedence over model ID family heuristics.
+ *
+ * @internal
+ */
+export function classifyDiscoveredModel(
+  capability: "embedding" | "image",
+  providerKind: ProviderConfig["kind"],
+  model: ModelDefinition,
+  metadata: DiscoveredModelMetadata | undefined = getDiscoveredModelMetadata(model),
+): boolean {
+  if (providerKind === "anthropic" || providerKind === "opencode-go") return false;
+  const rules = CAPABILITY_RULES[capability];
+
+  if (providerKind === "gemini") {
+    const methods = metadata?.supportedGenerationMethods;
+    if (methods !== undefined && !methods.some((method) => rules.geminiMethods.includes(method))) return false;
+    return rules.id.test(model.id) || (capability === "embedding" && methods !== undefined);
+  }
+
+  if (metadata?.endpoints !== undefined) return metadata.endpoints.some((endpoint) => rules.endpoint.test(endpoint));
+  if (capability === "image" && metadata?.outputModalities?.some((entry) => normalizeToken(entry) === "image")) {
+    return true;
+  }
+  const kinds = [metadata?.type, metadata?.task, ...(metadata?.tasks ?? [])]
+    .flatMap((token) => (token === undefined ? [] : [normalizeToken(token)]));
+  // `{ type: "vlm", capabilities: { images: true } }` reads images; it does not generate them.
+  const readsImages = !kinds.some((token) => rules.tokens.has(token)) && kinds.some(isOtherKind);
+  const claims = (token: string): boolean =>
+    rules.tokens.has(token) && !(readsImages && (token === "image" || token === "images"));
+  const flags = metadata?.capabilities;
+  if (flags !== undefined && !Array.isArray(flags)) {
+    const values = Object.entries(flags).flatMap(([key, value]) =>
+      claims(normalizeToken(key)) && typeof value === "boolean" ? [value] : []);
+    if (values.length > 0) return values.includes(true);
+  }
+  const listed = Array.isArray(flags) ? (flags as readonly string[]).map(normalizeToken) : [];
+  const tokens = [...kinds, ...listed];
+  if (tokens.some(claims)) return true;
+  if (tokens.some(isOtherKind)) return false;
+  // Rerankers share family names with embedding models but return scores, not vectors.
+  if (/rerank/i.test(model.id)) return false;
+  return rules.id.test(model.id);
+}
+
+/** Whether a Gemini listing entry can chat. Other providers do not report generation methods. @internal */
+export function supportsGenerateContent(providerKind: ProviderConfig["kind"], model: ModelDefinition): boolean {
+  const methods = getDiscoveredModelMetadata(model)?.supportedGenerationMethods;
+  return providerKind !== "gemini" || methods === undefined || methods.includes("generateContent");
+}

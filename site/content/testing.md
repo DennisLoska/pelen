@@ -51,6 +51,7 @@ Each `scriptedProvider(id, outcomes)` is a real `custom()` provider whose outcom
 | `reply.stream(chunks)` | Explicit text, `{ reasoning }`, and `{ toolCall }` chunks |
 | `reply.toolCalls(calls)` | Tool calls with `finishReason: "tool_calls"` |
 | `reply.object(value)` / `reply.invalidJson(raw?)` | JSON (or malformed JSON) for `completeObject()`; your schema still validates it |
+| `reply.embedding(vectors, { usage? })` | Vectors for `embed()`: one vector repeated for every text, or one vector per text |
 | `fail.rateLimited({ retryAfterMs? })` | `rate_limited`: falls back and cools down for `retryAfterMs` (or policy default) |
 | `fail.unavailable()` | `provider_unavailable`: falls back and cools down |
 | `fail.timeout()` / `fail.hang()` | Instant timeout, or hangs until the attempt deadline aborts it |
@@ -71,6 +72,29 @@ Each `scriptedProvider(id, outcomes)` is a real `custom()` provider whose outcom
 - **Stream cuts**: any emitted event commits a stream. `fail.streamCut("partial")` emits text before failing, recording the failure and cooldown (for `provider_unavailable` or `rate_limited`) without falling back; `fail.streamCut([])` fails before the first event and falls back.
 - **Draining streams**: `collectStream(stream)` drains a stream safely without rejecting, returning `{ events, text, error }`.
 - **Structured output**: `reply.invalidJson()` and `reply.object(value)` rejected by your schema raise `invalid_output` with no fallback, matching production.
+
+### Embeddings
+
+`t.router.embed()` runs the real embedding ladder. Name the embedding model in `embedding.routes`, because a scripted provider has no known one:
+
+```ts
+import { createTestRouter, expectRoutes, fail, reply, scriptedProvider } from "@pelen/kit/testing";
+
+const t = createTestRouter({
+  providers: [
+    scriptedProvider("local", [], { embedding: [fail.rateLimited()] }),
+    scriptedProvider("cloud", [], { embedding: [reply.embedding([0.1, 0.2])] }),
+  ],
+  embedding: { routes: [{ provider: "local", model: "embedder" }, { provider: "cloud", model: "embedder" }] },
+});
+
+const result = await t.router.embed({ input: ["a", "b"] });
+expectRoutes(result).toHaveFailedWith("local", "rate_limited").toHaveSucceededOn("cloud");
+console.log(result.embeddings.length, result.space); // 2 "embedder"
+t.verify();
+```
+
+The `embedding` option is a separate queue. Without it, `embed()` takes outcomes from the provider or model queue. `provider.calls[n].embedding` records the texts and dimensions, and `supportsEmbedding: false` simulates a provider without an embeddings API.
 
 ### End-to-end chat turns
 

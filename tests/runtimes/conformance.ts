@@ -135,6 +135,27 @@ export const cases: readonly ConformanceCase[] = [
     },
   },
   {
+    name: "embeds text on its own ladder and cooldown, isolated from chat",
+    async run() {
+      const t = createTestRouter({
+        providers: [
+          scriptedProvider("openai", [reply.text("chat still works")], { embedding: [fail.rateLimited({ retryAfterMs: 30_000 })] }),
+          scriptedProvider("local", [], { embedding: [reply.embedding([0.1, 0.2])] }),
+        ],
+        embedding: {
+          routes: [{ provider: "openai", model: "embed-model" }, { provider: "local", model: "embed-model" }],
+        },
+      });
+      const result = await t.router.embed({ input: ["a", "b"] });
+      check(result.embeddings.length === 2 && result.dimensions === 2, `embed returned ${JSON.stringify(result)}`);
+      check(result.space === "embed-model", `space was ${result.space}`);
+      expectRoutes(result).toHaveFailedWith("openai", "rate_limited").toHaveSucceededOn("local/embed-model");
+      check(t.trace.last().cooldowns[0]?.key === "openai:embedding", "embed must cool down its own scope");
+      expectRoutes(await t.router.complete(ask)).toHaveSucceededOn("openai");
+      t.verify();
+    },
+  },
+  {
     name: "runs retry backoff on the Test Clock",
     async run() {
       const t = createTestRouter({
