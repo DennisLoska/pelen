@@ -260,6 +260,7 @@ Render cards with the Chat Renderer Registry ([SolidJS renderer example](compone
 | --- | --- | --- |
 | `createAiSettingsHandler` (`/api/ai/settings`) | `GET`, `PUT`, `DELETE` | Read snapshot, save Model Override, or reset to Deployment Defaults. |
 | `createAiSettingsLadderHandlers` (`aiSettingsLadderEndpoints`) | `PUT .../ladder`, `GET`/`POST .../ladder/models` | Save/reset Ladder Override and list/refresh Eligible Models. |
+| `createAiSettingsCapabilitiesHandler` (`aiSettingsCapabilitiesEndpoint`) | `GET ?capability=<id>&provider=<id>`, `POST { capability, provider }`, `PUT { capability, expectedRevision, routes }` | List/refresh a capability's models and save/reset its ladder. |
 | `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) | `GET ?provider=<id>`, `POST { provider }`, `PUT { provider, model, enabled }` | List/refresh discovered models and toggle Disabled Models. |
 
 - **Client disconnects:** Confirmed client aborts return `499` (`cache-control: no-store`) and skip `onError`; internal aborts follow normal error handling.
@@ -327,6 +328,38 @@ export const models = createAiSettingsModelsHandler({ service });
 ```
 
 New models start enabled. Active overrides and ladder steps cannot be disabled (`409`), and disabled models cannot be selected (`400`). Because Disabled Models only hide choices in the UI, keep provider `allow` lists as the security boundary and implement a principal-scoped `AiDisabledModelStore` for multi-user apps (`memoryDisabledModelStore()` is shared).
+
+### Embedding, image and transcription ladders
+
+Chat, embedding, image and transcription each have their own ladder. Pass one `AiLadderStore` per capability to make the last three editable, and pass the resolved routes to the Router:
+
+```ts
+import { createRouter, openai } from "@pelen/kit/ai";
+import { capabilityState } from "@pelen/kit/chat";
+import { createAiSettingsCapabilitiesHandler, createAiSettingsService, memoryLadderStore } from "@pelen/kit/chat/server";
+
+const router = createRouter({ providers: [openai({ defaultModel: "gpt-6-luna" })] });
+const service = createAiSettingsService({
+  router,
+  capabilityLadders: { embedding: memoryLadderStore(), image: memoryLadderStore(), transcription: memoryLadderStore() },
+  onCapabilityError: (error, _ctx, capability) => console.error(capability, error),
+});
+export const capabilities = createAiSettingsCapabilitiesHandler({ service });
+
+const embedding = capabilityState(await service.get(undefined), "embedding");
+console.log(embedding?.effective, embedding?.ladder?.revision);
+
+const routes = await service.capabilities!.resolveRoutes(undefined, "embedding");
+const { embeddings, space } = await router.embed({ input: "Hello", routes });
+console.log(embeddings.length, space);
+```
+
+- **One shape for every capability:** `capabilityState(snapshot, capability)` returns the same `AiCapabilityState` for all four. Chat and transcription are read from the existing snapshot fields; embedding and image live in `snapshot.capabilities`, only when they have a store.
+- **Embedding Space:** a ladder that mixes Embedding Spaces is rejected (`400`). Saving a ladder in another space requires re-indexing, so store `space` next to your index and compare it. An invalid saved ladder (`ladder.invalid`) falls back to the deployment ladder.
+- **Isolated failures:** when one store cannot be read, only that capability becomes read-only and `onCapabilityError` receives the error. `resolveRoutes()` rejects instead of guessing.
+- **Speech-to-text:** pass `routes: (ctx) => service.capabilities!.resolveRoutes(ctx, "transcription")` to `createChatTranscribeHandler`. `chatFeature({ voice: true })` does this for you. A voice override wins over the ladder.
+- **Disabled Models:** a model on any active ladder cannot be disabled (`409`), and a disabled model cannot be added to one (`400`).
+- **Images:** the Router validates and reports the image ladder; your application generates the images.
 
 ### Voice transcription & voice overrides
 

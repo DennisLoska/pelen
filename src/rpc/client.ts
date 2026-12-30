@@ -12,6 +12,8 @@ import type { AnyTRPCRouter } from "@trpc/server";
 import {
   isChatEvent,
   isUsageSnapshot,
+  type AiCapabilityLadderWrite,
+  type AiLadderCapability,
   type AiLadderWrite,
   type AiModelEnabledWrite,
   type AiModelOverride,
@@ -334,7 +336,8 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
  * `client.aiSettings.models` is present, the returned client also exposes `models` (`list`,
  * `refresh` and `setEnabled`); otherwise `models` is omitted. When `client.aiSettings.voice`
  * is present, the returned client also exposes `voice` (`save` and `reset`); otherwise `voice`
- * is omitted.
+ * is omitted. When `client.aiSettings.capabilities` is present, the returned client also exposes
+ * `capabilities` (`save`, `models` and `refreshModels`); otherwise `capabilities` is omitted.
  *
  * @param client - tRPC client exposing the `aiSettings` procedures.
  * @returns An AI Settings Client for the AI Settings UI.
@@ -406,6 +409,21 @@ export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettin
       },
       reset(signal?: AbortSignal) {
         return voiceProc.resetOverride.mutate(undefined, signal ? { signal } : undefined);
+      },
+    };
+  }
+
+  if (client.aiSettings.capabilities !== undefined) {
+    const capabilitiesProc = client.aiSettings.capabilities;
+    result.capabilities = {
+      save(input: AiCapabilityLadderWrite, signal?: AbortSignal) {
+        return capabilitiesProc.save.mutate(input, signal ? { signal } : undefined);
+      },
+      models(capability: AiLadderCapability, provider: string, signal?: AbortSignal) {
+        return capabilitiesProc.models.query({ capability, provider }, signal ? { signal } : undefined);
+      },
+      refreshModels(capability: AiLadderCapability, provider: string, signal?: AbortSignal) {
+        return capabilitiesProc.refreshModels.mutate({ capability, provider }, signal ? { signal } : undefined);
       },
     };
   }

@@ -55,6 +55,10 @@ const schema = `
   CREATE TABLE IF NOT EXISTS ai_ladders (
     principal TEXT PRIMARY KEY, revision TEXT NOT NULL, routes TEXT
   );
+  CREATE TABLE IF NOT EXISTS ai_capability_ladders (
+    principal TEXT NOT NULL, capability TEXT NOT NULL, revision TEXT NOT NULL, routes TEXT,
+    PRIMARY KEY (principal, capability)
+  );
   CREATE TABLE IF NOT EXISTS ai_overrides (principal TEXT PRIMARY KEY, modelOverride TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ai_voice_overrides (principal TEXT PRIMARY KEY, voiceOverride TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ai_disabled_models (

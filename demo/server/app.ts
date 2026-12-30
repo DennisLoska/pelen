@@ -21,6 +21,7 @@ import { createPelenlothRouter, type AppEnv } from "./ai/router.ts";
 import { renderVelocityPng } from "./artifacts/velocity-png.ts";
 import { openDatabase } from "./db/database.ts";
 import {
+  createSqliteCapabilityLadderStore,
   createSqliteChatSessionStore,
   createSqliteDisabledModelStore,
   createSqliteLadderStore,
@@ -79,6 +80,9 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
 
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
     const ladderStore = createSqliteLadderStore<undefined>(db);
+    const embeddingLadderStore = createSqliteCapabilityLadderStore<undefined>(db, "embedding");
+    const imageLadderStore = createSqliteCapabilityLadderStore<undefined>(db, "image");
+    const transcriptionLadderStore = createSqliteCapabilityLadderStore<undefined>(db, "transcription");
     const overrideStore = createSqliteOverrideStore<undefined>(db);
     const voiceOverrideStore = createSqliteVoiceOverrideStore<undefined>(db);
     const disabledModelStore = createSqliteDisabledModelStore<undefined>(db);
@@ -95,6 +99,12 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       setVoiceOverride: voiceOverrideStore.setOverride,
       ladderStore,
       disabledModelStore,
+      capabilityLadders: {
+        embedding: embeddingLadderStore,
+        image: imageLadderStore,
+        transcription: transcriptionLadderStore,
+      },
+      onCapabilityError: (err) => redactor.logError("pelen:settings", err),
     });
     const usageService = createUsageService({ router });
     const ladderService = aiSettingsService.ladder;
@@ -162,6 +172,11 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       settings: aiSettingsFeature({
         ladder: { store: ladderStore },
         models: { store: disabledModelStore },
+        capabilities: {
+          embedding: { store: embeddingLadderStore },
+          image: { store: imageLadderStore },
+          transcription: { store: transcriptionLadderStore },
+        },
         voice: {
           getOverride: voiceOverrideStore.getOverride,
           setOverride: voiceOverrideStore.setOverride,

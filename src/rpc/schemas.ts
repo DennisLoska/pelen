@@ -8,7 +8,15 @@ import {
   MAX_CUSTOM_PARTS_PER_MESSAGE,
   parseCustomPart,
   safeMediaUrl,
+  type AiCapability,
+  type AiCapabilityLadderWrite,
+  type AiCapabilityModel,
+  type AiCapabilityModelOption,
+  type AiCapabilityModels,
+  type AiCapabilityProviderStatus,
+  type AiCapabilityState,
   type AiCatalogModel,
+  type AiLadderCapability,
   type AiLadderRouteStatus,
   type AiLadderState,
   type AiLadderWrite,
@@ -650,8 +658,91 @@ export const AiVoiceSettingsSnapshotSchema = z.object({
   providers: z.array(AiVoiceProviderStatusSchema),
   catalog: z.array(AiVoiceCatalogModelSchema),
   routes: z.array(AiVoiceOverrideSchema),
+  ladderRoutes: z.array(AiLadderRouteStatusSchema).optional(),
+  ladderSettings: AiLadderStateSchema.optional(),
 }) satisfies z.ZodType<AiVoiceSettingsSnapshot> & {
   readonly shape: Record<keyof AiVoiceSettingsSnapshot, z.ZodType>;
+};
+
+/** Zod v4 schema for an {@link AiCapability}. */
+export const AiCapabilitySchema = z.enum([
+  "chat",
+  "embedding",
+  "image",
+  "transcription",
+]) satisfies z.ZodType<AiCapability>;
+
+/** Zod v4 schema for an {@link AiLadderCapability}. */
+export const AiLadderCapabilitySchema = AiCapabilitySchema.exclude(["chat"]) satisfies z.ZodType<AiLadderCapability>;
+
+const AiRouteStateSchema = z.object({
+  state: z.enum(["ready", "cooldown", "unconfigured"]),
+  cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+});
+
+/** Zod v4 schema for an {@link AiCapabilityProviderStatus}. */
+export const AiCapabilityProviderStatusSchema = AiRouteStateSchema.extend({
+  id: boundedId,
+  label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
+  kind: z.string().optional(),
+  defaultModel: z.string().optional(),
+}) satisfies z.ZodType<AiCapabilityProviderStatus> & {
+  readonly shape: Record<keyof AiCapabilityProviderStatus, z.ZodType>;
+};
+
+/** Zod v4 schema for an {@link AiCapabilityModel}. */
+export const AiCapabilityModelSchema = AiCatalogModelSchema.extend({
+  description: z.string().optional(),
+  default: z.boolean().optional(),
+  source: AiProviderModelSourceSchema.optional(),
+  loaded: z.boolean().optional(),
+  dimensions: z.number().optional(),
+  space: z.string().optional(),
+}) satisfies z.ZodType<AiCapabilityModel> & {
+  readonly shape: Record<keyof AiCapabilityModel, z.ZodType>;
+};
+
+/** Zod v4 schema for an {@link AiCapabilityModelOption}. */
+export const AiCapabilityModelOptionSchema = AiCapabilityModelSchema.extend({
+  source: AiProviderModelSourceSchema,
+}) satisfies z.ZodType<AiCapabilityModelOption>;
+
+/** Zod v4 schema for {@link AiCapabilityModels}. */
+export const AiCapabilityModelsSchema = z.object({
+  capability: AiLadderCapabilitySchema,
+  provider: boundedId,
+  models: z.array(AiCapabilityModelOptionSchema).readonly(),
+  issues: z.array(AiProviderModelDiscoveryIssueSchema).readonly(),
+  checkedAt: z.string().max(MAX_ID_LEN).nullable(),
+}) satisfies z.ZodType<AiCapabilityModels> & {
+  readonly shape: Record<keyof AiCapabilityModels, z.ZodType>;
+};
+
+/** Zod v4 schema for the input to the capability model discovery procedures. */
+export const AiCapabilityModelsInputSchema = z.strictObject({
+  capability: AiLadderCapabilitySchema,
+  provider: trimmedLadderId,
+});
+
+/** Zod v4 schema for an {@link AiCapabilityLadderWrite} payload with the same strict ladder rules as chat. */
+export const AiCapabilityLadderWriteSchema = AiLadderWriteSchema.extend({
+  capability: AiLadderCapabilitySchema,
+}) satisfies z.ZodType<AiCapabilityLadderWrite, AiCapabilityLadderWrite> & {
+  readonly shape: Record<keyof AiCapabilityLadderWrite, z.ZodType>;
+};
+
+/** Zod v4 schema for an {@link AiCapabilityState}. */
+export const AiCapabilityStateSchema = z.object({
+  editable: z.boolean(),
+  effective: AiModelOverrideSchema.nullable(),
+  effectiveStatus: AiRouteStateSchema.optional(),
+  override: AiModelOverrideSchema.nullable(),
+  providers: z.array(AiCapabilityProviderStatusSchema),
+  catalog: z.array(AiCapabilityModelSchema),
+  routes: z.array(AiLadderRouteStatusSchema),
+  ladder: AiLadderStateSchema.optional(),
+}) satisfies z.ZodType<AiCapabilityState> & {
+  readonly shape: Record<keyof AiCapabilityState, z.ZodType>;
 };
 
 /** Zod v4 schema for an {@link AiSettingsSnapshot}. */
@@ -673,6 +764,12 @@ export const AiSettingsSnapshotSchema = z.object({
   ladderSettings: AiLadderStateSchema.optional(),
   modelSettings: AiModelSettingsSchema.optional(),
   voiceSettings: AiVoiceSettingsSnapshotSchema.optional(),
+  capabilities: z
+    .object({
+      embedding: AiCapabilityStateSchema.optional(),
+      image: AiCapabilityStateSchema.optional(),
+    })
+    .optional(),
   updatedAt: z.string().max(MAX_ID_LEN),
 }) satisfies z.ZodType<AiSettingsSnapshot> & {
   readonly shape: Record<keyof AiSettingsSnapshot, z.ZodType>;

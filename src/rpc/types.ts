@@ -1,6 +1,9 @@
 import type { AnyTRPCRouter, inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { z } from "zod";
 import type {
+  AiCapabilityLadderWrite,
+  AiCapabilityModels,
+  AiLadderCapability,
   AiLadderWrite,
   AiModelEnabledWrite,
   AiModelOverride,
@@ -147,6 +150,30 @@ export interface AiSettingsTrpcClientLike {
       resetOverride: {
         /** Clears the voice override and resolves to the updated {@link AiSettingsSnapshot}. */
         mutate(input?: void, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+      };
+    };
+    /** Optional nested sub-client for editing the embedding, image and transcription ladders. */
+    capabilities?: {
+      /** Mutation procedure saving or clearing one Capability Ladder. */
+      save: {
+        /** Saves the ladder and resolves to the updated {@link AiSettingsSnapshot}. */
+        mutate(input: AiCapabilityLadderWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+      };
+      /** Query procedure listing one provider's models for a capability. */
+      models: {
+        /** Resolves to the models and discovery metadata. */
+        query(
+          input: { capability: AiLadderCapability; provider: string },
+          opts?: TrpcCallOptions,
+        ): Promise<AiCapabilityModels>;
+      };
+      /** Mutation procedure refreshing one provider's models for a capability. */
+      refreshModels: {
+        /** Refreshes live discovery and resolves to {@link AiCapabilityModels}. */
+        mutate(
+          input: { capability: AiLadderCapability; provider: string },
+          opts?: TrpcCallOptions,
+        ): Promise<AiCapabilityModels>;
       };
     };
   };

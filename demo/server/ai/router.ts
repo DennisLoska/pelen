@@ -118,6 +118,51 @@ export function buildRouter(
         },
       ],
     })
+    // Two builds of one model share an Embedding Space, so they can back each other up on one ladder.
+    .embedding({
+      models: [
+        {
+          provider: local.id,
+          id: "pelenloth-embed-small",
+          label: "Pelenloth Local Embed Small",
+          description: "Fast deterministic offline demo embeddings.",
+          dimensions: 64,
+          default: true,
+        },
+        {
+          provider: local.id,
+          id: "pelenloth-embed-small-q8",
+          label: "Pelenloth Local Embed Small Q8",
+          description: "Quantized build of Embed Small in the same Embedding Space.",
+          dimensions: 64,
+          space: "pelenloth-embed-small",
+        },
+        {
+          provider: local.id,
+          id: "pelenloth-embed-large",
+          label: "Pelenloth Local Embed Large",
+          description: "Longer vectors in their own Embedding Space; switching needs a new index.",
+          dimensions: 256,
+        },
+      ],
+    })
+    .image({
+      models: [
+        {
+          provider: local.id,
+          id: "pelenloth-image-fast",
+          label: "Pelenloth Local Image Fast",
+          description: "Fast offline demo image model.",
+          default: true,
+        },
+        {
+          provider: local.id,
+          id: "pelenloth-image-detailed",
+          label: "Pelenloth Local Image Detailed",
+          description: "Detailed offline demo image model.",
+        },
+      ],
+    })
     .build();
 
   const defaultJudgeRoute = { provider: local.id, model: local.defaultModel };

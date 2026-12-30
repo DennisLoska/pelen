@@ -57,7 +57,8 @@ export interface ChatVoiceFeatureOptions<Ctx = undefined> {
   allowedMimeTypes?: readonly string[];
   /**
    * Resolves an explicit transcription route per principal. When omitted and `aiSettingsFeature`
-   * is mounted on the same Router with `voice` enabled, follows the principal's persisted voice override.
+   * is mounted on the same Router, follows the principal's persisted voice override (`voice`), then
+   * their saved transcription ladder (`capabilities.transcription`).
    * @default undefined
    */
   route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
@@ -368,12 +369,11 @@ export function chatFeature<Ctx = undefined>(
             "chatFeature({ voice }) needs a router or voice.transcriber: pass createPelenServer({ router }), chatFeature({ router }), or chatFeature({ voice: { transcriber } }).",
           );
         }
-        const settings = env.settings;
-        const voiceRoute =
-          voiceConfig.route ??
-          (settings?.getVoiceOverride !== undefined && settings.router === transcriber
-            ? (ctx: Ctx) => settings.getVoiceOverride!(ctx)
-            : undefined);
+        // An explicit `voice.route` replaces everything the settings feature would resolve.
+        const settings =
+          voiceConfig.route === undefined && env.settings?.router === transcriber ? env.settings : undefined;
+        const voiceRoute = voiceConfig.route ?? settings?.getVoiceOverride;
+        const voiceRoutes = settings?.getTranscriptionRoutes;
         const transcribeContentTypes = acceptedTranscribeContentTypes(voiceConfig.allowedMimeTypes);
         const reportTranscribeError = (err: unknown, ctx: Ctx | undefined): void =>
           env.report(err, { feature: "chat", ctx });
@@ -393,6 +393,7 @@ export function chatFeature<Ctx = undefined>(
                 ? { allowedMimeTypes: voiceConfig.allowedMimeTypes }
                 : {}),
               ...(voiceRoute !== undefined ? { route: voiceRoute } : {}),
+              ...(voiceRoutes !== undefined ? { routes: voiceRoutes } : {}),
               ...(voiceConfig.timeoutMs !== undefined ? { timeoutMs: voiceConfig.timeoutMs } : {}),
               onError: reportTranscribeError,
             }),

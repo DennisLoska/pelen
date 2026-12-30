@@ -264,6 +264,18 @@ function respond({ route, request, signal }: TransportRequest): Completion {
   };
 }
 
+/** Hashes words into a unit vector, so texts that share words are close to each other. */
+function embedText(text: string, length: number): number[] {
+  const vector = new Array<number>(length).fill(0);
+  for (const word of text.toLowerCase().match(/[\p{L}\d]+/gu) ?? [text]) {
+    let hash = 0;
+    for (const char of word) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+    vector[hash % length]! += 1;
+  }
+  const norm = Math.hypot(...vector);
+  return vector.map((value) => value / norm);
+}
+
 export function createLocalDemoProvider() {
   const transport: Transport = {
     async listModels() {
@@ -288,6 +300,14 @@ export function createLocalDemoProvider() {
         text: "Show my overdue tasks",
         language: req.language ?? "en",
         durationSec: 1.4,
+      };
+    },
+    async embed(req) {
+      req.signal.throwIfAborted();
+      const length = req.dimensions ?? (req.route.model === "pelenloth-embed-large" ? 256 : 64);
+      return {
+        embeddings: req.input.map((text) => embedText(text, length)),
+        usage: { inputTokens: Math.ceil(req.input.join("").length / 4), outputTokens: 0 },
       };
     },
     async *stream(req): AsyncIterable<StreamEvent> {

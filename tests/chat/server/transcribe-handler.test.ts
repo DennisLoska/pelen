@@ -349,4 +349,30 @@ describe("createChatTranscribeHandler", () => {
     });
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it("falls back along `routes` when `route` pins nothing", async () => {
+    const openaiRoute = { provider: "openai", model: "test-model" };
+    const geminiRoute = { provider: "gemini", model: "test-model" };
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("openai", [reply.transcript("fallback"), reply.transcript("pinned"), reply.transcript("default")]),
+        scriptedProvider("gemini", [fail.rateLimited()]),
+      ],
+    });
+    let pinned: typeof openaiRoute | null = null;
+    const routes = vi.fn((): typeof openaiRoute[] | null => [geminiRoute, openaiRoute]);
+    const handler = createChatTranscribeHandler({ transcriber: t.router, route: () => pinned, routes });
+    const send = async () =>
+      ((await (await handler(multipartReq(new File([SAMPLE_AUDIO], "a.wav", { type: "audio/wav" })))).json()) as { text: string }).text;
+
+    expect(await send()).toBe("fallback");
+    pinned = openaiRoute;
+    expect(await send()).toBe("pinned");
+    expect(routes).toHaveBeenCalledOnce();
+    pinned = null;
+    routes.mockReturnValue(null);
+    expect(await send()).toBe("default");
+    t.verify();
+    expect(() => createChatTranscribeHandler({ transcriber: t.router, routes: [] as never })).toThrow(TypeError);
+  });
 });

@@ -56,13 +56,13 @@ _Considered_: Global ladder, mini-ladder, modality chain.
 
 ### Ladder Override
 
-A persisted, principal-scoped Route Ladder stored via `AiLadderStore` that supersedes the deployment Ladder for automatic chat routing until reset.
+A persisted, principal-scoped Route Ladder stored via `AiLadderStore` that supersedes the deployment Ladder for automatic chat routing until reset. Embedding, image and transcription each have their own, saved for one Capability Ladder at a time.
 
 _Considered_: Cascade override, default-model override.
 
 ### Ladder Store
 
-A database-agnostic persistence seam (`AiLadderStore`) that persists a principal's Route Ladder. Ladder editing is disabled by default until a store is supplied; `memoryLadderStore` is an opt-in, single-tenant in-memory implementation that shares one state across all principals, while multi-tenant apps supply a custom principal-keyed `AiLadderStore`. `read(ctx)` loads the saved ladder and revision, and `compareAndSet(ctx, input)` applies an update against the expected revision.
+A database-agnostic persistence seam (`AiLadderStore`) that persists a principal's Route Ladder. Ladder editing is disabled by default until a store is supplied; `memoryLadderStore` is an opt-in, single-tenant in-memory implementation that shares one state across all principals, while multi-tenant apps supply a custom principal-keyed `AiLadderStore`. `read(ctx)` loads the saved ladder and revision, and `compareAndSet(ctx, input)` applies an update against the expected revision. One store instance holds one ladder per principal, so each AI Capability needs its own (`capabilityLadders`).
 
 _Considered_: Ladder repository, route store, ladder persistence backend.
 
@@ -153,6 +153,12 @@ _Considered_: Adapter, dialect.
 A kind of AI work with its own models and its own Capability Ladder: `AiCapability` is `"chat"`, `"embedding"`, `"image"` or `"transcription"`. Distinct from Capability, which is a feature of one route.
 
 _Considered_: Modality, task type, service.
+
+### Capability State
+
+The settings of one AI Capability in a shape shared by all four (`AiCapabilityState`): effective route, override, providers, models, active steps and editable ladder. `capabilityState(snapshot, capability)` projects it from an AI Settings Snapshot; chat and transcription are derived from existing fields, embedding and image are sent as `capabilities`.
+
+_Considered_: Capability card data, capability snapshot, modality settings.
 
 ### Embedding Space
 
@@ -540,19 +546,19 @@ _Considered_: Agent loop.
 
 ### AI Settings Snapshot
 
-A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder (unique provider IDs in first-appearance order), optional per-step availability on the active Route Ladder (`ladderRoutes`: `AiLadderRouteStatus[]`), optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), optional speech-to-text voice transcription state (`voiceSettings`: `AiVoiceSettingsSnapshot`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route's own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider's default model.
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder (unique provider IDs in first-appearance order), optional per-step availability on the active Route Ladder (`ladderRoutes`: `AiLadderRouteStatus[]`), optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), optional speech-to-text voice transcription state (`voiceSettings`: `AiVoiceSettingsSnapshot`), optional embedding and image Capability State (`capabilities`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route's own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider's default model.
 
 _Considered_: AI config payload, router status snapshot.
 
 ### AI Settings Service
 
-The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, discovering Eligible Models and managing Disabled Models (`models`), optionally managing Ladder Overrides (`ladder`), and optionally managing Voice Overrides (`voice`).
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, discovering Eligible Models and managing Disabled Models (`models`), optionally managing Ladder Overrides (`ladder`), optionally managing Voice Overrides (`voice`), and optionally managing the embedding, image and transcription Capability Ladders (`capabilities`).
 
 _Considered_: AI config service, override manager.
 
 ### AI Settings Client
 
-The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Eligible Model discovery and enable/disable methods (`models`), optional Route Ladder methods (`ladder`), and optional Voice Override methods (`voice`).
+The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Eligible Model discovery and enable/disable methods (`models`), optional Route Ladder methods (`ladder`), optional Voice Override methods (`voice`), and optional Capability Ladder methods (`capabilities`).
 
 _Considered_: AI config client, settings adapter.
 
@@ -1081,7 +1087,7 @@ _Considered_: Base URL, API root, endpoint prefix.
 
 ### Endpoint Helpers
 
-The `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes; `aiSettingsLadderEndpoints` derives the `ladder` and `models` paths and `aiSettingsModelsEndpoint` derives the `models` path from an AI Settings endpoint in `@pelen/kit/chat`. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints`.
+The `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes; `aiSettingsLadderEndpoints` derives the `ladder` and `models` paths and `aiSettingsModelsEndpoint` and `aiSettingsCapabilitiesEndpoint` derive the `models` and `capabilities` paths from an AI Settings endpoint in `@pelen/kit/chat`. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints`.
 
 _Considered_: Route constants, URL builders, client routes.
 

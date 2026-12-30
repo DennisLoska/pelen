@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
   aiSettingsLadderEndpoints,
+  aiSettingsCapabilitiesEndpoint,
   aiSettingsModelsEndpoint,
   chatEndpoints,
   sseTransport,
@@ -169,6 +170,13 @@ describe("aiSettingsModelsEndpoint", () => {
   it("keeps the model surfaces optional", () => {
     expectTypeOf<AiSettingsSnapshot["modelSettings"]>().toEqualTypeOf<AiModelSettings | undefined>();
     expectTypeOf<AiSettingsClient["models"]>().toEqualTypeOf<AiModelsClient | undefined>();
+  });
+});
+
+describe("aiSettingsCapabilitiesEndpoint", () => {
+  it("derives the capabilities endpoint and rejects invalid input", () => {
+    expect(aiSettingsCapabilitiesEndpoint("/api/ai/settings/")).toBe("/api/ai/settings/capabilities");
+    expect(() => aiSettingsCapabilitiesEndpoint("/api/ai/settings?x=1")).toThrow(TypeError);
   });
 });
 

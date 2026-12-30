@@ -8,7 +8,7 @@ import { createLocalDemoProvider } from "../../demo/server/ai/local-provider.ts"
 import { buildRouter } from "../../demo/server/ai/router.ts";
 import { openDatabase } from "../../demo/server/db/database.ts";
 import {
-  createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteDisabledModelStore, createSqliteEvalStore,
+  createSqliteCapabilityLadderStore, createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteDisabledModelStore, createSqliteEvalStore,
   createSqliteLadderStore, createSqliteOverrideStore, createSqliteUsageLedger, createSqliteVoiceOverrideStore,
 } from "../../demo/server/db/pelen-stores.ts";
 import { createTodoRepo } from "../../demo/server/db/todo-repo.ts";
@@ -181,6 +181,75 @@ describe("kit store seams", () => {
     });
     await session((db) => {
       expect(createSqliteVoiceOverrideStore<undefined>(db).getOverride(undefined)).toEqual(voiceRoute);
+    });
+  });
+
+  it("keeps Capability Ladders per principal and capability across a reopen and adds the table on upgrade", async () => {
+    type Ctx = { user: string };
+    const image = [{ provider: "pelenloth-local", model: "pelenloth-image-detailed" }];
+    const embedding = [{ provider: "pelenloth-local", model: "pelenloth-embed-small-q8" }];
+    const storeOf = (db: Awaited<ReturnType<typeof openDatabase>>, capability: "embedding" | "image") =>
+      createSqliteCapabilityLadderStore<Ctx>(db, capability, { principal: (ctx) => ctx.user });
+    const alice = { user: "alice" };
+    const revision = await session(async (db) => {
+      const saved = await storeOf(db, "image").compareAndSet(alice, { expectedRevision: "0", routes: image });
+      if (!saved.ok) throw new Error("not saved");
+      expect((await storeOf(db, "image").compareAndSet(alice, { expectedRevision: "0", routes: null })).ok).toBe(false);
+      return saved.value.revision;
+    });
+    await session(async (db) => {
+      expect(await storeOf(db, "image").read(alice)).toEqual({ revision, routes: image });
+      expect(await storeOf(db, "embedding").read(alice)).toEqual({ revision: "0", routes: null });
+      expect(await storeOf(db, "image").read({ user: "bob" })).toEqual({ revision: "0", routes: null });
+      expect((await storeOf(db, "embedding").compareAndSet(alice, { expectedRevision: "0", routes: embedding })).ok).toBe(true);
+      expect((await storeOf(db, "image").compareAndSet(alice, { expectedRevision: revision, routes: null })).ok).toBe(true);
+    });
+    await session(async (db) => {
+      expect((await storeOf(db, "image").read(alice)).routes).toBeNull();
+      expect((await storeOf(db, "embedding").read(alice)).routes).toEqual(embedding);
+      createSqliteOverrideStore<undefined>(db).setOverride(undefined, embedding[0]);
+    });
+
+    // Simulate an older DB created before ai_capability_ladders existed
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE ai_capability_ladders");
+    raw.close();
+    for (const pass of [1, 2]) {
+      await session(async (db) => {
+        expect(createSqliteOverrideStore<undefined>(db).getOverride(undefined)).toEqual(embedding[0]);
+        const store = storeOf(db, "embedding");
+        const { revision: current, routes } = await store.read(alice);
+        expect(routes).toEqual(pass === 1 ? null : embedding);
+        expect((await store.compareAndSet(alice, { expectedRevision: current, routes: embedding })).ok).toBe(true);
+      });
+    }
+  });
+
+  it("serves embeddings offline through a saved Capability Ladder", async () => {
+    await session(async (db) => {
+      const { router } = buildRouter(db, {});
+      const service = createAiSettingsService<undefined>({
+        router,
+        capabilityLadders: {
+          embedding: createSqliteCapabilityLadderStore<undefined>(db, "embedding"),
+          image: createSqliteCapabilityLadderStore<undefined>(db, "image"),
+        },
+      });
+      const q8 = { provider: "pelenloth-local", model: "pelenloth-embed-small-q8" };
+      const small = { ...q8, model: "pelenloth-embed-small" };
+      const saved = await service.capabilities!.save(undefined, {
+        capability: "embedding", expectedRevision: "0", routes: [q8, small],
+      });
+      expect(saved.capabilities?.embedding?.effective).toEqual(q8);
+      expect(saved.capabilities?.image?.effective?.model).toBe("pelenloth-image-fast");
+      const result = await router.embed({
+        input: ["review the launch copy", "review launch copy", "water the plants"],
+        routes: await service.capabilities!.resolveRoutes(undefined, "embedding"),
+      });
+      expect(result).toMatchObject({ route: q8, dimensions: 64, space: small.model });
+      const dot = (x: readonly number[], y: readonly number[]) => x.reduce((sum, value, i) => sum + value * y[i], 0);
+      const [query, near, far] = result.embeddings;
+      expect(dot(query, near)).toBeGreaterThan(dot(query, far));
     });
   });
 

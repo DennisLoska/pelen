@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aiSettingsCapabilitiesEndpoint,
   aiSettingsLadderEndpoints,
   aiSettingsModelsEndpoint,
   aiSettingsVoiceEndpoint,
@@ -26,7 +27,7 @@ describe("server manifest vs client Endpoint Helpers", () => {
         basePath,
         router: offlineRouter(),
         chat: chatFeature({ attachments: { principal: () => "user-1" }, voice: true }),
-        settings: aiSettingsFeature({ ladder: true, voice: true }),
+        settings: aiSettingsFeature({ ladder: true, voice: true, capabilities: { embedding: true } }),
         system: systemFeature({ sampler: fakeSampler() }),
         eval: evalFeature({ engine: fakeEvalEngine().engine }),
       });
@@ -58,6 +59,8 @@ describe("server manifest vs client Endpoint Helpers", () => {
         ],
         // Voice settings override route is optional in the server; mount it with `aiSettingsFeature({ voice })`.
         "chat.aiSettingsVoice": [["settings", aiSettingsVoiceEndpoint(c.aiSettings)]],
+        // Capability Ladder route is optional in the server; mount it with `aiSettingsFeature({ capabilities })`.
+        "chat.aiSettingsCapabilities": [["settings", aiSettingsCapabilitiesEndpoint(c.aiSettings)]],
         "system.snapshot": [["system", s.snapshot]],
         "system.stream": [["system", s.stream]],
         "eval.base": [["eval", `${e.base}/*`]],
@@ -73,6 +76,7 @@ describe("server manifest vs client Endpoint Helpers", () => {
           "chat.aiSettingsModels",
           "chat.aiSettingsLadder",
           "chat.aiSettingsVoice",
+          "chat.aiSettingsCapabilities",
           ...Object.keys(s).map((k) => `system.${k}`),
           ...Object.keys(e).map((k) => `eval.${k}`),
         ].sort(),

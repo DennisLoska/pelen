@@ -45,6 +45,8 @@ export {
   AiSettingsError,
   buildAiSettingsSnapshot,
   createAiSettingsService,
+  type AiCapabilitiesService,
+  type AiCapabilityLadderStores,
   type AiChatRouting,
   type AiLadderService,
   type AiModelsService,
@@ -55,6 +57,7 @@ export {
   type CreateAiSettingsServiceOptions,
 } from "./ai-settings-service.js";
 export {
+  createAiSettingsCapabilitiesHandler,
   createAiSettingsHandler,
   createAiSettingsLadderHandlers,
   createAiSettingsModelsHandler,

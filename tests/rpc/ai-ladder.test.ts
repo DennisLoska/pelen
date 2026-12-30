@@ -6,7 +6,7 @@ import type {
   AiSettingsSnapshot,
 } from "../../src/chat/protocol.js";
 import type { AiLadderStore, AiSettingsService } from "../../src/chat/server/index.js";
-import { parseLadderWrite } from "../../src/chat/server/ai-settings-service.js";
+import { parseLadderWrite } from "../../src/chat/server/ai-settings-shared.js";
 import {
   AiLadderRouteStatusSchema,
   AiLadderStateSchema,
