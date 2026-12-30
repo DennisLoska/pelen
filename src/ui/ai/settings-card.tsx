@@ -95,12 +95,19 @@ function SettingsCardChevron(): JSX.Element {
 interface SettingsCardBodyProps {
   defaultContentClass?: string;
   contentClass?: string;
+  onOpened: () => void;
   children?: JSX.Element;
 }
 
 function SettingsCardBody(props: SettingsCardBodyProps): JSX.Element {
   const context = useCollapsibleContext();
   let contentEl: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    if (context.isOpen()) {
+      props.onOpened();
+    }
+  });
 
   createEffect(
     on(
@@ -148,26 +155,13 @@ function CollapsibleSettingsCard(props: CollapsibleSettingsCardProps): JSX.Eleme
     untrack(() => props.open ?? props.defaultOpen ?? true),
   );
 
-  createEffect(() => {
-    if (props.open === true) {
-      setHasOpened(true);
-    }
-  });
-
-  const handleOpenChange = (next: boolean): void => {
-    if (next && props.open === undefined) {
-      setHasOpened(true);
-    }
-    props.onOpenChange?.(next);
-  };
-
   return (
     <Collapsible
       class="min-w-0"
       forceMount={hasOpened()}
       open={props.open}
       defaultOpen={props.defaultOpen ?? true}
-      onOpenChange={handleOpenChange}
+      onOpenChange={props.onOpenChange}
     >
       <CardHeader class={props.headerClass}>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -200,6 +194,7 @@ function CollapsibleSettingsCard(props: CollapsibleSettingsCardProps): JSX.Eleme
       <SettingsCardBody
         defaultContentClass={props.defaultContentClass}
         contentClass={props.contentClass}
+        onOpened={() => setHasOpened(true)}
       >
         {props.children}
       </SettingsCardBody>

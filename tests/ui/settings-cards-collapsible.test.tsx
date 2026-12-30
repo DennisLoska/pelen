@@ -684,4 +684,48 @@ describe("Collapsible settings cards across all 7 cards", () => {
       expect(emptyPanel).toHaveAttribute("tabindex", "0");
     });
   });
+
+  it("preserves unsaved card state after a controlled open prop transitions from false to undefined", async () => {
+    const user = userEvent.setup();
+    const [lockedClosed, setLockedClosed] = createSignal(true);
+    const onSaveOverride = vi.fn();
+
+    render(() => (
+      <AiSettingsPanel
+        snapshot={fullSnapshot}
+        onSaveOverride={onSaveOverride}
+        cards={{
+          modelOverride: {
+            collapsible: true,
+            open: lockedClosed() ? false : undefined,
+          },
+        }}
+      />
+    ));
+
+    const overrideTrigger = screen.getByRole("button", { name: "Model override" });
+    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Search models" })).toBeNull();
+
+    // Release controlled open (false -> undefined): card opens via defaultOpen=true
+    setLockedClosed(false);
+    await waitFor(() => expect(overrideTrigger).toHaveAttribute("aria-expanded", "true"));
+
+    const pickerSearch = screen.getByRole("textbox", { name: "Search models" });
+    await user.type(pickerSearch, "gpt-mini");
+    await user.click(screen.getByText("gpt-mini"));
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+
+    // Collapse and re-expand: hasOpened must have latched so unsaved state survives
+    await user.click(overrideTrigger);
+    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(overrideTrigger);
+    expect(overrideTrigger).toHaveAttribute("aria-expanded", "true");
+
+    expect(screen.getByRole("textbox", { name: "Search models" })).toHaveValue("gpt-mini");
+    const saveBtn = screen.getByRole("button", { name: "Save Override" });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    expect(onSaveOverride).toHaveBeenCalledWith({ provider: "openai", model: "gpt-mini" });
+  });
 });
