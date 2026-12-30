@@ -1,8 +1,10 @@
 import {
+  INVALID_GEMINI_ID_HINT,
   capabilityModelOwners,
   defaultCapabilityModel,
   embeddingSpace,
   isPositiveInteger,
+  isUsableModelId,
   supportsCapability,
   unsupportedCapabilityError,
   validateCapabilityRoutes,
@@ -62,6 +64,7 @@ function selectRoute(
   model ??= steps.find((step) => step.provider === owner.id)?.model ?? defaultCapabilityModel(embedding, owner);
   if (model === undefined) throw new PelenError("route_unresolved", { hint: NO_EMBEDDING_MODEL_HINT });
   if (!isRouteId(model)) throw new PelenError("route_unresolved");
+  if (!isUsableModelId(owner, model)) throw new PelenError("invalid_request", { hint: INVALID_GEMINI_ID_HINT });
   return { provider: owner.id, model };
 }
 

@@ -37,7 +37,7 @@ const UNSUPPORTED_HINTS: Readonly<Record<LadderCapability, string>> = {
 export const MIXED_SPACE_HINT =
   "All embedding routes must share one Embedding Space. Use the same model on every step, or declare the same `space` and `dimensions` in embedding.models for identical model weights.";
 
-const INVALID_GEMINI_ID_HINT = "A Gemini model ID must look like \"<id>\" or \"models/<id>\".";
+export const INVALID_GEMINI_ID_HINT = "A Gemini model ID must look like \"<id>\" or \"models/<id>\".";
 
 export interface NormalizedCapabilityConfig {
   readonly capability: LadderCapability;
@@ -93,7 +93,7 @@ function canonicalId(provider: NormalizedProviderConfig, model: string): string 
 }
 
 /** Whether a Transport of `provider` accepts the model ID; only Gemini puts it into the request path. */
-function isUsableModelId(provider: NormalizedProviderConfig, model: string): boolean {
+export function isUsableModelId(provider: NormalizedProviderConfig, model: string): boolean {
   if (provider.kind !== "gemini") return true;
   try {
     normalizeGeminiModelId(model);

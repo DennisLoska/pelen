@@ -553,7 +553,8 @@ function providerDiscovery(
             provider.discoveryAdapters(key).map(adapter => queryAdapter(adapter, deadline.signal)),
           );
           // The native listing only enriches the embedding bucket, so it may not hold up a finished probe.
-          const grace = setTimeout(() => nativeAbort.abort(), NATIVE_GRACE_MS);
+          const useful = probes.some(probe => "models" in probe);
+          const grace = setTimeout(() => nativeAbort.abort(), useful ? NATIVE_GRACE_MS : 0);
           const native = await nativeListing.finally(() => clearTimeout(grace));
           const inventories = probes.flatMap(probe => "models" in probe ? [probe.models] : []);
           const issues = [...new Set(probes.flatMap(probe => "issue" in probe ? [probe.issue] : []))];

@@ -549,24 +549,21 @@ export function classifyDiscoveredModel(
   if (capability === "image" && metadata?.outputModalities?.some((entry) => normalizeToken(entry) === "image")) {
     return true;
   }
+  const kinds = [metadata?.type, metadata?.task, ...(metadata?.tasks ?? [])]
+    .flatMap((token) => (token === undefined ? [] : [normalizeToken(token)]));
+  // `{ type: "vlm", capabilities: { images: true } }` reads images; it does not generate them.
+  const readsImages = !kinds.some((token) => rules.tokens.has(token)) && kinds.some(isOtherKind);
+  const claims = (token: string): boolean =>
+    rules.tokens.has(token) && !(readsImages && (token === "image" || token === "images"));
   const flags = metadata?.capabilities;
   if (flags !== undefined && !Array.isArray(flags)) {
-    // `{ type: "vlm", capabilities: { images: true } }` reads images; it does not generate them.
-    const readsImages = metadata?.type !== undefined && isOtherKind(normalizeToken(metadata.type));
-    const values = Object.entries(flags).flatMap(([key, value]) => {
-      const token = normalizeToken(key);
-      const ambiguous = readsImages && (token === "image" || token === "images");
-      return rules.tokens.has(token) && !ambiguous && typeof value === "boolean" ? [value] : [];
-    });
+    const values = Object.entries(flags).flatMap(([key, value]) =>
+      claims(normalizeToken(key)) && typeof value === "boolean" ? [value] : []);
     if (values.length > 0) return values.includes(true);
   }
-  const tokens = [
-    metadata?.type,
-    metadata?.task,
-    ...(metadata?.tasks ?? []),
-    ...(Array.isArray(flags) ? (flags as readonly string[]) : []),
-  ].flatMap((token) => (token === undefined ? [] : [normalizeToken(token)]));
-  if (tokens.some((token) => rules.tokens.has(token))) return true;
+  const listed = Array.isArray(flags) ? (flags as readonly string[]).map(normalizeToken) : [];
+  const tokens = [...kinds, ...listed];
+  if (tokens.some(claims)) return true;
   if (tokens.some(isOtherKind)) return false;
   // Rerankers share family names with embedding models but return scores, not vectors.
   if (/rerank/i.test(model.id)) return false;

@@ -115,6 +115,19 @@ describe("LM Studio native discovery", () => {
     expect(chat.models.map((model) => model.source)).toEqual(["live"]);
   });
 
+  it("does not wait for the native API after a failed probe", async () => {
+    const router = createRouter({
+      providers: [lmstudio({
+        defaultModel: CHAT,
+        fetch: (input) => String(input).endsWith("/api/v1/models")
+          ? new Promise<Response>(() => undefined)
+          : Promise.resolve(new Response("{}", { status: 503 })),
+      })],
+    });
+    const { issues } = await router.modelSettings!.listProviderModels("lmstudio", { signal: AbortSignal.timeout(300) });
+    expect(issues).toEqual(["unavailable"]);
+  });
+
   it("reports the ladder, readiness and load state in status()", async () => {
     const t = build(page(CHAT), native);
     const status = await t.settings.embedding.status();
@@ -391,6 +404,9 @@ describe("classifyDiscoveredModel()", () => {
   it("reads every capability flag and output modality", () => {
     expect(classify("image", "m1", { capabilities: { image: false, image_generation: true } })).toBe(true);
     expect(classify("image", "m2", { type: "vlm", outputModalities: ["text", "image"] })).toBe(true);
+    expect(classify("image", "m4", { type: "image", capabilities: { image: false } })).toBe(false);
+    expect(classify("image", "m5", { task: "chat", capabilities: { images: true } })).toBe(false);
+    expect(classify("image", "m6", { type: "vlm", capabilities: ["images", "tools"] })).toBe(false);
     expect(classify("image", "flux-off", { capabilities: { image: false } })).toBe(false);
     expect(classify("embedding", "m3", { type: "llm", capabilities: { embedding: true } })).toBe(true);
   });

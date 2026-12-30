@@ -271,6 +271,17 @@ describe("embed() with Google Gemini", () => {
     expect(await t.router.embed({ input: Array.from({ length: 130 }, () => "text") })).not.toHaveProperty("usage");
   });
 
+  it("rejects a pinned invalid Gemini ID before any Attempt", async () => {
+    const http = createRecordingFetch([]);
+    const router = createRouter({
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", fetch: http.fetch })],
+      env: {},
+    });
+    await expect(embed(router, { provider: "gemini", model: "models/../../etc" }))
+      .rejects.toMatchObject({ code: "invalid_request" });
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("rejects model IDs that are not valid in a Gemini path", () => {
     const providers = [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "AIza-test" })];
     for (const model of ["models/../../etc", "models/", "foo?bar=1"]) {
