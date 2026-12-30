@@ -1,4 +1,6 @@
 import type {
+  AiCapabilityModel,
+  AiCapabilityState,
   AiCatalogModel,
   AiModelEnabledWrite,
   AiModelOverride,
@@ -83,6 +85,51 @@ export function managedModels(
   for (const row of catalog) add({ ...row, source: "catalog" });
   for (const route of [...settings.disabled, ...settings.inUse]) {
     add({ provider: route.provider, model: route.model, capabilities: [], source: "saved" });
+  }
+  return [...rows.values()];
+}
+
+/** Formats the active Route Ladder; steps name their model only when a provider repeats. */
+export function ladderSummary(snapshot: AiSettingsSnapshot): string {
+  const routes = snapshot.ladderRoutes;
+  if (
+    routes !== undefined &&
+    routes.length > 0 &&
+    new Set(routes.map((route) => route.provider)).size < routes.length
+  ) {
+    return routesSummary(routes);
+  }
+  return snapshot.ladder.join(" → ");
+}
+
+/** Formats every step with its provider and model. */
+export function routesSummary(routes: readonly AiModelOverride[]): string {
+  return routes.map((route) => `${route.provider}/${route.model}`).join(" → ");
+}
+
+/**
+ * Merges the models of a Capability State with models discovered since. The newer source wins for a
+ * model both know, for example when a local server has loaded it in the meantime. A model that was
+ * disabled after its discovery stays out, unless the state still lists it as an active step.
+ */
+export function capabilityCatalog(
+  state: AiCapabilityState,
+  updatedAt: string,
+  entryFor: (provider: string) => { result?: AiProviderModels },
+  disabled: readonly AiModelOverride[] = [],
+): AiCapabilityModel[] {
+  const hidden = new Set(disabled.map(routeKey));
+  const rows = new Map<string, AiCapabilityModel>(state.catalog.map((row) => [routeKey(row), row]));
+  for (const { id } of state.providers) {
+    const result = entryFor(id).result;
+    if (result === undefined) continue;
+    const newer = result.checkedAt !== null && Date.parse(result.checkedAt) >= Date.parse(updatedAt);
+    for (const option of result.models as readonly AiCapabilityModel[]) {
+      const key = routeKey(option);
+      const known = rows.get(key);
+      if (known === undefined && hidden.has(key)) continue;
+      rows.set(key, known === undefined ? option : newer ? { ...known, ...option, loaded: option.loaded } : known);
+    }
   }
   return [...rows.values()];
 }

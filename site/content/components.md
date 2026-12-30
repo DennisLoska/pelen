@@ -35,7 +35,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
 | **Layout** | `AppShell`, `AppHeader`, `TopNav`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
 | **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatSettingsPanel`, `ChatSettingsProvider`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
-| **AI Settings** | `AiSettingsPanel`, `VoiceSettingsCard`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
+| **AI Settings** | `AiSettingsPanel`, `AiCapabilityCard`, `VoiceSettingsCard`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
 | **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints`, `PelenUiProvider`, `usePelenUi`, `getPelenUiMessages`, `PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE` |
@@ -117,13 +117,36 @@ export function ReaderView() {
 }
 ```
 
+## Capability Settings
+
+`<AiCapabilityCard>` configures one AI Capability: `"chat"`, `"embedding"`, `"image"`, or `"transcription"`. Pass `capabilities` to `<AiSettingsPanel>` to render one card per capability in place of its active model, model picker, and ladder cards. Cards inside one panel, or cards that share a `controller`, load the settings only once.
+
+```tsx
+import { AiSettingsPanel } from "@pelen/kit/ui";
+
+export function ModelSettings() {
+  return (
+    <AiSettingsPanel
+      endpoint="/api/ai/settings"
+      capabilities={["chat", "embedding", "image"]}
+      capabilityCards={{ chat: { ladderDefaultOpen: true }, image: { sections: { providers: false } } }}
+    />
+  );
+}
+```
+
+- **Picking a model:** a chat or transcription pick becomes an override and pauses that ladder. An embedding or image pick becomes the first step of the capability's ladder.
+- **Re-indexing:** vectors from different Embedding Spaces cannot be compared. Picking an embedding model from another space opens a "Re-index required" confirmation and then replaces the whole ladder. Rebuild your index afterwards, for example from `onSaved`.
+- **Not loaded:** local models that LM Studio reports as downloaded but not in memory carry a "Not loaded" badge.
+- **Server:** enable the stores with `aiSettingsFeature({ capabilities })`. See [Chat](chat.md#embedding-image-and-transcription-ladders).
+
 ## Chat Settings & Voice Controls
 
 Wrap your workspace in `<ChatSettingsProvider>` (or pass a shared `createChatSettings()` controller) so `<ChatSettingsPanel>`, `<ChatLauncher>`, and every `<ChatPanel>` stay synchronized on three user-facing toggles persisted in `localStorage` under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY`:
 
 - **Floating chat button (`showFloatingButton`):** hides or shows `<ChatLauncher>` across pages.
 - **File uploads (`allowAttachments`):** enables or disables file attachment controls in `<ChatPanel>` and `<ChatComposer>`.
-- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled. Pass `collapsible`, `defaultOpen`, or per-card `SettingsCardConfig` overrides (`cards`) on `<AiSettingsPanel>`, `<ChatSettingsPanel>`, `<ModelManager>`, `<FallbackLadderEditor>`, or `<VoiceSettingsCard>` to make settings cards expandable and collapsible.
+- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled. Pass `collapsible`, `defaultOpen`, or per-card `SettingsCardConfig` overrides (`cards`) on `<AiSettingsPanel>`, `<ChatSettingsPanel>`, `<ModelManager>`, `<FallbackLadderEditor>`, `<AiCapabilityCard>`, or `<VoiceSettingsCard>` to make settings cards expandable and collapsible.
 
 ```tsx
 import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider, createVoiceController } from "@pelen/kit/ui";

@@ -1,5 +1,7 @@
 import * as ui from "../../dist/ui/index.js";
 import type {
+  AiCapabilityCardProps,
+  AiCapabilityCardSections,
   AiSettingsPanelProps,
   AiSettingsPanelSections,
   AppShellProps,
@@ -27,6 +29,7 @@ import type {
   DropdownMenuContentProps,
   FallbackLadderEditorProps,
   ModelManagerProps,
+  PelenUiAiCapabilityMessages,
   PelenUiChatSettingsMessages,
   PelenUiMessagesOverrides,
   PelenUiProviderProps,
@@ -40,6 +43,7 @@ import type {
   VoiceSettingsCardProps,
 } from "../../dist/ui/index.js";
 import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
+import type { AiCapability } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 describe("UI public API", () => {
@@ -81,6 +85,19 @@ describe("UI public API", () => {
     expect(typeof ui.VoiceSettingsCard).toBe("function");
     expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("controller");
     expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("voiceSettings");
+  });
+
+  it("exports the capability card, its props contract and its messages", () => {
+    expect(typeof ui.AiCapabilityCard).toBe("function");
+    expectTypeOf<AiCapabilityCardProps>().toExtend<SettingsCardConfig>();
+    expectTypeOf<AiCapabilityCardProps["capability"]>().toEqualTypeOf<AiCapability>();
+    expectTypeOf<AiCapabilityCardProps>().toHaveProperty("controller");
+    expectTypeOf<AiCapabilityCardProps>().toHaveProperty("snapshot");
+    expectTypeOf<AiCapabilityCardSections>().toHaveProperty("fallbackLadder");
+    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("capabilities");
+    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("capabilityCards");
+    expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("aiCapabilities");
+    expectTypeOf<PelenUiAiCapabilityMessages>().toHaveProperty("reindexTitle");
   });
 
   it("exports the Fallback Ladder Editor and its props contract", () => {

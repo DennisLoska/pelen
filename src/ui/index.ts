@@ -15,6 +15,7 @@ export {
   PelenUiProvider,
   getPelenUiMessages,
   usePelenUi,
+  type PelenUiAiCapabilityMessages,
   type PelenUiAiSettingsMessages,
   type PelenUiBuiltInLocale,
   type PelenUiChatMessages,
@@ -495,6 +496,11 @@ export {
   formatCooldownTime,
   type ProviderStatusListProps,
 } from "./ai/provider-status-list.js";
+export {
+  AiCapabilityCard,
+  type AiCapabilityCardProps,
+  type AiCapabilityCardSections,
+} from "./ai/ai-capability-card.js";
 export {
   AiSettingsPanel,
   type AiSettingsPanelProps,

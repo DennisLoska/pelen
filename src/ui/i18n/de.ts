@@ -1,3 +1,4 @@
+import type { AiCapability } from "../../chat/index.js";
 import type { PelenUiMessages } from "./types.js";
 
 function freezeMessages(messages: PelenUiMessages): PelenUiMessages {
@@ -6,6 +7,30 @@ function freezeMessages(messages: PelenUiMessages): PelenUiMessages {
   }
   return Object.freeze(messages);
 }
+
+const PREFIXES: Readonly<Record<AiCapability, string>> = {
+  chat: "Chat",
+  embedding: "Embedding",
+  image: "Bild",
+  transcription: "Transkriptions",
+};
+
+const DESCRIPTIONS: Readonly<Record<AiCapability, string>> = {
+  chat: "Beantwortet Chat-Nachrichten und andere Textanfragen.",
+  embedding: "Wandelt Text in Vektoren für Suche und Retrieval um.",
+  image: "Erzeugt Bilder aus Prompts.",
+  transcription: "Wandelt aufgenommene Sprache auf dem Server in Text um.",
+};
+
+const UNAVAILABLE: Readonly<Record<AiCapability, string>> = {
+  chat: "Aktivieren Sie aiSettingsFeature() auf dem Pelen-Server, um ein Chat-Modell auszuwählen.",
+  embedding:
+    "Aktivieren Sie aiSettingsFeature({ capabilities: { embedding: true } }) auf dem Pelen-Server, um ein Embedding-Modell auszuwählen.",
+  image:
+    "Aktivieren Sie aiSettingsFeature({ capabilities: { image: true } }) auf dem Pelen-Server, um ein Bild-Modell auszuwählen.",
+  transcription:
+    "Aktivieren Sie chatFeature({ voice: true }) und aiSettingsFeature({ voice: true }) auf dem Pelen-Server, um ein Transkriptions-Modell auszuwählen.",
+};
 
 /** Built-in German (`de`) message dictionary for `@pelen/kit/ui`. */
 export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
@@ -275,6 +300,46 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
       limit !== undefined ? `${remaining}/${limit} Tok.` : `${remaining} Tok. übrig`,
     credits: (formatted, count) => `${formatted} ${count === 1 ? "Credit" : "Credits"}`,
     balance: (amount) => `Guthaben ${amount}`,
+  },
+  aiCapabilities: {
+    title: (capability) => `${PREFIXES[capability]}-Modell`,
+    description: (capability) => DESCRIPTIONS[capability],
+    activeRoute: (capability) => `Aktive ${PREFIXES[capability]}-Route`,
+    noActiveRoute: (capability) => `Keine bereite ${PREFIXES[capability]}-Route`,
+    sourceSavedLadder: "Gespeicherte Kette",
+    providerStatus: (capability) => `Status der ${PREFIXES[capability]}-Anbieter`,
+    providerTabs: (capability) => `${PREFIXES[capability]}-Modellquellen`,
+    models: (capability) => `${PREFIXES[capability]}-Modelle`,
+    searchModels: (capability) => `${PREFIXES[capability]}-Modelle suchen`,
+    noModels: (capability) =>
+      `Für konfigurierte Anbieter sind keine ${PREFIXES[capability]}-Modelle verfügbar.`,
+    noModelsMatch: (capability) => `Keine passenden ${PREFIXES[capability]}-Modelle`,
+    modelsCount: (count) => `${count} ${count === 1 ? "Modell" : "Modelle"}`,
+    refreshModels: (capability, provider) =>
+      `${PREFIXES[capability]}-Modelle von ${provider} aktualisieren`,
+    saveModel: (capability) => `${PREFIXES[capability]}-Modell speichern`,
+    resetModel: (capability) => `${PREFIXES[capability]}-Modell auf Standard zurücksetzen`,
+    readOnly: (capability) => `Das ${PREFIXES[capability]}-Modell ist hier schreibgeschützt.`,
+    notLoaded: "Nicht geladen",
+    dimensions: (count) => `${count} ${count === 1 ? "Dimension" : "Dimensionen"}`,
+    reindexTitle: "Neuindizierung erforderlich",
+    reindexDescription: (model) =>
+      `${model} verwendet einen anderen Embedding-Raum. Seine Vektoren sind nicht mit den bereits gespeicherten vergleichbar. Die Suche funktioniert daher erst wieder, wenn der Index neu aufgebaut ist. Außerdem werden alle Schritte der aktuellen Embedding-Kette ersetzt.`,
+    reindexConfirm: "Kette ersetzen",
+    mixedSpaces:
+      "Die Kette konnte nicht gespeichert werden. Jeder Schritt muss ein zulässiges Modell im selben Embedding-Raum sein.",
+    unavailableTitle: (capability) => `Einstellungen für ${PREFIXES[capability]}-Modelle nicht verfügbar`,
+    unavailableDescription: (capability) => UNAVAILABLE[capability],
+    ladderTitle: (capability) => `${PREFIXES[capability]}-Fallback-Kette`,
+    ladderRoutes: (capability) => `${PREFIXES[capability]}-Fallback-Routen`,
+    ladderPaused: "Pausiert, solange ein Modell fixiert ist",
+    ladderEmpty: "Keine aktiven Schritte",
+    voicePinnedNotice: (model) =>
+      `Die Transkription ist auf ${model} fixiert. Sprach-Überschreibung entfernen, um diese Kette zu verwenden.`,
+    addStep: (capability) => `${PREFIXES[capability]}-Fallback-Schritt hinzufügen`,
+    saveLadder: (capability) => `${PREFIXES[capability]}-Kette speichern`,
+    discardLadder: (capability) => `Änderungen der ${PREFIXES[capability]}-Kette verwerfen`,
+    resetLadder: (capability) => `${PREFIXES[capability]}-Kette auf Standard zurücksetzen`,
   },
   voice: {
     title: "Sprache & Spracherkennung",

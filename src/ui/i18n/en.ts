@@ -1,3 +1,4 @@
+import type { AiCapability } from "../../chat/index.js";
 import type { PelenUiMessages } from "./types.js";
 
 function freezeMessages(messages: PelenUiMessages): PelenUiMessages {
@@ -6,6 +7,30 @@ function freezeMessages(messages: PelenUiMessages): PelenUiMessages {
   }
   return Object.freeze(messages);
 }
+
+const NAMES: Readonly<Record<AiCapability, string>> = {
+  chat: "Chat",
+  embedding: "Embedding",
+  image: "Image",
+  transcription: "Transcription",
+};
+
+const DESCRIPTIONS: Readonly<Record<AiCapability, string>> = {
+  chat: "Answers chat messages and other text requests.",
+  embedding: "Turns text into vectors for search and retrieval.",
+  image: "Generates images from prompts.",
+  transcription: "Turns recorded speech into text on your server.",
+};
+
+const UNAVAILABLE: Readonly<Record<AiCapability, string>> = {
+  chat: "Enable aiSettingsFeature() on your Pelen Server to choose a chat model.",
+  embedding:
+    "Enable aiSettingsFeature({ capabilities: { embedding: true } }) on your Pelen Server to choose an embedding model.",
+  image:
+    "Enable aiSettingsFeature({ capabilities: { image: true } }) on your Pelen Server to choose an image model.",
+  transcription:
+    "Enable chatFeature({ voice: true }) and aiSettingsFeature({ voice: true }) on your Pelen Server to choose a transcription model.",
+};
 
 /** Built-in English (`en`) message dictionary for `@pelen/kit/ui`. */
 export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
@@ -269,6 +294,44 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
       limit !== undefined ? `${remaining}/${limit} tok` : `${remaining} tok left`,
     credits: (formatted, count) => `${formatted} ${count === 1 ? "credit" : "credits"}`,
     balance: (amount) => `Balance ${amount}`,
+  },
+  aiCapabilities: {
+    title: (capability) => `${NAMES[capability]} model`,
+    description: (capability) => DESCRIPTIONS[capability],
+    activeRoute: (capability) => `Active ${capability} route`,
+    noActiveRoute: (capability) => `No ready ${capability} route`,
+    sourceSavedLadder: "Saved ladder",
+    providerStatus: (capability) => `${NAMES[capability]} provider status`,
+    providerTabs: (capability) => `${NAMES[capability]} model sources`,
+    models: (capability) => `${NAMES[capability]} models`,
+    searchModels: (capability) => `Search ${capability} models`,
+    noModels: (capability) => `No ${capability} models are available on configured providers.`,
+    noModelsMatch: (capability) => `No ${capability} models match`,
+    modelsCount: (count) => `${count} ${count === 1 ? "model" : "models"}`,
+    refreshModels: (capability, provider) => `Refresh ${capability} models from ${provider}`,
+    saveModel: (capability) => `Save ${capability} model`,
+    resetModel: (capability) => `Reset ${capability} model to defaults`,
+    readOnly: (capability) => `The ${capability} model is read-only here.`,
+    notLoaded: "Not loaded",
+    dimensions: (count) => `${count} ${count === 1 ? "dimension" : "dimensions"}`,
+    reindexTitle: "Re-index required",
+    reindexDescription: (model) =>
+      `${model} uses a different Embedding Space. Its vectors cannot be compared with the ones you already stored, so search stops working until you rebuild your index. This also replaces every step of the current embedding ladder.`,
+    reindexConfirm: "Replace ladder",
+    mixedSpaces:
+      "The ladder could not be saved. Every step must be an eligible model in the same Embedding Space.",
+    unavailableTitle: (capability) => `${NAMES[capability]} settings unavailable`,
+    unavailableDescription: (capability) => UNAVAILABLE[capability],
+    ladderTitle: (capability) => `${NAMES[capability]} fallback ladder`,
+    ladderRoutes: (capability) => `${NAMES[capability]} fallback routes`,
+    ladderPaused: "Paused while a model is pinned",
+    ladderEmpty: "No active steps",
+    voicePinnedNotice: (model) =>
+      `Transcription is pinned to ${model}. Clear the voice override to use this ladder.`,
+    addStep: (capability) => `Add ${capability} fallback step`,
+    saveLadder: (capability) => `Save ${capability} ladder`,
+    discardLadder: (capability) => `Discard ${capability} ladder changes`,
+    resetLadder: (capability) => `Reset ${capability} ladder to defaults`,
   },
   voice: {
     title: "Voice & Speech-to-Text",

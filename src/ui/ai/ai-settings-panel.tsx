@@ -2,6 +2,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  For,
   Match,
   on,
   onCleanup,
@@ -11,6 +12,7 @@ import {
   type JSX,
 } from "solid-js";
 import type {
+  AiCapability,
   AiLadderClient,
   AiModelOverride,
   AiModelsClient,
@@ -29,8 +31,9 @@ import {
   CardContent,
   CardHeader,
 } from "../primitives/card.js";
-import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
 import { Skeleton } from "../primitives/skeleton.js";
+import { ActiveModelAlert } from "./active-model-alert.js";
+import { AiCapabilityCard, type AiCapabilityCardProps } from "./ai-capability-card.js";
 import {
   createAiSettings,
   getAiSettingsErrorKind,
@@ -47,26 +50,15 @@ import {
   FallbackLadderEditor,
   type FallbackLadderEditorProps,
 } from "./fallback-ladder-editor.js";
-import { keepOrder, routeKey, selectableModels, type SelectableModel } from "./merge-models.js";
+import { ladderSummary } from "./merge-models.js";
 import { ModelManager, type ModelManagerProps } from "./model-manager.js";
 import { ModelPicker } from "./model-picker.js";
 import {
-  formatCooldownTime,
   ProviderRefreshButton,
   ProviderStatusList,
 } from "./provider-status-list.js";
-
-function ladderSummary(snapshot: AiSettingsSnapshot): string {
-  const routes = snapshot.ladderRoutes;
-  if (
-    routes !== undefined &&
-    routes.length > 0 &&
-    new Set(routes.map((route) => route.provider)).size < routes.length
-  ) {
-    return routes.map((route) => `${route.provider}/${route.model}`).join(" → ");
-  }
-  return snapshot.ladder.join(" → ");
-}
+import { createSelectableCatalog } from "./selectable-catalog.js";
+import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
 
 /** Controls which cards and editors {@link AiSettingsPanel} renders; every section defaults to `true`. */
 export interface AiSettingsPanelSections {
@@ -144,6 +136,22 @@ export interface AiSettingsPanelProps {
     | "onSaved"
     | "onReload"
   >;
+  /**
+   * Shows one {@link AiCapabilityCard} per listed AI Capability, in this order, instead of the
+   * `activeModel`, `modelOverride` and `fallbackLadder` cards. `modelManager` and `providers` stay.
+   * `sections.modelOverride` and `sections.fallbackLadder` still hide those parts of the chat card.
+   * All cards share the panel's snapshot and requests.
+   * @default undefined
+   * The panel shows only the chat cards.
+   */
+  capabilities?: readonly AiCapability[];
+  /**
+   * Extra props per capability card. With a controlled `snapshot`, set `client` to make an
+   * embedding, image or transcription card editable.
+   */
+  capabilityCards?: Partial<
+    Record<AiCapability, Omit<AiCapabilityCardProps, "capability" | "controller">>
+  >;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -160,6 +168,8 @@ export interface AiSettingsPanelProps {
  * @remarks In self-managed mode the panel creates its own {@link createAiSettings}
  * controller and loads the AI Settings Snapshot on mount. In controlled mode it uses the supplied
  * callbacks and Ladder client.
+ *
+ * Pass `capabilities` to configure chat, embedding, image and transcription models side by side.
  * @example
  * ```tsx
  * import { AiSettingsPanel, PelenApiProvider } from "@pelen/kit/ui";
@@ -179,6 +189,18 @@ export interface AiSettingsPanelProps {
  *   <AiSettingsPanel
  *     endpoint="https://example.com/api/ai-settings"
  *     onSaveOverride={(override) => console.log("pinned", override.provider, override.model)}
+ *   />
+ * );
+ * ```
+ * @example
+ * ```tsx
+ * import { AiSettingsPanel } from "@pelen/kit/ui";
+ *
+ * const view = (
+ *   <AiSettingsPanel
+ *     apiBase="/api"
+ *     capabilities={["chat", "embedding", "image"]}
+ *     capabilityCards={{ chat: { ladderDefaultOpen: true } }}
  *   />
  * );
  * ```
@@ -377,18 +399,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     const models = ctrl ? ctrl.models : props.modelsClient && controlledModels;
     return models !== undefined && !isModelsControllerUnsupported(models) ? models : undefined;
   };
-  createEffect(() => {
-    activeModels()?.ensure(activeSnapshot()?.providers.map((provider) => provider.id) ?? []);
-  });
-  const pickerCatalog = createMemo<SelectableModel[]>((previous) => {
-    const snapshot = activeSnapshot();
-    const models = activeModels();
-    if (snapshot === undefined) return [];
-    if (models === undefined) return snapshot.catalog;
-    return keepOrder(previous.map(routeKey), selectableModels(snapshot, (id) => models.entry(id)));
-  }, []);
-  const discovering = () =>
-    activeSnapshot()?.providers.some((provider) => activeModels()?.entry(provider.id).loading) ?? false;
+  const { catalog: pickerCatalog, discovering } = createSelectableCatalog(activeSnapshot, activeModels);
 
   const refreshHandler = (): (() => Promise<void>) | undefined => {
     if (!controller() && !props.onRefresh) {
@@ -396,6 +407,40 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     }
     return handleRefresh;
   };
+
+  const capabilities = createMemo(() => props.capabilities && [...new Set(props.capabilities)]);
+  const capabilityCards = createMemo(() => props.capabilityCards);
+  /** Lets every capability card use the panel's state, transports and callbacks. */
+  const sharedController: AiSettingsController = {
+    snapshot: activeSnapshot,
+    loading: isLoading,
+    error: hasError,
+    saving: isSaving,
+    refresh: handleRefresh,
+    save: handleSave,
+    reset: handleReset,
+    get ladder() {
+      const ctrl = controller();
+      return ctrl ? ctrl.ladder : props.ladderClient;
+    },
+    get models() {
+      return activeModels();
+    },
+    get voice() {
+      return controller()?.voice;
+    },
+    get capabilities() {
+      return controller()?.capabilities;
+    },
+    applySnapshot(snapshot) {
+      const ctrl = controller();
+      if (ctrl) ctrl.applySnapshot(snapshot);
+      else props.onLadderSaved?.(snapshot);
+    },
+  };
+  /** A capability card reports a failed change itself. */
+  const showsError = (): boolean =>
+    hasError() && (errorKind() === "load" || capabilities() === undefined);
 
   const cards = createMemo(() => props.cards);
   const modelManagerExtra = createMemo(() => props.modelManagerProps);
@@ -491,17 +536,9 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                 ? snap().providers.find((provider) => provider.id === snap().effective?.provider)
                 : undefined);
 
-            const isEffectiveUnavailable = (): boolean => {
-              if (snap().effective === null) {
-                return true;
-              }
-              const provider = effectiveStatus();
-              return provider !== undefined && provider.state !== "ready";
-            };
-
             return (
               <>
-                <Show when={hasError()}>
+                <Show when={showsError()}>
                   <Show
                     when={errorKind() === "load"}
                     fallback={
@@ -529,7 +566,51 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                   </Show>
                 </Show>
 
-                <Show when={showActiveModel()}>
+                <For each={capabilities()}>
+                  {(capability) => {
+                    const extra = () => capabilityCards()?.[capability];
+                    const hasOwnTarget = (): boolean =>
+                      extra()?.snapshot !== undefined ||
+                      extra()?.client !== undefined ||
+                      extra()?.endpoint !== undefined ||
+                      extra()?.apiBase !== undefined;
+                    return (
+                      <AiCapabilityCard
+                        {...(extra() ?? {})}
+                        capability={capability}
+                        controller={hasOwnTarget() ? undefined : sharedController}
+                        // Includes model changes that the server has not confirmed yet.
+                        snapshot={extra()?.snapshot ?? (props.snapshot && activeSnapshot())}
+                        onReload={
+                          extra()?.onReload ??
+                          (extra()?.snapshot === undefined &&
+                          props.snapshot !== undefined &&
+                          props.onRefresh !== undefined
+                            ? handleRefresh
+                            : undefined)
+                        }
+                        sections={{
+                          // The panel already lists the chat providers.
+                          ...(capability === "chat"
+                            ? {
+                                model: showModelOverride(),
+                                fallbackLadder: showFallbackLadder(),
+                                ...(showProviders() ? { providers: false } : {}),
+                              }
+                            : {}),
+                          ...extra()?.sections,
+                        }}
+                        collapsible={extra()?.collapsible ?? props.collapsible}
+                        defaultOpen={
+                          extra()?.defaultOpen ??
+                          (typeof props.defaultOpen === "boolean" ? props.defaultOpen : undefined)
+                        }
+                      />
+                    );
+                  }}
+                </For>
+
+                <Show when={capabilities() === undefined && showActiveModel()}>
                   <SettingsCard
                     defaultTitle={t().activeModelTitle}
                     defaultDescription={t().activeModelDescription}
@@ -562,37 +643,11 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                       </div>
                     </Show>
 
-                    <Show when={isEffectiveUnavailable()}>
-                      <Alert variant="destructive" class="border-warning/50 text-warning">
-                        <IconAlert size={16} />
-                        <AlertTitle>{t().activeModelUnavailableTitle}</AlertTitle>
-                        <AlertDescription>
-                          <Show
-                            when={snap().effective !== null || effectiveStatus() !== undefined}
-                            fallback={t().activeModelUnconfigured}
-                          >
-                            <Show
-                              when={effectiveStatus()?.cooldownUntil}
-                              fallback={t().activeModelUnavailable}
-                            >
-                              {(until) => (
-                                <>
-                                  {t().activeModelUnavailableUntilPrefix}
-                                  <time datetime={until()}>
-                                    {formatCooldownTime(until(), ui.formatLocale())}
-                                  </time>
-                                  {t().activeModelUnavailableUntilSuffix}
-                                </>
-                              )}
-                            </Show>
-                          </Show>
-                        </AlertDescription>
-                      </Alert>
-                    </Show>
+                    <ActiveModelAlert effective={snap().effective} status={effectiveStatus()} />
                   </SettingsCard>
                 </Show>
 
-                <Show when={showModelOverride()}>
+                <Show when={capabilities() === undefined && showModelOverride()}>
                   <SettingsCard
                     defaultTitle={
                       snap().ladderSettings === undefined
@@ -623,7 +678,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                   </SettingsCard>
                 </Show>
 
-                <Show when={showFallbackLadder() ? snap().ladderSettings : undefined}>
+                <Show when={capabilities() === undefined && showFallbackLadder() ? snap().ladderSettings : undefined}>
                   {(state) => (
                     <FallbackLadderEditor
                       state={state()}

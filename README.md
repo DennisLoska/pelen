@@ -215,7 +215,7 @@ export const handleChat = createChatHandler(chatOptions);
 | **LLM Router** (`@pelen/kit/ai`) | Route across OpenAI, Anthropic, Google Gemini, and OpenCode Go with quota-aware fallbacks, usage ledgers, tools, and agents. |
 | **Pelen Server** (`@pelen/kit/server`) | Mount chat, sessions, AI settings, telemetry, and evaluations behind one Fetch handler with unified `authorize` and Origin Guard. |
 | **Streaming Chat** (`@pelen/kit/chat`, `@pelen/kit/chat/server`) | Isomorphic SSE protocol, Fetch handlers, server-side sessions, file attachments, AI settings, and custom tool cards. |
-| **SolidJS UI & Themes** (`@pelen/kit/ui`, `@pelen/kit/themes`) | Accessible primitives, `<AppShell>`, chat and AI settings panels, `<EvalLab>`, 20 built-in themes, and Tailwind v4 integration. |
+| **SolidJS UI & Themes** (`@pelen/kit/ui`, `@pelen/kit/themes`) | Accessible primitives, `<AppShell>`, chat and AI settings panels, per-capability model cards (`<AiCapabilityCard>`), `<EvalLab>`, 20 built-in themes, and Tailwind v4 integration. |
 | **System Telemetry** (`@pelen/kit/system`, `@pelen/kit/system/server`) | Probe-driven samplers, HTTP/SSE handlers, isomorphic clients, and rolling metric history. |
 | **Evaluation Lab** (`@pelen/kit/eval`, `@pelen/kit/eval/server`) | Multimodal datasets, deterministic/LLM/VLM scorers, a concurrent run engine, SSE streaming, and comparison statistics. |
 | **Typed RPC** (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`) | Shared Zod v4 schemas, tRPC v11 router factories (`createEvalTrpcRouter`, `createPelenRouter`), typed clients, and Fetch/Hono adapters. |
@@ -397,7 +397,7 @@ Programmatic access via `listSkills()` and `getSkill("pelen-ui")` is exported fr
 
 ## Local Demo & Development
 
-From a repo clone, run the local demo app (**Pelenloth**, private and excluded from the npm tarball) to explore `<AppShell>`, 20 built-in themes, `<ChatPanel>` with custom cards and artifacts, `<AiSettingsPanel>`, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence.
+From a repo clone, run the local demo app (**Pelenloth**, private and excluded from the npm tarball) to explore `<AppShell>`, 20 built-in themes, `<ChatPanel>` with custom cards and artifacts, `<AiSettingsPanel>` with a card per AI capability, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence.
 
 ```bash
 npm run demo

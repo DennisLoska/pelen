@@ -48,12 +48,30 @@ export function SettingsView(props: { store: Workspace; voice?: VoiceController 
       <Tabs defaultValue="providers" class="min-w-0">
         <TabsList class="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="providers">AI Providers & Ladder</TabsTrigger>
+          <TabsTrigger value="capabilities">Capabilities</TabsTrigger>
           <TabsTrigger value="chat">Chat</TabsTrigger>
           <TabsTrigger value="usage">Usage & Cost</TabsTrigger>
           <TabsTrigger value="prompts">Prompts & Guardrails</TabsTrigger>
           <TabsTrigger value="skills">Pelen Skills</TabsTrigger>
         </TabsList>
         <TabsContent value="providers"><AiSettingsPanel collapsible /></TabsContent>
+        <TabsContent value="capabilities">
+          <p class="mb-4 text-sm text-muted-foreground">
+            Chat, embeddings, images and transcription each have their own models and fallback ladder, so changing one
+            never affects the others.
+          </p>
+          <AiSettingsPanel
+            collapsible
+            capabilities={["chat", "embedding", "image", "transcription"]}
+            sections={{ modelManager: false, providers: false }}
+            capabilityCards={{
+              chat: { sections: { providers: false } },
+              embedding: { sections: { providers: false } },
+              image: { sections: { providers: false } },
+              transcription: { sections: { providers: false } },
+            }}
+          />
+        </TabsContent>
         <TabsContent value="chat"><ChatSettingsPanel voiceController={props.voice} collapsible /></TabsContent>
         <TabsContent value="usage"><UsageCostPanel /></TabsContent>
         <TabsContent value="prompts">

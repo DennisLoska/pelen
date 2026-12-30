@@ -82,6 +82,8 @@ export interface LadderEditorLabels {
   discardButton?: string;
   /** Label for the reset-to-defaults button. */
   resetButton?: string;
+  /** Error shown when the server rejects the ladder. */
+  invalidWrite?: string;
 }
 
 /** Props for the internal capability-neutral {@link LadderEditorCore}. */
@@ -99,6 +101,11 @@ export interface LadderEditorCoreProps extends FallbackLadderEditorProps {
   /** Optional accessible and visible label overrides for capability-specific contexts. */
   labels?: LadderEditorLabels;
   /**
+   * Runs before a save (`routes`) or reset (`null`). Resolve to `false` to keep the draft and skip
+   * the request.
+   */
+  confirmSave?: (routes: readonly AiModelOverride[] | null) => boolean | Promise<boolean>;
+  /**
    * `"card"` wraps the editor in {@link SettingsCard}; `"embedded"` renders the body directly
    * for composition inside a collapsible capability card section.
    * @default "card"
@@ -108,9 +115,11 @@ export interface LadderEditorCoreProps extends FallbackLadderEditorProps {
 
 const statusVariants = { ready: "success", cooldown: "warning", unconfigured: "outline" } as const;
 
-type WriteFailure = "conflict" | "invalid" | "unavailable";
+/** Why a ladder write failed. */
+export type WriteFailure = "conflict" | "invalid" | "unavailable";
 
-function writeMessageFor(kind: WriteFailure, messages: PelenUiAiSettingsMessages): string {
+/** Returns the localized message for a failed ladder write. */
+export function writeMessageFor(kind: WriteFailure, messages: PelenUiAiSettingsMessages): string {
   switch (kind) {
     case "conflict":
       return messages.ladderWriteConflict;
@@ -185,7 +194,8 @@ function sameRoutes(a: readonly AiModelOverride[], b: readonly AiModelOverride[]
   );
 }
 
-function writeFailure(cause: unknown): WriteFailure {
+/** Classifies the error of a rejected ladder write. */
+export function writeFailure(cause: unknown): WriteFailure {
   if (typeof cause === "object" && cause !== null) {
     const { status, data } = cause as { status?: unknown; data?: { code?: unknown } };
     if (status === 409 || data?.code === "CONFLICT") return "conflict";
@@ -490,6 +500,11 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
   const save = async (routes: readonly AiModelOverride[] | null) => {
     const client = props.client;
     if (!client || saving()) return;
+    const expectedRevision = base().revision;
+    if (props.confirmSave) {
+      if (!(await props.confirmSave(routes))) return;
+      if (disposed || props.client !== client || saving()) return;
+    }
     const request = new AbortController();
     activeSave = request;
     setSaving(true);
@@ -497,7 +512,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
     const isCurrent = () => props.client === client && !request.signal.aborted;
     let snapshot: AiSettingsSnapshot;
     try {
-      snapshot = await client.save({ expectedRevision: base().revision, routes }, request.signal);
+      snapshot = await client.save({ expectedRevision, routes }, request.signal);
       if (!isCurrent()) return;
       if (!isAiSettingsSnapshot(snapshot)) throw new Error("Invalid AI settings response.");
     } catch (cause) {
@@ -1255,7 +1270,8 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
             {(kind) => (
               <div ref={(el) => { alert = el; }} role="alert" tabIndex={-1}
                 class="rounded-md border border-destructive/50 px-3 py-2 text-sm text-destructive focus-visible:outline-2 focus-visible:outline-ring">
-                {writeMessageFor(kind(), t())}
+                {(kind() === "invalid" ? props.labels?.invalidWrite : undefined) ??
+                  writeMessageFor(kind(), t())}
               </div>
             )}
           </Show>

@@ -544,16 +544,25 @@
     "name": "AiSettingsPanel",
     "export": "AiSettingsPanel",
     "category": "ai",
-    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; controlled via a snapshot or self-managed via an endpoint or client, with optional collapsible cards and per-card SettingsCardConfig overrides.",
+    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; pass capabilities to render one AiCapabilityCard per AI Capability instead of the chat-only cards; controlled via a snapshot or self-managed via an endpoint or client, with optional collapsible cards and per-card SettingsCardConfig overrides.",
     "usage": "import { AiSettingsPanel } from \"@pelen/kit/ui\";\n\n// Talks to createAiSettingsHandler() from \"@pelen/kit/chat/server\" (GET / PUT / DELETE).\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
     "propsInterface": "AiSettingsPanelProps"
+  },
+  {
+    "slug": "ai-capability-card",
+    "name": "AiCapabilityCard",
+    "export": "AiCapabilityCard",
+    "category": "ai",
+    "description": "Settings card for one AI Capability (chat, embedding, image, or transcription) with its active route, provider-tabbed model picker, provider status, and own collapsible fallback ladder; asks for a re-index confirmation before an embedding model from another Embedding Space replaces the ladder, badges local models that are not loaded, and shares one request between cards through a controller.",
+    "usage": "import { AiCapabilityCard, createAiSettings } from \"@pelen/kit/ui\";\n\n// Needs createAiSettingsCapabilitiesHandler() or aiSettingsFeature({ capabilities }) on the server.\nexport function ModelSettings() {\n  const settings = createAiSettings({ apiBase: \"/api\" });\n  return (\n    <div class=\"grid gap-6\">\n      <AiCapabilityCard capability=\"embedding\" controller={settings} />\n      <AiCapabilityCard capability=\"image\" controller={settings} collapsible />\n    </div>\n  );\n}",
+    "propsInterface": "AiCapabilityCardProps"
   },
   {
     "slug": "voice-settings-card",
     "name": "VoiceSettingsCard",
     "export": "VoiceSettingsCard",
     "category": "ai",
-    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT model list with Voice Overrides), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended), plus optional collapsible card disclosure via SettingsCardConfig.",
+    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT model list with Voice Overrides and an optional transcription fallback ladder), and Local in Browser (WebGPU/ONNX downloadable models with NVIDIA Parakeet TDT 0.6B v2 INT8 recommended), plus optional collapsible card disclosure via SettingsCardConfig.",
     "usage": "import { VoiceSettingsCard, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <VoiceSettingsCard controller={voice} />;\n}",
     "propsInterface": "VoiceSettingsCardProps"
   },

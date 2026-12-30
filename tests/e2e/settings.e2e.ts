@@ -1,3 +1,4 @@
+import { chooseOption } from "../../src/testing/ui-controls.js";
 import { expect, test } from "./fixture.js";
 
 test.use({ scenario: "default" });
@@ -407,4 +408,114 @@ test("collapses and expands settings cards across AI Providers & Ladder and Chat
   await voiceTrigger.click();
   await expect(voiceTrigger).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toBeVisible();
+});
+
+test("confirms a new Embedding Space and keeps the embedding and image ladders across a restart", async ({ page, open, restart, checkA11y }) => {
+  const capabilities = page.getByRole("tab", { name: "Capabilities", exact: true });
+  const embeddingRoute = page.getByText("pelenloth-local / pelenloth-embed-large", { exact: true });
+  const imageRoute = page.getByText("pelenloth-local / pelenloth-image-detailed", { exact: true });
+  const saveEmbedding = page.getByRole("button", { name: "Save embedding model" });
+  const dialog = page.getByRole("dialog", { name: "Re-index required" });
+  await open("settings");
+  await capabilities.click();
+
+  await expect(page.getByRole("tablist", { name: "Embedding model sources" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Image model sources" })).toBeVisible();
+
+  await page.getByRole("radio", { name: /Pelenloth Local Embed Large/ }).click();
+  await saveEmbedding.click();
+  await expect(dialog).toContainText("Pelenloth Local Embed Large uses a different Embedding Space");
+  await checkA11y("settings");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(embeddingRoute).toHaveCount(0);
+
+  await saveEmbedding.click();
+  await dialog.getByRole("button", { name: "Replace ladder" }).click();
+  await expect(embeddingRoute).toBeVisible();
+  // The save button is disabled now, so the focus moves to the route that changed.
+  await expect(page.locator(":focus")).toContainText("pelenloth-embed-large");
+
+  await page.getByRole("radio", { name: /Pelenloth Local Image Detailed/ }).click();
+  await page.getByRole("button", { name: "Save image model" }).click();
+  await expect(imageRoute).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  await restart("settings");
+  await capabilities.click();
+  await expect(embeddingRoute).toBeVisible();
+  await expect(imageRoute).toBeVisible();
+  await checkA11y("settings");
+});
+
+test("edits the embedding ladder without touching a pinned chat model or its ladder", async ({ page, open, restart, checkA11y, guard }) => {
+  const capabilities = page.getByRole("tab", { name: "Capabilities", exact: true });
+  // The refused save below is a deliberate 400.
+  guard.expectFailure("/api/ai/settings/capabilities");
+  const trigger = page.getByRole("button", { name: "Embedding fallback ladder" });
+  const steps = page.getByRole("list", { name: "Embedding fallback routes" }).getByRole("listitem");
+  const summary = page.getByText("pelenloth-local/pelenloth-embed-small → pelenloth-local/pelenloth-embed-small-q8");
+  await open("settings");
+  await capabilities.click();
+
+  await page.getByRole("button", { name: /pelenloth-fast-v1/ }).click();
+  await page.getByRole("button", { name: "Save Override" }).click();
+  await expect(page.getByText("Paused while a model is pinned")).toBeVisible();
+
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.click();
+  await expect(steps).toHaveCount(1);
+  const form = page.getByRole("group", { name: "Add embedding fallback step" });
+  const add = async (model: string) => {
+    await page.getByRole("button", { name: "Add embedding fallback step" }).click();
+    await chooseOption(form.getByRole("combobox", { name: "Model" }), model);
+    await form.getByRole("button", { name: "Add step" }).click();
+    await page.getByRole("button", { name: "Save embedding ladder" }).click();
+  };
+
+  // The server refuses a step from another Embedding Space, and the card says why.
+  await add("pelenloth-embed-large");
+  await expect(page.getByRole("alert")).toContainText("same Embedding Space");
+  await page.getByRole("button", { name: "Discard embedding ladder changes" }).click();
+  await expect(steps).toHaveCount(1);
+
+  await add("pelenloth-embed-small-q8");
+  await expect(summary).toBeVisible();
+  await expect(page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true })).toBeVisible();
+  await checkA11y("settings");
+
+  await restart("settings");
+  await capabilities.click();
+  await expect(summary).toBeVisible();
+  await trigger.click();
+  await page.getByRole("button", { name: "Reset embedding ladder to defaults" }).click();
+  await expect(steps).toHaveCount(1);
+  await expect(steps.first()).toContainText("pelenloth-local");
+  await page.getByRole("button", { name: "Reset to Defaults", exact: true }).click();
+  await expect(page.getByText("Paused while a model is pinned")).toHaveCount(0);
+});
+
+test("saves a speech-to-text ladder in the voice card", async ({ page, open, restart, checkA11y }) => {
+  const trigger = page.getByRole("button", { name: "Transcription fallback ladder" });
+  const steps = page.getByRole("list", { name: "Transcription fallback routes" }).getByRole("listitem");
+  await open("settings");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await trigger.click();
+  await expect(steps).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Add transcription fallback step" }).click();
+  const form = page.getByRole("group", { name: "Add transcription fallback step" });
+  await expect(form.getByRole("combobox", { name: "Model" })).toContainText("Pelenloth Local STT");
+  await form.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("button", { name: "Save transcription ladder" }).click();
+  await expect(page.getByText("Saved ladder", { exact: true })).toBeVisible();
+  await checkA11y("settings");
+
+  await restart("settings");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await trigger.click();
+  await expect(steps).toHaveCount(2);
+  await page.getByRole("button", { name: "Reset transcription ladder to defaults" }).click();
+  await expect(steps).toHaveCount(1);
+  await expect(page.getByText("Saved ladder", { exact: true })).toHaveCount(0);
 });

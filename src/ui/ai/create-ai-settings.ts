@@ -1,9 +1,14 @@
 import { createEffect, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 import {
+  aiSettingsCapabilitiesEndpoint,
   aiSettingsLadderEndpoints,
   aiSettingsModelsEndpoint,
   aiSettingsVoiceEndpoint,
   chatEndpoints,
+  type AiCapabilitiesClient,
+  type AiCapabilityLadderWrite,
+  type AiCapabilityModels,
+  type AiLadderCapability,
   type AiLadderClient,
   type AiModelOverride,
   type AiModelsClient,
@@ -15,8 +20,9 @@ import {
   type AiVoiceSettingsClient,
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
+import { httpCapabilitiesClient, requestSettingsJson } from "./capabilities-client.js";
 import { createModelsController, type AiModelsController } from "./create-models-controller.js";
-import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
+import { isAiCapabilityModels, isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Options for {@link createAiSettings}. */
 export type CreateAiSettingsOptions =
@@ -40,6 +46,12 @@ export type CreateAiSettingsOptions =
        * Derives the URL from the AI Settings endpoint.
        */
       voiceEndpoint?: string;
+      /**
+       * Endpoint override for the embedding, image and transcription ladders (`GET`/`PUT`/`POST`).
+       * @default undefined
+       * Derives the URL from the AI Settings endpoint.
+       */
+      capabilitiesEndpoint?: string;
       /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
       fetch?: typeof fetch;
       /**
@@ -66,6 +78,8 @@ export type CreateAiSettingsOptions =
       modelsEndpoint?: undefined;
       /** Not used when requests go through the client. */
       voiceEndpoint?: undefined;
+      /** Not used when requests go through the client. */
+      capabilitiesEndpoint?: undefined;
       /** Not used in client mode (`client` wins). */
       apiBase?: undefined;
     }
@@ -92,6 +106,12 @@ export type CreateAiSettingsOptions =
        * Derives the URL from the AI Settings endpoint.
        */
       voiceEndpoint?: string;
+      /**
+       * Endpoint override for the embedding, image and transcription ladders (`GET`/`PUT`/`POST`).
+       * @default undefined
+       * Derives the URL from the AI Settings endpoint.
+       */
+      capabilitiesEndpoint?: string;
       /** Custom `fetch` implementation. @default globalThis.fetch */
       fetch?: typeof fetch;
       /** Not used in API Base mode. */
@@ -133,6 +153,14 @@ export interface AiSettingsController {
    * the transport.
    */
   readonly voice?: AiVoiceSettingsClient;
+  /**
+   * Capability Ladder writes and model discovery for embedding, image and transcription
+   * (`.../capabilities`) when supported by the transport.
+   *
+   * A save that overlaps another write changes only the state of its own AI Capability. The
+   * controller then reads the snapshot once more after all writes have finished.
+   */
+  readonly capabilities?: AiCapabilitiesClient;
   /** Applies a valid AI Settings Snapshot and supersedes older pending refreshes. */
   applySnapshot(snapshot: AiSettingsSnapshot): void;
 }
@@ -166,6 +194,36 @@ export function getAiSettingsInternalActions(
   controller: AiSettingsController,
 ): AiSettingsInternalActions | undefined {
   return internalActions.get(controller);
+}
+
+/** Takes only the state of one AI Capability from `data`. */
+function withCapabilityFrom(
+  current: AiSettingsSnapshot,
+  data: AiSettingsSnapshot,
+  capability: AiLadderCapability,
+): AiSettingsSnapshot {
+  if (capability !== "transcription") {
+    return {
+      ...current,
+      capabilities: { ...current.capabilities, [capability]: data.capabilities?.[capability] },
+    };
+  }
+  const { voiceSettings } = current;
+  const next = data.voiceSettings;
+  if (voiceSettings === undefined || next === undefined) return { ...current, voiceSettings: next };
+  return {
+    ...current,
+    voiceSettings: {
+      ...voiceSettings,
+      routes: next.routes,
+      ladderRoutes: next.ladderRoutes,
+      ladderSettings: next.ladderSettings,
+      // Without a Voice Override, the ladder decides which route is effective.
+      ...(voiceSettings.override === null && next.override === null
+        ? { effective: next.effective, effectiveStatus: next.effectiveStatus }
+        : {}),
+    },
+  };
 }
 
 /**
@@ -247,11 +305,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         ladder: client.ladder,
         models: client.models,
         voice: client.voice,
+        capabilities: client.capabilities,
         endpoint: undefined,
         ladderUrl: undefined,
         modelsUrl: undefined,
         providerModelsUrl: undefined,
         voiceUrl: undefined,
+        capabilitiesUrl: undefined,
       };
     }
     const endpoints = opts?.ladderEndpoints;
@@ -260,11 +320,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       ladder: undefined,
       models: undefined,
       voice: undefined,
+      capabilities: undefined,
       endpoint: currentEndpoint(),
       ladderUrl: endpoints?.ladder,
       modelsUrl: endpoints?.models,
       providerModelsUrl: opts?.modelsEndpoint,
       voiceUrl: opts?.voiceEndpoint,
+      capabilitiesUrl: opts?.capabilitiesEndpoint,
     };
   };
   let activeTarget = readTarget();
@@ -308,11 +370,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       next.ladder !== activeTarget.ladder ||
       next.models !== activeTarget.models ||
       next.voice !== activeTarget.voice ||
+      next.capabilities !== activeTarget.capabilities ||
       next.endpoint !== activeTarget.endpoint ||
       next.ladderUrl !== activeTarget.ladderUrl ||
       next.modelsUrl !== activeTarget.modelsUrl ||
       next.providerModelsUrl !== activeTarget.providerModelsUrl ||
-      next.voiceUrl !== activeTarget.voiceUrl
+      next.voiceUrl !== activeTarget.voiceUrl ||
+      next.capabilitiesUrl !== activeTarget.capabilitiesUrl
     ) {
       activeTarget = next;
       abortRequests();
@@ -459,28 +523,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     });
   };
 
-  const readLadderJson = async (
+  const readLadderJson = (
     url: string,
     method: "GET" | "POST" | "PUT" | "DELETE",
     errorMessage: string,
     signal: AbortSignal | undefined,
     body?: unknown,
-  ): Promise<unknown> => {
-    const response = await fetchImpl(url, {
-      method,
-      signal,
-      ...(body === undefined
-        ? { headers: { accept: "application/json" } }
-        : {
-            headers: { accept: "application/json", "content-type": "application/json" },
-            body: JSON.stringify(body),
-          }),
-    });
-    if (!response.ok) throw Object.assign(new Error(errorMessage), { status: response.status });
-    return response.json().catch(() => {
-      throw new Error(errorMessage);
-    });
-  };
+  ): Promise<unknown> => requestSettingsJson(fetchImpl, url, method, errorMessage, signal, body);
 
   const providerModels = (provider: string, refresh: boolean, callerSignal?: AbortSignal) =>
     withLadderAbort(async (target, signal) => {
@@ -535,6 +584,11 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
   let ladderWrites = 0;
   let voiceWrites = 0;
+  let capabilityWrites = 0;
+  /** Last write that had started when a save of the capability was committed. */
+  const capabilityCommits = new Map<AiLadderCapability, number>();
+  /** Latest committed save of the capability itself. */
+  const capabilitySaves = new Map<AiLadderCapability, number>();
   let reconcileNeeded = false;
 
   const providerModelsUrl = (): string =>
@@ -566,6 +620,20 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       )) as AiSettingsSnapshot,
   };
 
+  /**
+   * The response of write `seq` may predate capability saves that were committed while it was running.
+   * Keeps their state, so that nothing jumps back until the final read.
+   */
+  const withNewerCapabilities = (data: AiSettingsSnapshot, seq: number): AiSettingsSnapshot => {
+    const current = snapshot();
+    if (current === undefined) return data;
+    let merged = data;
+    for (const [capability, committedAt] of capabilityCommits) {
+      if (committedAt >= seq) merged = withCapabilityFrom(merged, current, capability);
+    }
+    return merged;
+  };
+
   /** Reads the snapshot once, after every overlapping write has finished. */
   const settleReconcile = (): void => {
     if (
@@ -573,6 +641,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       !reconcileNeeded ||
       ladderWrites > 0 ||
       voiceWrites > 0 ||
+      capabilityWrites > 0 ||
       activeMutationController ||
       models.busy()
     ) {
@@ -619,7 +688,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         (version === snapshotVersion &&
           !activeMutationController &&
           ladderWrites === 0 &&
-          voiceWrites === 0)
+          voiceWrites === 0 &&
+          capabilityWrites === 0)
       ) {
         commitReconciled(data);
         return;
@@ -670,7 +740,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
         if (myWriteSeq > committedWriteSeq) {
           // The panel can forward this response to applySnapshot after another write has committed.
-          const result = { ...data };
+          const result = { ...withNewerCapabilities(data, myWriteSeq) };
           ladderResults.add(result);
           detach();
           recordSupersededLadderRevision(input.expectedRevision, result);
@@ -684,6 +754,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           data.ladderSettings.revision !== input.expectedRevision
         ) {
           const writeAtReconcileStart = committedWriteSeq;
+          // Saves that start from now on, or still run, may be missing in the response.
+          const seqAtReconcileStart = writeSeq;
           const versionAtReconcileStart = snapshotVersion;
           let reconciled: AiSettingsSnapshot;
           try {
@@ -708,7 +780,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
             if (reconciled.ladderSettings?.revision === input.expectedRevision) {
               throw new Error("Could not reconcile the saved fallback ladder.");
             }
-            const result = { ...reconciled };
+            const result = { ...withNewerCapabilities(reconciled, seqAtReconcileStart) };
             ladderResults.add(result);
             detach();
             recordSupersededLadderRevision(input.expectedRevision, result);
@@ -772,7 +844,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       }
       if (myWriteSeq > committedWriteSeq) {
         // Clone and register so panel onVoiceSettingsSaved -> applySnapshot skips double-commit.
-        const result = { ...data };
+        const result = { ...withNewerCapabilities(data, myWriteSeq) };
         ladderResults.add(result);
         detach();
         commitWrite(result, myWriteSeq);
@@ -799,6 +871,92 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   const voice: AiVoiceSettingsClient = {
     save: (override, signal) => runVoiceMutation("PUT", override, signal),
     reset: (signal) => runVoiceMutation("DELETE", undefined, signal),
+  };
+
+  const httpCapabilities = httpCapabilitiesClient(
+    () => activeTarget.capabilitiesUrl ?? aiSettingsCapabilitiesEndpoint(activeTarget.endpoint ?? ""),
+    fetchImpl,
+  );
+  const capabilitiesOf = (target: typeof activeTarget): AiCapabilitiesClient => {
+    const client = target.client === undefined ? httpCapabilities : target.capabilities;
+    if (client === undefined) throw new Error("Capability settings are unavailable.");
+    return client;
+  };
+
+  const capabilityModels = (
+    capability: AiLadderCapability,
+    provider: string,
+    refresh: boolean,
+    callerSignal?: AbortSignal,
+  ): Promise<AiCapabilityModels> =>
+    withLadderAbort(async (target, signal) => {
+      const client = capabilitiesOf(target);
+      const data = refresh
+        ? await client.refreshModels(capability, provider, signal)
+        : await client.models(capability, provider, signal);
+      if (!isAiCapabilityModels(data, capability, provider)) {
+        throw new Error("Invalid provider models response.");
+      }
+      return data;
+    }, callerSignal);
+
+  const saveCapability = (
+    input: AiCapabilityLadderWrite,
+    callerSignal?: AbortSignal,
+  ): Promise<AiSettingsSnapshot> => {
+    const pending = withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
+      const myWriteSeq = ++writeSeq;
+      const versionAtStart = snapshotVersion;
+      const data = await capabilitiesOf(target).save(input, signal);
+      syncTarget();
+      signal.throwIfAborted();
+      if (!isAiSettingsSnapshot(data)) {
+        throw new Error("Invalid AI settings response.");
+      }
+      const current = snapshot();
+      const overlapped =
+        versionAtStart !== snapshotVersion ||
+        activeMutationController !== undefined ||
+        ladderWrites > 0 ||
+        voiceWrites > 0 ||
+        capabilityWrites > 1 ||
+        models.busy();
+      // Clone and register so onSaved -> applySnapshot skips the double commit.
+      // A newer save of the same capability may have been committed while this one was running.
+      const newestSave = capabilitySaves.get(input.capability) ?? 0;
+      const superseded = newestSave > myWriteSeq;
+      const result =
+        !overlapped || current === undefined
+          ? { ...data }
+          : superseded
+            ? { ...current }
+            : withCapabilityFrom(current, data, input.capability);
+      ladderResults.add(result);
+      detach();
+      capabilityCommits.set(input.capability, writeSeq);
+      capabilitySaves.set(input.capability, Math.max(newestSave, myWriteSeq));
+      if (overlapped) {
+        // Either response may predate the other write, so read the final state once both are done.
+        reconcileNeeded = true;
+        commitReconciled(result);
+      } else {
+        commitWrite(result, myWriteSeq);
+      }
+      return result;
+    }, callerSignal);
+    capabilityWrites += 1;
+    const settled = (): void => {
+      capabilityWrites -= 1;
+      settleReconcile();
+    };
+    pending.then(settled, settled);
+    return pending;
+  };
+
+  const capabilities: AiCapabilitiesClient = {
+    save: saveCapability,
+    models: (capability, provider, signal) => capabilityModels(capability, provider, false, signal),
+    refreshModels: (capability, provider, signal) => capabilityModels(capability, provider, true, signal),
   };
 
   const runRefresh = async (): Promise<boolean> => {
@@ -966,7 +1124,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           }
         }
       }
-      commitWrite(resolved, myWriteSeq);
+      commitWrite(withNewerCapabilities(resolved, myWriteSeq), myWriteSeq);
       return true;
     } catch {
       if (!isCurrentMutation()) {
@@ -1022,6 +1180,10 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     get voice() {
       const client = currentClient();
       return client === undefined || client.voice !== undefined ? voice : undefined;
+    },
+    get capabilities() {
+      const client = currentClient();
+      return client === undefined || client.capabilities !== undefined ? capabilities : undefined;
     },
     applySnapshot,
   };

@@ -3,6 +3,7 @@ export { PELEN_UI_MESSAGES_EN } from "./en.js";
 export { getPelenUiMessages } from "./merge.js";
 export { PelenUiProvider, usePelenUi } from "./pelen-ui-provider.js";
 export type {
+  PelenUiAiCapabilityMessages,
   PelenUiAiSettingsMessages,
   PelenUiBuiltInLocale,
   PelenUiChatMessages,
