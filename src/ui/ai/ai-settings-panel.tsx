@@ -579,7 +579,8 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                         {...(extra() ?? {})}
                         capability={capability}
                         controller={hasOwnTarget() ? undefined : sharedController}
-                        snapshot={extra()?.snapshot ?? props.snapshot}
+                        // Includes model changes that the server has not confirmed yet.
+                        snapshot={extra()?.snapshot ?? (props.snapshot && activeSnapshot())}
                         onReload={
                           extra()?.onReload ??
                           (extra()?.snapshot === undefined &&

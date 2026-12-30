@@ -877,6 +877,30 @@ describe("AiSettingsPanel capabilities", () => {
     expect(screen.queryByRole("button", { name: "Save Override" })).not.toBeInTheDocument();
   });
 
+  it("hides a model in the chat card while a controlled panel still disables it", async () => {
+    const user = userEvent.setup();
+    const server = capabilityServer();
+    const snapshot = (await (await server.fetch(SETTINGS)).json()) as AiSettingsSnapshot;
+    const list = async (provider: string) => ({
+      provider, issues: [], checkedAt: null,
+      models: snapshot.catalog.filter((entry) => entry.provider === provider).map((entry) => ({ ...entry, source: "catalog" as const })),
+    });
+    const free = snapshot.catalog.find((entry) => !snapshot.modelSettings!.inUse.some((route) => route.model === entry.model))
+      ?? snapshot.catalog.at(-1)!;
+    const settings = { ...snapshot, modelSettings: { editable: true, disabled: [], inUse: [] } };
+    render(() => (
+      <AiSettingsPanel
+        snapshot={settings} capabilities={["chat"]} sections={{ providers: false }}
+        modelsClient={{ list, refresh: list, setEnabled: () => new Promise(() => {}) }}
+      />
+    ));
+    const row = () => screen.queryByRole("button", { name: new RegExp(`${free.model}.*${free.provider}`) });
+    await waitFor(() => expect(row()).toBeInTheDocument());
+    await user.click(await screen.findByRole("tab", { name: new RegExp(free.provider) }));
+    await user.click(screen.getByRole("switch", { name: new RegExp(`${free.model} from ${free.provider}`) }));
+    await waitFor(() => expect(row()).not.toBeInTheDocument());
+  });
+
   it("edits the chat ladder of a controlled snapshot with the panel's ladder client", async () => {
     const user = userEvent.setup();
     const ladder = { revision: "1", deployment: [{ provider: "anthropic", model: "claude-x" }, { provider: "openai", model: "gpt-x" }], saved: null, invalid: false };
@@ -1153,6 +1177,29 @@ describe("createAiSettings capabilities", () => {
     expect(capability(settings, "embedding").effective).toEqual({ provider: "alpha", model: "embed-small" });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(capability(settings, "embedding").effective).toEqual({ provider: "alpha", model: "embed-small" });
+    dispose();
+  });
+
+  it("keeps the second of two saves of one capability that answer in order", async () => {
+    const { server, settings, dispose } = await setup();
+    const save = (expectedRevision: string, model: string) => settings.capabilities!.save({
+      capability: "embedding", expectedRevision, routes: [{ provider: "alpha", model }],
+    });
+    const one = lateAnswer(server, `PUT ${CAPABILITIES}`);
+    const first = save("0", "embed-large");
+    await one.applied;
+    await settings.refresh();
+    const two = lateAnswer(server, `PUT ${CAPABILITIES}`);
+    const second = save(capability(settings, "embedding").ladder!.revision, "embed-small");
+    await two.applied;
+    one.release();
+    await first;
+    two.release();
+    const effective = { provider: "alpha", model: "embed-small" };
+    expect(capabilityState(await second, "embedding")!.effective).toEqual(effective);
+    expect(capability(settings, "embedding").effective).toEqual(effective);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(capability(settings, "embedding").effective).toEqual(effective);
     dispose();
   });
 

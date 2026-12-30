@@ -587,6 +587,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   let capabilityWrites = 0;
   /** Last write that had started when a save of the capability was committed. */
   const capabilityCommits = new Map<AiLadderCapability, number>();
+  /** Latest committed save of the capability itself. */
+  const capabilitySaves = new Map<AiLadderCapability, number>();
   let reconcileNeeded = false;
 
   const providerModelsUrl = (): string =>
@@ -921,7 +923,8 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         models.busy();
       // Clone and register so onSaved -> applySnapshot skips the double commit.
       // A newer save of the same capability may have been committed while this one was running.
-      const superseded = (capabilityCommits.get(input.capability) ?? 0) >= myWriteSeq;
+      const newestSave = capabilitySaves.get(input.capability) ?? 0;
+      const superseded = newestSave > myWriteSeq;
       const result =
         !overlapped || current === undefined
           ? { ...data }
@@ -931,6 +934,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       ladderResults.add(result);
       detach();
       capabilityCommits.set(input.capability, writeSeq);
+      capabilitySaves.set(input.capability, Math.max(newestSave, myWriteSeq));
       if (overlapped) {
         // Either response may predate the other write, so read the final state once both are done.
         reconcileNeeded = true;
