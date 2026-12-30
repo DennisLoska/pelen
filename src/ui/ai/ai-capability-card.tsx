@@ -99,8 +99,7 @@ export interface AiCapabilityCardProps extends SettingsCardConfig {
   endpoint?: string;
   /**
    * API Base whose AI Settings endpoint is used when `controller`, `client` and `endpoint` are omitted.
-   * @default undefined
-   * Uses the nearest {@link PelenApiProvider} unless `snapshot` is set.
+   * Without it, the card uses the nearest {@link PelenApiProvider}, unless `snapshot` is set.
    */
   apiBase?: string;
   /** Custom `fetch` implementation used with `endpoint` or an API Base. */
