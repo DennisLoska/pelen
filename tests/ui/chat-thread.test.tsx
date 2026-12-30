@@ -640,4 +640,132 @@ describe("ChatThread", () => {
     ]);
     expect(log.scrollTop).toBe(0);
   });
+
+  it("preserves clamp guard when switching from a tall session to a shorter streaming session (R3 F1)", () => {
+    const [sessionId, setSessionId] = createSignal("s1");
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Old question", "user", "done"),
+      message("a1", "Very long old answer", "assistant", "done"),
+    ]);
+    const [streaming, setStreaming] = createSignal(false);
+    const { container } = render(() => (
+      <ChatThread sessionId={sessionId()} messages={messages()} streaming={streaming()} />
+    ));
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
+    fireEvent.scroll(log);
+
+    // Switch to a shorter streaming session: browser clamps scrollTop 1600 -> 400 before effect runs.
+    metrics.setScrollHeight(800);
+    log.scrollTop = 400;
+    batch(() => {
+      setSessionId("s2");
+      setStreaming(true);
+      setMessages([
+        message("u2-prev", "Earlier", "user", "done"),
+        message("a2-prev", "Earlier reply", "assistant", "done"),
+        message("u2", "Active prompt", "user", "done"),
+        message("a2", "Streaming...", "assistant", "streaming"),
+      ]);
+    });
+    const u2Row = container.querySelector<HTMLElement>('[data-message-id="u2"]')!;
+    mockRowTop(u2Row, 616, log, 48);
+
+    // Queued clamp scroll event fires on next frame; must NOT flip to manual.
+    fireEvent.scroll(log);
+
+    metrics.setScrollHeight(950);
+    setMessages([
+      message("u2-prev", "Earlier", "user", "done"),
+      message("a2-prev", "Earlier reply", "assistant", "done"),
+      message("u2", "Active prompt", "user", "done"),
+      message("a2", "Streaming more...", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(550);
+  });
+
+  it("preserves follow mode across consecutive layout clamps during drag widening (R3 F2)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Earlier", "user", "done"),
+      message("a1", "Earlier reply", "assistant", "done"),
+      message("u2", "Prompt", "user", "done"),
+      message("a2", "Streaming...", "assistant", "streaming"),
+    ]);
+    const { container } = render(() => <ChatThread messages={messages()} streaming />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 960, clientHeight: 400, scrollTop: 560 });
+    const u2Row = container.querySelector<HTMLElement>('[data-message-id="u2"]')!;
+    mockRowTop(u2Row, 616, log, 48);
+
+    // Sync baseline maxScroll = 560.
+    metrics.setScrollHeight(960);
+    setMessages([
+      message("u1", "Earlier", "user", "done"),
+      message("a1", "Earlier reply", "assistant", "done"),
+      message("u2", "Prompt", "user", "done"),
+      message("a2", "Streaming 1...", "assistant", "streaming"),
+    ]);
+
+    // Consecutive clamp 1: 560 -> 520, followed immediately by clamp 2 scroll event at 520.
+    metrics.setScrollHeight(920);
+    log.scrollTop = 520;
+    fireEvent.scroll(log);
+    fireEvent.scroll(log);
+
+    // Next streaming delta must still follow (not stuck at 520 in manual mode).
+    metrics.setScrollHeight(980);
+    setMessages([
+      message("u1", "Earlier", "user", "done"),
+      message("a1", "Earlier reply", "assistant", "done"),
+      message("u2", "Prompt", "user", "done"),
+      message("a2", "Streaming 2...", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(580);
+  });
+
+  it("re-anchors at the user prompt when regenerating after clicking Jump to answer (R3 F3)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Prompt", "user", "done"),
+      message("a1", "Streaming...", "assistant", "streaming"),
+    ]);
+    const [streaming, setStreaming] = createSignal(true);
+    const { container } = render(() => <ChatThread messages={messages()} streaming={streaming()} />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 1600, clientHeight: 400, scrollTop: 900 });
+    const u1Row = container.querySelector<HTMLElement>('[data-message-id="u1"]')!;
+    const a1Row = container.querySelector<HTMLElement>('[data-message-id="a1"]')!;
+    mockRowTop(u1Row, 16, log, 48);
+    mockRowTop(a1Row, 80, log, 1200);
+
+    // User scrolled down past answer start; stream completes -> Jump to answer appears.
+    fireEvent.scroll(log);
+    batch(() => {
+      setStreaming(false);
+      setMessages([
+        message("u1", "Prompt", "user", "done"),
+        message("a1", "Completed answer", "assistant", "done"),
+      ]);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Jump to answer" }));
+    expect(log.scrollTop).toBe(64);
+
+    // User clicks Regenerate: a1 is removed and replaced by a2 while u1 stays.
+    metrics.setScrollHeight(500);
+    log.scrollTop = 0;
+    batch(() => {
+      setStreaming(true);
+      setMessages([
+        message("u1", "Prompt", "user", "done"),
+        message("a2", "Regenerated chunk 1", "assistant", "streaming"),
+      ]);
+    });
+
+    // Long regenerated answer must anchor at u1 (0), NOT fall through to scrollToBottom (2000).
+    metrics.setScrollHeight(2000);
+    setMessages([
+      message("u1", "Prompt", "user", "done"),
+      message("a2", "Very long regenerated answer...", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(0);
+  });
 });

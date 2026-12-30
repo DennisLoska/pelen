@@ -369,7 +369,13 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
       maxScroll < lastObservedMaxScroll - 0.5 && Math.abs(el.scrollTop - maxScroll) <= 2;
     lastObservedMaxScroll = maxScroll;
 
-    if (isProgrammatic || isLayoutClamp) {
+    if (isLayoutClamp) {
+      markProgrammaticScroll(el.scrollTop);
+      setIsNearBottom(nearBottom);
+      refreshCompletedCueVisibility();
+      return;
+    }
+    if (isProgrammatic) {
       clearProgrammaticScroll();
       setIsNearBottom(nearBottom);
       refreshCompletedCueVisibility();
@@ -402,7 +408,6 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
         hasInitializedMessages = false;
         lastUserMessageId = undefined;
         anchorMessageId = undefined;
-        lastObservedMaxScroll = 0;
         streamingIds.clear();
         clearCompletionTimer();
         setJustCompletedId(undefined);
@@ -447,7 +452,13 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
       if (message.status === "streaming") {
         hasStreamingAssistant = true;
         streamingIds.add(message.id);
-        if (untrack(followMode) === "bottom") {
+        const mode = untrack(followMode);
+        if (
+          mode === "bottom" ||
+          (mode === "anchor" &&
+            (anchorMessageId === undefined ||
+              !messages.some((candidate) => candidate.id === anchorMessageId)))
+        ) {
           anchorMessageId = latestUser?.id ?? message.id;
           setFollowMode("anchor");
         }
