@@ -132,6 +132,16 @@ describe("embed() with OpenAI and compatible servers", () => {
     expect(usage.records.map((record) => record.inputTokens)).toEqual([9, 4]);
   });
 
+  it("does not report token counts that cannot be real", async () => {
+    const http = createRecordingFetch([
+      { json: { data: [{ index: 0, embedding: [1] }], usage: { prompt_tokens: -5, total_tokens: 1.5 } } },
+    ]);
+    const router = createRouter({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-test", fetch: http.fetch })],
+    });
+    expect(await embed(router)).not.toHaveProperty("usage");
+  });
+
   it("reports a 200 reply that is not JSON as invalid_output", async () => {
     const router = createRouter({
       providers: [openai({
@@ -292,6 +302,24 @@ describe("embed() with Google Gemini", () => {
     expect(usage.records.map((record) => record.inputTokens)).toEqual([100]);
   });
 
+  it("cools down and settles on time although the usage ledger never answers", async () => {
+    const http = createRecordingFetch([
+      { json: { embeddings: Array.from({ length: 100 }, () => ({ values: [1] })), usageMetadata: { promptTokenCount: 100 } } },
+      { status: 429, json: { error: { code: 429, status: "RESOURCE_EXHAUSTED" } } },
+    ]);
+    const cooldowns = inspectableCooldownStore();
+    const record = vi.fn(() => new Promise<void>(() => undefined));
+    const router = createRouter({
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "AIza-test", fetch: http.fetch })],
+      cooldowns,
+      usage: { ...recordingUsageLedger(), record },
+    });
+    await expect(router.embed({ input: Array.from({ length: 130 }, () => "text"), timeoutMs: 200 }))
+      .rejects.toBeInstanceOf(Error);
+    expect(record).toHaveBeenCalledOnce();
+    expect(await cooldowns.list()).toMatchObject([{ key: "gemini:embedding", reason: "rate_limited" }]);
+  });
+
   it("classifies quota errors and treats models/<id> as the same Embedding Space", async () => {
     const limited = router([{ status: 429, json: { error: { code: 429, status: "RESOURCE_EXHAUSTED" } } }]);
     await expect(embed(limited.router)).rejects.toMatchObject({
@@ -344,6 +372,26 @@ describe("embedding ladder selection", () => {
     expect((await embed(build([first]))).route).toEqual({ provider: "lmstudio", model: "local-a" });
     expect((await embed(build([first, second]))).route).toEqual({ provider: "lmstudio", model: "local-b" });
     expect(cloud.requests).toHaveLength(0);
+  });
+
+  it("takes the first default in config order", async () => {
+    const host = (id: string) => openaiCompatible({ id, baseURL: "http://localhost:8000/v1", defaultModel: "chat" });
+    const router = createRouter({
+      providers: [host("a"), host("b")],
+      embedding: {
+        models: [
+          { provider: "a", id: "a1", label: "A1" },
+          { provider: "b", id: "b1", label: "B1", default: true },
+          { provider: "a", id: "a2", label: "A2", default: true },
+        ],
+      },
+    });
+    const offline = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+    try {
+      expect((await router.capabilitySettings!.embedding.status()).routes).toEqual([{ provider: "b", model: "b1" }]);
+    } finally {
+      offline.mockRestore();
+    }
   });
 
   it("rejects steps that declare different vector lengths for one space", () => {

@@ -241,6 +241,7 @@ export function normalizeCapabilityConfig(
   };
 
   const explicitModels = new Map<ProviderId, ModelEntry[]>();
+  const configured: ModelEntry[] = [];
   if (input?.models !== undefined) {
     if (!Array.isArray(input.models)) throw new PelenError("configuration");
     for (const raw of input.models as readonly unknown[]) {
@@ -251,6 +252,7 @@ export function normalizeCapabilityConfig(
         throw new PelenError("configuration");
       }
       entries.push(entry);
+      configured.push(entry);
       explicitModels.set(provider.id, entries);
     }
   }
@@ -264,7 +266,6 @@ export function normalizeCapabilityConfig(
 
   if (input?.routes === undefined) {
     // Configured models beat built-in ones, so text meant for a local model never goes to a cloud default.
-    const configured = [...explicitModels.values()].flat();
     const chosen = configured.find((entry) => entry.default === true) ?? configured[0];
     if (chosen !== undefined) return { ...base, routes: [{ provider: chosen.provider, model: chosen.id }] };
     // One step only: joining several providers would mix models the caller never chose.

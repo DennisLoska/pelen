@@ -250,6 +250,34 @@ describe("embedding and image buckets", () => {
     expect(await sources()).toEqual([["stale"], ["stale"], ["stale"]]);
   });
 
+  it.each(["embedding", "transcription"] as const)("keeps %s labels in step with the cache", async (capability) => {
+    const clock = testClock();
+    const listing = page("text-embedding-3-small", "gpt-4o-mini-transcribe");
+    const http = createRecordingFetch([listing, { status: 503, json: {} }]);
+    let hang = false;
+    const router = createRouter({
+      providers: [openai({
+        defaultModel: "gpt-6-luna",
+        apiKey: "k",
+        fetch: (input, init) => (hang ? new Promise<Response>(() => undefined) : http.fetch(input, init)),
+      })],
+      clock,
+    });
+    const settings = router.capabilitySettings![capability];
+    const sources = async (options?: Parameters<typeof settings.status>[0]) =>
+      [...new Set((await settings.status(options)).catalog.map((model) => model.source))];
+
+    expect(await sources()).toEqual(["live"]);
+    clock.advance(10_000);
+    expect(await sources({ refresh: true })).toEqual(["stale"]);
+    // The last success is still fresh, so a plain read serves it as live again.
+    expect(await sources()).toEqual(["live"]);
+
+    clock.advance(400_000);
+    hang = true;
+    expect(await sources({ timeoutMs: 50 })).toEqual(["stale"]);
+  });
+
   it("does not name a default model that the live listing lacks", async () => {
     const http = createRecordingFetch([page("text-embedding-3-large")]);
     const router = createRouter({

@@ -34,7 +34,7 @@ import {
   rejectIfRedirect,
   sanitizeHeaders,
 } from "./http-shared.js";
-import { noteEmbeddingTokens } from "./partial-usage.js";
+import { noteEmbeddingTokens, tokenCount } from "./partial-usage.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 import { parseSse } from "./sse.js";
@@ -489,9 +489,9 @@ export class GoogleGeminiTransport implements Transport {
         mapGeminiTransportError(error, { route, signal }),
       );
       const tokens = isRecord(payload) && isRecord(payload.usageMetadata)
-        ? payload.usageMetadata.promptTokenCount
+        ? tokenCount(payload.usageMetadata.promptTokenCount)
         : undefined;
-      if (typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens >= 0) {
+      if (tokens !== undefined) {
         inputTokens += tokens;
         noteEmbeddingTokens(transportRequest, inputTokens);
       } else {

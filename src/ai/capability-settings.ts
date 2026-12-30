@@ -7,7 +7,11 @@ import {
   type LadderCapability,
 } from "./capabilities.js";
 import type { NormalizedRouterConfig } from "./config.js";
-import type { ProviderCapabilityDiscovery, ProviderDiscoveryController } from "./discovery.js";
+import type {
+  ProviderCapabilityDiscovery,
+  ProviderDiscoveryController,
+  ProviderTranscriptionDiscovery,
+} from "./discovery.js";
 import { PelenError } from "./errors.js";
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, requestDeadline } from "./router/deadline.js";
@@ -127,14 +131,27 @@ function ladderSettings(capability: LadderCapability, context: CapabilityContext
 /** Presents the existing transcription ladder through the shared facade shape. */
 function transcriptionCapability(context: CapabilityContext): CapabilitySettings {
   const { runtimes, config, cooldowns, discovery } = context;
-  const describe = (entry: TranscriptionModelDefinition): CapabilityModel => ({
-    ...entry,
-    source: discovery.getCachedTranscriptionModels(entry.provider)?.models
-      .find((model) => model.id === entry.id)?.source ?? "catalog",
-  });
   return {
     async status(options) {
-      const status = await buildTranscriptionStatus(runtimes, config, cooldowns, config.clock, options, discovery);
+      // Labels come from the listings the status was built on, not from a second look at the cache.
+      const used = new Map<ProviderId, ProviderTranscriptionDiscovery>();
+      const status = await buildTranscriptionStatus(runtimes, config, cooldowns, config.clock, options, {
+        async listProviderTranscriptionModels(id, listOptions) {
+          const listing = await discovery.listProviderTranscriptionModels(id, listOptions);
+          // A listing that times out late must not replace the cached one that status() fell back to.
+          if (!used.has(id)) used.set(id, listing);
+          return listing;
+        },
+        getCachedTranscriptionModels(id) {
+          const listing = discovery.getCachedTranscriptionModels(id);
+          if (listing !== undefined) used.set(id, listing);
+          return listing;
+        },
+      });
+      const describe = (entry: TranscriptionModelDefinition): CapabilityModel => ({
+        ...entry,
+        source: used.get(entry.provider)?.models.find((model) => model.id === entry.id)?.source ?? "catalog",
+      });
       return {
         capability: "transcription",
         providers: status.providers,

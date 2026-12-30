@@ -688,9 +688,7 @@ function providerDiscovery(
       if (success === undefined) return undefined;
       const age = clock.now() - success.at;
       if (age >= STALE_MS) return undefined;
-      // A probe that failed after the last success already produced a stale copy with its issues.
-      const last = scope?.lastResult;
-      if (provider.config.kind !== "custom" && last?.stt.source === "stale") return copyBundle(last);
+      // Same rule as `probe()`: a success stays live while it is fresh, even after a failed refresh.
       if (age < FRESH_MS) return copyBundle(success.bundle);
       const { chat, stt, embedding, image } = success.bundle;
       return copyBundle({

@@ -87,7 +87,7 @@ import {
   hasOpenCodeGoUsageLimitEnvelope,
   withOpenCodeGoEnvelopeInspection,
 } from "./opencode-go-envelope.js";
-import { noteEmbeddingTokens } from "./partial-usage.js";
+import { noteEmbeddingTokens, tokenCount } from "./partial-usage.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 
@@ -1201,8 +1201,8 @@ export class OpenAIChatTransport implements Transport {
           { signal, ...(Object.keys(sanitized).length > 0 ? { headers: sanitized } : {}) },
         );
         const usage = isRecord(response) && isRecord(response.usage) ? response.usage : {};
-        const batchInput = finiteNumber(usage.prompt_tokens);
-        const batchTotal = finiteNumber(usage.total_tokens);
+        const batchInput = tokenCount(usage.prompt_tokens);
+        const batchTotal = tokenCount(usage.total_tokens);
         totalTokens = totalTokens === undefined || batchTotal === undefined ? undefined : totalTokens + batchTotal;
         if (batchInput !== undefined) {
           inputTokens += batchInput;

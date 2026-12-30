@@ -576,12 +576,17 @@ class RequestRun {
         await this.recordUsage(route, { ...result.usage, outputTokens: 0 }, this.attribution);
         return result;
       } catch (error) {
-        // The provider bills tokens of a rejected reply or of batches before the failure.
-        billed ??= prepared === undefined ? undefined : notedEmbeddingUsage(prepared);
-        if (!recorded && billed !== undefined) {
-          await this.recordUsage(route, { ...billed, outputTokens: 0 }, this.attribution);
+        try {
+          failure = await this.failure(candidate, error, deadline);
+        } finally {
+          // The provider bills tokens of a rejected reply or of batches before the failure.
+          billed ??= prepared === undefined ? undefined : notedEmbeddingUsage(prepared);
+          if (!recorded && billed !== undefined) {
+            const recording = this.recordUsage(route, { ...billed, outputTokens: 0 }, this.attribution);
+            // A slow ledger must not outlast the Request Deadline or a caller abort.
+            await this.bounded(() => recording).catch(() => undefined);
+          }
         }
-        failure = await this.failure(candidate, error, deadline);
       } finally {
         deadline.dispose();
       }
