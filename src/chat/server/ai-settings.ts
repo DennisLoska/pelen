@@ -1,15 +1,12 @@
 import type { Router } from "../../ai/types.js";
 import type { AiModelOverride, AiQuickPick, AiSettingsSnapshot, ChatErrorCode } from "../protocol.js";
+import { AiSettingsError, hasOnlyFields, isLadderId, parseLadderWrite, SERVICE_ERROR_MESSAGES } from "./ai-settings-shared.js";
+import { isLadderCapability, parseCapabilityLadderWrite } from "./capability-ladders.js";
 import {
-  AiSettingsError,
   buildAiSettingsSnapshot,
   createAiSettingsService,
-  hasOnlyFields,
-  isLadderId,
-  parseLadderWrite,
   parseModelEnabledWrite,
   parseVoiceOverrideWrite,
-  SERVICE_ERROR_MESSAGES,
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
 } from "./ai-settings-service.js";
@@ -523,5 +520,73 @@ export function createAiSettingsVoiceHandler<Ctx = undefined>(
     const snapshot = await voice.setOverride(ctx, input, req.signal);
     if (req.signal.aborted) return cancelledResponse();
     return jsonResponse(200, snapshot);
+  });
+}
+
+/**
+ * Creates a Fetch-standard handler for the embedding, image and transcription ladders
+ * (`{basePath}/ai/settings/capabilities`).
+ *
+ * `GET ?capability=<id>&provider=<id>` lists a provider's models for a capability,
+ * `POST { capability, provider }` refreshes them, and `PUT { capability, expectedRevision, routes }`
+ * saves (or, with `routes: null`, resets) a Capability Ladder and returns the updated snapshot.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Shared AI Settings Service, authorization, logging and body size limit.
+ * @returns An {@link AiSettingsHandler}.
+ * @remarks Server-only. Throws a `TypeError` when `csrf` is invalid. Returns 404 after authorization
+ * when the service has no store for the capability, 409 for a stale revision, and 400 for unknown
+ * fields, unknown or disabled models and mixed Embedding Spaces. Confirmed client cancellations
+ * return 499 and bypass `onError`. Every response uses `cache-control: no-store`.
+ * @example
+ * ```ts
+ * import { createAiSettingsCapabilitiesHandler } from "@pelen/kit/chat/server";
+ * import type { AiSettingsService } from "@pelen/kit/chat/server";
+ *
+ * declare const service: AiSettingsService;
+ * export const capabilities = createAiSettingsCapabilitiesHandler({ service });
+ * ```
+ */
+export function createAiSettingsCapabilitiesHandler<Ctx = undefined>(
+  opts: CreateAiSettingsServiceHandlerOptions<Ctx>,
+): AiSettingsHandler {
+  const maxBytes = opts.maxBodyBytes ?? MAX_BODY_BYTES;
+  const invalidRequest = () => jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
+
+  return settingsHandler(opts, ["GET", "PUT", "POST"], async (req, ctx, report) => {
+    const { capabilities } = opts.service;
+    if (capabilities === undefined) {
+      return jsonError(404, "bad_request", SERVICE_ERROR_MESSAGES.capabilityNotFound);
+    }
+
+    let query: unknown;
+    if (req.method === "GET") {
+      const params = [...new URL(req.url).searchParams];
+      query = Object.fromEntries(params);
+      if (params.length !== 2) return invalidRequest();
+    } else {
+      query = await readJsonBody(req, maxBytes, report);
+      if (query instanceof Response) return query;
+      if (req.signal.aborted) return cancelledResponse();
+    }
+
+    let result: unknown;
+    if (req.method === "PUT") {
+      const input = parseCapabilityLadderWrite(query);
+      if (input === null) return invalidRequest();
+      result = await capabilities.save(ctx, input, req.signal);
+    } else {
+      if (
+        !hasOnlyFields(query, "capability", "provider") ||
+        !isLadderCapability(query.capability) ||
+        !isLadderId(query.provider)
+      ) return invalidRequest();
+      result = await capabilities.models(ctx, query.capability, query.provider, {
+        refresh: req.method === "POST",
+        signal: req.signal,
+      });
+    }
+    if (req.signal.aborted) return cancelledResponse();
+    return jsonResponse(200, result);
   });
 }

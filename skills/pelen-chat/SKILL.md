@@ -5,12 +5,12 @@ description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPa
 
 # @pelen/kit/chat & @pelen/kit/chat/server
 
-`@pelen/kit/chat`: isomorphic Chat Protocol (11 events incl. `media`/`custom`, reducer, `tokenizeCode`, `safeMediaUrl`, clients, transports). `@pelen/kit/chat/server`: engine, HTTP/Hono handlers, settings/usage. `@pelen/kit/chat/fs`: `fileAttachmentStore`. `@pelen/kit/rpc*`: tRPC v11 + Zod v4.
+`@pelen/kit/chat`: isomorphic Chat Protocol (events, reducer, clients, transports). `@pelen/kit/chat/server`: engine, HTTP/Hono handlers, settings/usage. `@pelen/kit/chat/fs`: `fileAttachmentStore`. `@pelen/kit/rpc*`: tRPC v11 + Zod v4.
 
 ## When to use
 
-For `/api/chat`, `/chat/transcribe`, `/chat/attachments`, `/chat/sessions`, `/ai/settings` (`/voice`), `/ai/usage`, `/trpc`, `ChatSessionStore`/`ChatAttachmentStore`, `MediaPart`/`CustomPart`, or `scriptedTransport`.
-API: `https://pelen.dev/docs/api/chat.md`, `https://pelen.dev/docs/api/chat-server.md`, `https://pelen.dev/docs/api/chat-fs.md`.
+For `/api/chat` (`/transcribe`, `/attachments`, `/sessions`), `/ai/settings` (`/voice`, `/capabilities`), `/ai/usage`, `/trpc`, `ChatSessionStore`/`ChatAttachmentStore`, `MediaPart`/`CustomPart`, or `scriptedTransport`.
+API: `https://pelen.dev/docs/api/chat.md`, `https://pelen.dev/docs/api/chat-server.md`.
 
 ## Install
 
@@ -18,7 +18,7 @@ API: `https://pelen.dev/docs/api/chat.md`, `https://pelen.dev/docs/api/chat-serv
 npm install @pelen/kit # optional RPC: zod @trpc/client @trpc/server
 ```
 
-`@pelen/kit/chat` is isomorphic; `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, edge). On Bun set `idleTimeout: 30` on `Bun.serve` (10s default < 15s heartbeat); Node.js on Vercel (https://pelen.dev/runtimes).
+`@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, edge). On Bun set `idleTimeout: 30` on `Bun.serve` (10s default < 15s heartbeat); Node.js on Vercel (https://pelen.dev/runtimes).
 
 ## Core API
 
@@ -87,8 +87,9 @@ Mount `server.fetch` at `/api` (Base Path decodes segments, rejects encoded sepa
 
 - **Stores:** `ChatAttachmentStore` (`put`/`stat`/`read`/`delete`) keeps bytes out of sessions/SSE/tRPC: `memoryAttachmentStore` (64 MiB/256, `ChatAttachmentCapacityError`), `fileAttachmentStore({ directory })` (`@pelen/kit/chat/fs`, `PELENAT1`).
 - **Security & Hydration:** Origin Guard (`POST`/`DELETE`), `authorize`, principal scoping (404), `ALLOWED_ATTACHMENT_MIME_TYPES`, `X-Pelen-Filename`, magic bytes (no SVG/HTML). Downloads: `attachment`, `nosniff`, `private, no-store`, `sandbox` CSP, `same-origin` CORP, `Range` (`206`/`416`). Hydrates `att_<32 hex>` within `ChatAttachmentLimits` (10 MiB/file, 4/msg, 20 MiB/msg, 32 MiB/16) into `ContentPart`s (OpenAI: images+`audio/wav`/`mpeg`; Anthropic: images+PDF; Gemini: media/files; unsupported -> `bad_request`). Helpers: `uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`, `DEFAULT_ATTACHMENT_ACCEPT`, `chatEndpoints(apiBase?).attachments`.
-- **Prompt caching:** `createChatEngine` auto-derives an opaque SHA-256 `pelen-chat-<32-hex>` `promptCacheKey` per `(principal, sessionId)` across turns & Tool Loop steps without leaking IDs or overriding Router/Provider `promptCache: false`. `CreateChatEngineOptions.promptCache` (also `createChatHandler`/`chatFeature`) takes `PromptCacheOption` or `(ctx, { sessionId }) => ...` overriding `agent.promptCache`. Keep system prompt & tool list stable; put volatile state in the latest user turn.
-- **Ladders & Live models:** Route Ladders allow repeated providers with unique `(provider, model)` pairs (64 cap). `snapshot.ladder` lists providers; `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) holds step status. `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) serves `GET`/`POST`/`PUT`; pass `AiDisabledModelStore` (`memoryDisabledModelStore()`) for `snapshot.modelSettings` (UI gate; keep `allow`).
+- **Prompt caching:** `createChatEngine` auto-derives an opaque SHA-256 `pelen-chat-<32-hex>` `promptCacheKey` per `(principal, sessionId)` across turns & Tool Loop steps and respects `promptCache: false`. `CreateChatEngineOptions.promptCache` (also `createChatHandler`/`chatFeature`) takes `PromptCacheOption` or `(ctx, { sessionId }) => ...` overriding `agent.promptCache`. Keep system prompt & tools stable; put volatile state in the user turn.
+- **Ladders & Live models:** Route Ladders allow repeated providers with unique `(provider, model)` pairs (64 cap). `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) holds step status. `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) serves `GET`/`POST`/`PUT`; pass `AiDisabledModelStore` (`memoryDisabledModelStore()`) for `snapshot.modelSettings` (UI gate; keep `allow`).
+- **Capability Ladders:** `createAiSettingsService({ capabilityLadders: { embedding, image, transcription } })` (one `AiLadderStore` each) or `aiSettingsFeature({ capabilities: { embedding: true } })`; `createAiSettingsCapabilitiesHandler` (`aiSettingsCapabilitiesEndpoint`). Read any capability with `capabilityState(snapshot, "embedding")`. Embed with `router.embed({ input, routes: await service.capabilities!.resolveRoutes(ctx, "embedding") })`; mixed Embedding Spaces -> 400, new `space` -> re-index. A voice override beats the STT ladder.
 - **Voice STT:** `chatFeature({ voice: true })` (`POST /chat/transcribe`) and `aiSettingsFeature({ voice: true })` (`PUT`/`DELETE /ai/settings/voice`), or `createChatTranscribeHandler`/`createAiSettingsVoiceHandler`. Client: `transcribeChatAudio`, `createVoiceSettingsClient`, `chatTranscribeEndpoint`, `aiSettingsVoiceEndpoint`, `ChatTranscribeError`.
 - **Usage:** `createChatEngine`/`runToolLoop` attach `UsageAttribution` (`scope: "chat"`, `sessionId`). `createUsageService({ router, resolveQuery?, includeBudget? })` serves `UsageSnapshot` (`UsageServiceError`; `includeBudget` defaults `false` with `resolveQuery`) via `usageFeature()` (`GET /ai/usage`, `no-store`) or `createUsageHandler`. Client: `usageEndpoints`, `createUsageClient`, `isUsageSnapshot`.
 
@@ -126,17 +127,16 @@ export const handlers = [
 
 ### Optional tRPC v11 (`@pelen/kit/rpc` & `@pelen/kit/rpc/server`)
 
-- Server: `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter` (`get`, `setOverride`, `resetOverride`, `ladder.*`, `models.*`), `createUsageTrpcRouter`, `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
-- Client: `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`, schemas (`ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `AiModelSettingsSchema`, `AiLadderRouteStatusSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`).
-- Ladder/models (`@pelen/kit/chat`): `AiLadderRouteStatus`, `AiLadderState`, `AiLadderWrite`, `AiProviderModels`, `AiLadderClient`, `aiSettingsLadderEndpoints`, `aiSettingsModelsEndpoint`.
+- Server: `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter` (`get`, `setOverride`, `resetOverride`, `ladder.*`, `models.*`, `voice.*`, `capabilities.*`), `createUsageTrpcRouter`, `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
+- Client: `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`, schemas (`ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `AiModelSettingsSchema`, `AiLadderRouteStatusSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`).
 
 ## Composition rules
 
-- Verify identity in `authorize` (signed cookie/token); never trust `x-user-id`.
-- Scope stores (`ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `AiDisabledModelStore`) per principal; share `createChatEngine` across Fetch/tRPC (uploads stay Fetch). `ChatSessionStore.rename` backs `PATCH /chat/sessions/:id` (1-200 chars, else 501) and `renameSession`.
-- Use `agent`/`tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, `toolCustomResult`; bound `maxToolSteps`; log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettings.ladder.resolveRouting`.
-- On Cloudflare Workers, build router per `env` with durable stores; keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, `@pelen/kit/chat/fs`) out of edge bundles.
+- Verify identity in `authorize` (signed cookie/token, never `x-user-id`).
+- Scope stores (`ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `AiDisabledModelStore`) per principal; share one engine across Fetch/tRPC (uploads stay Fetch). `ChatSessionStore.rename` backs `PATCH /chat/sessions/:id` (1-200 chars, else 501) and `renameSession`.
+- Use `agent`/`tools` (`defineTool`/`zodChatTool`), `toolMediaResult`, `toolCustomResult`; bound `maxToolSteps`; log raw errors in `onError` (`toChatError` sanitizes client text).
+- On Cloudflare Workers, build the router per `env`; keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, `@pelen/kit/chat/fs`) out of edge bundles.
 
 ## Anti-patterns
 
-- Trusting `x-user-id`; importing server/fs Entry Points in browser/edge bundles; sharing `memorySessionStore()` without `principal`; leaking errors; skipping `safeMediaUrl` or `AbortSignal`.
+- Importing server/fs Entry Points in browser/edge bundles; sharing `memorySessionStore()` without `principal`; skipping `safeMediaUrl` or `AbortSignal`.

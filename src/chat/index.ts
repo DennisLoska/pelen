@@ -10,6 +10,7 @@
  */
 
 export * from "./protocol.js";
+export { capabilityState } from "./capability-state.js";
 export {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   DEFAULT_ATTACHMENT_ACCEPT,

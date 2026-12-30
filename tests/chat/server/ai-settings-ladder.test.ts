@@ -18,7 +18,7 @@ import {
   type AiDisabledModelStore,
   type AiLadderStore,
 } from "../../../src/chat/server/index.js";
-import { parseLadderWrite } from "../../../src/chat/server/ai-settings-service.js";
+import { parseLadderWrite } from "../../../src/chat/server/ai-settings-shared.js";
 import { createAiSettingsLadderHandlers } from "../../../src/chat/server/ai-settings.js";
 import { AiProviderModelsSchema } from "../../../src/rpc/index.js";
 import { inspectableCooldownStore, TEST_EPOCH_MS, testClock } from "../../../src/testing/index.js";

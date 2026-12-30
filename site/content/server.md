@@ -34,6 +34,7 @@ Mount each **Pelen Feature** in its slot or omit it to skip its routes. `createP
   - **Overrides**: default in-memory overrides are single-tenant and ephemeral; supply `getOverride` and `setOverride` for per-user storage.
   - **Disabled Models**: pass `models: { store }` to enable editable Disabled Models.
   - **Route Ladders**: pass `ladder: true` or `ladder: { store }` (`AiLadderStore`) to mount `/ai/settings/ladder` and `/ai/settings/ladder/models`.
+  - **Capability Ladders**: pass `capabilities: { embedding, image, transcription }`, each `true` or `{ store }` with its own store, to mount `/ai/settings/capabilities`. `chatFeature({ voice: true })` follows the saved transcription ladder when no voice override is set. See [Chat](chat.md#embedding-image-and-transcription-ladders).
 - **`usage: usageFeature(options?)`**: mounts read-only usage at `GET {basePath}/ai/usage` (`cache-control: no-store`) independently so spend metrics can use separate auth.
   - **Router mode** (default): wraps `router` with optional `resolveQuery(ctx, query)` and `includeBudget` (`true` without `resolveQuery`; `false` with `resolveQuery` so deployment-wide Budget Policy state never leaks to scoped tenants unless opted in).
   - **Service mode**: pass `usageFeature({ service })` to share a `UsageService` (e.g. with `createUsageTrpcRouter`).
@@ -239,6 +240,7 @@ Create UI controllers inside a descendant component so they read `usePelenApi()`
 | GET, PUT, DELETE | `/ai/settings` | Read snapshot, set Model Override, or reset |
 | GET, POST, PUT | `/ai/settings/models` | Discover models or toggle enabled state |
 | PUT / GET, POST | `/ai/settings/ladder`, `/ai/settings/ladder/models` | Save/reset Ladder Override; list/refresh Eligible Models |
+| GET, PUT, POST | `/ai/settings/capabilities` | List/refresh a capability's models; save/reset the embedding, image or transcription ladder |
 | GET | `/ai/usage` | Client-safe Usage Snapshot (`cache-control: no-store`) |
 | GET | `/system`, `/system/stream` | Telemetry snapshot and SSE stream |
 | GET, POST, PUT, DELETE | `/eval/*` | Datasets, cases, JSONL, scorers, targets, runs, streams, reviews, concordance, compare (no slashes in IDs; [Evaluation](eval.md)) |

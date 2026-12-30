@@ -102,6 +102,13 @@ export interface CreateChatTranscribeHandlerOptions<Ctx = undefined> {
    */
   route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
   /**
+   * Resolves the principal's transcription ladder, used with Fallback when `route` pins nothing (for
+   * example from `service.capabilities.resolveRoutes(ctx, "transcription")`). Return `null` or
+   * `undefined` to use the transcriber's default ladder.
+   * @default undefined
+   */
+  routes?: (ctx: Ctx) => MaybePromise<readonly TranscriptionRoute[] | null | undefined>;
+  /**
    * Default Deadline in milliseconds forwarded to `transcriber.transcribe()`.
    * @default undefined
    */
@@ -133,6 +140,7 @@ export interface AuthorizedTranscribeRequest<Ctx = undefined> {
   readonly maxBytes: number;
   readonly allowedMimeTypes?: readonly string[];
   readonly route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
+  readonly routes?: (ctx: Ctx) => MaybePromise<readonly TranscriptionRoute[] | null | undefined>;
   readonly timeoutMs?: number;
   readonly onError?: (error: unknown, ctx: Ctx | undefined) => void;
 }
@@ -543,7 +551,7 @@ async function parseRawAudio(
 export async function handleAuthorizedTranscribeRequest<Ctx = undefined>(
   input: AuthorizedTranscribeRequest<Ctx>,
 ): Promise<Response> {
-  const { transcriber, ctx, request, maxBytes, allowedMimeTypes, route, timeoutMs, onError } = input;
+  const { transcriber, ctx, request, maxBytes, allowedMimeTypes, route, routes, timeoutMs, onError } = input;
   const report = (err: unknown): void => reportError(onError, err, ctx);
 
   if (request.signal.aborted) {
@@ -584,16 +592,16 @@ export async function handleAuthorizedTranscribeRequest<Ctx = undefined>(
   }
 
   let resolvedRoute: TranscriptionRoute | null | undefined;
-  if (route !== undefined) {
-    try {
-      resolvedRoute = await route(ctx);
-    } catch (error) {
-      if (transcriptionCancelled(request, error)) {
-        return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
-      }
-      report(error);
-      return errorResponse(500, "internal", HANDLER_MESSAGES.internal);
+  let resolvedRoutes: readonly TranscriptionRoute[] | null | undefined;
+  try {
+    resolvedRoute = await route?.(ctx);
+    if (resolvedRoute === undefined || resolvedRoute === null) resolvedRoutes = await routes?.(ctx);
+  } catch (error) {
+    if (transcriptionCancelled(request, error)) {
+      return errorResponse(499, "bad_request", HANDLER_MESSAGES.cancelled);
     }
+    report(error);
+    return errorResponse(500, "internal", HANDLER_MESSAGES.internal);
   }
 
   if (request.signal.aborted) {
@@ -610,6 +618,7 @@ export async function handleAuthorizedTranscribeRequest<Ctx = undefined>(
       ...(resolvedRoute !== undefined && resolvedRoute !== null
         ? { provider: resolvedRoute.provider, model: resolvedRoute.model }
         : {}),
+      ...(resolvedRoutes !== undefined && resolvedRoutes !== null ? { routes: resolvedRoutes } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       signal: request.signal,
     });
@@ -692,7 +701,7 @@ export function validateTranscribeLimits(options: {
  * @returns A {@link ChatTranscribeHandler}.
  * @remarks Server-only. Throws a `TypeError` at construction when `transcriber` lacks a callable
  * `transcribe`, or when `maxBytes`, `allowedMimeTypes`, `timeoutMs`, `allowedOrigins`, `authorize`,
- * `route`, or `onError` are invalid. Never forwards raw provider error bodies or credentials to clients.
+ * `route`, `routes`, or `onError` are invalid. Never forwards raw provider error bodies or credentials to clients.
  * @example
  * ```ts
  * import { openai, pelen } from "@pelen/kit/ai";
@@ -720,6 +729,9 @@ export function createChatTranscribeHandler<Ctx = undefined>(
   if (options.route !== undefined && typeof options.route !== "function") {
     throw new TypeError("createChatTranscribeHandler: route must be a function.");
   }
+  if (options.routes !== undefined && typeof options.routes !== "function") {
+    throw new TypeError("createChatTranscribeHandler: routes must be a function.");
+  }
   if (options.onError !== undefined && typeof options.onError !== "function") {
     throw new TypeError("createChatTranscribeHandler: onError must be a function.");
   }
@@ -730,7 +742,7 @@ export function createChatTranscribeHandler<Ctx = undefined>(
   const originGuard = createOriginGuard(
     options.allowedOrigins !== undefined ? { allowedOrigins: options.allowedOrigins } : undefined,
   );
-  const { transcriber, authorize, route, onError } = options;
+  const { transcriber, authorize, route, routes, onError } = options;
 
   return async (request: Request): Promise<Response> => {
     if (request.signal.aborted) {
@@ -783,6 +795,7 @@ export function createChatTranscribeHandler<Ctx = undefined>(
       maxBytes,
       ...(allowedMimeTypes !== undefined ? { allowedMimeTypes } : {}),
       ...(route !== undefined ? { route } : {}),
+      ...(routes !== undefined ? { routes } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(onError !== undefined ? { onError } : {}),
     });

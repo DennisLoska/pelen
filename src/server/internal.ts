@@ -69,14 +69,16 @@ export interface MountEnv {
   /**
    * Set by the settings feature (mounted first) so chat can follow the settings routing: the Router
    * the settings describe (chat only inherits when it uses the same Router instance), a reader for
-   * the principal's explicit Model Override (`null` when none; never the settings `defaults`), and
-   * an optional Ladder-aware routing resolver when Ladder editing is enabled.
+   * the principal's explicit Model Override (`null` when none; never the settings `defaults`), an
+   * optional Ladder-aware routing resolver when Ladder editing is enabled, and the principal's Voice
+   * Override and saved transcription ladder when those are enabled.
    */
   settings?: {
     router: Router;
     getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null>;
     resolveRouting?: (ctx: unknown) => Promise<AiChatRouting>;
     getVoiceOverride?: (ctx: unknown) => Promise<AiVoiceOverride | null>;
+    getTranscriptionRoutes?: (ctx: unknown) => Promise<readonly AiModelOverride[] | undefined>;
   };
 }
 

@@ -8,7 +8,7 @@ import type {
   UsageSummary,
   UsageTotals,
 } from "@pelen/kit/ai";
-import type { AiModelOverride, AiVoiceOverride, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
+import type { AiLadderCapability, AiModelOverride, AiVoiceOverride, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
 import {
   ChatSessionNotFoundError,
   type AiDisabledModelStore,
@@ -332,6 +332,45 @@ export function createSqliteLadderStore<Ctx = unknown>(
         db.prepare(`INSERT INTO ai_ladders (principal,revision,routes) VALUES (?,?,?)
           ON CONFLICT(principal) DO UPDATE SET revision=excluded.revision, routes=excluded.routes`).run(
           key,
+          crypto.randomUUID(),
+          routes ? JSON.stringify(routes) : null,
+        );
+        return { ok: true, value: read(key) } as const;
+      });
+    },
+  };
+}
+
+/** One store per capability: each instance reads and writes only its own rows. */
+export function createSqliteCapabilityLadderStore<Ctx = unknown>(
+  db: SqliteDatabase,
+  capability: AiLadderCapability,
+  opts: PrincipalOptions<Ctx> = {},
+): AiLadderStore<Ctx> {
+  const principal = principalOf(opts);
+  function read(key: string): StoredAiLadder {
+    const row = db
+      .prepare<{ revision: string; routes: string | null }>(
+        "SELECT revision,routes FROM ai_capability_ladders WHERE principal=? AND capability=?",
+      )
+      .get(key, capability);
+    return {
+      revision: row?.revision ?? "0",
+      routes: row?.routes ? (JSON.parse(row.routes) as StoredAiLadder["routes"]) : null,
+    };
+  }
+  return {
+    read(ctx) {
+      return read(principal(ctx));
+    },
+    compareAndSet(ctx, { expectedRevision, routes }) {
+      const key = principal(ctx);
+      return db.transaction(() => {
+        if (read(key).revision !== expectedRevision) return { ok: false } as const;
+        db.prepare(`INSERT INTO ai_capability_ladders (principal,capability,revision,routes) VALUES (?,?,?,?)
+          ON CONFLICT(principal,capability) DO UPDATE SET revision=excluded.revision, routes=excluded.routes`).run(
+          key,
+          capability,
           crypto.randomUUID(),
           routes ? JSON.stringify(routes) : null,
         );

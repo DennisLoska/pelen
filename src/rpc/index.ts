@@ -10,6 +10,15 @@
  */
 
 export {
+  AiCapabilityLadderWriteSchema,
+  AiCapabilityModelOptionSchema,
+  AiCapabilityModelSchema,
+  AiCapabilityModelsInputSchema,
+  AiCapabilityModelsSchema,
+  AiCapabilityProviderStatusSchema,
+  AiCapabilitySchema,
+  AiCapabilityStateSchema,
+  AiLadderCapabilitySchema,
   AiLadderRouteStatusSchema,
   AiLadderStateSchema,
   AiLadderWriteSchema,

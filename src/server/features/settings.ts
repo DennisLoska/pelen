@@ -1,24 +1,31 @@
 /**
  * `aiSettingsFeature`: the AI settings Pelen Feature (`GET`/`PUT`/`DELETE {basePath}/ai/settings`,
  * `GET`/`POST`/`PUT {basePath}/ai/settings/models` when the Router supports model settings,
- * plus optional Ladder Override routes when `ladder` is enabled).
+ * plus optional Ladder Override routes when `ladder` is enabled and Capability Ladder routes when
+ * `capabilities` is set).
  *
  * @module
  */
 import type { Router } from "../../ai/types.js";
 import {
+  aiSettingsCapabilitiesEndpoint,
   aiSettingsLadderEndpoints,
   aiSettingsModelsEndpoint,
   aiSettingsVoiceEndpoint,
 } from "../../chat/endpoints.js";
-import type { AiModelOverride, AiQuickPick, AiVoiceOverride } from "../../chat/protocol.js";
+import type { AiLadderCapability, AiModelOverride, AiQuickPick, AiVoiceOverride } from "../../chat/protocol.js";
 import {
+  createAiSettingsCapabilitiesHandler,
   createAiSettingsHandler,
   createAiSettingsLadderHandlers,
   createAiSettingsModelsHandler,
   createAiSettingsVoiceHandler,
 } from "../../chat/server/ai-settings.js";
 import { createAiSettingsService } from "../../chat/server/ai-settings-service.js";
+import {
+  isLadderCapability,
+  type AiCapabilityLadderStores,
+} from "../../chat/server/capability-ladders.js";
 import {
   memoryDisabledModelStore,
   type AiDisabledModelStore,
@@ -98,6 +105,43 @@ interface AiSettingsFeatureCommonOptions<Ctx = unknown> {
         /** Stores the voice transcription override for the request principal (`null` clears it). */
         setOverride: (ctx: Ctx, override: AiVoiceOverride | null) => MaybePromise<void>;
       };
+  /**
+   * Makes the ladders of other AI Capabilities editable (`GET`/`PUT`/`POST
+   * {basePath}/ai/settings/capabilities`) and adds their state to the snapshot. For each capability
+   * pass `true` for a single-tenant in-memory store, or `{ store }` for a principal-keyed
+   * `AiLadderStore` (from `@pelen/kit/chat/server`). Every capability needs its own store instance.
+   * @default undefined
+   * Only the chat ladder can be edited.
+   */
+  capabilities?: {
+    /**
+     * Embedding ladder. Pass the resolved routes to `router.embed({ routes })` yourself.
+     * @default undefined
+     * The embedding ladder cannot be edited and is not in the snapshot.
+     */
+    embedding?: true | {
+      /** Persistence store for the principal's embedding ladder. */
+      store: AiLadderStore<Ctx>;
+    };
+    /**
+     * Image generation ladder. The application generates the images.
+     * @default undefined
+     * The image ladder cannot be edited and is not in the snapshot.
+     */
+    image?: true | {
+      /** Persistence store for the principal's image ladder. */
+      store: AiLadderStore<Ctx>;
+    };
+    /**
+     * Speech-to-text ladder, followed by `chatFeature({ voice })` when no voice override is set.
+     * @default undefined
+     * Transcription uses the voice override or the deployment ladder.
+     */
+    transcription?: true | {
+      /** Persistence store for the principal's transcription ladder. */
+      store: AiLadderStore<Ctx>;
+    };
+  };
 }
 
 /** Per-principal storage: you persist the Model Override (recommended for multi-user apps). */
@@ -154,7 +198,8 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  * Eligible Models; `PUT` requires a Disabled Model Store via `models` or the default in-memory
  * override mode). When `ladder` is enabled, it also mounts `PUT {basePath}/ai/settings/ladder` and
  * `GET`/`POST {basePath}/ai/settings/ladder/models` behind the same authorization, Origin Guard,
- * JSON Content-Type gate and 16 KiB body cap.
+ * JSON Content-Type gate and 16 KiB body cap. When `capabilities` names a capability, it mounts
+ * `GET`/`PUT`/`POST {basePath}/ai/settings/capabilities` the same way.
  *
  * When the chat feature runs in router mode without a `route`, `resolveRouting`, or `agent.route`
  * and resolves to the **same Router instance** as this feature, chat turns use the principal's
@@ -164,9 +209,10 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  *
  * **Warning:** Each feature instance stores one in-memory Model Override (plus one in-memory
  * Disabled Model Store when overrides are omitted or `models: true`, and one in-memory Ladder
- * Override with `ladder: true`) shared by all users until restart. For multi-user apps, provide
- * `getOverride`, `setOverride`, `models: { store }`, and `ladder: { store }` backed by your own
- * storage and keyed by the authenticated principal.
+ * Override with `ladder: true` and one per capability set to `true`) shared by all users until
+ * restart. For multi-user apps, provide `getOverride`, `setOverride`, `models: { store }`,
+ * `ladder: { store }` and `capabilities: { embedding: { store } }` backed by your own storage and
+ * keyed by the authenticated principal.
  *
  * Internal failures are reported to the server `onError` with `feature: "settings"` and the principal.
  *
@@ -174,10 +220,11 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  * @param options - Router, quick picks, defaults, Model Override storage, model settings and optional Ladder editing. Defaults to `{}`.
  * @returns A Pelen Feature for `createPelenServer({ settings })`.
  * @remarks Throws a `TypeError` unless `getOverride` and `setOverride` are both functions
- * or both omitted, if `ladder` is neither `true` nor `{ store }`, or if `models` is neither
- * `true` nor `{ store }`. {@link createPelenServer} throws a `TypeError` at mount time if neither
+ * or both omitted, if `ladder`, `models` or an entry of `capabilities` is neither `true` nor
+ * `{ store }`, or if `capabilities` has an unknown key. {@link createPelenServer} throws a `TypeError` at mount time if neither
  * the feature nor the server supplies a Router, if `ladder` is enabled for a Router without
- * Ladder settings, or if `models` is enabled for a Router without model settings.
+ * Ladder settings, if `models` is enabled for a Router without model settings, if `capabilities` is
+ * enabled for a Router without capability settings, or if two ladders share one store.
  *
  * @example
  * ```ts
@@ -240,6 +287,21 @@ export function aiSettingsFeature<Ctx = undefined>(
       throw new TypeError("aiSettingsFeature: voice must be true or { getOverride, setOverride }.");
     }
   }
+  if (opts.capabilities !== undefined) {
+    const { capabilities } = opts;
+    if (typeof capabilities !== "object" || capabilities === null || !Object.keys(capabilities).every(isLadderCapability)) {
+      throw new TypeError("aiSettingsFeature: capabilities accepts only embedding, image and transcription.");
+    }
+    for (const [capability, entry] of Object.entries(capabilities)) {
+      if (
+        entry !== undefined &&
+        entry !== true &&
+        (typeof entry?.store?.read !== "function" || typeof entry.store.compareAndSet !== "function")
+      ) {
+        throw new TypeError(`aiSettingsFeature: capabilities.${capability} must be true or { store }.`);
+      }
+    }
+  }
   let memory: AiModelOverride | null = null;
   let voiceMemory: AiVoiceOverride | null = null;
   const getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null> =
@@ -296,6 +358,15 @@ export function aiSettingsFeature<Ctx = undefined>(
           "aiSettingsFeature({ voice }) requires a Router with transcription settings.",
         );
       }
+      const storeOf = (capability: AiLadderCapability): AiLadderStore<Ctx> | undefined => {
+        const entry = opts.capabilities?.[capability];
+        return entry === true ? memoryLadderStore<Ctx>() : entry?.store;
+      };
+      const capabilityLadders: AiCapabilityLadderStores<Ctx> = {
+        embedding: storeOf("embedding"),
+        image: storeOf("image"),
+        transcription: storeOf("transcription"),
+      };
       const service = createAiSettingsService<Ctx>({
         router,
         getOverride,
@@ -304,6 +375,8 @@ export function aiSettingsFeature<Ctx = undefined>(
         ...(setVoiceOverride !== undefined ? { setVoiceOverride } : {}),
         ...(ladderStore !== undefined ? { ladderStore } : {}),
         ...(disabledModelStore !== undefined ? { disabledModelStore } : {}),
+        capabilityLadders,
+        onCapabilityError: (err, ctx) => env.report(err, { feature: "settings", ctx }),
         ...(opts.quickPicks !== undefined ? { quickPicks: opts.quickPicks } : {}),
         ...(opts.defaults !== undefined ? { defaults: opts.defaults } : {}),
         ...(opts.now !== undefined ? { now: opts.now } : {}),
@@ -385,8 +458,25 @@ export function aiSettingsFeature<Ctx = undefined>(
           handler: (req) => voiceHandler(req),
         });
       }
+      if (service.capabilities !== undefined) {
+        const capabilitiesHandler = createAiSettingsCapabilitiesHandler<Ctx>({
+          service,
+          ...(env.hasAuthorization ? { authorize } : {}),
+          onError,
+          maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
+        });
+        routes.push({
+          feature: "settings",
+          methods: ["GET", "PUT", "POST"],
+          pattern: aiSettingsCapabilitiesEndpoint(SETTINGS_PATH),
+          contentTypes: (method) => (method === "GET" ? undefined : JSON_ONLY),
+          maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
+          handler: (req) => capabilitiesHandler(req),
+        });
+      }
       const ladderService = service.ladder;
       const voiceService = service.voice;
+      const capabilitiesService = service.capabilities;
       return {
         routes,
         features: ["settings"],
@@ -400,6 +490,12 @@ export function aiSettingsFeature<Ctx = undefined>(
             : {}),
           ...(voiceEnabled && voiceService !== undefined
             ? { getVoiceOverride: (ctx: unknown) => voiceService.resolveOverride(ctx as Ctx) }
+            : {}),
+          ...(capabilitiesService !== undefined && capabilityLadders.transcription !== undefined
+            ? {
+                getTranscriptionRoutes: (ctx: unknown) =>
+                  capabilitiesService.resolveRoutes(ctx as Ctx, "transcription"),
+              }
             : {}),
         },
       };

@@ -160,3 +160,25 @@ export function chatTranscribeEndpoint(apiBase?: string): string {
 export function aiSettingsVoiceEndpoint(settingsEndpoint: string): string {
   return `${settingsBase(settingsEndpoint)}/voice`;
 }
+
+/**
+ * Derives the Capability Ladder endpoint from an AI Settings endpoint URL or path.
+ *
+ * `GET ?capability=<id>&provider=<id>` lists models, `POST` refreshes them and `PUT` saves a ladder.
+ *
+ * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
+ *   are ignored.
+ * @returns The Capability Ladder endpoint URL, e.g. `"/api/ai/settings/capabilities"`.
+ * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
+ *   or `#`.
+ * @example
+ * ```ts
+ * import { aiSettingsCapabilitiesEndpoint, chatEndpoints } from "@pelen/kit/chat";
+ *
+ * const capabilities = aiSettingsCapabilitiesEndpoint(chatEndpoints("/api").aiSettings);
+ * // "/api/ai/settings/capabilities"
+ * ```
+ */
+export function aiSettingsCapabilitiesEndpoint(settingsEndpoint: string): string {
+  return `${settingsBase(settingsEndpoint)}/capabilities`;
+}

@@ -1,6 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import { AiSettingsError, type AiSettingsService } from "../../../chat/server/index.js";
 import {
+  AiCapabilityLadderWriteSchema,
+  AiCapabilityModelsInputSchema,
+  AiCapabilityModelsSchema,
   AiLadderWriteSchema,
   AiModelEnabledWriteSchema,
   AiModelOverrideSchema,
@@ -33,6 +36,7 @@ export interface CreateAiSettingsTrpcRouterOptions<Ctx extends object | undefine
 
 const LADDER_NOT_ENABLED_MESSAGE = "Fallback ladder settings are not enabled.";
 const MODELS_NOT_AVAILABLE_MESSAGE = "AI Settings model management is unavailable.";
+const CAPABILITIES_NOT_AVAILABLE_MESSAGE = "AI Settings capability ladder editing is unavailable.";
 const VOICE_NOT_AVAILABLE_MESSAGE = "AI Settings voice override editing is unavailable.";
 
 function requireLadderService<Ctx>(service: AiSettingsService<Ctx>) {
@@ -56,6 +60,13 @@ function requireVoiceService<Ctx>(service: AiSettingsService<Ctx>) {
   return service.voice;
 }
 
+function requireCapabilitiesService<Ctx>(service: AiSettingsService<Ctx>) {
+  if (service.capabilities === undefined) {
+    throw new TRPCError({ code: "NOT_FOUND", message: CAPABILITIES_NOT_AVAILABLE_MESSAGE });
+  }
+  return service.capabilities;
+}
+
 function mapAiSettingsError(err: unknown): TRPCError {
   if (err instanceof TRPCError) {
     return err;
@@ -71,7 +82,7 @@ function mapAiSettingsError(err: unknown): TRPCError {
         ...(err.cause !== undefined ? { cause: err.cause } : {}),
       });
     }
-    return new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    return new TRPCError({ code: err.status === 404 ? "NOT_FOUND" : "BAD_REQUEST", message: err.message });
   }
   if (err instanceof Error) {
     if (err.name === "AiSettingsValidationError") {
@@ -106,8 +117,9 @@ function mapAiSettingsError(err: unknown): TRPCError {
 /**
  * Creates an AI Settings RPC Router exposing `get`, `setOverride`, `resetOverride`, the nested
  * `ladder` sub-router (`save`, `models` and `refreshModels`), the nested `models` sub-router
- * (`list`, `refresh` and `setEnabled`), and the nested `voice` sub-router (`setOverride` and
- * `resetOverride`).
+ * (`list`, `refresh` and `setEnabled`), the nested `voice` sub-router (`setOverride` and
+ * `resetOverride`), and the nested `capabilities` sub-router (`save`, `models` and `refreshModels`)
+ * for the embedding, image and transcription ladders.
  *
  * @typeParam Ctx - AI Settings Service context type.
  * @param opts - AI Settings Service and optional shared root instance.
@@ -116,12 +128,15 @@ function mapAiSettingsError(err: unknown): TRPCError {
  * is validated with {@link AiModelOverrideSchema}, `ladder.save` with {@link AiLadderWriteSchema},
  * `ladder.models` / `ladder.refreshModels` / `models.list` / `models.refresh` with
  * {@link AiProviderModelsInputSchema}, `models.setEnabled` with {@link AiModelEnabledWriteSchema},
- * and `voice.setOverride` with {@link AiVoiceOverrideWriteSchema}. When Ladder editing is not
+ * `voice.setOverride` with {@link AiVoiceOverrideWriteSchema}, `capabilities.save` with
+ * {@link AiCapabilityLadderWriteSchema}, and `capabilities.models` / `capabilities.refreshModels`
+ * with {@link AiCapabilityModelsInputSchema}. When Ladder editing is not
  * enabled on the service, every `ladder.*` procedure fails with `NOT_FOUND`. When model management
  * is unavailable on the service, every `models.*` procedure fails with `NOT_FOUND`, and
  * `models.setEnabled` also fails with `NOT_FOUND` when Disabled Models are read-only. When voice
  * override editing is unavailable or read-only on the service, `voice.setOverride` and
- * `voice.resetOverride` fail with `NOT_FOUND`. Service errors fail the procedure with a safe tRPC
+ * `voice.resetOverride` fail with `NOT_FOUND`. A capability without a Ladder Store fails every
+ * `capabilities.*` procedure with `NOT_FOUND`. Service errors fail the procedure with a safe tRPC
  * error: an {@link AiSettingsError} becomes `CONFLICT` (`conflict` and `model_in_use`),
  * `SERVICE_UNAVAILABLE` (`unavailable`) or `BAD_REQUEST` (`model_disabled`, validation and
  * unknown models), an unavailable service `SERVICE_UNAVAILABLE`, read-only overrides `FORBIDDEN`,
@@ -282,6 +297,49 @@ export function createAiSettingsTrpcRouter<Ctx extends object | undefined = unde
           try {
             const voice = requireVoiceService(opts.service);
             return await voice.resetOverride(resolveServiceContext<Ctx>(ctx));
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+    }),
+
+    capabilities: t.router({
+      save: t.procedure
+        .input(AiCapabilityLadderWriteSchema)
+        .output(AiSettingsSnapshotSchema)
+        .mutation(async ({ ctx, input, signal }) => {
+          try {
+            const capabilities = requireCapabilitiesService(opts.service);
+            return await capabilities.save(resolveServiceContext<Ctx>(ctx), input, signal);
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+
+      models: t.procedure
+        .input(AiCapabilityModelsInputSchema)
+        .output(AiCapabilityModelsSchema)
+        .query(async ({ ctx, input, signal }) => {
+          try {
+            const capabilities = requireCapabilitiesService(opts.service);
+            return await capabilities.models(resolveServiceContext<Ctx>(ctx), input.capability, input.provider, {
+              signal,
+            });
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+
+      refreshModels: t.procedure
+        .input(AiCapabilityModelsInputSchema)
+        .output(AiCapabilityModelsSchema)
+        .mutation(async ({ ctx, input, signal }) => {
+          try {
+            const capabilities = requireCapabilitiesService(opts.service);
+            return await capabilities.models(resolveServiceContext<Ctx>(ctx), input.capability, input.provider, {
+              refresh: true,
+              signal,
+            });
           } catch (err) {
             throw mapAiSettingsError(err);
           }
