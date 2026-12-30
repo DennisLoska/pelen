@@ -111,6 +111,7 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     regenerateResponse: "Antwort neu generieren",
     unsupportedCard: "Nicht unterstützte Chat-Karte",
     jumpToLatest: "Zum Neuesten springen",
+    jumpToAnswer: "Zur Antwort springen",
     attachments: "Anhänge",
     attachmentQueued: "In Warteschlange",
     attachmentUploading: "Wird hochgeladen",
