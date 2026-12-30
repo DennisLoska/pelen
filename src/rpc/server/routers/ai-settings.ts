@@ -86,6 +86,8 @@ function mapAiSettingsError(err: unknown): TRPCError {
     if (
       err.name === "AiSettingsReadOnlyError" ||
       err.message === "setOverride callback is not configured." ||
+      // Handles custom AiSettingsService implementations that advertise voice.editable = true
+      // yet throw the read-only callback error at execution time.
       err.message === "setVoiceOverride callback is not configured."
     ) {
       return new TRPCError({

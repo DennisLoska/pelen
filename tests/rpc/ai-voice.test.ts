@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createRouter, custom } from "../../src/ai/index.js";
 import type { Transport } from "../../src/ai/types.js";
 import type {
+  AiModelOverride,
   AiSettingsSnapshot,
   AiVoiceOverride,
   AiVoiceSettingsSnapshot,
@@ -97,7 +98,7 @@ function makeSnapshotFixture(
   };
 }
 
-function makeSttTransport(): Transport {
+function makeSttTransport(listModels?: Transport["listModels"]): Transport {
   return {
     async complete(req) {
       return { route: req.route, text: "ok", toolCalls: [], finishReason: "stop" };
@@ -109,6 +110,7 @@ function makeSttTransport(): Transport {
     async transcribe(req) {
       return { text: "hello", route: req.route };
     },
+    ...(listModels !== undefined ? { listModels } : {}),
   };
 }
 
@@ -124,14 +126,17 @@ function makeChatOnlyTransport(): Transport {
   };
 }
 
-function makeStack(service: AiSettingsService<UserCtx>) {
+function makeStack(
+  service: AiSettingsService<UserCtx>,
+  getCtx: () => UserCtx = () => ({ userId: "alice" }),
+) {
   const router = createPelenRouter({
     aiSettings: createAiSettingsTrpcRouter({ service }),
   });
   const handler = createPelenFetchHandler({
     router,
     endpoint: "/api/trpc",
-    createContext: (): UserCtx => ({ userId: "alice" }),
+    createContext: getCtx,
   });
   const rawBodies: { status: number; text: string }[] = [];
   const client = createPelenClient<typeof router>({
@@ -178,6 +183,19 @@ describe("AI voice settings RPC schemas", () => {
     const parsedWithoutVoice = AiSettingsSnapshotSchema.parse(withoutVoice);
     expect(parsedWithoutVoice.voiceSettings).toBeUndefined();
 
+    const emptyVoice: AiVoiceSettingsSnapshot = {
+      source: "defaults",
+      editable: false,
+      effective: null,
+      override: null,
+      providers: [],
+      catalog: [],
+      routes: [],
+    };
+    expect(AiSettingsSnapshotSchema.parse(makeSnapshotFixture(emptyVoice)).voiceSettings).toEqual(
+      emptyVoice,
+    );
+
     const overrideVoice: AiVoiceSettingsSnapshot = {
       ...voiceSettingsFixture,
       source: "override",
@@ -192,7 +210,7 @@ describe("AI voice settings RPC schemas", () => {
       { ...voiceSettingsFixture, editable: "yes" },
       { ...voiceSettingsFixture, effectiveStatus: { state: "offline" } },
       { ...voiceSettingsFixture, providers: [{ ...voiceSettingsFixture.providers[0]!, configured: "true" }] },
-      { ...voiceSettingsFixture, catalog: [{ ...voiceSettingsFixture.catalog[0]!, label: "" }] },
+      { ...voiceSettingsFixture, catalog: [{ ...voiceSettingsFixture.catalog[0]!, model: "" }] },
     ].entries()) {
       expect(
         AiVoiceSettingsSnapshotSchema.safeParse(bad).success,
@@ -205,7 +223,7 @@ describe("AI voice settings RPC schemas", () => {
     }
   });
 
-  it("validates AiVoiceProviderStatusSchema, AiVoiceCatalogModelSchema, and AiVoiceOverrideSchema", () => {
+  it("validates AiVoiceProviderStatusSchema, AiVoiceCatalogModelSchema, and AiVoiceOverrideSchema without mutating or capping snapshot values", () => {
     expect(AiVoiceProviderStatusSchema.parse(voiceSettingsFixture.providers[0])).toEqual(
       voiceSettingsFixture.providers[0],
     );
@@ -231,6 +249,14 @@ describe("AI voice settings RPC schemas", () => {
     expect(AiVoiceCatalogModelSchema.parse(voiceSettingsFixture.catalog[1])).toEqual(
       voiceSettingsFixture.catalog[1],
     );
+    // Live discovery may return an empty label or long model ID / label / description
+    const tolerantEntry = {
+      provider: "stt",
+      model: `m-${"x".repeat(250)}`,
+      label: "",
+      description: "d".repeat(2_500),
+    };
+    expect(AiVoiceCatalogModelSchema.parse(tolerantEntry)).toEqual(tolerantEntry);
     expect(
       AiVoiceCatalogModelSchema.safeParse({
         ...voiceSettingsFixture.catalog[0],
@@ -238,11 +264,13 @@ describe("AI voice settings RPC schemas", () => {
       }).success,
     ).toBe(false);
 
-    expect(AiVoiceOverrideSchema.parse({ provider: " openai ", model: " whisper-1 " })).toEqual({
-      provider: "openai",
-      model: "whisper-1",
-    });
+    // Snapshot override schema preserves stale whitespace-padded overrides verbatim without trimming
+    const padded = { provider: " openai ", model: " whisper-1 " };
+    expect(AiVoiceOverrideSchema.parse(padded)).toEqual(padded);
     expect(AiVoiceOverrideSchema.safeParse({ provider: "   ", model: "whisper-1" }).success).toBe(
+      false,
+    );
+    expect(AiVoiceOverrideSchema.safeParse({ provider: "", model: "whisper-1" }).success).toBe(
       false,
     );
   });
@@ -277,7 +305,7 @@ describe("AI voice settings RPC schemas", () => {
 });
 
 describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
-  it("roundtrips voice override save/reset and preserves voiceSettings across ladder.save and models.setEnabled", async () => {
+  it("roundtrips voice override save/reset and preserves voiceSettings across all snapshot-returning procedures", async () => {
     const router = createRouter({
       providers: [
         custom({
@@ -301,11 +329,17 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
       },
     });
 
+    const savedModels = new Map<string, AiModelOverride>();
     const savedVoices = new Map<string, AiVoiceOverride>();
     const service = createAiSettingsService<UserCtx>({
       router,
       ladderStore: memoryLadderStore<UserCtx>(),
       disabledModelStore: memoryDisabledModelStore<UserCtx>(),
+      getOverride: (ctx) => savedModels.get(ctx.userId) ?? null,
+      setOverride: (ctx, override) => {
+        if (override === null) savedModels.delete(ctx.userId);
+        else savedModels.set(ctx.userId, override);
+      },
       getVoiceOverride: (ctx) => savedVoices.get(ctx.userId) ?? null,
       setVoiceOverride: (ctx, override) => {
         if (override === null) savedVoices.delete(ctx.userId);
@@ -329,8 +363,23 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
     expect(saved.voiceSettings?.override).toEqual({ provider: "stt", model: "stt-accurate" });
     expect(saved.voiceSettings?.effective).toEqual({ provider: "stt", model: "stt-accurate" });
 
+    // Top-level setOverride and resetOverride preserve voiceSettings
+    const afterModelSave = await ai.save({ provider: "stt", model: "chat-2" });
+    expect(afterModelSave.voiceSettings?.source).toBe("override");
+    expect(afterModelSave.voiceSettings?.override).toEqual({
+      provider: "stt",
+      model: "stt-accurate",
+    });
+
+    const afterModelReset = await ai.reset();
+    expect(afterModelReset.voiceSettings?.source).toBe("override");
+    expect(afterModelReset.voiceSettings?.override).toEqual({
+      provider: "stt",
+      model: "stt-accurate",
+    });
+
     // Subsequent ladder.save and models.setEnabled (both use .output(AiSettingsSnapshotSchema))
-    // must NOT strip voiceSettings from the response!
+    // must NOT strip voiceSettings from the response
     const afterLadder = await ai.ladder!.save({
       expectedRevision: saved.ladderSettings!.revision,
       routes: [{ provider: "stt", model: "chat-1" }],
@@ -349,9 +398,12 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
       model: "stt-accurate",
     });
 
-    // Rejects unsupported / non-STT provider with BAD_REQUEST
+    // Rejects unsupported / non-STT provider and unlisted model on valid STT provider with BAD_REQUEST
     await expect(
       ai.voice!.save({ provider: "chat-only", model: "only-1" }),
+    ).rejects.toMatchObject({ data: { code: "BAD_REQUEST", httpStatus: 400 } });
+    await expect(
+      ai.voice!.save({ provider: "stt", model: "stt-nonexistent" }),
     ).rejects.toMatchObject({ data: { code: "BAD_REQUEST", httpStatus: 400 } });
 
     // Reset voice override through aiSettings.voice.resetOverride
@@ -359,6 +411,198 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
     expect(reset.voiceSettings?.source).toBe("defaults");
     expect(reset.voiceSettings?.override).toBeNull();
     expect(reset.voiceSettings?.effective).toEqual({ provider: "stt", model: "stt-fast" });
+  });
+
+  it("tolerates long labels, long descriptions, over-200-char discovered IDs, and empty labels in output validation", async () => {
+    const longLabel = "L".repeat(501);
+    const longDescription = "D".repeat(2_001);
+    const longDiscoveredId = `whisper-${"x".repeat(205)}`;
+
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "stt",
+          defaultModel: "chat-1",
+          models: [{ id: "chat-1", name: "Chat One" }, { id: "chat-2", name: "Chat Two" }],
+          transport: makeSttTransport(async () => [
+            { id: longDiscoveredId, name: "" },
+          ]),
+        }),
+      ],
+      transcription: {
+        models: [
+          {
+            provider: "stt",
+            id: "stt-fast",
+            label: longLabel,
+            description: longDescription,
+            default: true,
+          },
+          { provider: "stt", id: "stt-alt", label: "STT Alt" },
+        ],
+      },
+    });
+
+    let savedVoice: AiVoiceOverride | null = null;
+    const service = createAiSettingsService<UserCtx>({
+      router,
+      ladderStore: memoryLadderStore<UserCtx>(),
+      disabledModelStore: memoryDisabledModelStore<UserCtx>(),
+      getVoiceOverride: () => savedVoice,
+      setVoiceOverride: (_ctx, next) => {
+        savedVoice = next;
+      },
+      now: () => FIXED_TIME,
+    });
+
+    const { ai } = makeStack(service);
+    const initial = await ai.get();
+    expect(initial.voiceSettings?.catalog.some((m) => m.label === longLabel)).toBe(true);
+    expect(initial.voiceSettings?.catalog.some((m) => m.description === longDescription)).toBe(true);
+    expect(
+      initial.voiceSettings?.catalog.some((m) => m.model === longDiscoveredId && m.label === ""),
+    ).toBe(true);
+
+    const afterLadder = await ai.ladder!.save({
+      expectedRevision: initial.ladderSettings!.revision,
+      routes: [{ provider: "stt", model: "chat-1" }],
+    });
+    expect(afterLadder.voiceSettings?.catalog.some((m) => m.model === longDiscoveredId)).toBe(true);
+
+    const afterModelToggle = await ai.models!.setEnabled({
+      provider: "stt",
+      model: "chat-2",
+      enabled: false,
+    });
+    expect(afterModelToggle.voiceSettings?.catalog.some((m) => m.label === longLabel)).toBe(true);
+
+    const afterVoiceSave = await ai.voice!.save({ provider: "stt", model: "stt-alt" });
+    expect(afterVoiceSave.voiceSettings?.override).toEqual({ provider: "stt", model: "stt-alt" });
+    expect(afterVoiceSave.voiceSettings?.catalog.some((m) => m.description === longDescription)).toBe(
+      true,
+    );
+
+    const afterVoiceReset = await ai.voice!.reset();
+    expect(afterVoiceReset.voiceSettings?.override).toBeNull();
+  });
+
+  it("handles chat-only routers, real read-only services, principal isolation, and context-free routers", async () => {
+    // 1. Chat-only router with setVoiceOverride configured: setOverride -> BAD_REQUEST, resetOverride -> OK
+    const chatOnlyRouter = createRouter({
+      providers: [
+        custom({
+          id: "chat-only",
+          defaultModel: "only-1",
+          models: [{ id: "only-1", name: "Only One" }],
+          transport: makeChatOnlyTransport(),
+        }),
+      ],
+    });
+    let chatOnlyVoice: AiVoiceOverride | null = null;
+    const chatOnlyService = createAiSettingsService<UserCtx>({
+      router: chatOnlyRouter,
+      getVoiceOverride: () => chatOnlyVoice,
+      setVoiceOverride: (_ctx, next) => {
+        chatOnlyVoice = next;
+      },
+      now: () => FIXED_TIME,
+    });
+    const chatOnlyStack = makeStack(chatOnlyService);
+    await expect(
+      chatOnlyStack.ai.voice!.save({ provider: "chat-only", model: "only-1" }),
+    ).rejects.toMatchObject({ data: { code: "BAD_REQUEST", httpStatus: 400 } });
+    const resetChatOnly = await chatOnlyStack.ai.voice!.reset();
+    expect(resetChatOnly.voiceSettings).toMatchObject({
+      source: "defaults",
+      editable: true,
+      effective: null,
+      override: null,
+      providers: [],
+      catalog: [],
+      routes: [],
+    });
+
+    // 2. Real createAiSettingsService without setVoiceOverride: read-only -> NOT_FOUND
+    const sttRouter = createRouter({
+      providers: [
+        custom({
+          id: "stt",
+          defaultModel: "chat-1",
+          models: [{ id: "chat-1", name: "Chat One" }],
+          transport: makeSttTransport(),
+        }),
+      ],
+      transcription: {
+        models: [
+          { provider: "stt", id: "stt-fast", label: "STT Fast", default: true },
+          { provider: "stt", id: "stt-accurate", label: "STT Accurate" },
+        ],
+      },
+    });
+    const realReadOnly = makeStack(
+      createAiSettingsService<UserCtx>({ router: sttRouter, now: () => FIXED_TIME }),
+    );
+    expect((await realReadOnly.ai.get()).voiceSettings?.editable).toBe(false);
+    await expect(
+      realReadOnly.ai.voice!.save({ provider: "stt", model: "stt-accurate" }),
+    ).rejects.toMatchObject({ data: { code: "NOT_FOUND", httpStatus: 404 } });
+    await expect(realReadOnly.ai.voice!.reset()).rejects.toMatchObject({
+      data: { code: "NOT_FOUND", httpStatus: 404 },
+    });
+
+    // 3. Principal isolation across alice and bob
+    const perUser = new Map<string, AiVoiceOverride>();
+    let activeUser: UserCtx = { userId: "alice" };
+    const isolatedService = createAiSettingsService<UserCtx>({
+      router: sttRouter,
+      getVoiceOverride: (ctx) => perUser.get(ctx.userId) ?? null,
+      setVoiceOverride: (ctx, next) => {
+        if (next === null) perUser.delete(ctx.userId);
+        else perUser.set(ctx.userId, next);
+      },
+      now: () => FIXED_TIME,
+    });
+    const isolatedStack = makeStack(isolatedService, () => activeUser);
+    await isolatedStack.ai.voice!.save({ provider: "stt", model: "stt-accurate" });
+    activeUser = { userId: "bob" };
+    expect((await isolatedStack.ai.get()).voiceSettings?.override).toBeNull();
+    activeUser = { userId: "alice" };
+    expect((await isolatedStack.ai.get()).voiceSettings?.override).toEqual({
+      provider: "stt",
+      model: "stt-accurate",
+    });
+
+    // 4. Context-free (Ctx = undefined) mounting without createContext
+    let globalVoice: AiVoiceOverride | null = null;
+    const contextFreeService = createAiSettingsService({
+      router: sttRouter,
+      getVoiceOverride: (ctx) => {
+        expect(ctx).toBeUndefined();
+        return globalVoice;
+      },
+      setVoiceOverride: (ctx, next) => {
+        expect(ctx).toBeUndefined();
+        globalVoice = next;
+      },
+      now: () => FIXED_TIME,
+    });
+    const contextFreeRouter = createPelenRouter({
+      aiSettings: createAiSettingsTrpcRouter({ service: contextFreeService }),
+    });
+    const contextFreeHandler = createPelenFetchHandler({
+      router: contextFreeRouter,
+      endpoint: "/api/trpc",
+    });
+    const contextFreeClient = createPelenClient<typeof contextFreeRouter>({
+      url: "http://local/api/trpc",
+      fetch: (input, init) => contextFreeHandler(new Request(input, init)),
+    });
+    const contextFreeAi = trpcAiSettingsClient(contextFreeClient);
+    const savedGlobal = await contextFreeAi.voice!.save({ provider: "stt", model: "stt-accurate" });
+    expect(savedGlobal.voiceSettings?.override).toEqual({
+      provider: "stt",
+      model: "stt-accurate",
+    });
   });
 
   it("rejects malformed voice override inputs with BAD_REQUEST and strips secrets on failures", async () => {
@@ -411,7 +655,7 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
     });
   });
 
-  it("maps voice service errors cleanly and forwards context and AbortSignal", async () => {
+  it("maps voice service errors cleanly, redacts cause secrets, and respects aborts without persisting", async () => {
     const setOverride = vi.fn<AiVoiceService<UserCtx>["setOverride"]>(async () =>
       makeSnapshotFixture(),
     );
@@ -429,7 +673,35 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
     await ai.voice!.reset();
     expect(resetOverride).toHaveBeenCalledWith({ userId: "alice" });
 
-    // AiSettingsError("unavailable") -> SERVICE_UNAVAILABLE
+    // Pre-aborted client call rejects and never persists
+    const persistSpy = vi.fn();
+    const sttRouter = createRouter({
+      providers: [
+        custom({
+          id: "stt",
+          defaultModel: "chat-1",
+          models: [{ id: "chat-1", name: "Chat One" }],
+          transport: makeSttTransport(),
+        }),
+      ],
+      transcription: {
+        models: [{ provider: "stt", id: "stt-fast", label: "STT Fast", default: true }],
+      },
+    });
+    const abortableStack = makeStack(
+      createAiSettingsService<UserCtx>({
+        router: sttRouter,
+        setVoiceOverride: persistSpy,
+      }),
+    );
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      abortableStack.ai.voice!.save({ provider: "stt", model: "stt-fast" }, aborted.signal),
+    ).rejects.toThrow();
+    expect(persistSpy).not.toHaveBeenCalled();
+
+    // AiSettingsError("unavailable") -> SERVICE_UNAVAILABLE with secret cause stripped
     const failUnavailable = makeMockServiceStack({
       setOverride: async () => {
         throw new AiSettingsError("unavailable", "Safe unavailable.", 503, new Error("sk-SECRET"));
@@ -441,8 +713,9 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
       message: "Safe unavailable.",
       data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 },
     });
+    expect(failUnavailable.rawBodies.at(-1)?.text).not.toContain("sk-SECRET");
 
-    // Missing setVoiceOverride callback error -> FORBIDDEN
+    // Missing setVoiceOverride callback error on custom service -> FORBIDDEN
     const failReadOnly = makeMockServiceStack({
       resetOverride: async () => {
         throw new Error("setVoiceOverride callback is not configured.");
@@ -453,7 +726,7 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
     });
   });
 
-  it("forwards AbortSignal on voice adapter methods and omits voice for legacy clients", async () => {
+  it("forwards AbortSignal (and undefined when omitted) on voice adapter methods and omits voice for legacy clients", async () => {
     const snapshot = makeSnapshotFixture();
     const legacy = {
       get: { query: async () => snapshot },
@@ -469,6 +742,14 @@ describe("pelen/rpc aiSettings.voice end-to-end over Fetch", () => {
     const { signal } = new AbortController();
 
     expect(ai.voice).toBeDefined();
+    await ai.voice!.save({ provider: "stt", model: "stt-fast" });
+    expect(voice.setOverride.mutate).toHaveBeenCalledWith(
+      { provider: "stt", model: "stt-fast" },
+      undefined,
+    );
+    await ai.voice!.reset();
+    expect(voice.resetOverride.mutate).toHaveBeenCalledWith(undefined, undefined);
+
     await ai.voice!.save({ provider: "stt", model: "stt-fast" }, signal);
     expect(voice.setOverride.mutate).toHaveBeenCalledWith(
       { provider: "stt", model: "stt-fast" },

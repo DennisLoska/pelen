@@ -589,39 +589,51 @@ const AiQuickPickSchema = z.object({
   capabilities: z.array(AiCapabilityTagSchema).optional(),
 }) satisfies z.ZodType<AiQuickPick>;
 
-/** Zod v4 schema for an {@link AiVoiceOverride} with trimmed, non-empty `provider` and `model`. */
+const nonBlankString = z.string().refine((value) => value.trim().length > 0, {
+  message: "Must not be blank.",
+});
+
+/** Zod v4 schema for an {@link AiVoiceOverride} with non-blank `provider` and `model`. */
 export const AiVoiceOverrideSchema = z.object({
-  provider: z.string().trim().min(1).max(MAX_ID_LEN),
-  model: z.string().trim().min(1).max(MAX_ID_LEN),
-}) satisfies z.ZodType<AiVoiceOverride>;
+  provider: nonBlankString,
+  model: nonBlankString,
+}) satisfies z.ZodType<AiVoiceOverride> & {
+  readonly shape: Record<keyof AiVoiceOverride, z.ZodType>;
+};
 
 /**
- * Zod v4 schema for a strict {@link AiVoiceOverride} write payload with trimmed IDs and no extra
- * keys.
+ * Zod v4 schema for a strict {@link AiVoiceOverride} write payload that rejects extra keys and
+ * IDs with surrounding whitespace.
  */
 export const AiVoiceOverrideWriteSchema = z.strictObject({
   provider: trimmedLadderId,
   model: trimmedLadderId,
-}) satisfies z.ZodType<AiVoiceOverride, AiVoiceOverride>;
+}) satisfies z.ZodType<AiVoiceOverride, AiVoiceOverride> & {
+  readonly shape: Record<keyof AiVoiceOverride, z.ZodType>;
+};
 
 /** Zod v4 schema for an {@link AiVoiceProviderStatus}. */
 export const AiVoiceProviderStatusSchema = z.object({
-  id: boundedId,
-  kind: boundedId,
+  id: z.string().min(1),
+  kind: z.string().min(1),
   configured: z.boolean(),
   state: z.enum(["ready", "cooldown", "unconfigured"]),
-  cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
-  defaultModel: boundedId,
-}) satisfies z.ZodType<AiVoiceProviderStatus>;
+  cooldownUntil: z.string().optional(),
+  defaultModel: z.string().min(1),
+}) satisfies z.ZodType<AiVoiceProviderStatus> & {
+  readonly shape: Record<keyof AiVoiceProviderStatus, z.ZodType>;
+};
 
 /** Zod v4 schema for an {@link AiVoiceCatalogModel}. */
 export const AiVoiceCatalogModelSchema = z.object({
-  provider: boundedId,
-  model: boundedId,
-  label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
-  description: z.string().max(2_000).optional(),
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  label: z.string(),
+  description: z.string().optional(),
   default: z.boolean().optional(),
-}) satisfies z.ZodType<AiVoiceCatalogModel>;
+}) satisfies z.ZodType<AiVoiceCatalogModel> & {
+  readonly shape: Record<keyof AiVoiceCatalogModel, z.ZodType>;
+};
 
 /** Zod v4 schema for an {@link AiVoiceSettingsSnapshot}. */
 export const AiVoiceSettingsSnapshotSchema = z.object({
@@ -631,14 +643,16 @@ export const AiVoiceSettingsSnapshotSchema = z.object({
   effectiveStatus: z
     .object({
       state: z.enum(["ready", "cooldown", "unconfigured"]),
-      cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+      cooldownUntil: z.string().optional(),
     })
     .optional(),
   override: AiVoiceOverrideSchema.nullable(),
   providers: z.array(AiVoiceProviderStatusSchema),
   catalog: z.array(AiVoiceCatalogModelSchema),
   routes: z.array(AiVoiceOverrideSchema),
-}) satisfies z.ZodType<AiVoiceSettingsSnapshot>;
+}) satisfies z.ZodType<AiVoiceSettingsSnapshot> & {
+  readonly shape: Record<keyof AiVoiceSettingsSnapshot, z.ZodType>;
+};
 
 /** Zod v4 schema for an {@link AiSettingsSnapshot}. */
 export const AiSettingsSnapshotSchema = z.object({
@@ -660,4 +674,6 @@ export const AiSettingsSnapshotSchema = z.object({
   modelSettings: AiModelSettingsSchema.optional(),
   voiceSettings: AiVoiceSettingsSnapshotSchema.optional(),
   updatedAt: z.string().max(MAX_ID_LEN),
-}) satisfies z.ZodType<AiSettingsSnapshot>;
+}) satisfies z.ZodType<AiSettingsSnapshot> & {
+  readonly shape: Record<keyof AiSettingsSnapshot, z.ZodType>;
+};

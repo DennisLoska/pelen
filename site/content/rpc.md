@@ -124,7 +124,7 @@ Every adapter (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `
 - `aiSettings.voice.setOverride` (mutation): validates `{ provider, model }` with `AiVoiceOverrideWriteSchema`, persists the override via `createAiSettingsService({ getVoiceOverride, setVoiceOverride })`, and returns the updated `AiSettingsSnapshot`.
 - `aiSettings.voice.resetOverride` (mutation): clears the persisted voice override back to the default STT fallback routes and returns the updated `AiSettingsSnapshot`.
 - `trpcAiSettingsClient(trpc)` adapts these procedures onto `aiSettingsClient.voice.save(override, signal)` and `aiSettingsClient.voice.reset(signal)` when `aiSettings.voice` is present on the client.
-- When the service has no editable voice settings (`setVoiceOverride` omitted or no STT-capable provider), both procedures fail with `NOT_FOUND`. Binary audio uploads for transcription (`/api/chat/transcribe`) stay on Fetch HTTP alongside chat attachments.
+- When the service has no editable voice settings (`setVoiceOverride` omitted or the Router has no `transcriptionSettings`), both procedures fail with `NOT_FOUND`; selecting a provider or model without STT support (such as Anthropic) fails `aiSettings.voice.setOverride` with `BAD_REQUEST`. Binary audio uploads for transcription (`/api/chat/transcribe`) stay on Fetch HTTP alongside chat attachments.
 
 ## Chat attachments with tRPC
 
