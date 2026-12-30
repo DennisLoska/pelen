@@ -196,10 +196,12 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
     });
   });
 
-  const snapshot = (): AiSettingsSnapshot | undefined => props.snapshot ?? controller()?.snapshot();
+  const snapshot = createMemo<AiSettingsSnapshot | undefined>(
+    () => props.snapshot ?? controller()?.snapshot(),
+  );
   const state = createMemo<AiCapabilityState | undefined>(() => {
     const settings = snapshot();
-    const current = settings && capabilityState(settings, props.capability);
+    const current = settings && capabilityState(settings, capability());
     if (current === undefined) return undefined;
     // The server names providers only in the list of the whole snapshot.
     const labels = new Map(settings?.providers.map((provider) => [provider.id, provider.label]));
@@ -273,7 +275,10 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
   });
 
   const providerName = (id: string): string =>
-    state()?.providers.find((provider) => provider.id === id)?.label ?? id;
+    state()?.providers.find((provider) => provider.id === id)?.label ??
+    // A route or a model can name a provider without a status in this capability.
+    snapshot()?.providers.find((provider) => provider.id === id)?.label ??
+    id;
   const namedProviders = createMemo<AiProviderStatus[]>(
     () =>
       state()?.providers.map((provider) => ({ ...provider, label: providerName(provider.id) })) ?? [],
@@ -577,8 +582,10 @@ export function AiCapabilityCard(props: AiCapabilityCardProps): JSX.Element {
         />
       </Show>
       <Show when={showModel()}>
+        {/* Keyed: the picker keeps its own choice and search, which belong to one controller. */}
         <Show
-          when={canPick()}
+          when={canPick() && controller()}
+          keyed
           fallback={<p class="text-xs text-muted-foreground">{t().readOnly("chat")}</p>}
         >
           <ModelPicker

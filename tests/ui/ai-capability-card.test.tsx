@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@solidjs/testing-library";
+import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createRoot, createSignal, Show } from "solid-js";
 import { axe } from "vitest-axe";
@@ -44,6 +44,21 @@ const embedding: AiCapabilityState = {
   },
 };
 const withEmbedding: AiSettingsSnapshot = { ...defaultsSnapshot, capabilities: { embedding } };
+
+const withImage: AiSettingsSnapshot = {
+  ...defaultsSnapshot,
+  capabilities: {
+    image: {
+      ...embedding,
+      effective: { provider: "lmstudio", model: "paint" },
+      catalog: ["paint", "other-paint"].map((model) => ({
+        provider: "lmstudio", model, label: model === "paint" ? "Paint" : "Other Paint", capabilities: [],
+      })),
+      routes: [{ provider: "lmstudio", model: "paint", state: "ready" }],
+      ladder: { revision: "i1", deployment: [{ provider: "lmstudio", model: "paint" }], saved: null, invalid: false },
+    },
+  },
+};
 
 const radio = (name: RegExp) => screen.getByRole("radio", { name });
 
@@ -519,6 +534,47 @@ describe("AiCapabilityCard", () => {
     expect(await screen.findByRole("radio", { name: /Large/ })).toBeInTheDocument();
   });
 
+  it("does not carry a chat pick or search to another loaded controller", async () => {
+    const user = userEvent.setup();
+    const [target, setTarget] = createSignal(0);
+    const [title, setTitle] = createSignal("Chat");
+    const servers = [capabilityServer(), capabilityServer()];
+    render(() => {
+      const controllers = servers.map((server) => createAiSettings({ endpoint: SETTINGS, fetch: server.fetch }));
+      for (const controller of controllers) void controller.refresh();
+      return <AiCapabilityCard capability="chat" title={title()} controller={controllers[target()]!} />;
+    });
+    const search = await screen.findByRole("textbox", { name: "Search models" });
+    await waitFor(() => expect(servers[1]!.count(`GET ${SETTINGS}`)).toBe(1));
+    await user.type(search, "a");
+    await user.click(screen.getAllByRole("button", { pressed: false })[0]!);
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+    setTitle("Chat model");
+    expect(screen.getByRole("textbox", { name: "Search models" })).toBe(search);
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+    setTarget(1);
+    expect(await screen.findByRole("textbox", { name: "Search models" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeDisabled();
+  });
+
+  it("keeps the message of a failed save when only another spread prop changes", async () => {
+    const user = userEvent.setup();
+    const client = {
+      get: vi.fn(), save: vi.fn(), reset: vi.fn(),
+      capabilities: { save: vi.fn(() => Promise.reject(new Error("offline"))), models: vi.fn(), refreshModels: vi.fn() },
+    };
+    const [config, setConfig] = createSignal<AiCapabilityCardProps>({ capability: "image", snapshot: withImage, client });
+    render(() => <AiCapabilityCard {...config()} />);
+    await user.click(radio(/Other Paint/));
+    await user.click(screen.getByRole("button", { name: "Save image model" }));
+    const alert = await screen.findByRole("alert");
+    setConfig({ ...config(), title: "Pictures" });
+    expect(screen.getByText("Pictures")).toBeInTheDocument();
+    expect(alert).toBeInTheDocument();
+    setConfig({ ...config(), snapshot: { ...withImage } });
+    expect(alert).not.toBeInTheDocument();
+  });
+
   it("cannot save a pick that was disabled in the meantime", async () => {
     const user = userEvent.setup();
     const [snapshot, setSnapshot] = createSignal(withEmbedding);
@@ -535,12 +591,20 @@ describe("AiCapabilityCard", () => {
     });
     expect(screen.getByRole("button", { name: "Save embedding model" })).toBeDisabled();
     expect(radio(/Qwen Embed/)).toHaveAttribute("aria-checked", "true");
+    setSnapshot(withEmbedding);
+    expect(radio(/Nomic Embed/)).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "Save embedding model" })).toBeDisabled();
   });
 
   it("names providers like the rest of the settings", async () => {
     const named = { ...withEmbedding, providers: [{ id: "lmstudio", label: "LM Studio", state: "ready" as const }] };
     render(() => <AiCapabilityCard capability="embedding" snapshot={named} />);
     expect(within(screen.getByRole("list", { name: "Embedding provider status" })).getByText("LM Studio")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "LM Studio" })).toBeInTheDocument();
+    cleanup();
+    // The server may leave out the status of a provider that only a route or a model names.
+    const unlisted = { ...embedding, providers: embedding.providers.filter(({ id }) => id !== "lmstudio") };
+    render(() => <AiCapabilityCard capability="embedding" snapshot={{ ...named, capabilities: { embedding: unlisted } }} />);
     expect(screen.getByRole("tab", { name: "LM Studio" })).toBeInTheDocument();
   });
 

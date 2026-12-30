@@ -230,6 +230,10 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
     const route = props.picker.selected();
     return route !== null && catalog().some((entry) => sameRoute(entry, route)) ? route : null;
   });
+  // Without this, the choice would come back when the model is enabled again.
+  createEffect(() => {
+    if (props.picker.selected() !== null && selected() === null) props.picker.setSelected(null);
+  });
   const checkedRoute = (): AiModelOverride | null => selected() ?? props.current;
   const defaultProvider = createMemo(() => {
     const preferred = checkedRoute()?.provider;
