@@ -289,7 +289,12 @@ export function aiSettingsFeature<Ctx = undefined>(
   }
   if (opts.capabilities !== undefined) {
     const { capabilities } = opts;
-    if (typeof capabilities !== "object" || capabilities === null || !Object.keys(capabilities).every(isLadderCapability)) {
+    if (
+      typeof capabilities !== "object" ||
+      capabilities === null ||
+      Array.isArray(capabilities) ||
+      !Object.keys(capabilities).every(isLadderCapability)
+    ) {
       throw new TypeError("aiSettingsFeature: capabilities accepts only embedding, image and transcription.");
     }
     for (const [capability, entry] of Object.entries(capabilities)) {

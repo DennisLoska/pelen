@@ -776,6 +776,8 @@ export interface AiVoiceSettingsSnapshot {
   catalog: AiVoiceCatalogModel[];
   /** Active transcription fallback ladder in priority order: the valid saved ladder, else the deployment ladder. */
   routes: AiVoiceOverride[];
+  /** Availability of every step in `routes`, when the server exposes transcription ladder editing. */
+  ladderRoutes?: AiLadderRouteStatus[];
   /** Optional ladder state when the server exposes transcription ladder editing. */
   ladderSettings?: AiLadderState;
 }

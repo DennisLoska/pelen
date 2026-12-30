@@ -2,11 +2,18 @@ import type {
   AiCapability,
   AiCapabilityState,
   AiLadderRouteStatus,
+  AiModelOverride,
   AiSettingsSnapshot,
   AiVoiceSettingsSnapshot,
 } from "./protocol.js";
 
-function transcriptionState(voice: AiVoiceSettingsSnapshot): AiCapabilityState {
+function transcriptionState(
+  voice: AiVoiceSettingsSnapshot,
+  disabled: readonly AiModelOverride[],
+): AiCapabilityState {
+  const includes = (routes: readonly AiModelOverride[], { provider, model }: AiModelOverride): boolean =>
+    routes.some((route) => route.provider === provider && route.model === model);
+  const inUse = voice.override === null ? voice.routes : [...voice.routes, voice.override];
   const providers = voice.providers.map(({ id, kind, state, cooldownUntil, defaultModel }) => ({
     id,
     kind,
@@ -14,7 +21,7 @@ function transcriptionState(voice: AiVoiceSettingsSnapshot): AiCapabilityState {
     ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
     defaultModel,
   }));
-  const routes = voice.routes.map(({ provider, model }): AiLadderRouteStatus => {
+  const routes = voice.ladderRoutes ?? voice.routes.map(({ provider, model }): AiLadderRouteStatus => {
     const { effective, effectiveStatus } = voice;
     // The server checked the effective route's own quota; the provider state covers the other steps.
     if (effectiveStatus !== undefined && effective?.provider === provider && effective.model === model) {
@@ -34,7 +41,9 @@ function transcriptionState(voice: AiVoiceSettingsSnapshot): AiCapabilityState {
     ...(voice.effectiveStatus !== undefined ? { effectiveStatus: voice.effectiveStatus } : {}),
     override: voice.override,
     providers,
-    catalog: voice.catalog.map((entry) => ({ ...entry, capabilities: [] })),
+    catalog: voice.catalog
+      .filter((entry) => !includes(disabled, entry) || includes(inUse, entry))
+      .map((entry) => ({ ...entry, capabilities: [] })),
     routes,
     ...(voice.ladderSettings !== undefined ? { ladder: voice.ladderSettings } : {}),
   };
@@ -75,7 +84,9 @@ export function capabilityState(
         ...(snapshot.ladderSettings !== undefined ? { ladder: snapshot.ladderSettings } : {}),
       };
     case "transcription":
-      return snapshot.voiceSettings === undefined ? undefined : transcriptionState(snapshot.voiceSettings);
+      return snapshot.voiceSettings === undefined
+        ? undefined
+        : transcriptionState(snapshot.voiceSettings, snapshot.modelSettings?.disabled ?? []);
     case "embedding":
     case "image":
       return snapshot.capabilities?.[capability];

@@ -60,6 +60,7 @@ import {
   createCapabilityLadders,
   type AiCapabilitiesService,
   type AiCapabilityLadderStores,
+  type KnownLadders,
   type LoadedCapabilities,
   type SavedTranscription,
 } from "./capability-ladders.js";
@@ -503,7 +504,7 @@ function assembleVoiceSettingsSnapshot(
   editable: boolean,
   allowsVoice?: (route: AiVoiceOverride) => boolean,
   saved?: SavedTranscription,
-  isConfigured?: (provider: string) => boolean,
+  deployment?: RouterStatus,
 ): AiVoiceSettingsSnapshot {
   const cleanOverride = voiceOverride !== null ? cloneOverride(voiceOverride) : null;
   const providers = sttStatus.providers.map((entry) => ({
@@ -534,8 +535,14 @@ function assembleVoiceSettingsSnapshot(
     route: AiVoiceOverride,
   ): NonNullable<AiVoiceSettingsSnapshot["effectiveStatus"]> {
     const provider = providers.find((entry) => entry.id === route.provider);
-    // A saved step may use a provider that the deployment ladder does not list.
-    if (!(provider?.configured ?? (saved !== undefined && isConfigured?.(route.provider) === true))) {
+    if (provider === undefined && saved !== undefined) {
+      // A saved step may use a provider that the speech-to-text status does not list.
+      const entry = deployment?.providers.find((candidate) => candidate.provider === route.provider);
+      if (deployment === undefined || entry?.configured !== true) return { state: "unconfigured" };
+      const cooldownUntil = latestCooldownUntil(routeCooldowns(deployment, entry, route.model));
+      return cooldownUntil === undefined ? { state: "ready" } : { state: "cooldown", cooldownUntil };
+    }
+    if (provider === undefined || !provider.configured) {
       return { state: "unconfigured" };
     }
     const routeHits = transcriptionRouteCooldowns(sttStatus, route.provider, route.model);
@@ -547,8 +554,8 @@ function assembleVoiceSettingsSnapshot(
       return { state: "ready" };
     }
     return {
-      state: provider?.state ?? "ready",
-      ...(provider?.cooldownUntil !== undefined ? { cooldownUntil: provider.cooldownUntil } : {}),
+      state: provider.state,
+      ...(provider.cooldownUntil !== undefined ? { cooldownUntil: provider.cooldownUntil } : {}),
     };
   }
 
@@ -589,6 +596,9 @@ function assembleVoiceSettingsSnapshot(
     providers,
     catalog,
     routes,
+    ...(saved !== undefined
+      ? { ladderRoutes: routes.map((route) => ({ ...route, ...getVoiceRouteStatus(route) })) }
+      : {}),
     ...(saved?.ladder !== undefined ? { ladderSettings: saved.ladder } : {}),
   };
 }
@@ -880,6 +890,7 @@ export function createAiSettingsService<Ctx = undefined>(
     ctx: Ctx,
     signal?: AbortSignal,
     known: Partial<SnapshotInputs> = {},
+    knownLadders?: KnownLadders,
   ): Promise<SnapshotInputs> {
     const [status, catalog, override, stored, disabled, sttStatus, voiceOverride, capabilities] = await Promise.all([
       router.status(),
@@ -889,7 +900,7 @@ export function createAiSettingsService<Ctx = undefined>(
       known.disabled ?? readDisabled(ctx),
       known.sttStatus ?? readSttStatus(signal),
       known.voiceOverride !== undefined ? known.voiceOverride : getVoiceOverride(ctx),
-      capabilityLadders?.load(ctx, signal) ?? {},
+      capabilityLadders?.load(ctx, signal, knownLadders) ?? {},
     ]);
     return { status, catalog, override, stored, disabled, sttStatus, voiceOverride, capabilities };
   }
@@ -912,7 +923,7 @@ export function createAiSettingsService<Ctx = undefined>(
             opts.setVoiceOverride !== undefined,
             transcriptionSettings === undefined ? undefined : (route) => transcriptionSettings.allows(route),
             capabilityLadders?.transcription(inputs.capabilities, sttStatus.routes),
-            isConfigured,
+            deployment,
           )
         : undefined;
     const capabilities = capabilityLadders?.states(inputs.capabilities, isConfigured, disabled);
@@ -1109,7 +1120,7 @@ export function createAiSettingsService<Ctx = undefined>(
           const current = await snapshot(inputs);
           if (
             includesRoute(current.modelSettings?.inUse ?? [], route) ||
-            capabilityLadders?.uses(inputs.capabilities, inputs.sttStatus?.routes ?? [], route) === true
+            capabilityLadders?.uses(inputs.capabilities, inputs.sttStatus, route) === true
           ) {
             throw new AiSettingsError("model_in_use", SERVICE_ERROR_MESSAGES.modelInUse, 409);
           }
@@ -1191,7 +1202,7 @@ export function createAiSettingsService<Ctx = undefined>(
 
   if (capabilityLadders !== undefined) {
     service.capabilities = capabilityLadders.service({
-      load,
+      load: (ctx, signal, ladders) => load(ctx, signal, {}, ladders),
       transcriptionRoutes: (inputs) => inputs.sttStatus?.routes ?? [],
       snapshot,
       readDisabled,

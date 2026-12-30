@@ -658,6 +658,7 @@ export const AiVoiceSettingsSnapshotSchema = z.object({
   providers: z.array(AiVoiceProviderStatusSchema),
   catalog: z.array(AiVoiceCatalogModelSchema),
   routes: z.array(AiVoiceOverrideSchema),
+  ladderRoutes: z.array(AiLadderRouteStatusSchema).optional(),
   ladderSettings: AiLadderStateSchema.optional(),
 }) satisfies z.ZodType<AiVoiceSettingsSnapshot> & {
   readonly shape: Record<keyof AiVoiceSettingsSnapshot, z.ZodType>;

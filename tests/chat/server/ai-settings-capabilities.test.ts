@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { anthropic, createRouter, custom, memoryCooldownStore } from "../../../src/ai/index.js";
+import { anthropic, createRouter, custom, gemini, memoryCooldownStore } from "../../../src/ai/index.js";
 import { capabilityState, type AiLadderCapability, type AiVoiceOverride } from "../../../src/chat/index.js";
 import {
   createAiSettingsCapabilitiesHandler,
@@ -8,6 +8,7 @@ import {
   memoryLadderStore,
   type AiLadderStore,
 } from "../../../src/chat/server/index.js";
+import { AiSettingsSnapshotSchema } from "../../../src/rpc/index.js";
 import {
   brokenStore, capabilityRouter, capabilityService, hear, large, listen, paint, sketch, small, twin,
 } from "./capability-fixtures.js";
@@ -105,6 +106,61 @@ describe("capability snapshots", () => {
   });
 });
 
+describe("transcription steps outside the deployment ladder", () => {
+  function setup() {
+    const cooldowns = memoryCooldownStore();
+    const provider = ({ provider: id, model }: typeof hear) => custom({
+      id,
+      defaultModel: model,
+      transport: {
+        complete: async () => { throw new Error("unused"); },
+        stream: () => { throw new Error("unused"); },
+        transcribe: async ({ route }) => ({ route, text: "heard" }),
+      },
+    });
+    const router = createRouter({
+      providers: [provider(hear), provider(listen)],
+      cooldowns,
+      env: {},
+      transcription: { routes: [hear] },
+    });
+    const service = createAiSettingsService({ router, capabilityLadders: { transcription: memoryLadderStore() } });
+    const until = Date.now() + 60_000;
+    return {
+      router,
+      service,
+      cooldown: { state: "cooldown", cooldownUntil: new Date(until).toISOString() },
+      cool: (key: string) => cooldowns.set({ key, provider: key, until, reason: "rate_limited" }),
+      save: (routes: (typeof hear)[]) =>
+        service.capabilities!.save(ctx, { capability: "transcription", expectedRevision: "0", routes }),
+    };
+  }
+
+  it("reports the step that serves the request while an unlisted provider cools down", async () => {
+    const { router, service, cooldown, cool, save } = setup();
+    expect((await save([listen, hear])).voiceSettings).toMatchObject({ effective: listen });
+    await cool("beta");
+    const snapshot = await service.get(ctx);
+    expect(snapshot.voiceSettings).toMatchObject({ effective: hear, effectiveStatus: { state: "ready" } });
+    expect(capabilityState(snapshot, "transcription")!.routes).toEqual([
+      { ...listen, ...cooldown }, { ...hear, state: "ready" },
+    ]);
+    const routes = await service.capabilities!.resolveRoutes(ctx, "transcription");
+    const audio = new TextEncoder().encode("RIFF____WAVE");
+    expect((await router.transcribe!({ audio, mimeType: "audio/wav", routes })).route).toEqual(hear);
+
+    await cool("alpha");
+    expect((await service.get(ctx)).voiceSettings!.effective).toBeNull();
+  });
+
+  it("reports a ready fallback of an unlisted provider as ready", async () => {
+    const snapshot = await setup().save([hear, listen]);
+    expect(capabilityState(snapshot, "transcription")!.routes).toEqual([
+      { ...hear, state: "ready" }, { ...listen, state: "ready" },
+    ]);
+  });
+});
+
 describe("a failing capability", () => {
   it.each(["embedding", "image"] as const)("degrades only the %s card", async (capability) => {
     const broken = brokenStore();
@@ -151,6 +207,61 @@ describe("a failing capability", () => {
     const { capabilities } = await service.get(ctx);
     expect(capabilities!.embedding).toMatchObject({ editable: false, routes: [] });
     expect(capabilities!.image).toMatchObject({ editable: false, routes: [], catalog: [], providers: [] });
+  });
+
+  it.each([[[{}]], [[{ provider: "", model: "x" }]], [[null]]])(
+    "treats the malformed row %j as unreadable, and lets a write replace it",
+    async (routes) => {
+      const inner = memoryLadderStore();
+      let malformed = true;
+      const store = {
+        read: (c: undefined) => malformed ? { revision: "0", routes } : inner.read(c),
+        compareAndSet: (c: undefined, input: Parameters<AiLadderStore["compareAndSet"]>[1]) => {
+          malformed = false;
+          return inner.compareAndSet(c, input);
+        },
+      } as unknown as AiLadderStore;
+      const service = capabilityService({ capabilityLadders: { embedding: store, image: memoryLadderStore() } });
+      const saved = await service.capabilities!.save(ctx, {
+        capability: "image", expectedRevision: "0", routes: [sketch],
+      });
+      expect(AiSettingsSnapshotSchema.safeParse(saved).success).toBe(true);
+      expect(saved.capabilities!.embedding).toMatchObject({ editable: false, routes: [] });
+      await expect(service.capabilities!.resolveRoutes(ctx, "embedding")).rejects.toMatchObject({ code: "unavailable" });
+      await expect(service.capabilities!.models(ctx, "embedding", "alpha")).rejects.toMatchObject({ code: "unavailable" });
+
+      const replaced = await service.capabilities!.save(ctx, {
+        capability: "embedding", expectedRevision: "0", routes: [small],
+      });
+      expect(replaced.capabilities!.embedding).toMatchObject({ editable: true, effective: small });
+    },
+  );
+
+  it("does not claim that a saved step is ready when the capability status fails", async () => {
+    const router = capabilityRouter();
+    const settings = router.capabilitySettings!;
+    let down = false;
+    const embedding = {
+      ...settings.embedding,
+      status: async () => {
+        if (down) throw new Error("status down");
+        return settings.embedding.status();
+      },
+    };
+    const service = capabilityService({ router: { ...router, capabilitySettings: { ...settings, embedding } } });
+    await service.capabilities!.save(ctx, { capability: "embedding", expectedRevision: "0", routes: [twin] });
+    down = true;
+    const state = (await service.get(ctx)).capabilities!.embedding!;
+    expect(state).toMatchObject({ editable: false, effective: null, routes: [] });
+    expect(state).not.toHaveProperty("effectiveStatus");
+  });
+
+  it("reads the saved ladder once per save", async () => {
+    const store = memoryLadderStore();
+    const read = vi.spyOn(store, "read");
+    const service = capabilityService({ capabilityLadders: { embedding: store } });
+    await service.capabilities!.save(ctx, { capability: "embedding", expectedRevision: "0", routes: [twin] });
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it("does not claim the deployment ladder when the transcription ladder is unreadable", async () => {
@@ -278,6 +389,22 @@ describe("Disabled Models across capabilities", () => {
       .rejects.toMatchObject({ code: "model_in_use", status: 409 });
     // The legacy list still describes chat only.
     expect((await service.get(ctx)).modelSettings!.inUse).not.toContainEqual(expect.objectContaining(route));
+  });
+
+  it("recognizes both spellings of an active Gemini model", async () => {
+    const image = "gemini-nano-banana-3";
+    const router = createRouter({
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen" })],
+      env: {},
+      image: { routes: [{ provider: "gemini", model: `models/${image}` }] },
+    });
+    const service = createAiSettingsService({
+      router,
+      disabledModelStore: memoryDisabledModelStore(),
+      capabilityLadders: { image: memoryLadderStore() },
+    });
+    await expect(service.models!.setEnabled(ctx, disabling({ provider: "gemini", model: image })))
+      .rejects.toMatchObject({ code: "model_in_use" });
   });
 
   it("refuses to disable a model while a ladder cannot be read", async () => {

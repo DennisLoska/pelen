@@ -66,6 +66,7 @@ describe("aiSettingsFeature({ capabilities })", () => {
     ["false", { embedding: false }],
     ["an incomplete store", { embedding: { store: { read: () => null } } }],
     ["null", null],
+    ["an array", []],
   ])("throws for %s", (_name, capabilities) => {
     expect(() => aiSettingsFeature({ capabilities } as unknown as AiSettingsFeatureOptions)).toThrow(TypeError);
   });

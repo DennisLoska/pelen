@@ -4,6 +4,7 @@ import type {
   CapabilityModel,
   RouterCapabilitySettings,
   RouterCapabilityStatus,
+  RouterTranscriptionStatus,
 } from "../../ai/types.js";
 import type {
   AiCapabilityLadderWrite,
@@ -94,6 +95,9 @@ interface LoadedCapability {
 /** Loaded parts of every capability that has a store. */
 export type LoadedCapabilities = Partial<Record<AiLadderCapability, LoadedCapability>>;
 
+/** Ladders already read from their stores. */
+export type KnownLadders = Partial<Record<AiLadderCapability, StoredAiLadder>>;
+
 /** What is known about the speech-to-text ladder when its store is configured. */
 export interface SavedTranscription {
   /** Steps in use, or `undefined` when the store could not be read. */
@@ -156,6 +160,19 @@ function toCapabilityModel(entry: CapabilityModel): AiCapabilityModelOption {
   };
 }
 
+/** Whether every stored step has usable IDs. Stores return data that nothing has checked yet. */
+function isWellFormed(routes: StoredAiLadder["routes"]): boolean {
+  return routes === null || (Array.isArray(routes) && routes.every((route: AiModelOverride | null) =>
+    isLadderId(route?.provider) && isLadderId(route?.model)));
+}
+
+/** Reads a ladder and treats malformed steps like a store failure. */
+async function readCapabilityLadder<Ctx>(store: AiLadderStore<Ctx>, ctx: Ctx): Promise<StoredAiLadder> {
+  const stored = await readStoredLadder(store, ctx);
+  if (!isWellFormed(stored.routes)) throw ladderUnavailable(new TypeError("Malformed saved Ladder."));
+  return stored;
+}
+
 function notConfigured(): AiSettingsError {
   return new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.capabilityNotFound, 404);
 }
@@ -190,7 +207,8 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
     return routes.map(cloneOverride);
   }
 
-  async function load(ctx: Ctx, signal?: AbortSignal): Promise<LoadedCapabilities> {
+  /** `known` holds ladders that the caller has already read. */
+  async function load(ctx: Ctx, signal?: AbortSignal, known: KnownLadders = {}): Promise<LoadedCapabilities> {
     const loaded = await Promise.all(configured.map(async (capability) => {
       const attempt = async <T>(read: () => MaybePromise<T>): Promise<T | undefined> => {
         try {
@@ -205,8 +223,9 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
         capability === "transcription"
           ? undefined
           : attempt(() => settings[capability].status(signal === undefined ? undefined : { signal })),
-        attempt(async (): Promise<StoredAiLadder> => {
+        known[capability] ?? attempt(async (): Promise<StoredAiLadder> => {
           const { revision, routes } = await stores[capability]!.read(ctx);
+          if (!isWellFormed(routes)) throw new TypeError("Malformed saved Ladder.");
           return { revision, routes: routes === null ? null : routes.map(cloneOverride) };
         }),
       ]);
@@ -244,7 +263,8 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
     isConfigured: (provider: string) => boolean,
     disabled: readonly AiModelOverride[],
   ): AiCapabilityState {
-    const active = activeRoutes(capability, stored, status?.routes) ?? [];
+    // Without a status, no step can be reported as ready.
+    const active = status === undefined ? [] : activeRoutes(capability, stored, status.routes) ?? [];
     const providers = (status?.providers ?? []).map((entry) => ({
       id: entry.provider,
       kind: entry.kind,
@@ -315,21 +335,27 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
     /** Whether a configured Capability Ladder uses the Route. Fails when a ladder cannot be read. */
     uses(
       loaded: LoadedCapabilities,
-      transcriptionRoutes: readonly AiModelOverride[],
+      transcription: RouterTranscriptionStatus | undefined,
       route: AiModelOverride,
     ): boolean {
       return configured.some((capability) => {
         const entry = loaded[capability];
-        const deployment = capability === "transcription" ? transcriptionRoutes : entry?.status?.routes;
-        const active = activeRoutes(capability, entry?.stored, deployment);
+        const status = capability === "transcription" ? transcription : entry?.status;
+        const active = activeRoutes(capability, entry?.stored, status?.routes);
         if (active === undefined) throw ladderUnavailable(undefined);
-        return includesRoute(active, route);
+        if (includesRoute(active, route)) return true;
+        // Gemini accepts `models/<id>` and `<id>` for the same model.
+        const kind = status?.providers.find((provider) => provider.provider === route.provider)?.kind;
+        if (kind !== "gemini") return false;
+        const bare = route.model.replace(/^models\//, "");
+        return includesRoute(active, { ...route, model: bare }) ||
+          includesRoute(active, { ...route, model: `models/${bare}` });
       });
     },
 
     /** Creates the public operations on top of the service's snapshot plumbing. */
     service<Inputs extends { capabilities: LoadedCapabilities; disabled: readonly AiModelOverride[] }>(host: {
-      load(ctx: Ctx, signal?: AbortSignal): Promise<Inputs>;
+      load(ctx: Ctx, signal: AbortSignal | undefined, known: KnownLadders): Promise<Inputs>;
       transcriptionRoutes(inputs: Inputs): readonly AiModelOverride[];
       snapshot(inputs: Inputs): Promise<AiSettingsSnapshot>;
       readDisabled(ctx: Ctx): Promise<readonly AiModelOverride[]>;
@@ -357,7 +383,9 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
           const store = stores[capability];
           if (store === undefined) throw notConfigured();
 
-          const current = await readStoredLadder(store, ctx);
+          const stored = await readStoredLadder(store, ctx);
+          // A malformed ladder stays replaceable.
+          const current = isWellFormed(stored.routes) ? stored : { ...stored, routes: null };
           if (current.revision !== ladder.expectedRevision) throw ladderConflict();
           signal?.throwIfAborted();
           if (ladder.routes !== null) {
@@ -371,7 +399,7 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
             }
           }
 
-          const inputs = await host.load(ctx, signal);
+          const inputs = await host.load(ctx, signal, { [capability]: current });
           if (ladder.routes !== null) {
             const deployment = capability === "transcription"
               ? host.transcriptionRoutes(inputs)
@@ -422,7 +450,7 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
             throw error;
           }
           options?.signal?.throwIfAborted();
-          const [stored, disabled] = await Promise.all([readStoredLadder(store, ctx), host.readDisabled(ctx)]);
+          const [stored, disabled] = await Promise.all([readCapabilityLadder(store, ctx), host.readDisabled(ctx)]);
           const saved = (stored.routes ?? []).filter((route) => route.provider === provider);
           const models = discovery.models
             .filter((entry) => isLadderId(entry.id))
@@ -440,7 +468,7 @@ export function createCapabilityLadders<Ctx>({ settings, stores, onError }: Capa
           const store = stores[capability];
           return store === undefined
             ? undefined
-            : validRoutes(capability, (await readStoredLadder(store, ctx)).routes);
+            : validRoutes(capability, (await readCapabilityLadder(store, ctx)).routes);
         },
       };
     },

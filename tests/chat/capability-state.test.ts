@@ -85,3 +85,23 @@ it("projects transcription with a state per step", () => {
     ladder,
   });
 });
+
+it("prefers the server's state per transcription step and hides Disabled Models that are not in use", () => {
+  const spare = { provider: "a", model: "a2" };
+  const state = capabilityState({
+    ...snapshot,
+    modelSettings: { editable: true, disabled: [a, b, spare], inUse: [] },
+    voiceSettings: {
+      source: "override",
+      editable: true,
+      effective: a,
+      override: a,
+      providers: [],
+      catalog: [a, b, spare].map((entry) => ({ ...entry, label: entry.model })),
+      routes: [b],
+      ladderRoutes: [{ ...b, state: "cooldown", cooldownUntil: until }],
+    },
+  }, "transcription")!;
+  expect(state.routes).toEqual([{ ...b, state: "cooldown", cooldownUntil: until }]);
+  expect(state.catalog.map((entry) => entry.model)).toEqual([a.model, b.model]);
+});
