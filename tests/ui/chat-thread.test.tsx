@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatThread } from "../../src/ui/chat/chat-thread.js";
 import type { UiMessage } from "../../src/chat/index.js";
@@ -368,5 +368,130 @@ describe("ChatThread", () => {
     setSessionId("s2");
     setMessages([message("u2", "Other session", "user", "done")]);
     expect(screen.queryByRole("button", { name: "Jump to answer" })).toBeNull();
+  });
+
+  it("preserves anchor follow mode when layout shrink clamps scrollTop during streaming (F1)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Earlier question", "user", "done"),
+      message("a1", "Earlier answer", "assistant", "done"),
+    ]);
+    const [streaming, setStreaming] = createSignal(false);
+    const { container } = render(() => <ChatThread messages={messages()} streaming={streaming()} />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    let clientHeight = 400;
+    let scrollHeight = 860;
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(log, "clientHeight", { configurable: true, get: () => clientHeight });
+    Object.defineProperty(log, "scrollTop", { configurable: true, writable: true, value: 460 });
+    log.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        bottom: clientHeight,
+        left: 0,
+        right: 400,
+        width: 400,
+        height: clientHeight,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    // User sends a multi-line prompt; log scrolls to maxScroll = 460.
+    setStreaming(true);
+    setMessages([
+      message("u1", "Earlier question", "user", "done"),
+      message("a1", "Earlier answer", "assistant", "done"),
+      message("u2", "Line 1\nLine 2\nLine 3\nLine 4", "user", "done"),
+      message("a2", "", "assistant", "streaming"),
+    ]);
+    const u2Row = container.querySelector<HTMLElement>('[data-message-id="u2"]')!;
+    mockRowTop(u2Row, 616, log, 80);
+
+    // Multi-line composer shrinks after submit: log clientHeight grows 400 -> 460,
+    // so maxScroll shrinks 460 -> 400 and browser clamps scrollTop to 400 and fires scroll.
+    clientHeight = 460;
+    log.scrollTop = 400;
+    fireEvent.scroll(log);
+
+    // Next streaming delta grows scrollHeight to 1000 (maxScroll = 540 <= anchor 600):
+    // thread must still be following (not stuck in manual at 400).
+    scrollHeight = 1000;
+    setMessages([
+      message("u1", "Earlier question", "user", "done"),
+      message("a1", "Earlier answer", "assistant", "done"),
+      message("u2", "Line 1\nLine 2\nLine 3\nLine 4", "user", "done"),
+      message("a2", "Streaming answer...", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(540);
+  });
+
+  it("opens a saved session at the bottom when loaded from an empty chat (F2)", () => {
+    const [sessionId, setSessionId] = createSignal<string | undefined>(undefined);
+    const [messages, setMessages] = createSignal<UiMessage[]>([]);
+    const { container } = render(() => <ChatThread sessionId={sessionId()} messages={messages()} />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 400, clientHeight: 400, scrollTop: 0 });
+
+    // Load a saved session with a long completed answer from an empty chat (atomic like loadSession).
+    metrics.setScrollHeight(2000);
+    batch(() => {
+      setSessionId("saved-1");
+      setMessages([
+        message("u1", "Saved question", "user", "done"),
+        message("a1", "Very long saved answer", "assistant", "done"),
+      ]);
+    });
+
+    // Loading a saved session opens at the bottom, not anchored at u1.
+    expect(log.scrollTop).toBe(2000);
+  });
+
+  it("keeps following the bottom after clicking Jump to latest mid-stream (F3)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Question", "user", "done"),
+      message("a1", "Chunk 1", "assistant", "streaming"),
+    ]);
+    const { container } = render(() => <ChatThread messages={messages()} streaming />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 1600, clientHeight: 400, scrollTop: 100 });
+    const u1Row = container.querySelector<HTMLElement>('[data-message-id="u1"]')!;
+    mockRowTop(u1Row, 16, log, 48);
+
+    // User scrolls up mid-stream, then clicks Jump to latest.
+    fireEvent.scroll(log);
+    const jump = screen.getByRole("button", { name: "Jump to latest" });
+    fireEvent.click(jump);
+    expect(log.scrollTop).toBe(1600);
+
+    // Subsequent streaming deltas must keep following the bottom.
+    metrics.setScrollHeight(2200);
+    setMessages([
+      message("u1", "Question", "user", "done"),
+      message("a1", "Chunk 1 + Chunk 2", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(2200);
+  });
+
+  it("recomputes isNearBottom on streaming growth after a manual scroll near bottom (F7)", () => {
+    const [messages, setMessages] = createSignal<UiMessage[]>([
+      message("u1", "Question", "user", "done"),
+      message("a1", "Chunk 1", "assistant", "streaming"),
+    ]);
+    const { container } = render(() => <ChatThread messages={messages()} streaming />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    const metrics = mockScrollMetrics(log, { scrollHeight: 800, clientHeight: 400, scrollTop: 390 });
+
+    // User manually scrolls near the bottom during streaming -> manual mode, initially near bottom.
+    fireEvent.scroll(log);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+    // Content grows far below the fold -> Jump to latest must appear without another scroll event.
+    metrics.setScrollHeight(1600);
+    setMessages([
+      message("u1", "Question", "user", "done"),
+      message("a1", "Chunk 1 + much more content", "assistant", "streaming"),
+    ]);
+    expect(log.scrollTop).toBe(390);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
   });
 });

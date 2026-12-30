@@ -44,7 +44,7 @@ const ANSWER_VISIBLE_TOLERANCE = 24;
 /** Duration (ms) for which a newly completed assistant message carries the completion cue highlight. */
 const COMPLETION_CUE_MS = 1400;
 
-type FollowMode = "bottom" | "anchor" | "manual";
+type FollowMode = "bottom" | "pinned-bottom" | "anchor" | "manual";
 type AnswerDirection = "above" | "below";
 
 interface CompletedAnswerCue {
@@ -164,6 +164,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
   let programmaticScrollTop: number | undefined;
   let programmaticClearId: ReturnType<typeof setTimeout> | undefined;
   let completionCueTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastObservedMaxScroll = 0;
 
   const clearProgrammaticScroll = (): void => {
     programmaticScrollTop = undefined;
@@ -233,17 +234,29 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
     Boolean(props.streaming) ||
     props.messages.some((message) => message.role === "assistant" && message.status === "streaming");
 
+  const syncScrollMetrics = (): void => {
+    if (!logEl) {
+      return;
+    }
+    const maxScroll = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
+    lastObservedMaxScroll = maxScroll;
+    const distance = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight;
+    setIsNearBottom(distance <= STICK_THRESHOLD);
+  };
+
   const scrollToBottom = (): void => {
     if (!logEl) {
       return;
     }
     const target = logEl.scrollHeight;
     const maxScroll = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
+    lastObservedMaxScroll = maxScroll;
     const expected = Math.min(target, maxScroll);
     if (Math.abs(logEl.scrollTop - expected) > 0.5) {
       markProgrammaticScroll(expected);
     }
     logEl.scrollTop = target;
+    setIsNearBottom(true);
   };
 
   const scrollToPosition = (target: number): void => {
@@ -251,16 +264,23 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
       return;
     }
     const maxScroll = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
+    lastObservedMaxScroll = maxScroll;
     const clamped = Math.max(0, Math.min(target, maxScroll));
     if (Math.abs(logEl.scrollTop - clamped) > 0.5) {
       markProgrammaticScroll(clamped);
       logEl.scrollTop = clamped;
     }
+    const distance = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight;
+    setIsNearBottom(distance <= STICK_THRESHOLD);
   };
 
   const applyFollowScroll = (): void => {
+    if (!logEl) {
+      return;
+    }
     const mode = untrack(followMode);
-    if (mode === "manual" || !logEl) {
+    if (mode === "manual") {
+      syncScrollMetrics();
       return;
     }
     if (mode === "anchor" && anchorMessageId !== undefined) {
@@ -271,6 +291,8 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
         const target = Math.min(maxScroll, anchorTarget);
         if (logEl.scrollTop < target - 0.5) {
           scrollToPosition(target);
+        } else {
+          syncScrollMetrics();
         }
         return;
       }
@@ -326,12 +348,17 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
     if (!el) {
       return;
     }
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distance <= STICK_THRESHOLD;
-    if (
+    const isProgrammatic =
       programmaticScrollTop !== undefined &&
-      Math.abs(el.scrollTop - programmaticScrollTop) <= 2
-    ) {
+      Math.abs(el.scrollTop - programmaticScrollTop) <= 2;
+    const isLayoutClamp =
+      maxScroll < lastObservedMaxScroll - 0.5 && Math.abs(el.scrollTop - maxScroll) <= 2;
+    lastObservedMaxScroll = maxScroll;
+
+    if (isProgrammatic || isLayoutClamp) {
       clearProgrammaticScroll();
       setIsNearBottom(nearBottom);
       refreshCompletedCueVisibility();
@@ -355,7 +382,10 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
 
     if (sessionId !== effectSessionId) {
       const isAdoptingFirstSession =
-        effectSessionId === undefined && sessionId !== undefined && messages.length > 0;
+        effectSessionId === undefined &&
+        sessionId !== undefined &&
+        lastUserMessageId !== undefined &&
+        messages.some((message) => message.id === lastUserMessageId);
       effectSessionId = sessionId;
       if (!isAdoptingFirstSession) {
         hasInitializedMessages = false;
@@ -379,7 +409,15 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
       }
     }
 
-    if (hasInitializedMessages && latestUser !== undefined && latestUser.id !== lastUserMessageId) {
+    const streamingActive =
+      messages.some((message) => message.role === "assistant" && message.status === "streaming") ||
+      untrack(() => Boolean(props.streaming));
+    const isNewlySentPrompt =
+      hasInitializedMessages &&
+      latestUser !== undefined &&
+      latestUser.id !== lastUserMessageId &&
+      (streamingActive || messages[messages.length - 1]?.id === latestUser.id);
+    if (isNewlySentPrompt && latestUser !== undefined) {
       anchorMessageId = latestUser.id;
       setFollowMode("anchor");
       clearCompletionTimer();
@@ -411,7 +449,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
   });
 
   // Layout growth that no message field reflects (expanded tool details,
-  // images, fonts) respects the active follow mode and anchor clamp.
+  // images, fonts, or viewport resizes) respects the active follow mode and anchor clamp.
   onMount(() => {
     if (typeof ResizeObserver !== "function" || !contentEl) {
       return;
@@ -526,7 +564,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
           type="button"
           onClick={() => {
             scrollToBottom();
-            setFollowMode("bottom");
+            setFollowMode(isStreaming() ? "pinned-bottom" : "bottom");
             setIsNearBottom(true);
           }}
           class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground shadow transition-colors hover:bg-secondary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
