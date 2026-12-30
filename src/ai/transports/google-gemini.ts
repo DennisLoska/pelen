@@ -34,6 +34,7 @@ import {
   rejectIfRedirect,
   sanitizeHeaders,
 } from "./http-shared.js";
+import { noteEmbeddingTokens } from "./partial-usage.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 import { parseSse } from "./sse.js";
@@ -485,6 +486,13 @@ export class GoogleGeminiTransport implements Transport {
       const payload = await readJsonResponse(response, route, (error) =>
         mapGeminiTransportError(error, { route, signal }),
       );
+      const tokens = isRecord(payload) && isRecord(payload.usageMetadata)
+        ? payload.usageMetadata.promptTokenCount
+        : undefined;
+      if (typeof tokens === "number" && Number.isFinite(tokens)) {
+        inputTokens = (inputTokens ?? 0) + tokens;
+        noteEmbeddingTokens(transportRequest, inputTokens);
+      }
       if (!isRecord(payload) || !Array.isArray(payload.embeddings) || payload.embeddings.length !== requests.length) {
         throw new PelenError("invalid_output", { route });
       }
@@ -492,8 +500,6 @@ export class GoogleGeminiTransport implements Transport {
         if (!isRecord(item) || !Array.isArray(item.values)) throw new PelenError("invalid_output", { route });
         embeddings.push(item.values as readonly number[]);
       }
-      const tokens = isRecord(payload.usageMetadata) ? payload.usageMetadata.promptTokenCount : undefined;
-      if (typeof tokens === "number" && Number.isFinite(tokens)) inputTokens = (inputTokens ?? 0) + tokens;
     }
 
     return {

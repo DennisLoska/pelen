@@ -618,7 +618,8 @@ export interface SharedProviderConfig {
   /** Model used when a request names none; must pass the Allowlist. */
   defaultModel: string;
   /**
-   * Allowlist of Models the Router may select for this Provider.
+   * Allowlist of chat Models the Router may select for this Provider. It does not cover transcription
+   * or embedding models.
    * @default undefined — every Model is allowed; an empty array allows none.
    */
   allow?: readonly ModelMatcher[];
@@ -1741,7 +1742,7 @@ export interface EmbeddingModelDefinition {
   readonly label: string;
   /** Optional concise description of accuracy, speed, or cost trade-offs. */
   readonly description?: string;
-  /** Native vector length. Informational: it is never sent to the provider. */
+  /** Native vector length. It is never sent to the provider; ladder steps must not declare different lengths. */
   readonly dimensions?: number;
   /**
    * Embedding Space the vectors belong to; defaults to `id`. Give two entries the same `space` only
@@ -1762,7 +1763,8 @@ export interface EmbeddingConfig {
    * Ordered embedding ladder. Each entry is a Provider ID (using its default embedding model) or an
    * explicit {@link Route}.
    * @default undefined
-   * Uses one step: the first registered Provider with a known embedding model.
+   * Uses one step: the configured `models` entry marked `default`, else the first configured entry, else
+   * the first registered Provider with a known embedding model.
    */
   routes?: readonly (ProviderId | Route)[];
   /**
@@ -1781,7 +1783,10 @@ export interface EmbeddingConfig {
 
 /** Text embedding request for {@link TextEmbedder.embed}. */
 export interface EmbeddingRequest {
-  /** One text or a non-empty list of texts; empty strings are rejected. */
+  /**
+   * One text or a non-empty list of texts; empty strings are rejected. Long lists are sent in batches
+   * (2,048 texts for OpenAI-style APIs, 100 for Gemini). Providers may also limit the tokens per batch.
+   */
   input: string | readonly string[];
   /**
    * Vector length to request from models that support shortened embeddings. It becomes part of the
@@ -1887,7 +1892,8 @@ export interface ImageConfig {
    * Ordered image ladder. Each entry is a Provider ID (using its default image model) or an explicit
    * {@link Route}.
    * @default undefined
-   * Uses one step: the first registered Provider with a known image model.
+   * Uses one step: the configured `models` entry marked `default`, else the first configured entry, else
+   * the first registered Provider with a known image model.
    */
   routes?: readonly (ProviderId | Route)[];
   /**

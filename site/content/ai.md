@@ -206,10 +206,11 @@ const { embeddings, space, route } = await router.embed({ input: ["first text", 
 
 - **One Embedding Space per ladder.** Vectors from different models cannot be compared, so all steps must share one space. It defaults to the model ID, or `id@dimensions` when you request `dimensions`. Declare the same `space` only for hosts that serve the same model weights. A mixed ladder throws `configuration` at build time and `invalid_request` per request.
 - **Store `space` with your index.** When it changes, re-index before you query.
-- **Defaults.** Without `routes`, the ladder has one step: the first registered provider with a known (`KNOWN_EMBEDDING_MODELS`) or configured embedding model. A chat `defaultModel` is never used. Anthropic and OpenCode Go have no embeddings API and reject with `unsupported_capability`.
-- **Separate cooldowns.** `embed()` cools down `provider:embedding`, so a chat rate limit does not block embeddings or the reverse. An explicit `quotaScope` always wins.
+- **Defaults.** Without `routes`, the ladder has one step: your `models` entry marked `default`, else your first entry, else the first registered provider with a known embedding model (`KNOWN_EMBEDDING_MODELS`). A chat `defaultModel` is never used. Anthropic and OpenCode Go have no embeddings API and reject with `unsupported_capability`.
+- **Separate cooldowns.** `embed()` cools down `provider:embedding`, so a chat rate limit does not block embeddings or the reverse. An explicit `quotaScope` always wins, and its cooldowns then also show in `router.status()`.
+- **Allowlists.** A provider's `allow` list covers chat models only. Restrict embedding models with `embedding.routes`.
 - **Pinning.** Pass `provider` or `model` (also `provider/model`) to use exactly one route, or `routes` for a ladder of your own.
-- **Usage.** Calls are recorded in the usage ledger with `outputTokens: 0`.
+- **Usage.** Calls are recorded in the usage ledger with `outputTokens: 0`, including the reported tokens of failed calls. Long lists are split into batches (2,048 texts for OpenAI-style APIs, 100 for Gemini).
 - **Gemini.** `gemini-embedding-001` does not normalize shortened vectors. Normalize them yourself before comparing by dot product.
 
 LM Studio must have the model loaded or just-in-time loading enabled. Otherwise the route fails with `provider_unavailable` and a hint to load the model. Loading a large model can take a while, so raise `embedding.timeoutMs` when you rely on just-in-time loading.

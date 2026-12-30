@@ -18,7 +18,7 @@ import {
   resolveOpenCodeProtocol,
 } from "./providers/index.js";
 import type { RuntimeProvider } from "./providers/index.js";
-import { cancellable, createAttemptDeadline, createDeadline } from "./router/deadline.js";
+import { cancellable, createDeadline } from "./router/deadline.js";
 import {
   KNOWN_TRANSCRIPTION_MODELS,
   type TranscriptionModelDefinition,
@@ -39,7 +39,7 @@ import type {
 
 const DEADLINE_MS = 5_000;
 /** The native LM Studio listing is optional, so a hanging one must not hold up `/v1/models`. */
-const NATIVE_DEADLINE_MS = 2_000;
+const NATIVE_GRACE_MS = 500;
 const FRESH_MS = 300_000;
 const STALE_MS = 900_000;
 const REFRESH_INTERVAL_MS = 5_000;
@@ -543,13 +543,18 @@ function providerDiscovery(
         currentAttempt = attempt;
         if (refresh && active !== undefined) active.refreshAfter = now + REFRESH_INTERVAL_MS;
         const result = (async (): Promise<ProbeBundle> => {
-          const nativeDeadline = createAttemptDeadline(deadline, NATIVE_DEADLINE_MS);
-          const [probes, native] = await Promise.all([
-            Promise.all(provider.discoveryAdapters(key).map(adapter => queryAdapter(adapter, deadline.signal))),
-            cancellable(() => listNativeModels(provider.config, key, nativeDeadline.signal), nativeDeadline.signal)
-              .catch(() => undefined)
-              .finally(() => nativeDeadline.dispose()),
-          ]);
+          const nativeAbort = new AbortController();
+          const nativeSignal = AbortSignal.any([deadline.signal, nativeAbort.signal]);
+          const nativeListing = cancellable(
+            () => listNativeModels(provider.config, key, nativeSignal),
+            nativeSignal,
+          ).catch(() => undefined);
+          const probes = await Promise.all(
+            provider.discoveryAdapters(key).map(adapter => queryAdapter(adapter, deadline.signal)),
+          );
+          // The native listing only enriches the embedding bucket, so it may not hold up a finished probe.
+          const grace = setTimeout(() => nativeAbort.abort(), NATIVE_GRACE_MS);
+          const native = await nativeListing.finally(() => clearTimeout(grace));
           const inventories = probes.flatMap(probe => "models" in probe ? [probe.models] : []);
           const issues = [...new Set(probes.flatMap(probe => "issue" in probe ? [probe.issue] : []))];
           const unauthorized = issues.includes("unauthorized");

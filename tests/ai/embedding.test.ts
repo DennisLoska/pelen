@@ -105,6 +105,44 @@ describe("embed() with OpenAI and compatible servers", () => {
     await expect(embed(router, { dimensions: 2 })).rejects.toMatchObject({ code: "invalid_output" });
   });
 
+  it("splits long lists into batches of 2048 and keeps input order", async () => {
+    const input = Array.from({ length: 2_050 }, (_, index) => `text ${index}`);
+    const http = createRecordingFetch([
+      openaiVectors(input.slice(0, 2_048).map((_, index) => [index]), 2_048),
+      openaiVectors([[2_048], [2_049]], 2),
+    ]);
+    const router = createRouter({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-test", fetch: http.fetch })],
+    });
+    const result = await router.embed({ input });
+    expect(http.requests.map((request) => (request.body as { input: string[] }).input.length)).toEqual([2_048, 2]);
+    expect(result.embeddings.map(([value]) => value)).toEqual(input.map((_, index) => index));
+    expect(result.usage).toEqual({ inputTokens: 2_050, outputTokens: 0, totalTokens: 2_050 });
+  });
+
+  it("records the tokens of a billed reply it rejects", async () => {
+    const http = createRecordingFetch([openaiVectors([[1, 2, 3]], 9), openaiVectors([], 4)]);
+    const usage = recordingUsageLedger();
+    const router = createRouter({
+      providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-test", fetch: http.fetch })],
+      usage,
+    });
+    await expect(embed(router, { dimensions: 2 })).rejects.toMatchObject({ code: "invalid_output" });
+    await expect(embed(router)).rejects.toMatchObject({ code: "invalid_output" });
+    expect(usage.records.map((record) => record.inputTokens)).toEqual([9, 4]);
+  });
+
+  it("reports a 200 reply that is not JSON as invalid_output", async () => {
+    const router = createRouter({
+      providers: [openai({
+        defaultModel: "gpt-6-luna",
+        apiKey: "sk-test",
+        fetch: () => Promise.resolve(new Response("{oops", { headers: { "content-type": "application/json" } })),
+      })],
+    });
+    await expect(embed(router)).rejects.toMatchObject({ code: "invalid_output" });
+  });
+
   it.each([
     ["LM Studio without a loaded model", 400, { error: "No models loaded. Please load a model in the developer page or use the 'lms load' command." }],
     ["a named model that is not loaded", 404, { error: { message: `Model "${QWEN}" is not loaded` } }],
@@ -187,14 +225,33 @@ describe("embed() with Google Gemini", () => {
   });
 
   it("splits more than 100 texts into sequential batches and adds up tokens", async () => {
-    const page = (count: number): SyntheticResponse => ({
-      json: { embeddings: Array.from({ length: count }, () => ({ values: [count] })), usageMetadata: { promptTokenCount: count } },
+    const page = (count: number, start = 0): SyntheticResponse => ({
+      json: {
+        embeddings: Array.from({ length: count }, (_, index) => ({ values: [start + index] })),
+        usageMetadata: { promptTokenCount: count },
+      },
     });
-    const t = router([page(100), page(30)]);
+    const t = router([page(100), page(30, 100)]);
     const result = await t.router.embed({ input: Array.from({ length: 130 }, (_, index) => `text ${index}`) });
-    expect(result.embeddings).toHaveLength(130);
+    expect(result.embeddings.map(([value]) => value)).toEqual(Array.from({ length: 130 }, (_, index) => index));
     expect(result.usage?.inputTokens).toBe(130);
     expect(t.http.requests).toHaveLength(2);
+  });
+
+  it("records the tokens of batches that finished before a failure", async () => {
+    const http = createRecordingFetch([
+      { json: { embeddings: Array.from({ length: 100 }, () => ({ values: [1] })), usageMetadata: { promptTokenCount: 100 } } },
+      { status: 429, json: { error: { code: 429, status: "RESOURCE_EXHAUSTED" } } },
+    ]);
+    const usage = recordingUsageLedger();
+    const router = createRouter({
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "AIza-test", fetch: http.fetch })],
+      usage,
+    });
+    await expect(router.embed({ input: Array.from({ length: 130 }, () => "text") })).rejects.toMatchObject({
+      code: "routes_exhausted",
+    });
+    expect(usage.records.map((record) => record.inputTokens)).toEqual([100]);
   });
 
   it("classifies quota errors and treats models/<id> as the same Embedding Space", async () => {
@@ -230,6 +287,40 @@ describe("embedding ladder selection", () => {
     } finally {
       offline.mockRestore();
     }
+  });
+
+  it("prefers a configured model over the known model of an earlier provider", async () => {
+    const cloud = createRecordingFetch([]);
+    const local = createRecordingFetch([openaiVectors([[1]]), openaiVectors([[1]])]);
+    const build = (models: EmbeddingConfig["models"]) =>
+      createRouter({
+        providers: [
+          openai({ defaultModel: "gpt-6-luna", ...key, fetch: cloud.fetch }),
+          lmstudio({ defaultModel: "local-chat-model", fetch: local.fetch }),
+        ],
+        embedding: { models },
+      });
+    const first = { provider: "lmstudio", id: "local-a", label: "A" };
+    const second = { provider: "lmstudio", id: "local-b", label: "B", default: true };
+
+    expect((await embed(build([first]))).route).toEqual({ provider: "lmstudio", model: "local-a" });
+    expect((await embed(build([first, second]))).route).toEqual({ provider: "lmstudio", model: "local-b" });
+    expect(cloud.requests).toHaveLength(0);
+  });
+
+  it("rejects steps that declare different vector lengths for one space", () => {
+    const provider = (id: string) =>
+      openaiCompatible({ id, baseURL: "http://localhost:8000/v1", defaultModel: "chat" });
+    expect(() => createRouter({
+      providers: [provider("a"), provider("b")],
+      embedding: {
+        routes: [{ provider: "a", model: "m" }, { provider: "b", model: "m" }],
+        models: [
+          { provider: "a", id: "m", label: "A", dimensions: 3 },
+          { provider: "b", id: "m", label: "B", dimensions: 2 },
+        ],
+      },
+    })).toThrow(expect.objectContaining({ code: "configuration", hint: expect.stringContaining("dimensions") }));
   });
 
   it("never sends a chat defaultModel to an embeddings API", async () => {

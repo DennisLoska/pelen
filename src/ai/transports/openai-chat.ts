@@ -87,8 +87,12 @@ import {
   hasOpenCodeGoUsageLimitEnvelope,
   withOpenCodeGoEnvelopeInspection,
 } from "./opencode-go-envelope.js";
+import { noteEmbeddingTokens } from "./partial-usage.js";
 import { parseRateLimitHeaders } from "./rate-limits.js";
 import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
+
+/** OpenAI accepts at most this many texts per embeddings request. */
+const MAX_EMBED_INPUTS = 2_048;
 
 export interface OpenAIChatTransportOptions {
   apiKey: string;
@@ -1176,35 +1180,46 @@ export class OpenAIChatTransport implements Transport {
     if (signal.aborted) throw new PelenError("aborted", { route });
 
     const sanitized = sanitizeHeaders(transportRequest.headers, REQUEST_BLOCKED_HEADERS);
+    const embeddings: (readonly number[])[] = [];
+    let inputTokens: number | undefined;
+    let totalTokens: number | undefined;
     try {
-      // Rate-limit headers are not reported: they describe the embedding quota, not the chat quota
-      // that `router.status()` shows.
-      const response: unknown = await this.client.embeddings.create(
-        {
-          model: route.model,
-          input: [...input],
-          // The SDK defaults to base64, which many compatible servers do not implement.
-          encoding_format: "float",
-          ...(dimensions !== undefined ? { dimensions } : {}),
-        },
-        { signal, ...(Object.keys(sanitized).length > 0 ? { headers: sanitized } : {}) },
-      );
-      if (!isRecord(response) || !Array.isArray(response.data) || response.data.length !== input.length) {
-        throw new PelenError("invalid_output", { route });
-      }
-      const embeddings: (readonly number[])[] = [];
-      (response.data as readonly unknown[]).forEach((item, position) => {
-        if (!isRecord(item) || !Array.isArray(item.embedding)) throw new PelenError("invalid_output", { route });
-        const index = item.index === undefined ? position : item.index;
-        if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= input.length ||
-            embeddings[index] !== undefined) {
+      for (let offset = 0; offset < input.length; offset += MAX_EMBED_INPUTS) {
+        if (signal.aborted) throw new PelenError("aborted", { route });
+        const batch = input.slice(offset, offset + MAX_EMBED_INPUTS);
+        // Rate-limit headers are not reported: they describe the embedding quota, not the chat quota
+        // that `router.status()` shows.
+        const response: unknown = await this.client.embeddings.create(
+          {
+            model: route.model,
+            input: batch,
+            // The SDK defaults to base64, which many compatible servers do not implement.
+            encoding_format: "float",
+            ...(dimensions !== undefined ? { dimensions } : {}),
+          },
+          { signal, ...(Object.keys(sanitized).length > 0 ? { headers: sanitized } : {}) },
+        );
+        const usage = isRecord(response) && isRecord(response.usage) ? response.usage : {};
+        const batchInput = finiteNumber(usage.prompt_tokens);
+        const batchTotal = finiteNumber(usage.total_tokens);
+        if (batchTotal !== undefined) totalTokens = (totalTokens ?? 0) + batchTotal;
+        if (batchInput !== undefined) {
+          inputTokens = (inputTokens ?? 0) + batchInput;
+          noteEmbeddingTokens(transportRequest, inputTokens);
+        }
+        if (!isRecord(response) || !Array.isArray(response.data) || response.data.length !== batch.length) {
           throw new PelenError("invalid_output", { route });
         }
-        embeddings[index] = item.embedding as readonly number[];
-      });
-      const usage = isRecord(response.usage) ? response.usage : {};
-      const inputTokens = finiteNumber(usage.prompt_tokens);
-      const totalTokens = finiteNumber(usage.total_tokens);
+        (response.data as readonly unknown[]).forEach((item, position) => {
+          if (!isRecord(item) || !Array.isArray(item.embedding)) throw new PelenError("invalid_output", { route });
+          const index = item.index === undefined ? position : item.index;
+          if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= batch.length ||
+              embeddings[offset + index] !== undefined) {
+            throw new PelenError("invalid_output", { route });
+          }
+          embeddings[offset + index] = item.embedding as readonly number[];
+        });
+      }
       return {
         embeddings,
         ...(inputTokens !== undefined
@@ -1212,6 +1227,7 @@ export class OpenAIChatTransport implements Transport {
           : {}),
       };
     } catch (error) {
+      if (!signal.aborted && error instanceof SyntaxError) throw new PelenError("invalid_output", { route });
       if (!signal.aborted && this.providerKind === "openai-compatible") {
         const notLoaded = modelNotLoadedError(error, route);
         if (notLoaded !== undefined) throw notLoaded;

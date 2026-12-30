@@ -547,6 +547,9 @@ export function classifyDiscoveredModel(
 
   if (metadata?.endpoints !== undefined) return metadata.endpoints.some((endpoint) => rules.endpoint.test(endpoint));
   const flags = metadata?.capabilities;
+  const type = metadata?.type === undefined ? undefined : normalizeToken(metadata.type);
+  // `{ type: "vlm", capabilities: { images: true } }` reads images; it does not generate them.
+  if (type !== undefined && !rules.tokens.has(type) && isOtherKind(type)) return false;
   if (flags !== undefined && !Array.isArray(flags)) {
     const flag = Object.entries(flags).find(([key]) => rules.tokens.has(normalizeToken(key)))?.[1];
     if (typeof flag === "boolean") return flag;
@@ -562,6 +565,8 @@ export function classifyDiscoveredModel(
   if (capability === "image" && metadata?.outputModalities?.some((entry) => normalizeToken(entry) === "image")) {
     return true;
   }
+  // Rerankers share family names with embedding models but return scores, not vectors.
+  if (/rerank/i.test(model.id)) return false;
   return rules.id.test(model.id);
 }
 

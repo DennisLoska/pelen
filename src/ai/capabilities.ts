@@ -35,7 +35,7 @@ const UNSUPPORTED_HINTS: Readonly<Record<LadderCapability, string>> = {
 };
 
 export const MIXED_SPACE_HINT =
-  "All embedding routes must share one Embedding Space. Use the same model on every step, or declare the same `space` in embedding.models for identical model weights.";
+  "All embedding routes must share one Embedding Space. Use the same model on every step, or declare the same `space` and `dimensions` in embedding.models for identical model weights.";
 
 export interface NormalizedCapabilityConfig {
   readonly capability: LadderCapability;
@@ -138,7 +138,16 @@ function sharesOneSpace(
   routes: readonly Route[],
 ): boolean {
   if (config.capability !== "embedding") return true;
-  return new Set(routes.map((route) => embeddingSpace(config, providers.get(route.provider)!, route.model))).size <= 1;
+  const spaces = new Set<string>();
+  const lengths = new Set<number>();
+  for (const route of routes) {
+    const provider = providers.get(route.provider)!;
+    spaces.add(embeddingSpace(config, provider, route.model));
+    const length = findEntry(config, provider, route.model)?.dimensions;
+    if (length !== undefined) lengths.add(length);
+  }
+  // Vectors of different lengths cannot be compared, whatever `space` claims.
+  return spaces.size <= 1 && lengths.size <= 1;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -238,6 +247,10 @@ export function normalizeCapabilityConfig(
   };
 
   if (input?.routes === undefined) {
+    // Configured models beat built-in ones, so text meant for a local model never goes to a cloud default.
+    const configured = [...explicitModels.values()].flat();
+    const chosen = configured.find((entry) => entry.default === true) ?? configured[0];
+    if (chosen !== undefined) return { ...base, routes: [{ provider: chosen.provider, model: chosen.id }] };
     // One step only: joining several providers would mix models the caller never chose.
     for (const provider of providers) {
       const model = defaultCapabilityModel(base, provider);

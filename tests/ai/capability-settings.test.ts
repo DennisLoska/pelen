@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { classifyDiscoveredModel, type DiscoveredModelMetadata } from "../../src/ai/discovery-metadata.js";
 import {
   KNOWN_IMAGE_MODELS,
   anthropic,
@@ -96,6 +97,22 @@ describe("LM Studio native discovery", () => {
       providers: [lmstudio({ baseURL: "https://box.example/lm/v1/", defaultModel: "a", fetch: proxied.fetch })],
     }).capabilitySettings!.embedding.listProviderModels("lmstudio");
     expect(proxied.nativeHttp.requests[0]?.url).toBe("https://box.example/lm/api/v1/models");
+  });
+
+  it("does not let a hanging native API hold up chat discovery", async () => {
+    const http = createRecordingFetch([page(CHAT)]);
+    const router = createRouter({
+      providers: [lmstudio({
+        defaultModel: CHAT,
+        // Never settles and ignores its signal.
+        fetch: (input, init) => String(input).endsWith("/api/v1/models")
+          ? new Promise<Response>(() => undefined)
+          : http.fetch(input, init),
+      })],
+    });
+    const chat = await router.modelSettings!.listProviderModels("lmstudio", { signal: AbortSignal.timeout(1_500) });
+    expect(chat.issues).toEqual([]);
+    expect(chat.models.map((model) => model.source)).toEqual(["live"]);
   });
 
   it("reports the ladder, readiness and load state in status()", async () => {
@@ -280,5 +297,21 @@ describe("capabilitySettings facade", () => {
 
   it("reports aborts", async () => {
     await expect(settings.embedding.status({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: "aborted" });
+  });
+});
+
+describe("classifyDiscoveredModel()", () => {
+  const classify = (capability: "embedding" | "image", id: string, metadata?: DiscoveredModelMetadata) =>
+    classifyDiscoveredModel(capability, "openai-compatible", { id }, metadata);
+
+  it("does not list rerankers as embedding models", () => {
+    expect(classify("embedding", "BAAI/bge-reranker-v2-m3")).toBe(false);
+    expect(classify("embedding", "gte-reranker-modernbert-base")).toBe(false);
+    expect(classify("embedding", "BAAI/bge-m3")).toBe(true);
+  });
+
+  it("does not list a vision model as an image generator", () => {
+    expect(classify("image", "some-vlm", { type: "vlm", capabilities: { images: true } })).toBe(false);
+    expect(classify("image", "painter", { capabilities: { images: true } })).toBe(true);
   });
 });

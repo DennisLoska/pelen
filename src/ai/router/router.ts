@@ -32,10 +32,11 @@ import {
   type NormalizedTranscriptionAudio,
   type TranscriptionRouteSelection,
 } from "../transcription.js";
+import { notedEmbeddingUsage } from "../transports/partial-usage.js";
 import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type {
   AttemptFailure, Clock, Completion, CompletionRequest, Cooldown, CooldownStore, EmbeddingRequest,
-  EmbeddingResult, ErrorCode, FallbackEvent,
+  EmbeddingResult, EmbeddingTransportRequest, ErrorCode, FallbackEvent,
   ProviderId, RequestOptions, Route, Router, RouterConfig, RouterEvent, RouterHooks, StreamEvent,
   TextEmbedder, TranscriptionRequest, TranscriptionResult, TranscriptionTransportRequest,
   Transport, TransportRequest, Usage,
@@ -551,23 +552,35 @@ class RequestRun {
   async embed(candidate: Candidate, embedding: PreparedEmbedding): Promise<EmbeddingResult> {
     for (let retries = 0; ; retries++) {
       const deadline = this.start(candidate);
+      const { route, provider, runtime } = candidate;
       let failure: PelenError;
+      let prepared: EmbeddingTransportRequest | undefined;
+      let billed: Usage | undefined;
+      let recorded = false;
       try {
-        const { route, provider, runtime } = candidate;
         const transport = await cancellable(() => runtime.transportFor(route), deadline.signal);
         if (typeof transport.embed !== "function") throw unsupportedCapabilityError("embedding", route);
-        const output = await cancellable(() => transport.embed!({
+        const sent: EmbeddingTransportRequest = {
           route,
           input: embedding.input,
           ...(embedding.dimensions !== undefined ? { dimensions: embedding.dimensions } : {}),
           signal: deadline.signal,
           headers: mergeHeaders(this.config.headers, provider.headers, this.options.headers),
-        }), deadline.signal);
+        };
+        prepared = sent;
+        const output = await cancellable(() => transport.embed!(sent), deadline.signal);
+        billed = output?.usage;
         checkDeadline(deadline, this.options.signal, route);
         const result = finishEmbedding(this.config, embedding, route, output);
+        recorded = true;
         await this.recordUsage(route, { ...result.usage, outputTokens: 0 }, this.attribution);
         return result;
       } catch (error) {
+        // The provider bills tokens of a rejected reply or of batches before the failure.
+        billed ??= prepared === undefined ? undefined : notedEmbeddingUsage(prepared);
+        if (!recorded && billed !== undefined) {
+          await this.recordUsage(route, { ...billed, outputTokens: 0 }, this.attribution);
+        }
         failure = await this.failure(candidate, error, deadline);
       } finally {
         deadline.dispose();
