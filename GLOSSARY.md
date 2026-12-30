@@ -192,7 +192,7 @@ _Considered_: Model Registry, model list.
 
 ### Known Embedding Model
 
-A curated text embedding model entry shipped in `KNOWN_EMBEDDING_MODELS` (`@pelen/kit/ai`) for `openai` and `gemini`, with its native vector length.
+A curated text embedding model entry shipped in `KNOWN_EMBEDDING_MODELS` (`@pelen/kit/ai`) for `openai`, `gemini`, and `opencode-go`, with its native vector length.
 
 _Considered_: Vector model table.
 

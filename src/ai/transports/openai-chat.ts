@@ -36,7 +36,6 @@ import {
   PelenError,
   markNonResponseFormatCapabilityError,
 } from "../errors.js";
-import { unsupportedCapabilityError } from "../capabilities.js";
 import { withProcessEnvMasked } from "../env.js";
 import { resolvePromptCache } from "../prompt-cache.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
@@ -1176,7 +1175,6 @@ export class OpenAIChatTransport implements Transport {
 
   async embed(transportRequest: EmbeddingTransportRequest): Promise<EmbeddingTransportResult> {
     const { route, signal, input, dimensions } = transportRequest;
-    if (this.providerKind === "opencode-go") throw unsupportedCapabilityError("embedding", route);
     if (signal.aborted) throw new PelenError("aborted", { route });
 
     const sanitized = sanitizeHeaders(transportRequest.headers, REQUEST_BLOCKED_HEADERS);

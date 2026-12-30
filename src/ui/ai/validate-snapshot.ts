@@ -231,7 +231,13 @@ function isEffectiveStatus(
 }
 
 function isLadderRouteStatus(value: unknown): value is AiLadderRouteStatus {
-  return isModelOverride(value) && isEffectiveStatus(value);
+  if (!isRecord(value)) return false;
+  const loaded = value.loaded;
+  return (
+    isModelOverride(value) &&
+    isEffectiveStatus(value) &&
+    (loaded === undefined || typeof loaded === "boolean")
+  );
 }
 
 function isCatalogModel(value: unknown): value is AiCatalogModel {
@@ -319,7 +325,8 @@ function isCapabilityProviderStatus(value: unknown): value is AiCapabilityProvid
     isOptionalString(value.defaultModel) &&
     typeof value.state === "string" &&
     AI_PROVIDER_STATES.has(value.state) &&
-    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil))
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
+    (value.loaded === undefined || typeof value.loaded === "boolean")
   );
 }
 

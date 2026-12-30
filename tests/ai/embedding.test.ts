@@ -447,7 +447,6 @@ describe("embedding ladder selection", () => {
 
   it.each([
     ["anthropic", anthropic({ defaultModel: "claude-sonnet-5-5", ...key })],
-    ["opencode-go", opencodeGo({ defaultModel: "glm-5.4", ...key })],
     ["custom without embed", custom({ id: "plain", defaultModel: "m", transport: { complete: vi.fn(), stream: vi.fn() } })],
   ] as [string, ProviderConfig][])("rejects %s with unsupported_capability", async (_name, provider) => {
     const id = provider.id ?? provider.kind;
@@ -456,6 +455,49 @@ describe("embedding ladder selection", () => {
     await expect(embed(router, { provider: id, model: "x" })).rejects.toMatchObject({ code: "unsupported_capability" });
     expect(() => createRouter({ providers: [provider], embedding: { routes: [{ provider: id, model: "x" }] } }))
       .toThrow(expect.objectContaining({ code: "configuration" }));
+  });
+
+  it("routes opencode-go embeddings via its OpenAI-compatible base URL and headers, even with strictProtocols", async () => {
+    const http = createRecordingFetch([
+      {
+        json: {
+          object: "list",
+          data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
+          usage: { prompt_tokens: 4, total_tokens: 4 },
+        },
+      },
+    ]);
+    const router = createRouter({
+      providers: [
+        opencodeGo({
+          defaultModel: "glm-5.4",
+          apiKey: "oc-key",
+          session: "sess-embed-1",
+          strictProtocols: true,
+          protocols: { "glm-5.4": "openai-chat" },
+          fetch: http.fetch,
+        }),
+      ],
+    });
+
+    const result = await embed(router, { input: "hello" });
+    expect(result).toMatchObject({
+      route: { provider: "opencode-go", model: "qwen3-embedding-8b" },
+      embeddings: [[0.25, 0.75]],
+      dimensions: 2,
+      space: "qwen3-embedding-8b",
+      usage: { inputTokens: 4, outputTokens: 0, totalTokens: 4 },
+    });
+    expect(http.requests).toHaveLength(1);
+    expect(http.requests[0]?.url).toBe("https://opencode.ai/inference/go/openai/v1/embeddings");
+    expect(http.requests[0]?.headers["authorization"]).toBe("Bearer oc-key");
+    expect(http.requests[0]?.headers["x-opencode-session"]).toBe("sess-embed-1");
+    expect(http.requests[0]?.headers["user-agent"]).toMatch(/^Pelen\//);
+    expect(http.requests[0]?.body).toMatchObject({
+      model: "qwen3-embedding-8b",
+      input: ["hello"],
+      encoding_format: "float",
+    });
   });
 
   it("resolves bare providers, pins and unambiguous model IDs", async () => {

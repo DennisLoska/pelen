@@ -206,7 +206,7 @@ const { embeddings, space, route } = await router.embed({ input: ["first text", 
 
 - **One Embedding Space per ladder.** Vectors from different models cannot be compared, so all steps must share one space. It defaults to the model ID, or `id@dimensions` when you request `dimensions`. Declare the same `space` only for hosts that serve the same model weights. A mixed ladder throws `configuration` at build time and `invalid_request` per request.
 - **Store `space` with your index.** When it changes, re-index before you query.
-- **Defaults.** Without `routes`, the ladder has one step: your `models` entry marked `default`, else your first entry, else the first registered provider with a known embedding model (`KNOWN_EMBEDDING_MODELS`). A chat `defaultModel` is never used. Anthropic and OpenCode Go have no embeddings API and reject with `unsupported_capability`.
+- **Defaults.** Without `routes`, the ladder has one step: your `models` entry marked `default`, else your first entry, else the first registered provider with a known embedding model (`KNOWN_EMBEDDING_MODELS`). A chat `defaultModel` is never used. Anthropic has no embeddings API and rejects with `unsupported_capability`.
 - **Separate cooldowns.** `embed()` cools down `provider:embedding`, so a chat rate limit does not block embeddings or the reverse. An explicit `quotaScope` always wins, and its cooldowns then also show in `router.status()`.
 - **Allowlists.** A provider's `allow` list covers chat models only. Restrict embedding models with `embedding.routes`.
 - **Pinning.** Pass `provider` or `model` (also `provider/model`) to use exactly one route, or `routes` for a ladder of your own.

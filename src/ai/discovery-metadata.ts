@@ -536,7 +536,7 @@ export function classifyDiscoveredModel(
   model: ModelDefinition,
   metadata: DiscoveredModelMetadata | undefined = getDiscoveredModelMetadata(model),
 ): boolean {
-  if (providerKind === "anthropic" || providerKind === "opencode-go") return false;
+  if (providerKind === "anthropic" || (providerKind === "opencode-go" && capability !== "embedding")) return false;
   const rules = CAPABILITY_RULES[capability];
 
   if (providerKind === "gemini") {

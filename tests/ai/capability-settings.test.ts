@@ -8,6 +8,7 @@ import {
   lmstudio,
   openai,
   openaiCompatible,
+  opencodeGo,
 } from "../../src/ai/index.js";
 import { testClock } from "../../src/testing/index.js";
 import { createRecordingFetch, type SyntheticResponse } from "./helpers/fetch.js";
@@ -409,5 +410,36 @@ describe("classifyDiscoveredModel()", () => {
     expect(classify("image", "m6", { type: "vlm", capabilities: ["images", "tools"] })).toBe(false);
     expect(classify("image", "flux-off", { capabilities: { image: false } })).toBe(false);
     expect(classify("embedding", "m3", { type: "llm", capabilities: { embedding: true } })).toBe(true);
+  });
+
+  it("classifies opencode-go embedding models while keeping image unsupported", async () => {
+    const http = createRecordingFetch([
+      page("glm-5.4", { id: "qwen3-embedding-8b", name: "Qwen3 Embedding 8B" }),
+      { json: { data: [] } },
+    ]);
+    const router = createRouter({
+      providers: [opencodeGo({ defaultModel: "glm-5.4", apiKey: "oc-key", fetch: http.fetch })],
+    });
+    const { embedding, image } = router.capabilitySettings!;
+
+    const embeddings = await embedding.listProviderModels("opencode-go");
+    expect(embeddings.models).toEqual([
+      {
+        provider: "opencode-go",
+        id: "qwen3-embedding-8b",
+        label: "Qwen3 Embedding 8B",
+        description: "OpenCode Go multilingual text embeddings.",
+        default: true,
+        source: "live",
+        dimensions: 4096,
+        space: "qwen3-embedding-8b",
+      },
+    ]);
+
+    const chat = await router.modelSettings!.listProviderModels("opencode-go");
+    expect(chat.models.map((model) => model.id)).toEqual(["glm-5.4"]);
+    await expect(image.listProviderModels("opencode-go")).rejects.toMatchObject({ code: "unsupported_capability" });
+    expect(classifyDiscoveredModel("embedding", "opencode-go", { id: "qwen3-embedding-8b" })).toBe(true);
+    expect(classifyDiscoveredModel("image", "opencode-go", { id: "gpt-image-2.6-sunburst" })).toBe(false);
   });
 });

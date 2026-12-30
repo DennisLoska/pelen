@@ -566,6 +566,7 @@ const AiProviderStatusSchema = z.object({
 export const AiLadderRouteStatusSchema = AiModelOverrideSchema.extend({
   state: z.enum(["ready", "cooldown", "unconfigured"]),
   cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+  loaded: z.boolean().optional(),
 }) satisfies z.ZodType<AiLadderRouteStatus>;
 
 const AiCatalogModelSchema = z.object({
@@ -686,6 +687,7 @@ export const AiCapabilityProviderStatusSchema = AiRouteStateSchema.extend({
   label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
   kind: z.string().optional(),
   defaultModel: z.string().optional(),
+  loaded: z.boolean().optional(),
 }) satisfies z.ZodType<AiCapabilityProviderStatus> & {
   readonly shape: Record<keyof AiCapabilityProviderStatus, z.ZodType>;
 };

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
 import type {
   AiCapabilityModel,
+  AiCapabilityProviderStatus,
   AiCapabilityState,
   AiModelOverride,
   AiProviderStatus,
@@ -245,6 +246,37 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
     return chosen !== undefined && providerOrder().includes(chosen) ? chosen : (defaultProvider() ?? "");
   };
 
+  const isProviderNotLoaded = (provider: AiCapabilityProviderStatus): boolean => {
+    if (provider.state !== "ready") return false;
+    const models = byProvider().get(provider.id) ?? [];
+    if (models.some((entry) => entry.loaded !== undefined)) {
+      const steps = props.state.routes.filter((route) => route.provider === provider.id);
+      if (steps.length > 0) {
+        const known = steps.map((step) => models.find((entry) => entry.model === step.model)?.loaded);
+        if (known.some((loaded) => loaded === true)) return false;
+        if (known.every((loaded) => loaded === false)) return true;
+        return false;
+      }
+      return !models.some((entry) => entry.loaded === true);
+    }
+    return provider.loaded === false;
+  };
+
+  const renderProviderStateBadge = (provider: AiCapabilityProviderStatus): JSX.Element => (
+    <Show
+      when={isProviderNotLoaded(provider)}
+      fallback={
+        <Badge variant={STATE_VARIANTS[provider.state]}>
+          {stateLabel(provider.state, aiT())}
+        </Badge>
+      }
+    >
+      <Badge variant="outline" class="border-warning/50 text-warning">
+        {ui.messages().aiCapabilities.notLoaded}
+      </Badge>
+    </Show>
+  );
+
   const select = ({ provider, model }: AiModelOverride): void =>
     props.picker.setSelected({ provider, model });
   const canSave = (): boolean =>
@@ -293,11 +325,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
           <span>{props.labels.modelsCount(shownKeys().length)}</span>
           <div class="flex flex-wrap items-center gap-1.5">
             <Show when={info()}>
-              {(provider) => (
-                <Badge variant={STATE_VARIANTS[provider().state]}>
-                  {stateLabel(provider().state, aiT())}
-                </Badge>
-              )}
+              {(provider) => renderProviderStateBadge(provider())}
             </Show>
             <Show when={props.discovery}>
               {(source) => (
@@ -468,9 +496,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
                     <Badge variant={isConfigured(provider.id) ? "success" : "outline"}>
                       {isConfigured(provider.id) ? props.labels.configured : props.labels.notConfigured}
                     </Badge>
-                    <Badge variant={STATE_VARIANTS[provider.state]}>
-                      {stateLabel(provider.state, aiT())}
-                    </Badge>
+                    {renderProviderStateBadge(provider)}
                     <Show when={provider.cooldownUntil}>
                       {(until) => <CooldownTime until={until()} class="text-xs text-muted-foreground" />}
                     </Show>
