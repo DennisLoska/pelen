@@ -243,3 +243,153 @@ test("keeps document scroll locked to the viewport when the chat thread overflow
   expect(metrics.docScrollHeight).toBeLessThanOrEqual(metrics.innerHeight);
   expect(metrics.scrollY).toBe(0);
 });
+
+test("anchors scroll at the user prompt during long streaming and shows Jump to answer when scrolled away", async ({ page, open }) => {
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window);
+    const makeParagraphs = (prefix: string, count: number): string =>
+      Array.from(
+        { length: count },
+        (_, i) =>
+          `${prefix} paragraph ${i + 1}: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.`,
+      ).join("\n\n");
+
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (url.includes("/api/chat") && !url.includes("/api/chat/") && body.includes("__LONG_STREAM__")) {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const sendEvent = (payload: Record<string, unknown>): void => {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+            };
+            const messageId = `e2e-long-${Date.now()}`;
+            sendEvent({ type: "session", sessionId: "e2e-long-stream", messageId });
+            sendEvent({
+              type: "delta",
+              text: `### Start of long answer\n\n${makeParagraphs("Chunk 1", 18)}\n\n`,
+            });
+            (window as unknown as { __releaseStream?: () => void }).__releaseStream = () => {
+              sendEvent({
+                type: "delta",
+                text: `${makeParagraphs("Chunk 2", 18)}\n\n### End of long answer`,
+              });
+              sendEvent({
+                type: "done",
+                finishReason: "stop",
+                usage: { inputTokens: 10, outputTokens: 200, totalTokens: 210 },
+              });
+              controller.close();
+            };
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "content-type": "text/event-stream; charset=utf-8",
+            "x-pelen-chat": "1",
+          },
+        });
+      }
+      return originalFetch(input, init);
+    };
+  });
+
+  // 1. Full-screen chat: stops scrolling once the user prompt reaches the top.
+  await open("chat");
+  await sendChat(page, "Show my overdue tasks", 1);
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("__LONG_STREAM__ full screen");
+  await page.getByRole("button", { name: "Send message" }).click();
+
+  const log = page.getByRole("log");
+  await expect(log.getByText("Start of long answer")).toBeVisible();
+
+  const beforeRelease = await page.evaluate(() => {
+    const el = document.querySelector('[role="log"]') as HTMLElement;
+    const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]"));
+    const userRow = rows.find((r) => r.textContent?.includes("__LONG_STREAM__ full screen"))!;
+    const userOffset = userRow.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    return {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      userOffset,
+    };
+  });
+  expect(beforeRelease.scrollHeight).toBeGreaterThan(beforeRelease.clientHeight + 200);
+  expect(beforeRelease.userOffset).toBeGreaterThanOrEqual(-4);
+  expect(beforeRelease.userOffset).toBeLessThanOrEqual(40);
+  expect(beforeRelease.scrollHeight - beforeRelease.scrollTop - beforeRelease.clientHeight).toBeGreaterThan(100);
+
+  await page.evaluate(() => {
+    (window as unknown as { __releaseStream?: () => void }).__releaseStream?.();
+  });
+  await expect(log.getByText("End of long answer")).toBeAttached();
+
+  const afterRelease = await page.evaluate(() => {
+    const el = document.querySelector('[role="log"]') as HTMLElement;
+    return { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight };
+  });
+  expect(afterRelease.scrollHeight).toBeGreaterThan(beforeRelease.scrollHeight + 200);
+  expect(Math.abs(afterRelease.scrollTop - beforeRelease.scrollTop)).toBeLessThanOrEqual(2);
+  await expect(page.getByRole("button", { name: "Jump to answer" })).toHaveCount(0);
+
+  // 2. Side panel: manual scroll is preserved and Jump to answer appears centered at the bottom.
+  await open("tasks");
+  await page.getByRole("button", { name: "Open assistant" }).click();
+  const sidebar = page.getByRole("complementary", { name: "Pelenloth AI" });
+  await expect(sidebar).toBeVisible();
+
+  await sidebar.getByRole("textbox", { name: "Message", exact: true }).fill("__LONG_STREAM__ side panel");
+  await sidebar.getByRole("button", { name: "Send message" }).click();
+  const sideLog = sidebar.getByRole("log");
+  await expect(sideLog.getByText("Start of long answer")).toBeVisible();
+
+  // User scrolls down past the start of the answer.
+  const beforeSideRelease = await sidebar.locator('[role="log"]').evaluate((el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    const marker = Array.from(el.querySelectorAll("p")).find((p) =>
+      p.textContent?.includes("Chunk 1 paragraph 18"),
+    )!;
+    return {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      markerTop: marker.getBoundingClientRect().top - el.getBoundingClientRect().top,
+    };
+  });
+  expect(beforeSideRelease.scrollTop).toBeGreaterThan(200);
+
+  // Finish streaming: visible text must stay put (not jump to the new bottom),
+  // and Jump to answer appears at the bottom center.
+  await page.evaluate(() => {
+    (window as unknown as { __releaseStream?: () => void }).__releaseStream?.();
+  });
+  await expect(sideLog.getByText("End of long answer")).toBeAttached();
+
+  const afterSideRelease = await sidebar.locator('[role="log"]').evaluate((el: HTMLElement) => {
+    const marker = Array.from(el.querySelectorAll("p")).find((p) =>
+      p.textContent?.includes("Chunk 1 paragraph 18"),
+    )!;
+    return {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      markerTop: marker.getBoundingClientRect().top - el.getBoundingClientRect().top,
+    };
+  });
+  expect(afterSideRelease.scrollHeight).toBeGreaterThan(beforeSideRelease.scrollHeight + 400);
+  expect(
+    afterSideRelease.scrollHeight - afterSideRelease.scrollTop - afterSideRelease.clientHeight,
+  ).toBeGreaterThan(300);
+  expect(Math.abs(afterSideRelease.markerTop - beforeSideRelease.markerTop)).toBeLessThanOrEqual(4);
+
+  const jumpBtn = sidebar.getByRole("button", { name: "Jump to answer" });
+  await expect(jumpBtn).toBeVisible();
+  await expect(jumpBtn).toHaveAttribute("data-answer-cue", "true");
+
+  // Clicking Jump to answer jumps back to the start of the answer and hides the button.
+  await jumpBtn.click();
+  await expect(jumpBtn).toHaveCount(0);
+  await expect(sideLog.getByText("Start of long answer")).toBeInViewport();
+});

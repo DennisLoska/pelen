@@ -164,6 +164,8 @@ export interface PelenUiChatMessages {
   readonly unsupportedCard: string;
   /** Button label for scrolling back to the bottom of {@link ChatThread}. */
   readonly jumpToLatest: string;
+  /** Button label for scrolling to the start of a newly completed answer in {@link ChatThread}. */
+  readonly jumpToAnswer: string;
   /** Accessible label for attachment lists in {@link AttachmentStrip} and user messages. */
   readonly attachments: string;
   /** Status text for queued attachments. */

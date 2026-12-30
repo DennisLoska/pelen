@@ -149,6 +149,17 @@
   }
 }
 
+@keyframes pelen-answer-done {
+  0% {
+    background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in oklab, var(--primary) 12%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
