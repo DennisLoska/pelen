@@ -642,7 +642,7 @@ _Considered_: Router adapter, link renderer, nav link component.
 
 ### Sidebar
 
-A reusable, horizontally resizable and optionally collapsible left or right pane (`<Sidebar>` in `@pelen/kit/ui`) supporting `"inline"`, `"overlay"`, and `"push"` desktop modes, `useSidebar()` context, and opt-in pull-to-pop-out (`popOut`) that morphs the sidebar into a centered floating dialog window when dragged past its maximum width without remounting its children.
+A reusable, horizontally resizable and optionally collapsible left or right pane (`<Sidebar>` in `@pelen/kit/ui`) supporting `"inline"`, `"overlay"`, and `"push"` desktop modes, `useSidebar()` context, and opt-in pull-to-pop-out (`popOut`) that morphs the sidebar into a draggable, non-modal floating window (with optional edge/corner resizing, magnetic drag-to-dock back to its edge, and opt-in modal backdrop) when dragged past its maximum width without remounting its children.
 
 _Considered_: Resizable sidebar, docked pane, pop-out drawer.
 

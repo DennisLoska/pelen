@@ -400,8 +400,8 @@
     "name": "Sidebar",
     "export": "Sidebar",
     "category": "layout",
-    "description": "Reusable left- or right-docked resizable sidebar supporting inline, overlay, and push desktop modes, optional collapsible rail, localStorage persistence, useSidebar() context, and opt-in pull-to-pop-out morphing into a floating dialog window.",
-    "usage": "import { Sidebar } from \"@pelen/kit/ui\";\n\nexport function InspectorLayout() {\n  return (\n    <div class=\"flex h-[420px]\">\n      <Sidebar side=\"left\" mode=\"inline\" popOut label=\"Inspector\">\n        <div class=\"p-4 text-sm\">Drag past max width to pop out.</div>\n      </Sidebar>\n      <main class=\"flex-1 p-6\">Main workspace</main>\n    </div>\n  );\n}",
+    "description": "Reusable left- or right-docked resizable sidebar supporting inline, overlay, and push desktop modes, optional collapsible rail, localStorage persistence, useSidebar() context, and opt-in pull-to-pop-out morphing into a draggable, optionally resizable non-modal floating window with drag-to-dock.",
+    "usage": "import { Sidebar } from \"@pelen/kit/ui\";\n\nexport function InspectorLayout() {\n  return (\n    <div class=\"flex h-[420px]\">\n      <Sidebar side=\"left\" mode=\"inline\" popOut={{ resizable: true }} label=\"Inspector\">\n        <div class=\"p-4 text-sm\">Drag past max width to pop out into a floating window.</div>\n      </Sidebar>\n      <main class=\"flex-1 p-6\">Main workspace</main>\n    </div>\n  );\n}",
     "propsInterface": "SidebarProps"
   },
   {

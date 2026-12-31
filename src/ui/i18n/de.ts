@@ -78,8 +78,6 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     resizeSidebar: "Seitenleiste in der Breite anpassen",
     popOutSidebar: "Seitenleiste abdocken",
     dockSidebar: "Seitenleiste andocken",
-    pullToPopOut: "Ziehen zum Abdocken",
-    releaseToPopOut: "Abdocken",
     collapseSidebar: "Seitenleiste einklappen",
     expandSidebar: "Seitenleiste ausklappen",
     toggleSection: (label) => `${label} umschalten`,

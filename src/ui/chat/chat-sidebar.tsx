@@ -148,7 +148,13 @@ function ChatSidebarChrome(props: {
 
   return (
     <>
-      <div class="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+      <div
+        data-sidebar-drag-handle=""
+        class={cn(
+          "flex h-12 shrink-0 items-center gap-1 border-b border-border px-3",
+          sidebar?.poppedOut() && "cursor-grab select-none touch-none active:cursor-grabbing",
+        )}
+      >
         <h2 class="truncate text-sm font-semibold text-foreground">{props.title}</h2>
         <div class="ml-auto flex items-center gap-1">
           <Show when={sidebar?.poppedOut() && !props.hideDockButton}>
