@@ -214,6 +214,16 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
       },
     ),
   );
+  createEffect(
+    on(
+      () => activeSettings().vadEnabled(),
+      (enabled, prev) => {
+        if (prev === true && !enabled) {
+          props.voiceController?.stopVad();
+        }
+      },
+    ),
+  );
 
   const aiController = createMemo<AiSettingsController | undefined>(() => {
     if (props.voiceSettings !== undefined) {
@@ -447,6 +457,38 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
               </Show>
               <VoiceSettingsCard
                 {...(voiceCardExtra() ?? {})}
+                vadEnabled={voiceCardExtra()?.vadEnabled ?? activeSettings().vadEnabled()}
+                onVadEnabledChange={(enabled) => {
+                  if (voiceCardExtra()?.vadEnabled === undefined) {
+                    activeSettings().setVadEnabled(enabled);
+                  }
+                  voiceCardExtra()?.onVadEnabledChange?.(enabled);
+                }}
+                showFloatingVadButton={
+                  voiceCardExtra()?.showFloatingVadButton ?? activeSettings().showFloatingVadButton()
+                }
+                onShowFloatingVadButtonChange={(enabled) => {
+                  if (voiceCardExtra()?.showFloatingVadButton === undefined) {
+                    activeSettings().setShowFloatingVadButton(enabled);
+                  }
+                  voiceCardExtra()?.onShowFloatingVadButtonChange?.(enabled);
+                }}
+                floatingVadPosition={
+                  voiceCardExtra()?.floatingVadPosition ?? activeSettings().floatingVadPosition()
+                }
+                onFloatingVadPositionChange={(position) => {
+                  if (voiceCardExtra()?.floatingVadPosition === undefined) {
+                    activeSettings().setFloatingVadPosition(position);
+                  }
+                  voiceCardExtra()?.onFloatingVadPositionChange?.(position);
+                }}
+                vadShortcut={voiceCardExtra()?.vadShortcut ?? activeSettings().vadShortcut()}
+                onVadShortcutChange={(shortcut) => {
+                  if (voiceCardExtra()?.vadShortcut === undefined) {
+                    activeSettings().setVadShortcut(shortcut);
+                  }
+                  voiceCardExtra()?.onVadShortcutChange?.(shortcut);
+                }}
                 collapsible={voiceCardCollapsible()}
                 defaultOpen={voiceCardDefaultOpen()}
                 open={voiceCardOpen()}

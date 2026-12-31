@@ -132,6 +132,12 @@ export interface PelenUiChatMessages {
   readonly attachFiles: string;
   /** Accessible label for starting voice recording in {@link ChatComposer}. */
   readonly startVoiceInput: string;
+  /** Accessible label for starting Voice Activity Detection (VAD). */
+  readonly startVad: string;
+  /** Accessible label for stopping Voice Activity Detection (VAD). */
+  readonly stopVad: string;
+  /** Accessible label while Voice Activity Detection (VAD) detects active speech. */
+  readonly vadListeningSpeech: string;
   /** Accessible label while voice audio is transcribing in {@link ChatComposer}. */
   readonly transcribing: string;
   /** Accessible label for the send button in {@link ChatComposer}. */
@@ -1019,6 +1025,36 @@ export interface PelenUiVoiceMessages {
   readonly englishBadge: string;
   /** Error alert title when a local model download or cache operation fails. */
   readonly localActionErrorTitle: string;
+  /** Section heading for Voice Activity Detection (VAD) controls in {@link VoiceSettingsCard}. */
+  readonly vadSectionTitle: string;
+  /** Switch label to enable or disable continuous Voice Activity Detection (VAD). */
+  readonly vadEnabledLabel: string;
+  /** Helper description for the Voice Activity Detection (VAD) toggle. */
+  readonly vadEnabledDescription: string;
+  /** Switch label to show or hide the floating {@link FloatingVadButton}. */
+  readonly vadFloatingButtonLabel: string;
+  /** Helper description for the floating VAD button toggle. */
+  readonly vadFloatingButtonDescription: string;
+  /** Select label for choosing the default {@link FloatingVadButton} anchor position. */
+  readonly vadFloatingPositionLabel: string;
+  /** Position option placing {@link FloatingVadButton} in the bottom-left corner. */
+  readonly vadPositionBottomLeft: string;
+  /** Position option placing {@link FloatingVadButton} above the floating chat bubble. */
+  readonly vadPositionAboveChat: string;
+  /** Row label for the global VAD toggle keyboard shortcut. */
+  readonly vadShortcutLabel: string;
+  /** Helper description explaining that the shortcut works even when the floating button is hidden. */
+  readonly vadShortcutDescription: string;
+  /** Prompt shown while capturing a new VAD keyboard shortcut. */
+  readonly vadShortcutPressKeys: string;
+  /** Button label to start recording a new VAD keyboard shortcut. */
+  readonly vadShortcutChange: string;
+  /** Button label to clear or disable the VAD keyboard shortcut. */
+  readonly vadShortcutClear: string;
+  /** Button label to restore the default VAD keyboard shortcut. */
+  readonly vadShortcutReset: string;
+  /** Fallback text when no VAD keyboard shortcut is configured. */
+  readonly vadShortcutNone: string;
 }
 
 /** Localized copy for {@link ChatSettingsPanel}. */

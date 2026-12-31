@@ -5,6 +5,12 @@ import type { VoiceRecorderState } from "../chat/create-voice-recorder.js";
 /** Voice transcription mode supported by {@link createVoiceController}. */
 export type VoiceMode = "browser" | "provider" | "local";
 
+/** Continuous Voice Activity Detection (VAD) lifecycle state. */
+export type VoiceVadState = "off" | "listening" | "speech" | "transcribing";
+
+/** Default anchor placement for {@link FloatingVadButton}. */
+export type FloatingVadPosition = "bottom-left" | "above-chat";
+
 /** Detected browser family for capability messaging. */
 export type VoiceBrowserFamily = "chrome" | "edge" | "safari" | "firefox" | "other";
 

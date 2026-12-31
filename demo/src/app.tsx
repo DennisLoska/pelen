@@ -2,7 +2,7 @@ import { createEffect, createSignal, lazy, Match, on, onCleanup, Show, Suspense,
 import type { ChatAttachmentRef } from "@pelen/kit/chat";
 import {
   AppShell, Badge, Button, ChatLauncher, ChatPanel, ChatSettingsProvider, ChatSidebar, createPelenChat, createSystemTelemetry,
-  createVoiceController, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
+  createVoiceController, FloatingVadButton, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
   IconSparkles, PelenApiProvider, SystemStatusStrip, ThemeSwitcher, toast, Toaster,
   type ChatRenderAction, type NavSection, type ShellLink,
 } from "@pelen/kit/ui";
@@ -210,6 +210,7 @@ function Workspace() {
         </Switch>
       </Suspense>
       <ChatLauncher hidden={hideChat()} open={chatOpen()} onOpen={() => setChatOpen(true)} />
+      <FloatingVadButton controller={voice} />
       <ChatSidebar open={chatOpen() && !hideChat()} mode="push" onClose={closeChat} title="Pelenloth AI"
         expandHref="/chat" link={Link} onNewChat={() => { voice.cancel(); setDraft(""); chat.reset(); }}>
         <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}

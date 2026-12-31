@@ -85,10 +85,41 @@ export {
 export {
   DEFAULT_VOICE_MODE_STORAGE_KEY,
   createVoiceController,
+  type OpenVadMicrophone,
+  type VadMicrophone,
+  type VadMicrophoneEvents,
   type VoiceController,
   type VoiceControllerOptions,
   type VoiceTranscribeAudioContext,
 } from "./create-voice-controller.js";
+export {
+  VAD_ATTACK_MS,
+  VAD_FRAME_MS,
+  VAD_HANGOVER_MS,
+  VAD_MAX_UTTERANCE_MS,
+  VAD_NOISE_WINDOW_MS,
+  VAD_PRE_ROLL_MS,
+  computePcmRms,
+  createVoiceActivityDetector,
+  encodePcmToWavBlob,
+  pcmLevelToLoudness,
+  type VadEvent,
+  type VadPhase,
+  type VoiceActivityDetector,
+  type VoiceActivityDetectorOptions,
+} from "./vad.js";
+export {
+  DEFAULT_VAD_SHORTCUT,
+  formatVadShortcut,
+  matchesVadShortcut,
+  parseVadShortcut,
+  vadShortcutFromEvent,
+  type ParsedVadShortcut,
+} from "./vad-shortcut.js";
+export {
+  FloatingVadButton,
+  type FloatingVadButtonProps,
+} from "./floating-vad-button.js";
 export {
   DEFAULT_VOICE_LANGUAGES,
   VoiceSettingsCard,
@@ -97,6 +128,7 @@ export {
 } from "./voice-settings-card.js";
 export type {
   BrowserSpeechSupport,
+  FloatingVadPosition,
   LocalModelDownloadProgress,
   LocalModelStatus,
   LocalModelStore,
@@ -114,5 +146,6 @@ export type {
   VoiceMode,
   VoiceModeSupport,
   VoiceTranscriptionResult,
+  VoiceVadState,
   WhisperModelConfig,
 } from "./types.js";
