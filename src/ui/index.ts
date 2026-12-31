@@ -290,6 +290,17 @@ export {
   type PageHeaderVariant,
 } from "./shell/page-header.js";
 export {
+  clampSidebarWidth,
+  Sidebar,
+  useSidebar,
+  type SidebarBreakpoint,
+  type SidebarContextValue,
+  type SidebarMode,
+  type SidebarPopOutOptions,
+  type SidebarProps,
+  type SidebarSide,
+} from "./shell/sidebar.js";
+export {
   isNavItemActive,
   SidebarNav,
   type NavItem,

@@ -640,9 +640,15 @@ The router-agnostic link component seam (`ShellLink`, receiving `ShellLinkProps`
 
 _Considered_: Router adapter, link renderer, nav link component.
 
+### Sidebar
+
+A reusable, horizontally resizable and optionally collapsible left or right pane (`<Sidebar>` in `@pelen/kit/ui`) supporting `"inline"`, `"overlay"`, and `"push"` desktop modes, `useSidebar()` context, and opt-in pull-to-pop-out (`popOut`) that morphs the sidebar into a centered floating dialog window when dragged past its maximum width without remounting its children.
+
+_Considered_: Resizable sidebar, docked pane, pop-out drawer.
+
 ### Chat Sidebar
 
-A non-modal, horizontally resizable right-hand chat drawer (`<ChatSidebar>`) paired with a draggable floating `<ChatLauncher>` trigger button (viewport-clamped with optional `storageKey` persistence and controlled `position`). Supports `mode="overlay"` (default) and desktop `mode="push"` (publishing `--pelen-chat-inset` on `>= 48rem` viewports and falling back to an overlay drawer on mobile).
+A non-modal, horizontally resizable right-hand chat drawer (`<ChatSidebar>`) built on `<Sidebar>` and paired with a draggable floating `<ChatLauncher>` trigger button (viewport-clamped with optional `storageKey` persistence and controlled `position`). Supports `mode="overlay"` (default), desktop `mode="push"` (publishing `--pelen-chat-inset` on `>= 48rem` viewports and falling back to an overlay drawer on mobile), and opt-in `popOut` (disabled by default).
 
 _Considered_: Chat drawer, assistant pane.
 

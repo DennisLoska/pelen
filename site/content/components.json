@@ -396,6 +396,15 @@
     "propsInterface": "TopNavProps"
   },
   {
+    "slug": "sidebar",
+    "name": "Sidebar",
+    "export": "Sidebar",
+    "category": "layout",
+    "description": "Reusable left- or right-docked resizable sidebar supporting inline, overlay, and push desktop modes, optional collapsible rail, localStorage persistence, useSidebar() context, and opt-in pull-to-pop-out morphing into a floating dialog window.",
+    "usage": "import { Sidebar } from \"@pelen/kit/ui\";\n\nexport function InspectorLayout() {\n  return (\n    <div class=\"flex h-[420px]\">\n      <Sidebar side=\"left\" mode=\"inline\" popOut label=\"Inspector\">\n        <div class=\"p-4 text-sm\">Drag past max width to pop out.</div>\n      </Sidebar>\n      <main class=\"flex-1 p-6\">Main workspace</main>\n    </div>\n  );\n}",
+    "propsInterface": "SidebarProps"
+  },
+  {
     "slug": "sidebar-nav",
     "name": "SidebarNav",
     "export": "SidebarNav",
@@ -517,7 +526,7 @@
     "name": "ChatSidebar",
     "export": "ChatSidebar",
     "category": "chat",
-    "description": "Right-docked, non-modal assistant sidebar supporting overlay (default) and desktop push modes (via --pelen-chat-inset), a keyboard- and pointer-resizable left edge, persisted width, onWidthChange callback, and Escape to close.",
+    "description": "Right-docked, non-modal assistant sidebar built on Sidebar, supporting overlay (default) and desktop push modes (via --pelen-chat-inset), a keyboard- and pointer-resizable left edge, persisted width, opt-in pull-to-pop-out floating mode, onWidthChange callback, and Escape to close.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from \"@pelen/kit/ui\";\nimport { sseTransport } from \"@pelen/kit/chat\";\n\nexport function Assistant() {\n  const [open, setOpen] = createSignal(false);\n  const chat = createPelenChat({ transport: sseTransport({ url: \"/api/chat\" }) });\n  return (\n    <>\n      <ChatLauncher open={open()} onOpen={() => setOpen(true)} />\n      <ChatSidebar open={open()} mode=\"push\" onClose={() => setOpen(false)} onNewChat={() => chat.reset()} defaultWidth={420}>\n        <ChatPanel chat={chat} variant=\"drawer\" />\n      </ChatSidebar>\n    </>\n  );\n}",
     "propsInterface": "ChatSidebarProps"
   },

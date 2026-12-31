@@ -1,9 +1,13 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { cn } from "../cn.js";
+import { createMemo, Show, type JSX } from "solid-js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconGrip, IconMaximize, IconPlus, IconX } from "../icons.js";
+import { IconMaximize, IconPanelLeftOpen, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
-import { useIsDesktop } from "../shell/nav-utils.js";
+import {
+  clampSidebarWidth,
+  Sidebar,
+  useSidebar,
+  type SidebarPopOutOptions,
+} from "../shell/sidebar.js";
 import type { ShellLink } from "../shell/sidebar-nav.js";
 import { ChatRendererScope, type ChatRendererProps } from "./chat-renderers.js";
 
@@ -49,6 +53,18 @@ export interface ChatSidebarProps extends ChatRendererProps {
   defaultWidth?: number;
   /** `localStorage` key persisting the chosen width. @default "pelen-chat-width" */
   storageKey?: string;
+  /**
+   * Opt-in pull-to-pop-out behavior allowing the user to pull past `maxWidth` (or press Enter/Space
+   * on the resize handle) to morph the chat sidebar into a centered floating dialog window.
+   * @default false
+   */
+  popOut?: boolean | SidebarPopOutOptions;
+  /** Controlled popped-out state (applies when `popOut` is enabled). */
+  poppedOut?: boolean;
+  /** Initial popped-out state for uncontrolled pop-out. @default false */
+  defaultPoppedOut?: boolean;
+  /** Called with the next popped-out state whenever it changes. */
+  onPoppedOutChange?: (poppedOut: boolean) => void;
   /** Additional classes merged onto the `<aside>`. */
   class?: string;
   /** Sidebar content, typically a `ChatPanel variant="drawer"`. */
@@ -59,59 +75,14 @@ const DEFAULT_MIN_WIDTH = 340;
 const DEFAULT_MAX_WIDTH = 760;
 const DEFAULT_WIDTH = 420;
 const DEFAULT_STORAGE_KEY = "pelen-chat-width";
-const DEFAULT_VIEWPORT_WIDTH = 1280;
-const KEY_STEP = 16;
-const KEY_STEP_LARGE = 64;
 const CHAT_INSET_PROP = "--pelen-chat-inset";
-
-const activeChatInsets = new Map<symbol, string>();
-const activeResizingSidebars = new Set<symbol>();
-
-function syncChatInset(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  let latest: string | undefined;
-  for (const value of activeChatInsets.values()) {
-    latest = value;
-  }
-  if (latest !== undefined) {
-    document.documentElement.style.setProperty(CHAT_INSET_PROP, latest);
-  } else {
-    document.documentElement.style.removeProperty(CHAT_INSET_PROP);
-  }
-}
-
-function syncChatResizing(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  if (activeResizingSidebars.size > 0) {
-    document.documentElement.dataset.pelenChatResizing = "true";
-  } else {
-    delete document.documentElement.dataset.pelenChatResizing;
-  }
-}
-
-/** Normalizes `min`, `max`, and `viewportWidth` to the effective `[min, max]` width bounds. */
-function resolveChatBounds(
-  min: number,
-  max: number,
-  viewportWidth: number,
-): { min: number; max: number } {
-  const safeMin = Number.isFinite(min) ? min : DEFAULT_MIN_WIDTH;
-  const safeMax = Number.isFinite(max) ? max : DEFAULT_MAX_WIDTH;
-  const safeViewport = Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_WIDTH;
-  return {
-    min: safeMin,
-    max: Math.max(safeMin, Math.min(safeMax, Math.floor(0.75 * safeViewport))),
-  };
-}
+const CHAT_WIDTH_PROP = "--pelen-chat-width";
+const CHAT_RESIZING_ATTR = "pelenChatResizing";
 
 /**
  * Clamps a sidebar width (rounded to whole pixels) between `min` and
  * `max(min, min(max, floor(0.75 * viewportWidth)))`. `NaN` clamps to `min`,
- * while `±Infinity` clamp to the upper/lower bounds.
+ * while positive and negative infinity clamp to the upper and lower bounds.
  *
  * @param width - Requested width in pixels.
  * @param min - Minimum width in pixels; non-finite values fall back to `340`.
@@ -133,56 +104,86 @@ export function clampChatWidth(
   max: number,
   viewportWidth: number,
 ): number {
-  const bounds = resolveChatBounds(min, max, viewportWidth);
-  if (Number.isNaN(width)) {
-    return bounds.min;
-  }
-  return Math.min(Math.max(Math.round(width), bounds.min), bounds.max);
-}
-
-function storage(): Storage | undefined {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function safeReadNumber(key: string): number | null {
-  try {
-    const raw = storage()?.getItem(key);
-    if (raw == null || raw.trim() === "") {
-      return null;
-    }
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function safeWriteNumber(key: string, value: number): void {
-  try {
-    storage()?.setItem(key, String(value));
-  } catch {
-    // Storage may be full, disabled or blocked; the width simply is not persisted.
-  }
-}
-
-function viewportWidthNow(): number {
-  return typeof window === "undefined" ? DEFAULT_VIEWPORT_WIDTH : window.innerWidth;
+  const safeMin = Number.isFinite(min) ? min : DEFAULT_MIN_WIDTH;
+  const safeMax = Number.isFinite(max) ? max : DEFAULT_MAX_WIDTH;
+  return clampSidebarWidth(width, safeMin, safeMax, viewportWidth, 0.75);
 }
 
 const DefaultLink: ShellLink = (props) => <a {...props} />;
 
+function ChatSidebarChrome(props: {
+  title: string;
+  expandHref?: string;
+  link?: ShellLink;
+  onNewChat?: () => void;
+  onClose: () => void;
+  hideDockButton: boolean;
+  rendererOptions: ChatRendererProps;
+  children: JSX.Element;
+}): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
+  const shellT = () => ui.messages().shell;
+  const sidebar = useSidebar();
+
+  const expandLink = (): JSX.Element => {
+    const href = props.expandHref;
+    if (href === undefined) {
+      return undefined;
+    }
+    const Link = props.link ?? DefaultLink;
+    return (
+      <Link
+        href={href}
+        class="inline-flex size-8 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <IconMaximize />
+        <span class="sr-only">{t().openFullPage}</span>
+      </Link>
+    );
+  };
+
+  return (
+    <>
+      <div class="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+        <h2 class="truncate text-sm font-semibold text-foreground">{props.title}</h2>
+        <div class="ml-auto flex items-center gap-1">
+          <Show when={sidebar?.poppedOut() && !props.hideDockButton}>
+            <IconButton
+              label={shellT().dockSidebar}
+              variant="ghost"
+              onClick={() => sidebar?.dock()}
+            >
+              <IconPanelLeftOpen size={16} class="rotate-180" />
+            </IconButton>
+          </Show>
+          <Show when={props.onNewChat}>
+            <IconButton label={t().newChat} variant="ghost" onClick={() => props.onNewChat?.()}>
+              <IconPlus />
+            </IconButton>
+          </Show>
+          {expandLink()}
+          <IconButton label={t().closeAssistant} variant="ghost" onClick={() => props.onClose()}>
+            <IconX />
+          </IconButton>
+        </div>
+      </div>
+      <div class="flex min-h-0 flex-1 flex-col">
+        <ChatRendererScope options={props.rendererOptions}>{props.children}</ChatRendererScope>
+      </div>
+    </>
+  );
+}
+
 /**
- * Renders the Chat Sidebar as a right-docked, horizontally resizable `<aside>`.
+ * Renders the Chat Sidebar as a right-docked, horizontally resizable `<aside>` built on {@link Sidebar}.
  *
  * Supports two desktop modes: `"overlay"` (default) floats above the page with a shadow,
  * while `"push"` docks alongside page content with a crisp left border and publishes
  * `--pelen-chat-inset` on `document.documentElement` so {@link AppShell}, {@link Toaster},
  * and custom full-screen views shift left in sync on `>= 48rem` viewports (falling back
- * to a full-width overlay below `48rem`).
+ * to a full-width overlay below `48rem`). Opt-in `popOut` enables pulling past `maxWidth`
+ * to morph the sidebar into a centered floating window without losing chat state.
  *
  * Descendant chat surfaces inherit its {@link ChatRendererProps}, including the
  * action handler and opt-in `showUsage` (default `false`), without duplicating the
@@ -220,301 +221,78 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
 export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().chat;
-  const isDesktop = useIsDesktop();
-  const mode = (): ChatSidebarMode => props.mode ?? "overlay";
-  const rawMinWidth = (): number => props.minWidth ?? DEFAULT_MIN_WIDTH;
-  const rawMaxWidth = (): number => props.maxWidth ?? DEFAULT_MAX_WIDTH;
-  const defaultWidth = (): number => props.defaultWidth ?? DEFAULT_WIDTH;
-  const storageKey = (): string => props.storageKey ?? DEFAULT_STORAGE_KEY;
-
-  const [viewportWidth, setViewportWidth] = createSignal(viewportWidthNow());
-  const [width, setWidth] = createSignal(safeReadNumber(storageKey()) ?? defaultWidth());
-  const bounds = createMemo(() => resolveChatBounds(rawMinWidth(), rawMaxWidth(), viewportWidth()));
-  const normalizedMin = (): number => bounds().min;
-  const maxAllowed = (): number => bounds().max;
-  // Re-clamps whenever the viewport or the bounds change, keeping the stored preference intact.
-  const clampedWidth = createMemo(() =>
-    clampChatWidth(width(), rawMinWidth(), rawMaxWidth(), viewportWidth()),
-  );
-  const isPushInsetActive = (): boolean =>
-    mode() === "push" && props.open && props.publishInset !== false && isDesktop();
-
-  const clamp = (value: number): number =>
-    clampChatWidth(value, rawMinWidth(), rawMaxWidth(), viewportWidth());
-
-  const commit = (value: number): void => {
-    const next = clamp(value);
-    setWidth(next);
-    safeWriteNumber(storageKey(), next);
-  };
-
-  let disposed = false;
-  let asideEl: HTMLElement | undefined;
-  let stopDrag: (() => void) | undefined;
-  let resizeSettleTimer: ReturnType<typeof setTimeout> | undefined;
-  const insetToken = Symbol("pelen-chat-sidebar");
-  const resizeToken = Symbol("pelen-chat-resize");
-  const windowResizeToken = Symbol("pelen-chat-window-resize");
-
-  const clearWindowResize = (): void => {
-    if (resizeSettleTimer !== undefined) {
-      clearTimeout(resizeSettleTimer);
-      resizeSettleTimer = undefined;
-    }
-    if (activeResizingSidebars.delete(windowResizeToken)) {
-      syncChatResizing();
-    }
-  };
-
-  createEffect(
-    on(clampedWidth, (next) => {
-      props.onWidthChange?.(next);
-    }),
-  );
-
-  createEffect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
-    if (isPushInsetActive()) {
-      const next = `${clampedWidth()}px`;
-      if (activeChatInsets.get(insetToken) !== next) {
-        activeChatInsets.set(insetToken, next);
-        syncChatInset();
-      }
-    } else if (activeChatInsets.delete(insetToken)) {
-      syncChatInset();
-    }
-  });
-
-  createEffect(
-    on(
-      storageKey,
-      (key) => {
-        stopDrag?.();
-        setWidth(safeReadNumber(key) ?? defaultWidth());
-      },
-      { defer: true },
-    ),
-  );
-
-  if (typeof window !== "undefined") {
-    const onResize = (): void => {
-      const prevWidth = clampedWidth();
-      setViewportWidth(window.innerWidth);
-      if (props.open && clampedWidth() !== prevWidth) {
-        activeResizingSidebars.add(windowResizeToken);
-        syncChatResizing();
-        if (resizeSettleTimer !== undefined) {
-          clearTimeout(resizeSettleTimer);
-        }
-        resizeSettleTimer = setTimeout(() => {
-          resizeSettleTimer = undefined;
-          if (activeResizingSidebars.delete(windowResizeToken)) {
-            syncChatResizing();
-          }
-        }, 150);
-      }
-    };
-    window.addEventListener("resize", onResize);
-    onCleanup(() => {
-      window.removeEventListener("resize", onResize);
-      clearWindowResize();
-    });
-  }
-
-  onCleanup(() => {
-    disposed = true;
-    stopDrag?.();
-    clearWindowResize();
-    if (activeChatInsets.delete(insetToken)) {
-      syncChatInset();
-    }
-  });
-
-  createEffect(() => {
-    if (!props.open) {
-      stopDrag?.();
-      clearWindowResize();
-      return;
-    }
-    queueMicrotask(() => {
-      if (props.open && !disposed && asideEl && !asideEl.contains(asideEl.ownerDocument.activeElement)) {
-        asideEl.focus();
-      }
-    });
-    if (typeof document === "undefined") {
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        props.onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
-  });
-
-  const onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || stopDrag !== undefined || typeof window === "undefined") {
-      return;
-    }
-    e.preventDefault();
-    const handle = e.currentTarget as HTMLElement;
-    const activePointerId = e.pointerId;
-    const startX = e.clientX;
-    const startWidth = clampedWidth();
-    activeResizingSidebars.add(resizeToken);
-    syncChatResizing();
-    try {
-      handle.setPointerCapture?.(activePointerId);
-    } catch {
-      // Capture is best-effort; window listeners still track the drag.
-    }
-
-    const onMove = (ev: PointerEvent): void => {
-      if (ev.pointerId !== activePointerId) {
-        return;
-      }
-      if (Number.isFinite(ev.clientX)) {
-        setWidth(clamp(startWidth + (startX - ev.clientX)));
-      }
-    };
-    const endDrag = (): void => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      handle.removeEventListener("lostpointercapture", onLostCapture);
-      if (activeResizingSidebars.delete(resizeToken)) {
-        syncChatResizing();
-      }
-      try {
-        if (handle.hasPointerCapture?.(activePointerId)) {
-          handle.releasePointerCapture(activePointerId);
-        }
-      } catch {
-        // Ignore: the pointer may already be released.
-      }
-      stopDrag = undefined;
-    };
-    const onUp = (ev: PointerEvent): void => {
-      if (ev.pointerId !== activePointerId) {
-        return;
-      }
-      endDrag();
-      safeWriteNumber(storageKey(), clampedWidth());
-    };
-    const onCancel = (ev: PointerEvent): void => {
-      if (ev.pointerId !== activePointerId) {
-        return;
-      }
-      endDrag();
-    };
-    const onLostCapture = (ev: PointerEvent): void => {
-      if (ev.pointerId !== activePointerId) {
-        return;
-      }
-      endDrag();
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    handle.addEventListener("lostpointercapture", onLostCapture);
-    stopDrag = endDrag;
-  };
-
-  const onSeparatorKeyDown = (e: KeyboardEvent): void => {
-    const step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
-    switch (e.key) {
-      case "ArrowLeft":
-        commit(clampedWidth() + step);
-        break;
-      case "ArrowRight":
-        commit(clampedWidth() - step);
-        break;
-      case "Home":
-        commit(normalizedMin());
-        break;
-      case "End":
-        commit(maxAllowed());
-        break;
-      default:
-        return;
-    }
-    e.preventDefault();
-  };
-
   const title = (): string => props.title ?? t().assistantTitle;
+  const hideDockButton = (): boolean =>
+    typeof props.popOut === "object" && props.popOut !== null && Boolean(props.popOut.hideDockButton);
 
-  const expandLink = (): JSX.Element => {
-    const href = props.expandHref;
-    if (href === undefined) {
-      return undefined;
+  const resolvedPopOut = createMemo((): boolean | SidebarPopOutOptions => {
+    if (!props.popOut) {
+      return false;
     }
-    const Link = props.link ?? DefaultLink;
-    return (
-      <Link
-        href={href}
-        class="inline-flex size-8 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <IconMaximize />
-        <span class="sr-only">{t().openFullPage}</span>
-      </Link>
-    );
-  };
+    const userOpts: SidebarPopOutOptions =
+      typeof props.popOut === "object" && props.popOut !== null ? props.popOut : {};
+    return {
+      ...userOpts,
+      hideDockButton: true,
+      popupStyle: {
+        "--pelen-sidebar-popup-width": "min(92vw, 44rem)",
+        "--pelen-sidebar-popup-height": "min(84dvh, 46rem)",
+        ...userOpts.popupStyle,
+      },
+    };
+  });
+
+  const minWidth = createMemo(() =>
+    typeof props.minWidth === "number" && Number.isFinite(props.minWidth)
+      ? props.minWidth
+      : DEFAULT_MIN_WIDTH,
+  );
+  const maxWidth = createMemo(() =>
+    typeof props.maxWidth === "number" && Number.isFinite(props.maxWidth)
+      ? props.maxWidth
+      : DEFAULT_MAX_WIDTH,
+  );
+  const defaultWidth = createMemo(() =>
+    typeof props.defaultWidth === "number" && Number.isFinite(props.defaultWidth)
+      ? props.defaultWidth
+      : DEFAULT_WIDTH,
+  );
 
   return (
-    <Show when={props.open}>
-      <aside
-        ref={(el) => (asideEl = el)}
-        role="complementary"
-        aria-label={title()}
-        data-mode={mode()}
-        tabindex={-1}
-        class={cn(
-          "fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-border bg-background outline-none animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)] md:w-[var(--pelen-chat-width)] md:transition-[width] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]",
-          mode() === "push" ? "shadow-xl md:shadow-none" : "shadow-xl",
-          props.class,
-        )}
-        style={{ "--pelen-chat-width": `${clampedWidth()}px` }}
+    <Sidebar
+      open={props.open}
+      onClose={props.onClose}
+      side="right"
+      mode={props.mode ?? "overlay"}
+      label={title()}
+      resizeLabel={t().resizeAssistant}
+      minWidth={minWidth()}
+      maxWidth={maxWidth()}
+      defaultWidth={defaultWidth()}
+      storageKey={props.storageKey ?? DEFAULT_STORAGE_KEY}
+      onWidthChange={props.onWidthChange}
+      widthCssVar={CHAT_WIDTH_PROP}
+      insetCssVar={props.publishInset === false ? undefined : CHAT_INSET_PROP}
+      resizingDataAttr={CHAT_RESIZING_ATTR}
+      autoFocus
+      closeOnEscape
+      popOut={resolvedPopOut()}
+      poppedOut={props.poppedOut}
+      defaultPoppedOut={props.defaultPoppedOut}
+      onPoppedOutChange={props.onPoppedOutChange}
+      class={props.class}
+    >
+      <ChatSidebarChrome
+        title={title()}
+        expandHref={props.expandHref}
+        link={props.link}
+        onNewChat={props.onNewChat}
+        onClose={props.onClose}
+        hideDockButton={hideDockButton()}
+        rendererOptions={props}
       >
-        <div
-          role="separator"
-          aria-label={t().resizeAssistant}
-          aria-orientation="vertical"
-          aria-valuemin={normalizedMin()}
-          aria-valuemax={maxAllowed()}
-          aria-valuenow={clampedWidth()}
-          tabindex={0}
-          onPointerDown={onPointerDown}
-          onKeyDown={onSeparatorKeyDown}
-          onDblClick={() => commit(defaultWidth())}
-          class="group absolute inset-y-0 left-0 z-10 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none md:flex"
-        >
-          <IconGrip
-            size={14}
-            class="text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground"
-          />
-        </div>
-        <div class="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
-          <h2 class="truncate text-sm font-semibold text-foreground">{title()}</h2>
-          <div class="ml-auto flex items-center gap-1">
-            <Show when={props.onNewChat}>
-              <IconButton label={t().newChat} variant="ghost" onClick={() => props.onNewChat?.()}>
-                <IconPlus />
-              </IconButton>
-            </Show>
-            {expandLink()}
-            <IconButton label={t().closeAssistant} variant="ghost" onClick={() => props.onClose()}>
-              <IconX />
-            </IconButton>
-          </div>
-        </div>
-        <div class="flex min-h-0 flex-1 flex-col">
-          <ChatRendererScope options={props}>{props.children}</ChatRendererScope>
-        </div>
-      </aside>
-    </Show>
+        {props.children}
+      </ChatSidebarChrome>
+    </Sidebar>
   );
 }

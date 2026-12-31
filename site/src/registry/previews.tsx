@@ -108,6 +108,7 @@ import {
   SheetContent,
   SheetTitle,
   SheetTrigger,
+  Sidebar,
   SidebarNav,
   Skeleton,
   Slider,
@@ -145,6 +146,7 @@ import {
   useChatSettings,
   usePelenApi,
   usePelenUi,
+  useSidebar,
   type PelenUiLocale,
   type AiModelsController,
   type AiProviderDiscoveryState,
@@ -837,6 +839,57 @@ const collapsiblePreviewNav: NavSection[] = [
     ],
   },
 ];
+
+function SidebarPanelBody() {
+  const sidebar = useSidebar();
+  return (
+    <div class="flex h-full flex-col gap-3 p-4">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-semibold text-foreground">Inspector</span>
+        <Badge variant="outline">{sidebar?.poppedOut() ? "Popped out" : `${sidebar?.width() ?? 260}px`}</Badge>
+      </div>
+      <p class="text-xs text-muted-foreground">
+        Drag the right edge past max width to pop this panel into a floating dialog, or press Enter on the handle.
+      </p>
+      <div class="mt-auto flex gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => (sidebar?.poppedOut() ? sidebar.dock() : sidebar?.popOut())}
+        >
+          {sidebar?.poppedOut() ? "Dock" : "Pop out"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SidebarPreview() {
+  return (
+    <div class="flex h-64 w-full overflow-hidden rounded-lg border border-border bg-card/30">
+      <Sidebar
+        side="left"
+        mode="inline"
+        minWidth={200}
+        maxWidth={320}
+        defaultWidth={240}
+        collapsible
+        popOut={{
+          popupStyle: {
+            "--pelen-sidebar-popup-width": "min(90vw, 28rem)",
+            "--pelen-sidebar-popup-height": "18rem",
+          },
+        }}
+        label="Inspector"
+      >
+        <SidebarPanelBody />
+      </Sidebar>
+      <div class="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
+        Main workspace
+      </div>
+    </div>
+  );
+}
 
 function Navigation() {
   const [path, setPath] = createSignal("/components/collapsible");
@@ -2250,6 +2303,7 @@ export const previews: Record<string, Component> = {
   "app-shell": ShellExample,
   "app-header": HeaderExample,
   "top-nav": TopNavExample,
+  sidebar: SidebarPreview,
   "sidebar-nav": Navigation,
   "mobile-topbar": Topbar,
   "mobile-bottom-nav": BottomBarExample,

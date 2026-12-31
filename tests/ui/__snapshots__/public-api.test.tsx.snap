@@ -196,6 +196,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "SheetContent",
   "SheetTitle",
   "SheetTrigger",
+  "Sidebar",
   "SidebarNav",
   "Skeleton",
   "Slider",
@@ -231,6 +232,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "checkMicrophonePermission",
   "checkOnDeviceSpeechAvailability",
   "clampChatWidth",
+  "clampSidebarWidth",
   "clearLocalModelCache",
   "cn",
   "computeLineDiff",
@@ -286,5 +288,6 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "useChatSettings",
   "usePelenApi",
   "usePelenUi",
+  "useSidebar",
 ]
 `;
