@@ -33,7 +33,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | --- | --- |
 | **Primitives** | `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Select`, `Combobox`, `Dialog`, `Sheet`, `Tabs`, `DataTable`, `CodeBlock`, `DiffView`, `Toaster` |
 | **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
-| **Layout** | `AppShell`, `AppHeader`, `TopNav`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
+| **Layout** | `AppShell`, `AppHeader`, `TopNav`, `Sidebar`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
 | **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatSettingsPanel`, `ChatSettingsProvider`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
 | **AI Settings** | `AiSettingsPanel`, `AiCapabilityCard`, `VoiceSettingsCard`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |

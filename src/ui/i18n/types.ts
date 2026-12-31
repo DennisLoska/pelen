@@ -78,7 +78,7 @@ export interface PelenUiThemeMessages {
   readonly themeLabel?: (id: ThemePreference, defaultLabel: string) => string;
 }
 
-/** Localized copy for {@link AppShell}, {@link MobileTopbar}, and {@link SidebarNav}. */
+/** Localized copy for {@link AppShell}, {@link MobileTopbar}, {@link Sidebar}, and {@link SidebarNav}. */
 export interface PelenUiShellMessages {
   /** Default accessible label for the primary desktop navigation landmark. */
   readonly mainNav: string;
@@ -90,9 +90,21 @@ export interface PelenUiShellMessages {
   readonly openNavigation: string;
   /** Accessible label for the optional header status strip region. */
   readonly headerStatus: string;
-  /** Accessible label for collapsing the desktop sidebar in {@link AppShell}. */
+  /** Default accessible label for {@link Sidebar} landmarks when no label is supplied. */
+  readonly sidebar: string;
+  /** Default accessible label for the resize separator in {@link Sidebar}. */
+  readonly resizeSidebar: string;
+  /** Accessible label for popping out a {@link Sidebar} into a floating window. */
+  readonly popOutSidebar: string;
+  /** Accessible label for docking a popped-out {@link Sidebar} back into place. */
+  readonly dockSidebar: string;
+  /** Short hint displayed while pulling a {@link Sidebar} past its maximum width toward pop-out. */
+  readonly pullToPopOut: string;
+  /** Short confirmation label displayed when pull tension is armed to pop out a {@link Sidebar}. */
+  readonly releaseToPopOut: string;
+  /** Accessible label for collapsing the desktop sidebar in {@link AppShell} and {@link Sidebar}. */
   readonly collapseSidebar: string;
-  /** Accessible label for expanding a collapsed desktop sidebar in {@link AppShell}. */
+  /** Accessible label for expanding a collapsed desktop sidebar in {@link AppShell} and {@link Sidebar}. */
   readonly expandSidebar: string;
   /** Formats the accessible label for submenu expand/collapse triggers in {@link SidebarNav}. */
   readonly toggleSection: (label: string) => string;

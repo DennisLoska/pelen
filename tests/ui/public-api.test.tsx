@@ -39,7 +39,13 @@ import type {
   ProgressValueFormat,
   ProgressValuePosition,
   SettingsCardConfig,
+  SidebarBreakpoint,
+  SidebarContextValue,
+  SidebarMode,
   SidebarNavProps,
+  SidebarPopOutOptions,
+  SidebarProps,
+  SidebarSide,
   VoiceSettingsCardProps,
 } from "../../dist/ui/index.js";
 import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
@@ -51,7 +57,7 @@ describe("UI public API", () => {
     expect(Object.keys(ui).sort()).toMatchSnapshot();
     expect(Object.keys(ui)).toEqual(expect.arrayContaining([
       "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Combobox", "ColorInput", "RadioGroup", "RadioGroupItem", "RadioInput", "Slider", "RangeInput", "FileInput", "FileDropzone", "ScrollArea", "ScrollBar", "LanguagePicker", "DEFAULT_LANGUAGES", "Switch", "Checkbox", "Collapsible", "CollapsibleTrigger", "CollapsibleContent", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Divider", "HStack", "VStack", "Grid", "Table", "Kbd",
-      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatSettingsPanel", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
+      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "Sidebar", "useSidebar", "clampSidebarWidth", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatSettingsPanel", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
       "PelenUiProvider", "usePelenUi", "getPelenUiMessages", "PELEN_UI_MESSAGES_EN", "PELEN_UI_MESSAGES_DE",
@@ -115,6 +121,10 @@ describe("UI public API", () => {
     expectTypeOf<ChatSidebarProps["mode"]>().toEqualTypeOf<ChatSidebarMode | undefined>();
     expectTypeOf<ChatSidebarProps["onWidthChange"]>().toEqualTypeOf<((width: number) => void) | undefined>();
     expectTypeOf<ChatSidebarProps["publishInset"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ChatSidebarProps["popOut"]>().toEqualTypeOf<boolean | SidebarPopOutOptions | undefined>();
+    expectTypeOf<ChatSidebarProps["poppedOut"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ChatSidebarProps["defaultPoppedOut"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ChatSidebarProps["onPoppedOutChange"]>().toEqualTypeOf<((poppedOut: boolean) => void) | undefined>();
     expectTypeOf<NonNullable<ChatRendererProps["renderers"]>[string]>()
       .toEqualTypeOf<ChatPartRenderer<CustomPart> | undefined>();
     expectTypeOf<ChatRenderContext["sessionId"]>().toEqualTypeOf<string | undefined>();
@@ -143,6 +153,13 @@ describe("UI public API", () => {
     expectTypeOf<AppShellProps>().toHaveProperty("collapsedBrand");
     expectTypeOf<AppShellProps>().toHaveProperty("collapsedFooter");
     expectTypeOf<SidebarNavProps["collapsed"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SidebarProps["side"]>().toEqualTypeOf<SidebarSide | undefined>();
+    expectTypeOf<SidebarProps["mode"]>().toEqualTypeOf<SidebarMode | undefined>();
+    expectTypeOf<SidebarProps["desktopBreakpoint"]>().toEqualTypeOf<SidebarBreakpoint | undefined>();
+    expectTypeOf<SidebarProps["popOut"]>().toEqualTypeOf<boolean | SidebarPopOutOptions | undefined>();
+    expectTypeOf<SidebarContextValue>().toHaveProperty("popOutProgress");
+    expectTypeOf<SidebarContextValue>().toHaveProperty("popOut");
+    expectTypeOf<SidebarContextValue>().toHaveProperty("dock");
   });
 
   it("publishes draggable ChatLauncher props and position contract", () => {

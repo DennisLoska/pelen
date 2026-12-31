@@ -41,7 +41,7 @@ const slugs = [
   "switch", "checkbox", "radio-group", "radio-input", "slider", "range-input", "color-input", "file-input", "file-dropzone",
   "tabs", "collapsible", "scroll-area", "scroll-bar", "dialog", "sheet", "popover", "dropdown-menu", "tooltip",
   "toast", "alert", "empty-state", "skeleton", "spinner", "divider", "h-stack", "v-stack", "grid", "table", "kbd",
-  "theme-switcher", "app-shell", "app-header", "top-nav", "sidebar-nav", "mobile-topbar", "mobile-bottom-nav", "page-header", "markdown",
+  "theme-switcher", "app-shell", "app-header", "top-nav", "sidebar", "sidebar-nav", "mobile-topbar", "mobile-bottom-nav", "page-header", "markdown",
   "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
   "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "chat-settings-panel", "chat-settings-provider", "ai-settings-panel", "ai-capability-card", "voice-settings-card",
   "fallback-ladder-editor", "model-picker", "model-manager", "provider-status-list", "cost-badge", "usage-cost-panel",
