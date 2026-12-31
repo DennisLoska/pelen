@@ -1,11 +1,24 @@
 import { children, createEffect, createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconArrowUp, IconMic, IconPaperclip, IconSquare } from "../icons.js";
+import { IconArrowUp, IconAudio, IconMic, IconPaperclip, IconSquare } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Spinner } from "../primitives/spinner.js";
 import { prefersReducedMotion, sampleSimulatedLevels } from "../voice/audio-levels.js";
+import type { VoiceVadState } from "../voice/types.js";
 import { AttachmentStrip, type ComposerAttachment } from "./attachment-strip.js";
+
+/** Continuous Voice Activity Detection (VAD) control state for {@link ChatComposer}. */
+export interface ComposerVoiceVad {
+  /** Current VAD lifecycle state (`"off"`, `"listening"`, `"speech"`, or `"transcribing"`). */
+  state: VoiceVadState;
+  /** Optional normalized live microphone loudness (`0..1`) while VAD is active. */
+  level?: number;
+  /** Starts or stops continuous voice activity detection. */
+  onToggle: () => void;
+  /** Optional idempotent stop callback used when VAD is disabled in settings. */
+  onStop?: () => void;
+}
 
 /** Built-in microphone control state for {@link ChatComposer}. */
 export interface ComposerVoice {
@@ -23,6 +36,8 @@ export interface ComposerVoice {
   onToggle: () => void;
   /** Optional host cancellation callback (retained for caller compatibility; the composer stops recording via `onToggle`). */
   onCancel?: () => void;
+  /** Optional Voice Activity Detection (VAD) toggle rendered next to the microphone button. */
+  vad?: ComposerVoiceVad;
 }
 
 /** Props for {@link ChatComposer}. */
@@ -359,37 +374,86 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         <Show when={!hasMicSlot()} fallback={micSlot()}>
           <Show when={props.voice}>
             {(voice) => (
-              <Show
-                when={voice().state === "transcribing"}
-                fallback={
+              <>
+                <Show when={voice().vad}>
+                  {(vad) => (
+                    <Show
+                      when={vad().state === "transcribing"}
+                      fallback={
+                        <button
+                          type="button"
+                          data-vad-button=""
+                          data-vad-state={vad().state}
+                          aria-label={
+                            vad().state === "speech"
+                              ? t().vadListeningSpeech
+                              : vad().state === "listening"
+                                ? t().stopVad
+                                : t().startVad
+                          }
+                          aria-pressed={vad().state !== "off" ? "true" : "false"}
+                          disabled={props.disabled}
+                          onClick={() => vad().onToggle()}
+                          class={cn(
+                            "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                            vad().state === "speech"
+                              ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              : vad().state === "listening"
+                                ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                                : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                          )}
+                        >
+                          <IconAudio size={16} />
+                        </button>
+                      }
+                    >
+                      <button
+                        type="button"
+                        data-vad-button=""
+                        data-vad-state="transcribing"
+                        aria-label={t().transcribing}
+                        aria-pressed="true"
+                        disabled={props.disabled}
+                        onClick={() => vad().onToggle()}
+                        class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-primary/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                      >
+                        <Spinner size={14} label="" aria-hidden="true" />
+                      </button>
+                    </Show>
+                  )}
+                </Show>
+                <Show
+                  when={voice().state === "transcribing"}
+                  fallback={
+                    <button
+                      type="button"
+                      aria-label={voice().state === "recording" ? t().stopRecording : t().startVoiceInput}
+                      aria-pressed={voice().state === "recording" ? "true" : "false"}
+                      disabled={props.disabled}
+                      onClick={() => voice().onToggle()}
+                      class={cn(
+                        "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                        voice().state === "recording"
+                          ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                          : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                      )}
+                    >
+                      <Show when={voice().state === "recording"} fallback={<IconMic />}>
+                        <IconSquare size={14} />
+                      </Show>
+                    </button>
+                  }
+                >
                   <button
                     type="button"
-                    aria-label={voice().state === "recording" ? t().stopRecording : t().startVoiceInput}
-                    aria-pressed={voice().state === "recording" ? "true" : "false"}
-                    disabled={props.disabled}
-                    onClick={() => voice().onToggle()}
-                    class={cn(
-                      "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                      voice().state === "recording"
-                        ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                    )}
+                    disabled
+                    aria-label={t().transcribing}
+                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
                   >
-                    <Show when={voice().state === "recording"} fallback={<IconMic />}>
-                      <IconSquare size={14} />
-                    </Show>
+                    <Spinner size={14} label="" aria-hidden="true" />
                   </button>
-                }
-              >
-                <button
-                  type="button"
-                  disabled
-                  aria-label={t().transcribing}
-                  class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
-                >
-                  <Spinner size={14} label="" aria-hidden="true" />
-                </button>
-              </Show>
+                </Show>
+              </>
             )}
           </Show>
         </Show>

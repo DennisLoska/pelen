@@ -1,9 +1,10 @@
-import { createMemo, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, getOwner, on, onCleanup, type Accessor } from "solid-js";
 import { transcribeChatAudio } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
 import { usePelenUi } from "../i18n/index.js";
 import type { ComposerVoice } from "../chat/chat-composer.js";
 import { createVoiceRecorder, type VoiceRecorderState } from "../chat/create-voice-recorder.js";
+import { resamplePcm } from "./audio-dsp.js";
 import {
   createBrowserSpeechRecognizer,
   defaultSpeechLanguage,
@@ -14,6 +15,12 @@ import {
   createLocalWebGpuEngine,
   type LocalWebGpuEngine,
 } from "./local-webgpu-engine.js";
+import {
+  createVoiceActivityDetector,
+  encodePcmToWavBlob,
+  pcmLevelToLoudness,
+  type VoiceActivityDetector,
+} from "./vad.js";
 import type {
   LocalVoiceModel,
   LocalVoiceRuntimeInfo,
@@ -21,6 +28,7 @@ import type {
   VoiceMode,
   VoiceModeSupport,
   VoiceTranscriptionResult,
+  VoiceVadState,
 } from "./types.js";
 
 /** Default `localStorage` key storing the per-device preferred voice mode. */
@@ -80,6 +88,146 @@ export interface VoiceTranscribeAudioContext {
   language: string;
   /** Abort signal triggered when the user cancels or switches modes. */
   signal: AbortSignal;
+}
+
+/** Open microphone handle returned by {@link OpenVadMicrophone} for continuous VAD capture. */
+export interface VadMicrophone {
+  /** Input sample rate in Hz of the PCM frames delivered to `onSamples`. */
+  readonly sampleRate: number;
+  /** Releases the microphone stream and audio context; safe to call multiple times. */
+  close(): void;
+}
+
+/** Callbacks passed to {@link OpenVadMicrophone}. */
+export interface VadMicrophoneEvents {
+  /** Delivers mono PCM samples in `[-1, 1]` at the microphone's sample rate. */
+  onSamples(samples: Float32Array): void;
+  /** Called if the microphone stream ends unexpectedly (for example device unplugged). */
+  onLost(): void;
+}
+
+/** Injectable microphone capture function used by continuous VAD in `"provider"` and `"local"` modes. */
+export type OpenVadMicrophone = (
+  events: VadMicrophoneEvents,
+  signal: AbortSignal,
+) => Promise<VadMicrophone>;
+
+const VAD_TARGET_SAMPLE_RATE = 16_000;
+const VAD_MAX_PENDING_UTTERANCES = 2;
+const VAD_WORKLET_PROCESSOR_NAME = "pelen-vad-capture";
+const VAD_WORKLET_SOURCE = `
+class PelenVadCaptureProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (channel && channel.length > 0) {
+      this.port.postMessage(new Float32Array(channel));
+    }
+    return true;
+  }
+}
+registerProcessor("${VAD_WORKLET_PROCESSOR_NAME}", PelenVadCaptureProcessor);
+`;
+
+async function defaultOpenVadMicrophone(
+  events: VadMicrophoneEvents,
+  signal: AbortSignal,
+): Promise<VadMicrophone> {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Microphone capture is unavailable in this browser.");
+  }
+  const AudioCtx =
+    typeof AudioContext !== "undefined"
+      ? AudioContext
+      : (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error("Web Audio API is unavailable in this browser.");
+  }
+
+  const context = new AudioCtx();
+  let stream: MediaStream | undefined;
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener("abort", close);
+    for (const track of stream?.getTracks() ?? []) {
+      track.stop();
+    }
+    void context.close().catch(() => undefined);
+  };
+  signal.addEventListener("abort", close);
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
+    if (closed || signal.aborted) {
+      close();
+      throw new DOMException("Voice activity detection stopped.", "AbortError");
+    }
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+      if (!closed) events.onLost();
+    });
+
+    const source = context.createMediaStreamSource(stream);
+    let tap: AudioNode | undefined;
+    if (
+      context.audioWorklet &&
+      typeof AudioWorkletNode !== "undefined" &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
+      const workletUrl = URL.createObjectURL(
+        new Blob([VAD_WORKLET_SOURCE], { type: "application/javascript" }),
+      );
+      try {
+        await context.audioWorklet.addModule(workletUrl);
+        if (closed || signal.aborted) {
+          close();
+          throw new DOMException("Voice activity detection stopped.", "AbortError");
+        }
+        const workletNode = new AudioWorkletNode(context, VAD_WORKLET_PROCESSOR_NAME, {
+          channelCount: 1,
+        });
+        workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+          if (!closed && event.data instanceof Float32Array) {
+            events.onSamples(event.data);
+          }
+        };
+        tap = workletNode;
+      } catch (err) {
+        if (closed || signal.aborted) throw err;
+      } finally {
+        URL.revokeObjectURL(workletUrl);
+      }
+    }
+
+    if (!tap) {
+      const processor = context.createScriptProcessor(2048, 1, 1);
+      processor.onaudioprocess = (audioEvent) => {
+        if (!closed) {
+          events.onSamples(audioEvent.inputBuffer.getChannelData(0).slice());
+        }
+      };
+      tap = processor;
+    }
+
+    source.connect(tap);
+    // Keep the graph active without outputting microphone audio to speakers.
+    const silentGain = context.createGain();
+    silentGain.gain.value = 0;
+    tap.connect(silentGain);
+    silentGain.connect(context.destination);
+
+    if (context.state === "suspended") {
+      void context.resume().catch(() => undefined);
+    }
+
+    return { sampleRate: context.sampleRate, close };
+  } catch (err) {
+    close();
+    throw err;
+  }
 }
 
 /** Options for {@link createVoiceController}. */
@@ -169,6 +317,18 @@ export interface VoiceControllerOptions {
   onTranscript?: (text: string, mode: VoiceMode) => void;
   /** Called whenever recording, recognition, or transcription fails. */
   onError?: (message: string, rawError?: unknown) => void;
+  /**
+   * Initial Voice Activity Detection (VAD) sensitivity from `0` (loud speech only) to `1` (whispers).
+   * @default 0.5
+   */
+  vadSensitivity?: number;
+  /** Injectable microphone capture implementation for continuous VAD in `"provider"` and `"local"` modes. */
+  openVadMicrophone?: OpenVadMicrophone;
+  /**
+   * Optional callback invoked for transcripts produced while continuous VAD is active.
+   * When omitted, VAD transcripts are delivered to `onTranscript`.
+   */
+  onVadTranscript?: (text: string, mode: VoiceMode) => void;
 }
 
 /** Reactive unified voice controller unifying Browser, Provider API, and Local WebGPU modes. */
@@ -217,6 +377,22 @@ export interface VoiceController extends VoiceLevelState {
   cancel(): void;
   /** Convenience toggle: starts when idle, stops when recording. */
   toggle(): Promise<void>;
+  /** Current continuous Voice Activity Detection (VAD) lifecycle state. */
+  vadState: Accessor<VoiceVadState>;
+  /** Whether continuous Voice Activity Detection (VAD) is currently active. */
+  vadActive: Accessor<boolean>;
+  /** Live normalized microphone loudness (`0..1`) while continuous VAD is active. */
+  vadLevel: Accessor<number>;
+  /** Current VAD detection sensitivity in `[0, 1]`. */
+  vadSensitivity: Accessor<number>;
+  /** Updates VAD detection sensitivity in `[0, 1]`. */
+  setVadSensitivity(sensitivity: number): void;
+  /** Starts continuous Voice Activity Detection using the effective `mode()`. */
+  startVad(): Promise<void>;
+  /** Stops continuous Voice Activity Detection and releases the microphone. */
+  stopVad(): void;
+  /** Toggles continuous Voice Activity Detection on or off. */
+  toggleVad(): Promise<void>;
 }
 
 /**
@@ -286,6 +462,13 @@ export function createVoiceController(
   const [blobTranscript, setBlobTranscript] = createSignal("");
   const [blobError, setBlobError] = createSignal<string | null>(null);
   const [localRuntime, setLocalRuntime] = createSignal<LocalVoiceRuntimeInfo | null>(null);
+  const [vadState, setVadState] = createSignal<VoiceVadState>("off");
+  const [vadLevel, setVadLevel] = createSignal(0);
+  const [vadSensitivity, setVadSensitivitySignal] = createSignal(
+    Number.isFinite(options.vadSensitivity)
+      ? Math.min(1, Math.max(0, options.vadSensitivity!))
+      : 0.5,
+  );
 
   let disposed = false;
   let starting = false;
@@ -294,6 +477,26 @@ export function createVoiceController(
   let latestStopTranscript: string | null = null;
   let activeSessionMode: VoiceMode | null = null;
   let pendingStop: Promise<string | null> | null = null;
+  let vadToken = 0;
+  let vadMode: VoiceMode | null = null;
+  let vadAbort: AbortController | undefined;
+  let vadDetector: VoiceActivityDetector | null = null;
+  let vadMicrophone: VadMicrophone | null = null;
+  let vadSpeaking = false;
+  let vadTranscribing = false;
+  let vadQueue: Float32Array[] = [];
+  let vadBrowserRestartTimer: ReturnType<typeof setTimeout> | undefined;
+  let vadLastBrowserTranscript = "";
+
+  const deliverTranscript = (text: string, targetMode: VoiceMode, fromVad: boolean): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (fromVad && options.onVadTranscript) {
+      options.onVadTranscript(trimmed, targetMode);
+    } else {
+      options.onTranscript?.(trimmed, targetMode);
+    }
+  };
 
   const localEngine = options.localEngine ?? createLocalWebGpuEngine();
   const [localModelId, setLocalModelIdSignal] = createSignal<string>(
@@ -308,7 +511,19 @@ export function createVoiceController(
     ...(options.browserEnv ? { env: options.browserEnv } : {}),
     onTranscript: (text) => {
       if (!disposed) {
-        options.onTranscript?.(text, "browser");
+        if (vadMode === "browser") {
+          const trimmed = text.trim();
+          const delta =
+            vadLastBrowserTranscript && trimmed.startsWith(vadLastBrowserTranscript)
+              ? trimmed.slice(vadLastBrowserTranscript.length).trim()
+              : trimmed;
+          vadLastBrowserTranscript = trimmed;
+          if (delta) {
+            deliverTranscript(delta, "browser", true);
+          }
+        } else {
+          options.onTranscript?.(text, "browser");
+        }
       }
     },
     onError: (message, rawError) => {
@@ -474,7 +689,250 @@ export function createVoiceController(
   const error: Accessor<string | null> = () =>
     mode() === "browser" ? (browserSpeech.error() ?? blobError()) : blobError();
 
+  const stopVad = (): void => {
+    vadToken += 1;
+    const wasBrowserVad = vadMode === "browser";
+    vadMode = null;
+    vadSpeaking = false;
+    vadTranscribing = false;
+    vadQueue = [];
+    vadDetector = null;
+    vadLastBrowserTranscript = "";
+    if (vadBrowserRestartTimer !== undefined) {
+      clearTimeout(vadBrowserRestartTimer);
+      vadBrowserRestartTimer = undefined;
+    }
+    if (vadAbort) {
+      vadAbort.abort();
+      vadAbort = undefined;
+    }
+    if (vadMicrophone) {
+      vadMicrophone.close();
+      vadMicrophone = null;
+    }
+    if (wasBrowserVad) {
+      browserSpeech.cancel();
+    }
+    if (!disposed) {
+      setVadState("off");
+      setVadLevel(0);
+    }
+  };
+
+  const syncVadVisualState = (): void => {
+    if (disposed || vadMode === null) return;
+    if (vadSpeaking) {
+      setVadState("speech");
+    } else if (vadTranscribing) {
+      setVadState("transcribing");
+    } else {
+      setVadState("listening");
+    }
+  };
+
+  const drainVadQueue = async (token: number, targetMode: VoiceMode, signal: AbortSignal): Promise<void> => {
+    if (vadTranscribing) return;
+    vadTranscribing = true;
+    syncVadVisualState();
+    try {
+      for (let next = vadQueue.shift(); next; next = vadQueue.shift()) {
+        if (disposed || token !== vadToken || signal.aborted) return;
+        try {
+          let result: VoiceTranscriptionResult;
+          if (targetMode === "provider") {
+            if (!resolvedTranscribeAudio) {
+              throw new Error("Provider API transcription is not configured.");
+            }
+            const wavBlob = encodePcmToWavBlob(next, VAD_TARGET_SAMPLE_RATE);
+            result = await resolvedTranscribeAudio(wavBlob, {
+              language: language(),
+              signal,
+            });
+          } else {
+            result = await localEngine.transcribe(next, {
+              language: language(),
+              signal,
+            });
+          }
+          if (disposed || token !== vadToken || signal.aborted) return;
+          const text = result.text.trim();
+          if (text.length > 0) {
+            setBlobTranscript(text);
+            deliverTranscript(text, targetMode, true);
+          }
+        } catch (err) {
+          if (disposed || token !== vadToken || signal.aborted) return;
+          const message =
+            err instanceof Error && err.message ? err.message : "Voice transcription failed.";
+          setBlobError(message);
+          options.onError?.(message, err);
+        }
+      }
+    } finally {
+      if (token === vadToken) {
+        vadTranscribing = false;
+        syncVadVisualState();
+      }
+    }
+  };
+
+  const setVadSensitivity = (sensitivity: number): void => {
+    const clamped = Number.isFinite(sensitivity) ? Math.min(1, Math.max(0, sensitivity)) : 0.5;
+    setVadSensitivitySignal(clamped);
+    vadDetector?.setSensitivity(clamped);
+  };
+
+  const startVad = async (): Promise<void> => {
+    if (disposed || vadMode !== null) return;
+    if (starting || state() !== "idle") {
+      cancel();
+    }
+    setBlobError(null);
+
+    const effective = mode();
+    const support = modeSupport()[effective];
+    if (!support.supported) {
+      const message =
+        support.reason ?? "No supported voice transcription mode is available in this browser.";
+      setBlobError(message);
+      options.onError?.(message);
+      return;
+    }
+
+    const token = ++vadToken;
+    const abort = new AbortController();
+    vadAbort = abort;
+    vadMode = effective;
+    vadSpeaking = false;
+    vadTranscribing = false;
+    vadQueue = [];
+    vadLastBrowserTranscript = "";
+    setVadState("listening");
+
+    if (effective === "browser") {
+      try {
+        await browserSpeech.start();
+        if (disposed || token !== vadToken || abort.signal.aborted) {
+          browserSpeech.cancel();
+          return;
+        }
+        if (browserSpeech.state() === "idle") {
+          stopVad();
+        }
+      } catch (err) {
+        if (token === vadToken) {
+          stopVad();
+          const message =
+            err instanceof Error && err.message ? err.message : "Voice activity detection failed.";
+          setBlobError(message);
+          options.onError?.(message, err);
+        }
+      }
+      return;
+    }
+
+    const openMic = options.openVadMicrophone ?? defaultOpenVadMicrophone;
+    try {
+      let inputSampleRate = VAD_TARGET_SAMPLE_RATE;
+      const mic = await openMic(
+        {
+          onSamples(samples) {
+            if (disposed || token !== vadToken || abort.signal.aborted || !vadDetector) return;
+            const events = vadDetector.push(samples);
+            setVadLevel(pcmLevelToLoudness(vadDetector.level));
+            for (const event of events) {
+              if (event.type === "speech-start") {
+                vadSpeaking = true;
+                syncVadVisualState();
+              } else if (event.type === "rejected") {
+                vadSpeaking = false;
+                syncVadVisualState();
+              } else if (event.type === "utterance") {
+                vadSpeaking = false;
+                const pcm16k =
+                  inputSampleRate === VAD_TARGET_SAMPLE_RATE
+                    ? event.samples
+                    : resamplePcm(event.samples, inputSampleRate, VAD_TARGET_SAMPLE_RATE);
+                vadQueue = [...vadQueue, pcm16k].slice(-VAD_MAX_PENDING_UTTERANCES);
+                void drainVadQueue(token, effective, abort.signal);
+              }
+            }
+          },
+          onLost() {
+            if (disposed || token !== vadToken) return;
+            const message = "Microphone connection lost.";
+            stopVad();
+            setBlobError(message);
+            options.onError?.(message);
+          },
+        },
+        abort.signal,
+      );
+      if (disposed || token !== vadToken || abort.signal.aborted) {
+        mic.close();
+        return;
+      }
+      inputSampleRate = mic.sampleRate;
+      vadMicrophone = mic;
+      vadDetector = createVoiceActivityDetector({
+        sampleRate: mic.sampleRate,
+        sensitivity: vadSensitivity(),
+      });
+    } catch (err) {
+      if (token === vadToken && !abort.signal.aborted) {
+        stopVad();
+        const message =
+          err instanceof Error && err.message ? err.message : "Microphone capture failed.";
+        setBlobError(message);
+        options.onError?.(message, err);
+      }
+    }
+  };
+
+  const toggleVad = async (): Promise<void> => {
+    if (vadMode !== null) {
+      stopVad();
+    } else {
+      await startVad();
+    }
+  };
+
+  if (getOwner()) {
+    createEffect(
+      on(
+        browserSpeech.state,
+        (nextState, prevState) => {
+          if (vadMode !== "browser" || disposed) return;
+          if (prevState === "recording" && nextState === "idle") {
+            const token = vadToken;
+            vadLastBrowserTranscript = "";
+            vadSpeaking = false;
+            syncVadVisualState();
+            vadBrowserRestartTimer = setTimeout(() => {
+              vadBrowserRestartTimer = undefined;
+              if (disposed || token !== vadToken || vadMode !== "browser") return;
+              void browserSpeech.start().catch(() => {
+                if (token === vadToken) stopVad();
+              });
+            }, 150);
+          }
+        },
+        { defer: true },
+      ),
+    );
+    createEffect(() => {
+      if (vadMode !== "browser" || disposed) return;
+      const speakingNow = browserSpeech.interimTranscript().trim().length > 0;
+      if (speakingNow !== vadSpeaking) {
+        vadSpeaking = speakingNow;
+        syncVadVisualState();
+      }
+      setVadLevel(browserSpeech.levels()[0] ?? 0);
+    });
+  }
+
   const cancel = (): void => {
+    stopVad();
     activeToken += 1;
     starting = false;
     pendingStop = null;
@@ -496,7 +954,7 @@ export function createVoiceController(
     if (!isVoiceMode(nextMode)) {
       return;
     }
-    if (starting || state() !== "idle") {
+    if (starting || state() !== "idle" || vadMode !== null) {
       cancel();
     } else {
       activeSessionMode = null;
@@ -529,6 +987,9 @@ export function createVoiceController(
   const start = async (): Promise<void> => {
     if (disposed || starting || state() !== "idle") {
       return;
+    }
+    if (vadMode !== null) {
+      stopVad();
     }
     setBlobError(null);
     setBlobTranscript("");
@@ -651,6 +1112,8 @@ export function createVoiceController(
     }
   };
 
+  const vadActive: Accessor<boolean> = () => vadState() !== "off";
+
   const composerVoice: Accessor<ComposerVoice> = () => {
     const active = activeSessionMode ?? mode();
     return {
@@ -663,6 +1126,14 @@ export function createVoiceController(
         void toggle();
       },
       onCancel: cancel,
+      vad: {
+        state: vadState(),
+        level: vadLevel(),
+        onToggle: () => {
+          void toggleVad();
+        },
+        onStop: stopVad,
+      },
     };
   };
 
@@ -699,6 +1170,14 @@ export function createVoiceController(
     stop,
     cancel,
     toggle,
+    vadState,
+    vadActive,
+    vadLevel,
+    vadSensitivity,
+    setVadSensitivity,
+    startVad,
+    stopVad,
+    toggleVad,
     composerVoice,
   };
 }

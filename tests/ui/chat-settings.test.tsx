@@ -77,19 +77,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const DEFAULT_SETTINGS_SNAPSHOT = {
+  showFloatingButton: true,
+  allowAttachments: true,
+  sttEnabled: true,
+  vadEnabled: false,
+  showFloatingVadButton: true,
+  floatingVadPosition: "bottom-left" as const,
+  vadShortcut: "Alt+V",
+};
+
 describe("createChatSettings", () => {
-  it("starts with all chat settings enabled and exposes settings() as a reactive accessor", () => {
-    const snapshots: Array<{ showFloatingButton: boolean; allowAttachments: boolean; sttEnabled: boolean }> = [];
+  it("starts with expected defaults and exposes settings() as a reactive accessor", () => {
+    const snapshots: Array<ReturnType<ReturnType<typeof createChatSettings>["settings"]>> = [];
     let dispose!: () => void;
     let settings!: ReturnType<typeof createChatSettings>;
     createRoot((d) => {
       dispose = d;
       settings = createChatSettings({ persist: false });
       expect(typeof settings.settings).toBe("function");
-      expect(settings.settings()).toEqual({ showFloatingButton: true, allowAttachments: true, sttEnabled: true });
+      expect(settings.settings()).toEqual(DEFAULT_SETTINGS_SNAPSHOT);
       expect(settings.showFloatingButton()).toBe(true);
       expect(settings.allowAttachments()).toBe(true);
       expect(settings.sttEnabled()).toBe(true);
+      expect(settings.vadEnabled()).toBe(false);
+      expect(settings.showFloatingVadButton()).toBe(true);
+      expect(settings.floatingVadPosition()).toBe("bottom-left");
+      expect(settings.vadShortcut()).toBe("Alt+V");
       createEffect(() => {
         snapshots.push(settings.settings());
       });
@@ -97,8 +111,8 @@ describe("createChatSettings", () => {
     settings.setSttEnabled(false);
     dispose();
     expect(snapshots).toEqual([
-      { showFloatingButton: true, allowAttachments: true, sttEnabled: true },
-      { showFloatingButton: true, allowAttachments: true, sttEnabled: false },
+      DEFAULT_SETTINGS_SNAPSHOT,
+      { ...DEFAULT_SETTINGS_SNAPSHOT, sttEnabled: false },
     ]);
   });
 
@@ -108,7 +122,12 @@ describe("createChatSettings", () => {
       defaults: { showFloatingButton: false, allowAttachments: false },
       storageKey: "custom-chat-settings",
     });
-    expect(settings.settings()).toEqual({ showFloatingButton: false, allowAttachments: false, sttEnabled: true });
+    expect(settings.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
+      showFloatingButton: false,
+      allowAttachments: false,
+      sttEnabled: true,
+    });
     settings.setAllowAttachments(true);
     expect(localStorage.getItem("custom-chat-settings")).toContain('"allowAttachments":true');
     expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBeNull();
@@ -118,21 +137,31 @@ describe("createChatSettings", () => {
     const settings = createChatSettings();
     settings.update({ showFloatingButton: false, sttEnabled: false });
     expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBe(
-      JSON.stringify({ showFloatingButton: false, allowAttachments: true, sttEnabled: false }),
+      JSON.stringify({
+        ...DEFAULT_SETTINGS_SNAPSHOT,
+        showFloatingButton: false,
+        sttEnabled: false,
+      }),
     );
     expect(createChatSettings().settings()).toEqual(settings.settings());
   });
 
-  it("recovers from corrupt JSON and ignores fields that are not booleans", () => {
+  it("recovers from corrupt JSON and ignores fields that are not valid types", () => {
     localStorage.setItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY, "{broken");
-    expect(createChatSettings().settings()).toEqual({ showFloatingButton: true, allowAttachments: true, sttEnabled: true });
+    expect(createChatSettings().settings()).toEqual(DEFAULT_SETTINGS_SNAPSHOT);
     localStorage.setItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY, JSON.stringify({
       showFloatingButton: false,
       allowAttachments: "no",
       sttEnabled: null,
+      vadEnabled: "yes",
+      floatingVadPosition: "top-right",
+      vadShortcut: 42,
       extra: false,
     }));
-    expect(createChatSettings().settings()).toEqual({ showFloatingButton: false, allowAttachments: true, sttEnabled: true });
+    expect(createChatSettings().settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
+      showFloatingButton: false,
+    });
   });
 
   it("does not read or write localStorage when persistence is disabled", () => {
@@ -146,11 +175,21 @@ describe("createChatSettings", () => {
 
   it("applies partial updates and reset restores configured defaults", () => {
     const settings = createChatSettings({ defaults: { allowAttachments: false } });
-    settings.update({ showFloatingButton: false, sttEnabled: false });
+    settings.update({ showFloatingButton: false, sttEnabled: false, vadEnabled: true, vadShortcut: "Ctrl+Shift+V" });
     settings.update({ sttEnabled: true });
-    expect(settings.settings()).toEqual({ showFloatingButton: false, allowAttachments: false, sttEnabled: true });
+    expect(settings.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
+      showFloatingButton: false,
+      allowAttachments: false,
+      sttEnabled: true,
+      vadEnabled: true,
+      vadShortcut: "Ctrl+Shift+V",
+    });
     settings.reset();
-    expect(settings.settings()).toEqual({ showFloatingButton: true, allowAttachments: false, sttEnabled: true });
+    expect(settings.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
+      allowAttachments: false,
+    });
   });
 
   it("untracks sibling signal reads in mutators and persists before nested effects flush", () => {
@@ -188,6 +227,7 @@ describe("createChatSettings", () => {
 
     // localStorage must preserve the nested effect's sttEnabled=false update rather than overwriting it.
     expect(JSON.parse(localStorage.getItem("ordering-test-settings") ?? "{}")).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: false,
       sttEnabled: false,
@@ -197,6 +237,7 @@ describe("createChatSettings", () => {
     settings.reset();
     settings.setShowFloatingButton(false);
     expect(JSON.parse(localStorage.getItem("ordering-test-settings") ?? "{}")).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: true,
       sttEnabled: false,
@@ -276,11 +317,7 @@ describe("ChatSettingsProvider and useChatSettings", () => {
       </ChatSettingsProvider>
     ));
 
-    expect(ctx!.settings()).toEqual({
-      showFloatingButton: true,
-      allowAttachments: true,
-      sttEnabled: true,
-    });
+    expect(ctx!.settings()).toEqual(DEFAULT_SETTINGS_SNAPSHOT);
 
     // Swap to second explicit controller.
     setActive(second);
@@ -288,6 +325,7 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     expect(ctx!.allowAttachments()).toBe(false);
     expect(ctx!.sttEnabled()).toBe(false);
     expect(ctx!.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: false,
       sttEnabled: false,
@@ -304,6 +342,7 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     expect(second.sttEnabled()).toBe(true);
     ctx!.reset();
     expect(second.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: false,
       sttEnabled: false,
@@ -312,6 +351,7 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     // Swapping to undefined lazily creates and delegates to the internal fallback controller.
     setActive(undefined);
     expect(ctx!.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: true,
       allowAttachments: true,
       sttEnabled: false,
@@ -324,21 +364,14 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     expect(observedFloating).toEqual([true, false, true, false, true]);
     expect(observedAttachments).toEqual([true, false, true, false, true]);
     expect(observedStt).toEqual([true, false, true, false, false, true]);
-    expect(observedSnapshots[0]).toEqual({
-      showFloatingButton: true,
-      allowAttachments: true,
-      sttEnabled: true,
-    });
+    expect(observedSnapshots[0]).toEqual(DEFAULT_SETTINGS_SNAPSHOT);
     expect(observedSnapshots[1]).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: false,
       sttEnabled: false,
     });
-    expect(observedSnapshots.at(-1)).toEqual({
-      showFloatingButton: true,
-      allowAttachments: true,
-      sttEnabled: true,
-    });
+    expect(observedSnapshots.at(-1)).toEqual(DEFAULT_SETTINGS_SNAPSHOT);
   });
 
   it("creates its controller from defaults, storageKey, and persist options", () => {
@@ -347,7 +380,12 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     render(() => <ChatSettingsProvider storageKey="provider-settings" defaults={{ sttEnabled: false }}>
       <SettingsCapture onRead={(value) => { observed = value; }} />
     </ChatSettingsProvider>);
-    expect(observed!.settings()).toEqual({ showFloatingButton: true, allowAttachments: false, sttEnabled: false });
+    expect(observed!.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
+      showFloatingButton: true,
+      allowAttachments: false,
+      sttEnabled: false,
+    });
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     render(() => <ChatSettingsProvider persist={false}>
       <SettingsCapture onRead={(value) => value!.setSttEnabled(false)} />
@@ -473,7 +511,12 @@ describe("ChatSettingsPanel", () => {
     await user.click(screen.getByRole("switch", { name: "Floating chat button" }));
     await user.click(screen.getByRole("switch", { name: "File uploads" }));
     await user.click(screen.getByRole("switch", { name: "Speech-to-text" }));
-    expect(settings.settings()).toEqual({ showFloatingButton: false, allowAttachments: false, sttEnabled: false });
+    expect(settings.settings()).toEqual({
+      ...DEFAULT_SETTINGS_SNAPSHOT,
+      showFloatingButton: false,
+      allowAttachments: false,
+      sttEnabled: false,
+    });
   });
 
   it("works when settings={createChatSettings(...)} is passed inline", async () => {

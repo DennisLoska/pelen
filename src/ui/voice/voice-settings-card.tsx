@@ -2,6 +2,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   For,
   on,
   onCleanup,
@@ -23,10 +24,12 @@ import {
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
 import { formatBytes } from "../chat/attachment-strip.js";
+import { useChatSettings } from "../chat/chat-settings.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import {
   IconAlert,
+  IconAudio,
   IconCheck,
   IconDownload,
   IconGpu,
@@ -38,6 +41,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
+import { Kbd } from "../primitives/kbd.js";
 import { ProgressBar } from "../primitives/progress-bar.js";
 import { Select } from "../primitives/select.js";
 import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
@@ -74,6 +78,7 @@ import {
   type DownloadLocalModelOptions,
 } from "./local-models.js";
 import type {
+  FloatingVadPosition,
   LocalModelDownloadProgress,
   LocalModelStatus,
   LocalModelStore,
@@ -83,6 +88,7 @@ import type {
   OnDeviceSpeechAvailability,
   VoiceMode,
 } from "./types.js";
+import { DEFAULT_VAD_SHORTCUT, vadShortcutFromEvent } from "./vad-shortcut.js";
 
 /** Language option rendered in Option 1 (Browser Web Speech API) of {@link VoiceSettingsCard}. */
 export interface VoiceLanguageOption {
@@ -185,6 +191,24 @@ export interface VoiceSettingsCardProps extends SettingsCardConfig {
   searchable?: boolean;
   /** Shows the active voice mode badge in the card header. @default true */
   showModeBadge?: boolean;
+  /** Shows the Voice Activity Detection (VAD) settings section inside the card. @default true */
+  showVadSettings?: boolean;
+  /** Controlled toggle for enabling continuous Voice Activity Detection (VAD). */
+  vadEnabled?: boolean;
+  /** Called when the user enables or disables Voice Activity Detection (VAD). */
+  onVadEnabledChange?: (enabled: boolean) => void;
+  /** Controlled toggle for showing the floating {@link FloatingVadButton} while VAD is enabled. */
+  showFloatingVadButton?: boolean;
+  /** Called when the user toggles the floating VAD button visibility. */
+  onShowFloatingVadButtonChange?: (enabled: boolean) => void;
+  /** Controlled placement for {@link FloatingVadButton} (`"bottom-left"` or `"above-chat"`). */
+  floatingVadPosition?: FloatingVadPosition;
+  /** Called when the user changes the floating VAD button placement. */
+  onFloatingVadPositionChange?: (position: FloatingVadPosition) => void;
+  /** Controlled global keyboard shortcut string for toggling VAD (empty string disables). */
+  vadShortcut?: string;
+  /** Called when the user updates, clears, or resets the VAD keyboard shortcut. */
+  onVadShortcutChange?: (shortcut: string) => void;
 }
 
 function isVoiceMode(value: unknown): value is VoiceMode {
@@ -280,7 +304,103 @@ function voiceCapabilityState(voiceSettings: AiVoiceSettingsSnapshot): AiCapabil
 export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
   const api = usePelenApi();
   const ui = usePelenUi();
+  const chatSettings = useChatSettings();
   const t = () => ui.messages().voice;
+
+  // --- Voice Activity Detection (VAD) settings --------------------------------------------
+
+  const [uncontrolledVadEnabled, setUncontrolledVadEnabled] = createSignal(false);
+  const [uncontrolledFloatingVad, setUncontrolledFloatingVad] = createSignal(true);
+  const [uncontrolledVadPosition, setUncontrolledVadPosition] =
+    createSignal<FloatingVadPosition>("bottom-left");
+  const [uncontrolledVadShortcut, setUncontrolledVadShortcut] = createSignal(DEFAULT_VAD_SHORTCUT);
+  const [capturingShortcut, setCapturingShortcut] = createSignal(false);
+
+  const vadEnabledDescId = createUniqueId();
+  const vadFloatingDescId = createUniqueId();
+  const vadShortcutDescId = createUniqueId();
+
+  const activeVadEnabled = (): boolean =>
+    props.vadEnabled ?? chatSettings?.vadEnabled() ?? uncontrolledVadEnabled();
+  const activeShowFloatingVad = (): boolean =>
+    props.showFloatingVadButton ?? chatSettings?.showFloatingVadButton() ?? uncontrolledFloatingVad();
+  const activeFloatingVadPosition = (): FloatingVadPosition =>
+    props.floatingVadPosition ?? chatSettings?.floatingVadPosition() ?? uncontrolledVadPosition();
+  const activeVadShortcut = (): string =>
+    props.vadShortcut ?? chatSettings?.vadShortcut() ?? uncontrolledVadShortcut();
+
+  const handleVadEnabledChange = (enabled: boolean): void => {
+    if (props.vadEnabled === undefined) {
+      if (chatSettings) {
+        chatSettings.setVadEnabled(enabled);
+      } else {
+        setUncontrolledVadEnabled(enabled);
+      }
+    }
+    if (!enabled) {
+      setCapturingShortcut(false);
+      props.controller?.stopVad();
+    }
+    props.onVadEnabledChange?.(enabled);
+  };
+
+  const handleShowFloatingVadChange = (enabled: boolean): void => {
+    if (props.showFloatingVadButton === undefined) {
+      if (chatSettings) {
+        chatSettings.setShowFloatingVadButton(enabled);
+      } else {
+        setUncontrolledFloatingVad(enabled);
+      }
+    }
+    props.onShowFloatingVadButtonChange?.(enabled);
+  };
+
+  const handleFloatingVadPositionChange = (next: string): void => {
+    if (next !== "bottom-left" && next !== "above-chat") return;
+    if (props.floatingVadPosition === undefined) {
+      if (chatSettings) {
+        chatSettings.setFloatingVadPosition(next);
+      } else {
+        setUncontrolledVadPosition(next);
+      }
+    }
+    props.onFloatingVadPositionChange?.(next);
+  };
+
+  const commitVadShortcut = (shortcut: string): void => {
+    const normalized = shortcut.trim();
+    if (props.vadShortcut === undefined) {
+      if (chatSettings) {
+        chatSettings.setVadShortcut(normalized);
+      } else {
+        setUncontrolledVadShortcut(normalized);
+      }
+    }
+    props.onVadShortcutChange?.(normalized);
+  };
+
+  createEffect(() => {
+    if (!capturingShortcut() || typeof window === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        setCapturingShortcut(false);
+        return;
+      }
+      const combo = vadShortcutFromEvent(event);
+      if (!combo) return;
+      commitVadShortcut(combo);
+      setCapturingShortcut(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown, true));
+  });
+
+  const vadPositionOptions = createMemo(() => [
+    { value: "bottom-left", label: t().vadPositionBottomLeft },
+    { value: "above-chat", label: t().vadPositionAboveChat },
+  ]);
 
   const storageKey = () => props.storageKey ?? DEFAULT_VOICE_MODE_STORAGE_KEY;
   const shouldPersist = () => props.persistMode !== false;
@@ -1255,6 +1375,113 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
             </div>
           </TabsContent>
         </Tabs>
+
+        <Show when={props.showVadSettings !== false}>
+          <div
+            data-vad-settings=""
+            class="flex flex-col divide-y divide-border rounded-lg border border-border bg-muted/20 p-3.5"
+          >
+            <div class="flex items-start justify-between gap-4 pb-3 first:pt-0 last:pb-0">
+              <div class="flex min-w-0 flex-col gap-0.5">
+                <div class="flex items-center gap-1.5">
+                  <IconAudio size={15} class="shrink-0 text-muted-foreground" />
+                  <span class="text-sm font-medium text-foreground">{t().vadEnabledLabel}</span>
+                </div>
+                <p id={vadEnabledDescId} class="text-xs text-muted-foreground">
+                  {t().vadEnabledDescription}
+                </p>
+              </div>
+              <Switch
+                checked={activeVadEnabled()}
+                onChange={handleVadEnabledChange}
+                aria-label={t().vadEnabledLabel}
+                aria-describedby={vadEnabledDescId}
+              />
+            </div>
+
+            <Show when={activeVadEnabled()}>
+              <div class="flex flex-col gap-3 py-3">
+                <div class="flex items-start justify-between gap-4">
+                  <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="text-sm font-medium text-foreground">
+                      {t().vadFloatingButtonLabel}
+                    </span>
+                    <p id={vadFloatingDescId} class="text-xs text-muted-foreground">
+                      {t().vadFloatingButtonDescription}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={activeShowFloatingVad()}
+                    onChange={handleShowFloatingVadChange}
+                    aria-label={t().vadFloatingButtonLabel}
+                    aria-describedby={vadFloatingDescId}
+                  />
+                </div>
+
+                <Show when={activeShowFloatingVad()}>
+                  <div class="max-w-xs">
+                    <Select
+                      label={t().vadFloatingPositionLabel}
+                      value={activeFloatingVadPosition()}
+                      onChange={handleFloatingVadPositionChange}
+                      options={vadPositionOptions()}
+                    />
+                  </div>
+                </Show>
+              </div>
+
+              <div class="flex flex-wrap items-start justify-between gap-3 pt-3">
+                <div class="flex min-w-0 flex-col gap-0.5">
+                  <span class="text-sm font-medium text-foreground">{t().vadShortcutLabel}</span>
+                  <p id={vadShortcutDescId} class="text-xs text-muted-foreground">
+                    {t().vadShortcutDescription}
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5" aria-describedby={vadShortcutDescId}>
+                  <Kbd>
+                    {capturingShortcut()
+                      ? t().vadShortcutPressKeys
+                      : activeVadShortcut() || t().vadShortcutNone}
+                  </Kbd>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={capturingShortcut() ? "default" : "outline"}
+                    onClick={() => setCapturingShortcut((prev) => !prev)}
+                  >
+                    {capturingShortcut() ? t().cancelDownload : t().vadShortcutChange}
+                  </Button>
+                  <Show when={activeVadShortcut().length > 0}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setCapturingShortcut(false);
+                        commitVadShortcut("");
+                      }}
+                    >
+                      {t().vadShortcutClear}
+                    </Button>
+                  </Show>
+                  <Show when={activeVadShortcut() !== DEFAULT_VAD_SHORTCUT}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setCapturingShortcut(false);
+                        commitVadShortcut(DEFAULT_VAD_SHORTCUT);
+                      }}
+                    >
+                      {t().vadShortcutReset}
+                    </Button>
+                  </Show>
+                </div>
+              </div>
+            </Show>
+          </div>
+        </Show>
     </SettingsCard>
   );
 }

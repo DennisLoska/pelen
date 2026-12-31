@@ -109,6 +109,8 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     chatSettings !== undefined && !chatSettings.allowAttachments();
   const sttDisabledBySettings = (): boolean =>
     chatSettings !== undefined && !chatSettings.sttEnabled();
+  const vadDisabledBySettings = (): boolean =>
+    chatSettings !== undefined && (!chatSettings.sttEnabled() || !chatSettings.vadEnabled());
 
   createEffect(() => {
     if (!sttDisabledBySettings()) {
@@ -117,6 +119,19 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     const voice = props.composer?.voice;
     if (voice !== undefined && (voice.state === "recording" || voice.state === "transcribing")) {
       voice.onCancel?.();
+    }
+  });
+  createEffect(() => {
+    if (!vadDisabledBySettings()) {
+      return;
+    }
+    const vad = props.composer?.voice?.vad;
+    if (vad !== undefined && vad.state !== "off") {
+      if (vad.onStop) {
+        vad.onStop();
+      } else {
+        vad.onToggle();
+      }
     }
   });
   const streaming = (): boolean => chat().status() === "streaming";
@@ -188,6 +203,10 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     if (sttDisabledBySettings()) {
       delete merged.voice;
       delete merged.micSlot;
+    } else if (vadDisabledBySettings() && merged.voice?.vad !== undefined) {
+      const nextVoice = { ...merged.voice };
+      delete nextVoice.vad;
+      merged.voice = nextVoice;
     }
     return merged;
   });

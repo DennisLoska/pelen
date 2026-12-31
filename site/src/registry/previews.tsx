@@ -58,6 +58,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  FloatingVadButton,
   EvalLab,
   FallbackLadderEditor,
   Field,
@@ -2253,6 +2254,28 @@ function ChatSettingsProviderPreview() {
   );
 }
 
+function FloatingVadButtonPreview() {
+  const [state, setState] = createSignal<"off" | "listening" | "speech">("off");
+  const next = () =>
+    setState((prev) => (prev === "off" ? "listening" : prev === "listening" ? "speech" : "off"));
+  return (
+    <div class="relative flex min-h-24 items-center justify-between gap-4 rounded-lg border border-border bg-muted/20 p-4">
+      <div class="flex flex-col gap-1">
+        <span class="text-sm font-medium text-foreground">Voice Activity Detection</span>
+        <span class="text-xs text-muted-foreground">
+          State: <code>{state()}</code> (press Alt+V or click the floating button)
+        </span>
+      </div>
+      <FloatingVadButton
+        state={state()}
+        onToggle={next}
+        respectSettings={false}
+        class="static"
+      />
+    </div>
+  );
+}
+
 export const previews: Record<string, Component> = {
   "button": Actions,
   "badge": Statuses,
@@ -2318,6 +2341,7 @@ export const previews: Record<string, Component> = {
   "ai-settings-panel": DemoAiSettings,
   "ai-capability-card": AiCapabilityCardPreview,
   "voice-settings-card": VoiceSettingsCardPreview,
+  "floating-vad-button": FloatingVadButtonPreview,
   "cost-badge": CostBadgePreview,
   "fallback-ladder-editor": LadderEditorPreview,
   "model-picker": Picker,

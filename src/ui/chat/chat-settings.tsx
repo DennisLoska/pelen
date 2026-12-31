@@ -10,6 +10,8 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
+import type { FloatingVadPosition } from "../voice/types.js";
+import { DEFAULT_VAD_SHORTCUT } from "../voice/vad-shortcut.js";
 
 /** Default `localStorage` key storing user-facing chat settings. */
 export const DEFAULT_CHAT_SETTINGS_STORAGE_KEY = "pelen-chat-settings";
@@ -22,6 +24,14 @@ export interface ChatSettingsState {
   readonly allowAttachments: boolean;
   /** Whether speech-to-text microphone input and {@link VoiceSettingsCard} are enabled. */
   readonly sttEnabled: boolean;
+  /** Whether continuous Voice Activity Detection (VAD) is enabled while speech-to-text is active. @default false */
+  readonly vadEnabled: boolean;
+  /** Whether the floating {@link FloatingVadButton} is displayed while VAD is enabled. @default true */
+  readonly showFloatingVadButton: boolean;
+  /** Placement of the floating {@link FloatingVadButton} (`"bottom-left"` or `"above-chat"`). @default "bottom-left" */
+  readonly floatingVadPosition: FloatingVadPosition;
+  /** Keyboard shortcut that toggles Voice Activity Detection (empty string disables). @default "Alt+V" */
+  readonly vadShortcut: string;
 }
 
 /** Options for {@link createChatSettings}. */
@@ -29,7 +39,8 @@ export interface CreateChatSettingsOptions {
   /**
    * Initial default values for any flag missing from storage or after {@link ChatSettingsController.reset}.
    * @default undefined
-   * All three flags default to `true`.
+   * `showFloatingButton`, `allowAttachments`, `sttEnabled`, and `showFloatingVadButton` default to `true`;
+   * `vadEnabled` defaults to `false`; `floatingVadPosition` defaults to `"bottom-left"`; `vadShortcut` defaults to `"Alt+V"`.
    */
   defaults?: Partial<ChatSettingsState>;
   /**
@@ -52,7 +63,15 @@ export interface ChatSettingsController {
   readonly allowAttachments: Accessor<boolean>;
   /** Reactive getter indicating whether speech-to-text is enabled in chat. */
   readonly sttEnabled: Accessor<boolean>;
-  /** Reactive getter returning a snapshot of all three {@link ChatSettingsState} flags. */
+  /** Reactive getter indicating whether continuous Voice Activity Detection (VAD) is enabled. */
+  readonly vadEnabled: Accessor<boolean>;
+  /** Reactive getter indicating whether the floating {@link FloatingVadButton} is shown when VAD is enabled. */
+  readonly showFloatingVadButton: Accessor<boolean>;
+  /** Reactive getter indicating the anchor position of {@link FloatingVadButton}. */
+  readonly floatingVadPosition: Accessor<FloatingVadPosition>;
+  /** Reactive getter returning the configured VAD toggle keyboard shortcut (or `""` when disabled). */
+  readonly vadShortcut: Accessor<string>;
+  /** Reactive getter returning a snapshot of all {@link ChatSettingsState} flags. */
   readonly settings: Accessor<ChatSettingsState>;
   /** Updates whether the floating {@link ChatLauncher} button is visible. */
   readonly setShowFloatingButton: (enabled: boolean) => void;
@@ -60,6 +79,14 @@ export interface ChatSettingsController {
   readonly setAllowAttachments: (enabled: boolean) => void;
   /** Updates whether speech-to-text is enabled in chat. */
   readonly setSttEnabled: (enabled: boolean) => void;
+  /** Updates whether continuous Voice Activity Detection (VAD) is enabled. */
+  readonly setVadEnabled: (enabled: boolean) => void;
+  /** Updates whether the floating {@link FloatingVadButton} is shown while VAD is enabled. */
+  readonly setShowFloatingVadButton: (enabled: boolean) => void;
+  /** Updates the anchor position of {@link FloatingVadButton}. */
+  readonly setFloatingVadPosition: (position: FloatingVadPosition) => void;
+  /** Updates the keyboard shortcut that toggles Voice Activity Detection. */
+  readonly setVadShortcut: (shortcut: string) => void;
   /** Applies a partial update to the chat settings state. */
   readonly update: (patch: Partial<ChatSettingsState>) => void;
   /** Resets all chat settings back to the configured defaults. */
@@ -94,6 +121,10 @@ function getStorage(): Storage | undefined {
   }
 }
 
+function isFloatingVadPosition(value: unknown): value is FloatingVadPosition {
+  return value === "bottom-left" || value === "above-chat";
+}
+
 function readStoredSettings(storageKey: string, defaults: ChatSettingsState): ChatSettingsState {
   try {
     const store = getStorage();
@@ -120,6 +151,19 @@ function readStoredSettings(storageKey: string, defaults: ChatSettingsState): Ch
           : defaults.allowAttachments,
       sttEnabled:
         typeof candidate.sttEnabled === "boolean" ? candidate.sttEnabled : defaults.sttEnabled,
+      vadEnabled:
+        typeof candidate.vadEnabled === "boolean" ? candidate.vadEnabled : defaults.vadEnabled,
+      showFloatingVadButton:
+        typeof candidate.showFloatingVadButton === "boolean"
+          ? candidate.showFloatingVadButton
+          : defaults.showFloatingVadButton,
+      floatingVadPosition: isFloatingVadPosition(candidate.floatingVadPosition)
+        ? candidate.floatingVadPosition
+        : defaults.floatingVadPosition,
+      vadShortcut:
+        typeof candidate.vadShortcut === "string"
+          ? candidate.vadShortcut
+          : defaults.vadShortcut,
     };
   } catch {
     return { ...defaults };
@@ -164,6 +208,15 @@ export function createChatSettings(options?: CreateChatSettingsOptions): ChatSet
     showFloatingButton: options?.defaults?.showFloatingButton ?? true,
     allowAttachments: options?.defaults?.allowAttachments ?? true,
     sttEnabled: options?.defaults?.sttEnabled ?? true,
+    vadEnabled: options?.defaults?.vadEnabled ?? false,
+    showFloatingVadButton: options?.defaults?.showFloatingVadButton ?? true,
+    floatingVadPosition: isFloatingVadPosition(options?.defaults?.floatingVadPosition)
+      ? options.defaults.floatingVadPosition
+      : "bottom-left",
+    vadShortcut:
+      typeof options?.defaults?.vadShortcut === "string"
+        ? options.defaults.vadShortcut
+        : DEFAULT_VAD_SHORTCUT,
   };
   const persist = options?.persist !== false;
   const storageKey = options?.storageKey ?? DEFAULT_CHAT_SETTINGS_STORAGE_KEY;
@@ -177,11 +230,23 @@ export function createChatSettings(options?: CreateChatSettingsOptions): ChatSet
   );
   const [allowAttachments, setAllowAttachmentsSignal] = createSignal(initial.allowAttachments);
   const [sttEnabled, setSttEnabledSignal] = createSignal(initial.sttEnabled);
+  const [vadEnabled, setVadEnabledSignal] = createSignal(initial.vadEnabled);
+  const [showFloatingVadButton, setShowFloatingVadButtonSignal] = createSignal(
+    initial.showFloatingVadButton,
+  );
+  const [floatingVadPosition, setFloatingVadPositionSignal] = createSignal<FloatingVadPosition>(
+    initial.floatingVadPosition,
+  );
+  const [vadShortcut, setVadShortcutSignal] = createSignal(initial.vadShortcut);
 
   const readSettings = (): ChatSettingsState => ({
     showFloatingButton: showFloatingButton(),
     allowAttachments: allowAttachments(),
     sttEnabled: sttEnabled(),
+    vadEnabled: vadEnabled(),
+    showFloatingVadButton: showFloatingVadButton(),
+    floatingVadPosition: floatingVadPosition(),
+    vadShortcut: vadShortcut(),
   });
   const settings: Accessor<ChatSettingsState> = getOwner()
     ? createMemo<ChatSettingsState>(readSettings)
@@ -192,54 +257,79 @@ export function createChatSettings(options?: CreateChatSettingsOptions): ChatSet
       setShowFloatingButtonSignal(next.showFloatingButton);
       setAllowAttachmentsSignal(next.allowAttachments);
       setSttEnabledSignal(next.sttEnabled);
+      setVadEnabledSignal(next.vadEnabled);
+      setShowFloatingVadButtonSignal(next.showFloatingVadButton);
+      setFloatingVadPositionSignal(next.floatingVadPosition);
+      setVadShortcutSignal(next.vadShortcut);
       if (persist) {
         writeStoredSettings(storageKey, next);
       }
     });
   };
 
+  const currentUntracked = (): ChatSettingsState =>
+    untrack(() => ({
+      showFloatingButton: showFloatingButton(),
+      allowAttachments: allowAttachments(),
+      sttEnabled: sttEnabled(),
+      vadEnabled: vadEnabled(),
+      showFloatingVadButton: showFloatingVadButton(),
+      floatingVadPosition: floatingVadPosition(),
+      vadShortcut: vadShortcut(),
+    }));
+
   const setShowFloatingButton = (enabled: boolean): void => {
-    commit(
-      untrack(() => ({
-        showFloatingButton: Boolean(enabled),
-        allowAttachments: allowAttachments(),
-        sttEnabled: sttEnabled(),
-      })),
-    );
+    commit({ ...currentUntracked(), showFloatingButton: Boolean(enabled) });
   };
 
   const setAllowAttachments = (enabled: boolean): void => {
-    commit(
-      untrack(() => ({
-        showFloatingButton: showFloatingButton(),
-        allowAttachments: Boolean(enabled),
-        sttEnabled: sttEnabled(),
-      })),
-    );
+    commit({ ...currentUntracked(), allowAttachments: Boolean(enabled) });
   };
 
   const setSttEnabled = (enabled: boolean): void => {
-    commit(
-      untrack(() => ({
-        showFloatingButton: showFloatingButton(),
-        allowAttachments: allowAttachments(),
-        sttEnabled: Boolean(enabled),
-      })),
-    );
+    commit({ ...currentUntracked(), sttEnabled: Boolean(enabled) });
+  };
+
+  const setVadEnabled = (enabled: boolean): void => {
+    commit({ ...currentUntracked(), vadEnabled: Boolean(enabled) });
+  };
+
+  const setShowFloatingVadButton = (enabled: boolean): void => {
+    commit({ ...currentUntracked(), showFloatingVadButton: Boolean(enabled) });
+  };
+
+  const setFloatingVadPosition = (position: FloatingVadPosition): void => {
+    if (!isFloatingVadPosition(position)) return;
+    commit({ ...currentUntracked(), floatingVadPosition: position });
+  };
+
+  const setVadShortcut = (shortcut: string): void => {
+    commit({ ...currentUntracked(), vadShortcut: shortcut.trim() });
   };
 
   const update = (patch: Partial<ChatSettingsState>): void => {
-    commit(
-      untrack(() => ({
-        showFloatingButton:
-          typeof patch.showFloatingButton === "boolean"
-            ? patch.showFloatingButton
-            : showFloatingButton(),
-        allowAttachments:
-          typeof patch.allowAttachments === "boolean" ? patch.allowAttachments : allowAttachments(),
-        sttEnabled: typeof patch.sttEnabled === "boolean" ? patch.sttEnabled : sttEnabled(),
-      })),
-    );
+    const current = currentUntracked();
+    commit({
+      showFloatingButton:
+        typeof patch.showFloatingButton === "boolean"
+          ? patch.showFloatingButton
+          : current.showFloatingButton,
+      allowAttachments:
+        typeof patch.allowAttachments === "boolean"
+          ? patch.allowAttachments
+          : current.allowAttachments,
+      sttEnabled: typeof patch.sttEnabled === "boolean" ? patch.sttEnabled : current.sttEnabled,
+      vadEnabled: typeof patch.vadEnabled === "boolean" ? patch.vadEnabled : current.vadEnabled,
+      showFloatingVadButton:
+        typeof patch.showFloatingVadButton === "boolean"
+          ? patch.showFloatingVadButton
+          : current.showFloatingVadButton,
+      floatingVadPosition: isFloatingVadPosition(patch.floatingVadPosition)
+        ? patch.floatingVadPosition
+        : current.floatingVadPosition,
+      vadShortcut:
+        typeof patch.vadShortcut === "string" ? patch.vadShortcut.trim() : current.vadShortcut,
+    });
   };
 
   const reset = (): void => {
@@ -250,10 +340,18 @@ export function createChatSettings(options?: CreateChatSettingsOptions): ChatSet
     showFloatingButton,
     allowAttachments,
     sttEnabled,
+    vadEnabled,
+    showFloatingVadButton,
+    floatingVadPosition,
+    vadShortcut,
     settings,
     setShowFloatingButton,
     setAllowAttachments,
     setSttEnabled,
+    setVadEnabled,
+    setShowFloatingVadButton,
+    setFloatingVadPosition,
+    setVadShortcut,
     update,
     reset,
   };
@@ -306,10 +404,18 @@ export function ChatSettingsProvider(props: ChatSettingsProviderProps): JSX.Elem
     showFloatingButton: () => activeSettings().showFloatingButton(),
     allowAttachments: () => activeSettings().allowAttachments(),
     sttEnabled: () => activeSettings().sttEnabled(),
+    vadEnabled: () => activeSettings().vadEnabled(),
+    showFloatingVadButton: () => activeSettings().showFloatingVadButton(),
+    floatingVadPosition: () => activeSettings().floatingVadPosition(),
+    vadShortcut: () => activeSettings().vadShortcut(),
     settings: () => activeSettings().settings(),
     setShowFloatingButton: (enabled) => untrack(activeSettings).setShowFloatingButton(enabled),
     setAllowAttachments: (enabled) => untrack(activeSettings).setAllowAttachments(enabled),
     setSttEnabled: (enabled) => untrack(activeSettings).setSttEnabled(enabled),
+    setVadEnabled: (enabled) => untrack(activeSettings).setVadEnabled(enabled),
+    setShowFloatingVadButton: (enabled) => untrack(activeSettings).setShowFloatingVadButton(enabled),
+    setFloatingVadPosition: (position) => untrack(activeSettings).setFloatingVadPosition(position),
+    setVadShortcut: (shortcut) => untrack(activeSettings).setVadShortcut(shortcut),
     update: (patch) => untrack(activeSettings).update(patch),
     reset: () => untrack(activeSettings).reset(),
   };
