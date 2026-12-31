@@ -78,8 +78,6 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
     resizeSidebar: "Resize sidebar",
     popOutSidebar: "Pop out sidebar",
     dockSidebar: "Dock sidebar",
-    pullToPopOut: "Pull to pop out",
-    releaseToPopOut: "Pop out",
     collapseSidebar: "Collapse sidebar",
     expandSidebar: "Expand sidebar",
     toggleSection: (label) => `Toggle ${label}`,

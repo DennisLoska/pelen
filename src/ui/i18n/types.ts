@@ -98,10 +98,6 @@ export interface PelenUiShellMessages {
   readonly popOutSidebar: string;
   /** Accessible label for docking a popped-out {@link Sidebar} back into place. */
   readonly dockSidebar: string;
-  /** Short hint displayed while pulling a {@link Sidebar} past its maximum width toward pop-out. */
-  readonly pullToPopOut: string;
-  /** Short confirmation label displayed when pull tension is armed to pop out a {@link Sidebar}. */
-  readonly releaseToPopOut: string;
   /** Accessible label for collapsing the desktop sidebar in {@link AppShell} and {@link Sidebar}. */
   readonly collapseSidebar: string;
   /** Accessible label for expanding a collapsed desktop sidebar in {@link AppShell} and {@link Sidebar}. */

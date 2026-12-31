@@ -319,14 +319,14 @@ describe("Sidebar", () => {
 
     const sep = screen.getByRole("separator");
 
-    // 1. Pull past maxWidth by 40px (half of 80px threshold) -> resistance zone, not armed
+    // 1. Pull past maxWidth by 40px (half of 80px threshold) -> resistance zone, not armed, no floating pill
     fireEvent.pointerDown(sep, { clientX: 400, button: 0, pointerId: 1 });
     fireEvent.pointerMove(window, { clientX: 440, pointerId: 1 });
     expect(aside).toHaveAttribute("data-popout-pulling", "true");
     expect(aside).not.toHaveAttribute("data-popout-armed");
     expect(aside.style.getPropertyValue("--pelen-sidebar-stretch")).not.toBe("");
     expect(screen.getByTestId("progress").textContent).toBe("0.50");
-    expect(container.querySelector("[data-sidebar-popout-indicator]")).not.toBeNull();
+    expect(container.querySelector("[data-sidebar-popout-indicator]")).toBeNull();
 
     // 2. Pull to 72px (90% >= 85%) -> armed!
     fireEvent.pointerMove(window, { clientX: 472, pointerId: 1 });
@@ -342,7 +342,7 @@ describe("Sidebar", () => {
     expect(localStorage.getItem("left-popout-width")).toBe("400");
     expect(vibrateMock).not.toHaveBeenCalled();
 
-    // 4. Pull past threshold (400 + 90 -> overshoot 90 >= 80) -> pops out!
+    // 4. Pull past threshold (400 + 90 -> overshoot 90 >= 80) -> pops out as non-modal floating window!
     fireEvent.pointerDown(sep, { clientX: 400, button: 0, pointerId: 2 });
     fireEvent.pointerMove(window, { clientX: 490, pointerId: 2 });
 
@@ -350,9 +350,10 @@ describe("Sidebar", () => {
     expect(onPoppedOutChange).toHaveBeenCalledWith(true);
     expect(aside).toHaveAttribute("data-popped-out", "true");
     expect(aside).toHaveAttribute("role", "dialog");
-    expect(aside).toHaveAttribute("aria-modal", "true");
+    expect(aside).not.toHaveAttribute("aria-modal");
     expect(screen.queryByRole("separator")).toBeNull();
-    expect(container.querySelector("[data-sidebar-backdrop]")).not.toBeNull();
+    expect(container.querySelector("[data-sidebar-backdrop]")).toBeNull();
+    expect(document.body.style.overflow).toBe("");
     expect(animateMock).toHaveBeenCalledOnce();
     // Child component stayed mounted and preserved its input value!
     expect(mountCount).toBe(1);
@@ -440,7 +441,7 @@ describe("Sidebar", () => {
     }
 
     const { container, unmount } = render(() => (
-      <Sidebar mode="overlay" onClose={onClose} popOut label="Floating">
+      <Sidebar mode="overlay" onClose={onClose} popOut={{ backdrop: true }} label="Floating">
         <Actions />
       </Sidebar>
     ));
@@ -450,7 +451,7 @@ describe("Sidebar", () => {
     fireEvent.keyDown(sep, { key: "Enter" });
     expect(screen.getByRole("dialog", { name: "Floating" })).toHaveAttribute("data-popped-out", "true");
 
-    // Backdrop click docks back
+    // Backdrop click docks back when backdrop: true
     const backdrop = container.querySelector("[data-sidebar-backdrop]") as HTMLElement;
     await user.click(backdrop);
     expect(screen.getByRole("complementary", { name: "Floating" })).not.toHaveAttribute("data-popped-out");
@@ -483,6 +484,7 @@ describe("Sidebar", () => {
         onClose={onClose}
         defaultPoppedOut
         popOut={{
+          backdrop: true,
           dockOnBackdropClick: false,
           dockOnEscape: false,
           hideDockButton: true,
@@ -506,6 +508,7 @@ describe("Sidebar", () => {
       <Sidebar
         defaultPoppedOut
         popOut={{
+          backdrop: true,
           popupClass: "w-[48rem] rounded-2xl",
           popupStyle: {
             "--pelen-sidebar-popup-max-width": "60rem",
@@ -630,6 +633,7 @@ describe("Sidebar", () => {
         style={{ "background-color": "rgb(1, 2, 3)" }}
         defaultPoppedOut
         popOut={{
+          backdrop: true,
           popupClass: "custom-popup-class",
           popupStyle: { "--pelen-sidebar-popup-width": "32rem" },
         }}
@@ -772,7 +776,7 @@ describe("Sidebar", () => {
         </button>
         <Sidebar
           side="left"
-          popOut
+          popOut={{ backdrop: true }}
           poppedOut={firstPopped()}
           onPoppedOutChange={setFirstPopped}
           label="First Dialog"
@@ -784,7 +788,7 @@ describe("Sidebar", () => {
         </Sidebar>
         <Sidebar
           side="right"
-          popOut={{ hideDockButton: true }}
+          popOut={{ backdrop: true, hideDockButton: true }}
           poppedOut={secondPopped()}
           onPoppedOutChange={setSecondPopped}
           label="Empty Dialog"
@@ -908,14 +912,14 @@ describe("Sidebar", () => {
       const aside = screen.getByRole("complementary", { name: "Drag Guard" });
       const sep = screen.getByRole("separator");
 
-      // resistance: 0 still exposes pulling/armed state and tension indicator
+      // resistance: 0 still exposes pulling/armed state without any floating pill indicator
       fireEvent.pointerDown(sep, { clientX: 400, button: 0, pointerId: 1 });
       expect(aside).toHaveAttribute("data-resizing", "true");
       expect(document.documentElement.dataset.customResizingAttr).toBe("true");
       fireEvent.pointerMove(window, { clientX: 472, pointerId: 1 });
       expect(aside).toHaveAttribute("data-popout-pulling", "true");
       expect(aside).toHaveAttribute("data-popout-armed", "true");
-      expect(container.querySelector("[data-sidebar-popout-indicator]")).not.toBeNull();
+      expect(container.querySelector("[data-sidebar-popout-indicator]")).toBeNull();
 
       // Window resize cancels the active drag
       window.dispatchEvent(new Event("resize"));
@@ -993,5 +997,149 @@ describe("Sidebar", () => {
     expect(screen.getByRole("complementary", { name: "Resettable" })).toBeInTheDocument();
     setPopOutEnabled(true);
     expect(screen.getByRole("complementary", { name: "Resettable" })).toBeInTheDocument();
+  });
+
+  it("supports dragging the floating window via built-in or custom drag handle, clamping to viewport, and drag-to-dock on left and right edges", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+
+    const { container, unmount } = render(() => (
+      <Sidebar side="left" popOut defaultPoppedOut label="Draggable Left">
+        <div>
+          <button type="button">Body Button</button>
+        </div>
+      </Sidebar>
+    ));
+
+    const dialog = screen.getByRole("dialog", { name: "Draggable Left" });
+    dialog.getBoundingClientRect = () => new DOMRect(440, 150, 400, 500);
+
+    // No backdrop, no aria-modal, no scroll lock by default
+    expect(container.querySelector("[data-sidebar-backdrop]")).toBeNull();
+    expect(dialog).not.toHaveAttribute("aria-modal");
+    expect(document.body.style.overflow).toBe("");
+
+    // Clicking the Dock button inside the drag handle does NOT start a floating drag
+    const dockBtn = screen.getByRole("button", { name: "Dock sidebar" });
+    fireEvent.pointerDown(dockBtn, { clientX: 800, clientY: 165, button: 0, pointerId: 1 });
+    expect(dialog).not.toHaveAttribute("data-floating-dragging");
+
+    // Dragging the built-in popup header moves the window via translate3d and clamps to viewport
+    const header = container.querySelector("[data-sidebar-popup-header]") as HTMLElement;
+    expect(header).toHaveAttribute("data-sidebar-drag-handle");
+    fireEvent.pointerDown(header, { clientX: 500, clientY: 170, button: 0, pointerId: 2 });
+    expect(dialog).toHaveAttribute("data-floating-dragging", "true");
+    fireEvent.pointerMove(window, { clientX: 700, clientY: 250, pointerId: 2 });
+    expect(dialog.style.transform).toBe("translate3d(640px, 230px, 0px)");
+    expect(dialog).not.toHaveAttribute("data-dock-zone");
+
+    // Clamp past bottom-right viewport edge (vw=1280, winW=400 -> maxX=880; vh=800, winH=500 -> maxY=300)
+    fireEvent.pointerMove(window, { clientX: 2000, clientY: 2000, pointerId: 2 });
+    expect(dialog.style.transform).toBe("translate3d(880px, 300px, 0px)");
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(dialog).not.toHaveAttribute("data-floating-dragging");
+    expect(dialog).toHaveAttribute("data-popped-out", "true");
+
+    // Drag near left screen edge -> activates magnetic dock zone, and releasing docks back!
+    fireEvent.pointerDown(header, { clientX: 900, clientY: 320, button: 0, pointerId: 3 });
+    fireEvent.pointerMove(window, { clientX: 20, clientY: 320, pointerId: 3 });
+    expect(dialog).toHaveAttribute("data-dock-zone", "true");
+    const dockZone = container.querySelector("[data-sidebar-dock-zone]");
+    expect(dockZone).not.toBeNull();
+    expect(dockZone).toHaveAttribute("data-side", "left");
+    fireEvent.pointerUp(window, { pointerId: 3 });
+
+    expect(screen.getByRole("complementary", { name: "Draggable Left" })).not.toHaveAttribute(
+      "data-popped-out",
+    );
+    expect(container.querySelector("[data-sidebar-dock-zone]")).toBeNull();
+    unmount();
+
+    // Right side + custom dragHandle selector + drag-to-dock on right edge
+    const { container: c2 } = render(() => (
+      <Sidebar
+        side="right"
+        popOut={{ hideDockButton: true, dragHandle: ".custom-titlebar" }}
+        defaultPoppedOut
+        label="Draggable Right"
+      >
+        <div class="custom-titlebar">Custom Handle</div>
+      </Sidebar>
+    ));
+    const rightDialog = screen.getByRole("dialog", { name: "Draggable Right" });
+    rightDialog.getBoundingClientRect = () => new DOMRect(400, 150, 400, 500);
+    const customHandle = c2.querySelector(".custom-titlebar") as HTMLElement;
+    fireEvent.pointerDown(customHandle, { clientX: 600, clientY: 170, button: 0, pointerId: 4 });
+    fireEvent.pointerMove(window, { clientX: 1260, clientY: 170, pointerId: 4 });
+    expect(rightDialog).toHaveAttribute("data-dock-zone", "true");
+    expect(c2.querySelector('[data-sidebar-dock-zone][data-side="right"]')).not.toBeNull();
+    fireEvent.pointerUp(window, { pointerId: 4 });
+    expect(screen.getByRole("complementary", { name: "Draggable Right" })).not.toHaveAttribute(
+      "data-popped-out",
+    );
+  });
+
+  it("supports opt-in floating window resizing from edges and corners when popOut.resizable is true", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+
+    // Disabled by default
+    const { container: c1, unmount: unmount1 } = render(() => (
+      <Sidebar popOut defaultPoppedOut label="Fixed Floating">
+        <div>body</div>
+      </Sidebar>
+    ));
+    expect(c1.querySelector("[data-sidebar-resize-handle]")).toBeNull();
+    unmount1();
+
+    // Enabled when popOut.resizable is true
+    const { container } = render(() => (
+      <Sidebar
+        side="left"
+        minWidth={260}
+        popOut={{ resizable: true }}
+        defaultPoppedOut
+        label="Resizable Floating"
+      >
+        <div>body</div>
+      </Sidebar>
+    ));
+
+    const dialog = screen.getByRole("dialog", { name: "Resizable Floating" });
+    dialog.getBoundingClientRect = () => new DOMRect(300, 100, 420, 460);
+    expect(dialog).toHaveAttribute("data-floating-resizable", "true");
+
+    const seHandle = container.querySelector('[data-sidebar-resize-handle="se"]') as HTMLElement;
+    expect(seHandle).not.toBeNull();
+
+    // Grow width (+120) and height (+80) from bottom-right corner
+    fireEvent.pointerDown(seHandle, { clientX: 720, clientY: 560, button: 0, pointerId: 1 });
+    expect(dialog).toHaveAttribute("data-floating-resizing", "true");
+    fireEvent.pointerMove(window, { clientX: 840, clientY: 640, pointerId: 1 });
+    expect(dialog.style.width).toBe("540px");
+    expect(dialog.style.height).toBe("540px");
+    expect(dialog.style.transform).toBe("translate3d(300px, 100px, 0px)");
+
+    // Shrink below minimum clamps to minWidth (260) and minHeight (200)
+    fireEvent.pointerMove(window, { clientX: 350, clientY: 150, pointerId: 1 });
+    expect(dialog.style.width).toBe("260px");
+    expect(dialog.style.height).toBe("200px");
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(dialog).not.toHaveAttribute("data-floating-resizing");
+
+    // Resize from north-west corner adjusts both position and size
+    const nwHandle = container.querySelector('[data-sidebar-resize-handle="nw"]') as HTMLElement;
+    fireEvent.pointerDown(nwHandle, { clientX: 300, clientY: 100, button: 0, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientX: 250, clientY: 60, pointerId: 2 });
+    expect(dialog.style.transform).toBe("translate3d(250px, 60px, 0px)");
+    expect(dialog.style.width).toBe("310px");
+    expect(dialog.style.height).toBe("240px");
+    fireEvent.pointerUp(window, { pointerId: 2 });
+
+    // Docking resets floating size/position
+    fireEvent.click(screen.getByRole("button", { name: "Dock sidebar" }));
+    const docked = screen.getByRole("complementary", { name: "Resizable Floating" });
+    expect(docked.style.transform).toBe("");
+    expect(docked.style.height).toBe("");
   });
 });

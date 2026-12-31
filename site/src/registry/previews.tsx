@@ -849,7 +849,7 @@ function SidebarPanelBody() {
         <Badge variant="outline">{sidebar?.poppedOut() ? "Popped out" : `${sidebar?.width() ?? 260}px`}</Badge>
       </div>
       <p class="text-xs text-muted-foreground">
-        Drag the right edge past max width to pop this panel into a floating dialog, or press Enter on the handle.
+        Drag the right edge past max width to pop into a draggable, resizable floating window, or drag back to the left edge to dock.
       </p>
       <div class="mt-auto flex gap-2">
         <Button
@@ -875,6 +875,7 @@ function SidebarPreview() {
         defaultWidth={240}
         collapsible
         popOut={{
+          resizable: true,
           popupClass: "w-[var(--pelen-sidebar-popup-width,min(90vw,28rem))] h-[var(--pelen-sidebar-popup-height,18rem)]",
         }}
         label="Inspector"
