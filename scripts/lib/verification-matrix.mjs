@@ -349,8 +349,9 @@ export const PATH_RULES = Object.freeze([
     [],
   ),
   rule("src/ui/voice/", ["src/ui/voice/"], UI, ["tasks", "chat", "settings"], ["chat", "settings"], {
-    except: ["src/ui/voice/voice-settings-card.tsx"],
+    except: ["src/ui/voice/voice-settings-card.tsx", "src/ui/voice/onnx-worker.ts"],
   }),
+  rule("voice onnx worker", ["src/ui/voice/onnx-worker.ts"], ["V1"], [], []),
   rule("voice settings card", ["src/ui/voice/voice-settings-card.tsx"], UI, ["settings"], ["settings"]),
   rule("src/ui/ai/", ["src/ui/ai/"], UI, ["settings"], ["settings"], {
     except: ["src/ui/ai/cost-badge.tsx"],

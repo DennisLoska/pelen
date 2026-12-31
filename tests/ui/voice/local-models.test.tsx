@@ -113,8 +113,16 @@ describe("LOCAL_VOICE_MODELS catalog", () => {
       if (entry.quantization === "int8") {
         expect(entry.supportsWebGpu).toBe(false);
         expect(entry.supportsWasm).toBe(true);
+      } else if (entry.quantization === "fp16") {
+        expect(entry.supportsWebGpu).toBe(true);
+        expect(entry.supportsWasm).toBe(true);
+        expect(entry.files.reduce((sum, f) => sum + f.sizeBytes, 0)).toBe(entry.totalBytes);
       }
     }
+
+    expect(getLocalVoiceModel("parakeet-tdt-0.6b-v2-fp16")?.supportsWebGpu).toBe(true);
+    expect(getLocalVoiceModel("whisper-base-fp16")?.supportsWebGpu).toBe(true);
+    expect(getLocalVoiceModel("whisper-tiny-fp16")?.supportsWebGpu).toBe(true);
 
     expect(LOCAL_VOICE_MODELS.filter((m) => m.recommended)).toHaveLength(1);
     expect(getLocalVoiceModel("missing-model")).toBeUndefined();
@@ -123,11 +131,13 @@ describe("LOCAL_VOICE_MODELS catalog", () => {
   it("keeps model descriptions consistent with formatBytes(totalBytes) pills", () => {
     for (const model of LOCAL_VOICE_MODELS) {
       const formatted = formatBytes(model.totalBytes);
-      const pillMatch = /^(\d+(?:\.\d+)?)\s*MB$/.exec(formatted);
-      expect(pillMatch, `${model.id} formatted size ${formatted} should be in MB`).not.toBeNull();
-      const descMatch = /~?(\d+(?:\.\d+)?)\s*MB/i.exec(model.description);
-      expect(descMatch, `${model.id} description should state a matching MB size`).not.toBeNull();
-      expect(Number(descMatch![1])).toBe(Math.round(Number(pillMatch![1])));
+      const pillMatch = /^(\d+(?:\.\d+)?)\s*(MB|GB)$/.exec(formatted);
+      expect(pillMatch, `${model.id} formatted size ${formatted} should be in MB or GB`).not.toBeNull();
+      const unit = pillMatch![2]!;
+      const descMatch = new RegExp(`~?(\\d+(?:\\.\\d+)?)\\s*${unit}`, "i").exec(model.description);
+      expect(descMatch, `${model.id} description should state a matching ${unit} size`).not.toBeNull();
+      const expected = unit === "GB" ? Number(pillMatch![1]) : Math.round(Number(pillMatch![1]));
+      expect(Number(descMatch![1])).toBe(expected);
     }
 
     const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;

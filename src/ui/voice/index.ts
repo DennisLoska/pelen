@@ -76,6 +76,13 @@ export {
   type WhisperTokenizer,
 } from "./local-webgpu-engine.js";
 export {
+  attachOnnxWorkerHandler,
+  createWorkerOnnxRuntime,
+  type OnnxWorkerLike,
+  type OnnxWorkerScopeLike,
+  type OnnxWorkerTensorPayload,
+} from "./onnx-worker.js";
+export {
   DEFAULT_VOICE_MODE_STORAGE_KEY,
   createVoiceController,
   type VoiceController,

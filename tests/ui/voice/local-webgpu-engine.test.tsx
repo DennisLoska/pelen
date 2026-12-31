@@ -751,4 +751,192 @@ describe("createLocalWebGpuEngine", () => {
     expect((await w2).text).toBe("ok");
     expect(whisperCreateCalls).toBe(2); // 1 encoder + 1 decoder only
   }, 15_000);
+
+  it("uses WebGPU for built-in FP16 models and enables ort.env.wasm.proxy when Worker is available", async () => {
+    const store = createMemoryModelStore();
+    const parakeetFp16 = getLocalVoiceModel("parakeet-tdt-0.6b-v2-fp16")!;
+    const whisperBaseFp16 = getLocalVoiceModel("whisper-base-fp16")!;
+    await seedParakeet(store, parakeetFp16, "<unk> 0\n▁Hi 1\n<blk> 2\n");
+    await seedWhisper(store, whisperBaseFp16, 3, 4);
+
+    const providersTried: string[][] = [];
+    const wasmEnv: { proxy?: boolean } = {};
+    let wStep = 0;
+
+    const fakeOrt: OnnxRuntimeWebLike = {
+      env: { wasm: wasmEnv },
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes, opts) {
+          providersTried.push([...(opts?.executionProviders ?? [])]);
+          if (bytes[0] === 1) {
+            return {
+              async run() {
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 0]), [1, 2, 1]),
+                  encoded_lengths: createTensor("int64", BigInt64Array.from([1n]), [1]),
+                };
+              },
+            };
+          }
+          if (bytes[0] === 2) {
+            return {
+              async run() {
+                const logits = new Float32Array(8);
+                logits[1] = 10;
+                logits[3 + 1] = 10;
+                return {
+                  outputs: createTensor("float32", logits, [1, 1, 1, 8]),
+                  output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                  output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                };
+              },
+            };
+          }
+          if (bytes[0] === 3) {
+            return {
+              async run() {
+                return {
+                  last_hidden_state: createTensor("float32", new Float32Array([0]), [1, 1, 1]),
+                };
+              },
+            };
+          }
+          return {
+            async run() {
+              const logits = new Float32Array(50260);
+              logits[wStep++ % 2 === 0 ? 7 : 50257] = 100;
+              return { logits: createTensor("float32", logits, [1, 1, 50260]) };
+            },
+          };
+        },
+      },
+    };
+
+    const hadWorker = "Worker" in globalThis;
+    const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+    if (!hadWorker) {
+      vi.stubGlobal("Worker", class FakeWorker {});
+    }
+    try {
+      const engine = createLocalWebGpuEngine({
+        model: parakeetFp16,
+        store,
+        loadOrt: async () => fakeOrt,
+        detectRuntime: webGpuRuntime,
+      });
+
+      const pRes = await engine.transcribe(new Float32Array(1600));
+      expect(pRes.text).toBe("Hi");
+      expect(engine.getActiveExecutionProvider()).toBe("webgpu");
+      expect(wasmEnv.proxy).toBe(true);
+
+      const wRes = await engine.transcribe(new Float32Array(1600), { model: whisperBaseFp16 });
+      expect(wRes.text).toBe("ok");
+      expect(engine.getActiveExecutionProvider()).toBe("webgpu");
+      expect(providersTried).toEqual([
+        ["webgpu", "wasm"],
+        ["webgpu", "wasm"],
+        ["webgpu", "wasm"],
+        ["webgpu", "wasm"],
+      ]);
+
+      // Respects enableWasmProxy: false
+      const disabledEnv: { proxy?: boolean } = {};
+      const engineNoProxy = createLocalWebGpuEngine({
+        model: parakeetFp16,
+        store,
+        enableWasmProxy: false,
+        loadOrt: async () => ({ ...fakeOrt, env: { wasm: disabledEnv } }),
+        detectRuntime: webGpuRuntime,
+      });
+      await engineNoProxy.transcribe(new Float32Array(1600));
+      expect(disabledEnv.proxy).toBeUndefined();
+    } finally {
+      if (!hadWorker) {
+        vi.unstubAllGlobals();
+      } else if (prevWorker !== undefined) {
+        (globalThis as { Worker?: unknown }).Worker = prevWorker;
+      }
+    }
+  });
+
+  it("chunks audio longer than 30 seconds for both Parakeet and Whisper", async () => {
+    const store = createMemoryModelStore();
+    const parakeet = getLocalVoiceModel("parakeet-tdt-0.6b-v2-int8")!;
+    const whisper = getLocalVoiceModel("whisper-tiny-int8")!;
+    await seedParakeet(store, parakeet, "<unk> 0\n▁Hi 1\n<blk> 2\n");
+    await seedWhisper(store, whisper, 3, 4);
+
+    let parakeetEncCalls = 0;
+    let whisperEncCalls = 0;
+    let wStep = 0;
+
+    const fakeOrt: OnnxRuntimeWebLike = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        async create(bytes) {
+          if (bytes[0] === 1) {
+            return {
+              async run() {
+                parakeetEncCalls += 1;
+                return {
+                  outputs: createTensor("float32", new Float32Array([0, 0]), [1, 2, 1]),
+                  encoded_lengths: createTensor("int64", BigInt64Array.from([1n]), [1]),
+                };
+              },
+            };
+          }
+          if (bytes[0] === 2) {
+            return {
+              async run() {
+                const logits = new Float32Array(8);
+                logits[1] = 10;
+                logits[3 + 1] = 10;
+                return {
+                  outputs: createTensor("float32", logits, [1, 1, 1, 8]),
+                  output_states_1: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                  output_states_2: createTensor("float32", new Float32Array(2 * 640), [2, 1, 640]),
+                };
+              },
+            };
+          }
+          if (bytes[0] === 3) {
+            return {
+              async run() {
+                whisperEncCalls += 1;
+                return {
+                  last_hidden_state: createTensor("float32", new Float32Array([0]), [1, 1, 1]),
+                };
+              },
+            };
+          }
+          return {
+            async run() {
+              const logits = new Float32Array(50260);
+              logits[wStep++ % 2 === 0 ? 7 : 50257] = 100;
+              return { logits: createTensor("float32", logits, [1, 1, 50260]) };
+            },
+          };
+        },
+      },
+    };
+
+    const engine = createLocalWebGpuEngine({
+      model: parakeet,
+      store,
+      ort: fakeOrt,
+      detectRuntime: wasmRuntime,
+    });
+
+    // 31 seconds at 16 kHz = 496,000 samples -> 2 chunks (30s + 1s).
+    const longPcm = new Float32Array(16_000 * 31);
+    const pRes = await engine.transcribe(longPcm);
+    expect(parakeetEncCalls).toBe(2);
+    expect(pRes.text).toBe("Hi Hi");
+
+    const wRes = await engine.transcribe(longPcm, { model: whisper });
+    expect(whisperEncCalls).toBe(2);
+    expect(wRes.text).toBe("ok ok");
+  }, 15_000);
 });

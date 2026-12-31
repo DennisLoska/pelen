@@ -1166,6 +1166,9 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                                 {isMultilingual() ? t().multilingualBadge : t().englishBadge}
                               </Badge>
                               <Badge variant="outline">{model.quantization.toUpperCase()}</Badge>
+                              <Badge variant={model.supportsWebGpu ? "secondary" : "outline"}>
+                                {model.supportsWebGpu ? "WebGPU" : "WASM"}
+                              </Badge>
                             </div>
                           </div>
 
