@@ -350,9 +350,12 @@ describe("VoiceSettingsCard", () => {
 
     expect(await screen.findByText("WebGPU ready")).toBeInTheDocument();
     expect(screen.getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")).toBeInTheDocument();
+    expect(screen.getByText("NVIDIA Parakeet TDT 0.6B v2 (FP16)")).toBeInTheDocument();
     expect(screen.getByText("Recommended")).toBeInTheDocument();
-    expect(screen.getByText("CC-BY-4.0")).toBeInTheDocument();
-    expect(screen.getAllByText("MIT").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("CC-BY-4.0").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("MIT").length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText("WebGPU").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText("WASM").length).toBeGreaterThanOrEqual(3);
 
     // Start download on Parakeet, emit progress, then cancel
     const parakeetCard = modelCard("NVIDIA Parakeet TDT 0.6B v2 (INT8)");

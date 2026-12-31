@@ -582,6 +582,21 @@ export function extractParakeetLogMelFeatures(
 
   const plan = createRfftPlan(nFft);
   const bins = plan.bins;
+  const binStarts = new Int32Array(numMels);
+  const binEnds = new Int32Array(numMels);
+  for (let m = 0; m < numMels; m += 1) {
+    const fbRow = m * bins;
+    let start = bins;
+    let end = 0;
+    for (let b = 0; b < bins; b += 1) {
+      if (filterbank[fbRow + b]! > 0) {
+        if (b < start) start = b;
+        end = b + 1;
+      }
+    }
+    binStarts[m] = start;
+    binEnds[m] = end;
+  }
   const frameBuf = new Float64Array(nFft);
   const powerBuf = new Float64Array(bins);
   const data = new Float32Array(numMels * numFrames);
@@ -598,8 +613,10 @@ export function extractParakeetLogMelFeatures(
 
     for (let m = 0; m < numMels; m += 1) {
       const fbRow = m * bins;
+      const bStart = binStarts[m]!;
+      const bEnd = binEnds[m]!;
       let energy = 0;
-      for (let b = 0; b < bins; b += 1) {
+      for (let b = bStart; b < bEnd; b += 1) {
         energy += filterbank[fbRow + b]! * powerBuf[b]!;
       }
       data[m * numFrames + t] = Math.log(energy + logZeroGuard);
@@ -686,6 +703,21 @@ export function extractWhisperLogMelFeatures(
 
   const plan = createRfftPlan(nFft);
   const bins = plan.bins;
+  const binStarts = new Int32Array(numMels);
+  const binEnds = new Int32Array(numMels);
+  for (let m = 0; m < numMels; m += 1) {
+    const fbRow = m * bins;
+    let start = bins;
+    let end = 0;
+    for (let b = 0; b < bins; b += 1) {
+      if (filterbank[fbRow + b]! > 0) {
+        if (b < start) start = b;
+        end = b + 1;
+      }
+    }
+    binStarts[m] = start;
+    binEnds[m] = end;
+  }
   const frameBuf = new Float64Array(nFft);
   const powerBuf = new Float64Array(bins);
   const data = new Float32Array(numMels * numFrames);
@@ -700,8 +732,10 @@ export function extractWhisperLogMelFeatures(
 
     for (let m = 0; m < numMels; m += 1) {
       const fbRow = m * bins;
+      const bStart = binStarts[m]!;
+      const bEnd = binEnds[m]!;
       let energy = 0;
-      for (let b = 0; b < bins; b += 1) {
+      for (let b = bStart; b < bEnd; b += 1) {
         energy += filterbank[fbRow + b]! * powerBuf[b]!;
       }
       const logVal = Math.log10(Math.max(energy, 1e-10));

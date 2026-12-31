@@ -72,6 +72,16 @@ export interface OnnxSessionCreateOptionsLike {
 
 /** Minimal structural shape matching `onnxruntime-web` module exports. */
 export interface OnnxRuntimeWebLike {
+  /** Optional runtime environment configuration (for example `env.wasm.proxy`). */
+  readonly env?: {
+    /** WebAssembly execution provider configuration. */
+    wasm?: {
+      /** When `true`, offloads WASM session creation and inference to ONNX Runtime's Web Worker. */
+      proxy?: boolean;
+      /** Worker thread count when cross-origin isolated. */
+      numThreads?: number;
+    };
+  };
   /** `Tensor` constructor matching `new ort.Tensor(type, data, dims)` overloads. */
   readonly Tensor: {
     /** Creates a numeric float32/int32 tensor. */
@@ -200,6 +210,12 @@ export interface LocalWebGpuEngineOptions {
   detectRuntime?: () => Promise<LocalVoiceRuntimeInfo>;
   /** Automatically download missing model files during `transcribe()`. @default false */
   autoDownload?: boolean;
+  /**
+   * Automatically enable `ort.env.wasm.proxy = true` in browsers with Web Worker
+   * support so WASM inference runs off the main UI thread.
+   * @default true
+   */
+  enableWasmProxy?: boolean;
   /** Called with byte-level download progress when downloading model files. */
   onDownloadProgress?: (progress: LocalModelDownloadProgress) => void;
 }
@@ -498,6 +514,25 @@ export function decodeWhisperTokens(
   return UTF8_DECODER.decode(new Uint8Array(bytes)).trim();
 }
 
+const FRAME_BUDGET_MS = 16;
+const PARAKEET_MAX_CHUNK_SEC = 30;
+
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function yieldToMainThread(): Promise<void> {
+  const g = globalThis as { scheduler?: { yield?: () => Promise<void> } };
+  if (typeof g.scheduler?.yield === "function") {
+    return g.scheduler.yield();
+  }
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) {
     return;
@@ -616,9 +651,15 @@ export async function runParakeetTdtGreedyDecode(
   const tokenIds: number[] = [];
   const tokenDurations: number[] = [];
   const frameSlice = new Float32Array(encoderHiddenSize);
+  let lastYield = nowMs();
 
   while (frameIndex < validFrames) {
     throwIfAborted(signal);
+    if (nowMs() - lastYield >= FRAME_BUDGET_MS) {
+      await yieldToMainThread();
+      lastYield = nowMs();
+      throwIfAborted(signal);
+    }
 
     for (let c = 0; c < encoderHiddenSize; c += 1) {
       frameSlice[c] = encoderOutputs[c * maxFrames + frameIndex] ?? 0;
@@ -719,9 +760,15 @@ export async function runWhisperGreedyDecode(
 
   const sequence = [...promptTokenIds];
   const generated: number[] = [];
+  let lastYield = nowMs();
 
   while (sequence.length < maxTokens) {
     throwIfAborted(signal);
+    if (nowMs() - lastYield >= FRAME_BUDGET_MS) {
+      await yieldToMainThread();
+      lastYield = nowMs();
+      throwIfAborted(signal);
+    }
     const decOutputs = await decoderSession.run({
       input_ids: createTensor("int64", BigInt64Array.from(sequence, (id) => BigInt(id)), [
         1,
@@ -853,7 +900,8 @@ function resolveWhisperPrompt(
  * catalog entries) are routed to the WASM execution provider because `onnxruntime-web`'s
  * WebGPU EP silently corrupts INT8 quantized operator graphs; float/FP16/Q4 models with
  * `supportsWebGpu: true` use WebGPU with automatic fallback to WASM.
- * Whisper transcription currently decodes the first 30-second chunk (`chunkLengthSec`).
+ * Recordings longer than 30 seconds are automatically split into chunks so Parakeet
+ * avoids quadratic attention slowdowns and Whisper transcribes past 30 seconds.
  * @example
  * ```ts
  * import { createLocalWebGpuEngine } from "@pelen/kit/ui";
@@ -897,7 +945,20 @@ export function createLocalWebGpuEngine(
       return ortModule;
     }
     const loader = options.loadOrt ?? loadOnnxRuntimeWeb;
-    ortModule = await loader();
+    const loadedOrt = await loader();
+    if (
+      options.enableWasmProxy !== false &&
+      typeof Worker === "function" &&
+      loadedOrt.env?.wasm &&
+      loadedOrt.env.wasm.proxy === undefined
+    ) {
+      try {
+        loadedOrt.env.wasm.proxy = true;
+      } catch {
+        // Ignore read-only env objects supplied by custom runtimes.
+      }
+    }
+    ortModule = loadedOrt;
     return ortModule;
   };
 
@@ -1301,84 +1362,126 @@ export function createLocalWebGpuEngine(
 
       if (model.architecture === "parakeet-tdt") {
         const cfg = model.config as ParakeetTdtModelConfig;
-        const features = extractParakeetLogMelFeatures(pcm, {
-          sampleRate: cfg.sampleRate,
-          numMels: cfg.featuresSize,
-        });
-        if (features.numFrames === 0 || features.validFrames === 0) {
+        const vocab = bundle.parakeetVocab!;
+        const targetDtype = detectTargetDtype(bundle.decoderSession);
+        const maxChunkSamples = Math.max(1, Math.round(cfg.sampleRate * PARAKEET_MAX_CHUNK_SEC));
+        const segments: string[] = [];
+        let ranAnyChunk = false;
+
+        for (let offset = 0; offset < pcm.length; offset += maxChunkSamples) {
+          throwIfAborted(txOptions.signal);
+          if (offset > 0) {
+            await yieldToMainThread();
+            throwIfAborted(txOptions.signal);
+          }
+          const chunk =
+            offset === 0 && pcm.length <= maxChunkSamples
+              ? pcm
+              : pcm.subarray(offset, Math.min(pcm.length, offset + maxChunkSamples));
+          const features = extractParakeetLogMelFeatures(chunk, {
+            sampleRate: cfg.sampleRate,
+            numMels: cfg.featuresSize,
+          });
+          if (features.numFrames === 0 || features.validFrames === 0) {
+            continue;
+          }
+          ranAnyChunk = true;
+
+          const encOut = await bundle.encoderSession.run({
+            audio_signal: createTensor("float32", features.data, [
+              1,
+              features.numMels,
+              features.numFrames,
+            ]),
+            length: createTensor("int64", BigInt64Array.from([BigInt(features.validFrames)]), [1]),
+          });
+
+          const outputsTensor = pickOutput(encOut, ["outputs", "encoder_outputs"], 0);
+          const lengthsTensor = pickOutput(encOut, ["encoded_lengths"], 1);
+          if (!outputsTensor) {
+            throw new Error("Parakeet encoder session returned no outputs tensor.");
+          }
+          const encData = toNumberArray(outputsTensor.data);
+          const encHidden = Number(outputsTensor.dims[1] ?? cfg.encoderHiddenSize);
+          const maxFrames = Number(
+            outputsTensor.dims[2] ?? Math.floor(encData.length / Math.max(1, encHidden)),
+          );
+          const rawEncodedLen = lengthsTensor
+            ? Number(lengthsTensor.data[0] ?? maxFrames)
+            : maxFrames;
+
+          const decoded = await runParakeetTdtGreedyDecode({
+            encoderOutputs: encData,
+            encoderHiddenSize: encHidden,
+            encodedLength: rawEncodedLen,
+            maxFrames,
+            decoderSession: bundle.decoderSession,
+            createTensor,
+            vocabSize: vocab.tokens.length,
+            blankTokenId: vocab.blankTokenId,
+            durations: cfg.durations,
+            decoderLayers: cfg.decoderLayers,
+            decoderHiddenSize: cfg.decoderHiddenSize,
+            maxTokensPerStep: cfg.maxTokensPerStep,
+            targetDtype,
+            ...(txOptions.signal ? { signal: txOptions.signal } : {}),
+          });
+          const text = decodeParakeetTokens(decoded.tokenIds, vocab);
+          if (text.length > 0) {
+            segments.push(text);
+          }
+        }
+        if (!ranAnyChunk) {
           return { text: "", ...(txOptions.language ? { language: txOptions.language } : {}) };
         }
-
-        const encOut = await bundle.encoderSession.run({
-          audio_signal: createTensor("float32", features.data, [
-            1,
-            features.numMels,
-            features.numFrames,
-          ]),
-          length: createTensor("int64", BigInt64Array.from([BigInt(features.validFrames)]), [1]),
-        });
-
-        const outputsTensor = pickOutput(encOut, ["outputs", "encoder_outputs"], 0);
-        const lengthsTensor = pickOutput(encOut, ["encoded_lengths"], 1);
-        if (!outputsTensor) {
-          throw new Error("Parakeet encoder session returned no outputs tensor.");
-        }
-        const encData = toNumberArray(outputsTensor.data);
-        const encHidden = Number(outputsTensor.dims[1] ?? cfg.encoderHiddenSize);
-        const maxFrames = Number(
-          outputsTensor.dims[2] ?? Math.floor(encData.length / Math.max(1, encHidden)),
-        );
-        const rawEncodedLen = lengthsTensor
-          ? Number(lengthsTensor.data[0] ?? maxFrames)
-          : maxFrames;
-
-        const vocab = bundle.parakeetVocab!;
-        const decoded = await runParakeetTdtGreedyDecode({
-          encoderOutputs: encData,
-          encoderHiddenSize: encHidden,
-          encodedLength: rawEncodedLen,
-          maxFrames,
-          decoderSession: bundle.decoderSession,
-          createTensor,
-          vocabSize: vocab.tokens.length,
-          blankTokenId: vocab.blankTokenId,
-          durations: cfg.durations,
-          decoderLayers: cfg.decoderLayers,
-          decoderHiddenSize: cfg.decoderHiddenSize,
-          maxTokensPerStep: cfg.maxTokensPerStep,
-          targetDtype: detectTargetDtype(bundle.decoderSession),
-          ...(txOptions.signal ? { signal: txOptions.signal } : {}),
-        });
         return {
-          text: decodeParakeetTokens(decoded.tokenIds, vocab),
+          text: segments.join(" ").trim(),
           language: "en",
         };
       }
 
       const cfg = model.config as WhisperModelConfig;
       const tokenizer = bundle.whisperTokenizer!;
-      const features = extractWhisperLogMelFeatures(pcm, {
-        sampleRate: cfg.sampleRate,
-        numMels: cfg.featuresSize,
-        nFft: cfg.nFft,
-        hopLength: cfg.hopLength,
-        chunkLengthSec: cfg.chunkLengthSec,
-      });
       const promptTokenIds = resolveWhisperPrompt(cfg, tokenizer, txOptions.language);
-      const tokenIds = await runWhisperGreedyDecode({
-        inputFeatures: features.data,
-        numMels: features.numMels,
-        numFrames: features.numFrames,
-        encoderSession: bundle.encoderSession,
-        decoderSession: bundle.decoderSession,
-        createTensor,
-        promptTokenIds,
-        eosTokenId: cfg.eosTokenId,
-        maxTokens: cfg.maxTokens,
-        ...(txOptions.signal ? { signal: txOptions.signal } : {}),
-      });
+      const chunkSamples = Math.max(1, Math.round(cfg.sampleRate * cfg.chunkLengthSec));
+      const segments: string[] = [];
+
+      for (let offset = 0; offset < pcm.length; offset += chunkSamples) {
+        throwIfAborted(txOptions.signal);
+        if (offset > 0) {
+          await yieldToMainThread();
+          throwIfAborted(txOptions.signal);
+        }
+        const chunk =
+          offset === 0 && pcm.length <= chunkSamples
+            ? pcm
+            : pcm.subarray(offset, Math.min(pcm.length, offset + chunkSamples));
+        const features = extractWhisperLogMelFeatures(chunk, {
+          sampleRate: cfg.sampleRate,
+          numMels: cfg.featuresSize,
+          nFft: cfg.nFft,
+          hopLength: cfg.hopLength,
+          chunkLengthSec: cfg.chunkLengthSec,
+        });
+        const tokenIds = await runWhisperGreedyDecode({
+          inputFeatures: features.data,
+          numMels: features.numMels,
+          numFrames: features.numFrames,
+          encoderSession: bundle.encoderSession,
+          decoderSession: bundle.decoderSession,
+          createTensor,
+          promptTokenIds,
+          eosTokenId: cfg.eosTokenId,
+          maxTokens: cfg.maxTokens,
+          ...(txOptions.signal ? { signal: txOptions.signal } : {}),
+        });
+        const text = decodeWhisperTokens(tokenIds, tokenizer);
+        if (text.length > 0) {
+          segments.push(text);
+        }
+      }
       return {
-        text: decodeWhisperTokens(tokenIds, tokenizer),
+        text: segments.join(" ").trim(),
         ...(txOptions.language ? { language: txOptions.language } : {}),
       };
     } finally {
