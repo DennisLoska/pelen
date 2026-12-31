@@ -875,10 +875,7 @@ function SidebarPreview() {
         defaultWidth={240}
         collapsible
         popOut={{
-          popupStyle: {
-            "--pelen-sidebar-popup-width": "min(90vw, 28rem)",
-            "--pelen-sidebar-popup-height": "18rem",
-          },
+          popupClass: "w-[var(--pelen-sidebar-popup-width,min(90vw,28rem))] h-[var(--pelen-sidebar-popup-height,18rem)]",
         }}
         label="Inspector"
       >

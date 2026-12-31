@@ -38,6 +38,7 @@ describe("Sidebar", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    document.body.style.overflow = "";
     document.documentElement.style.removeProperty("--pelen-sidebar-inset");
     document.documentElement.style.removeProperty("--pelen-chat-inset");
     delete document.documentElement.dataset.pelenSidebarResizing;
@@ -618,5 +619,379 @@ describe("Sidebar", () => {
     } finally {
       media.restore();
     }
+  });
+
+  it("uses inset-0 m-auto z-[51] fit-content layout without bleeding docked props.class or props.style into popped-out surface", () => {
+    const { container } = render(() => (
+      <Sidebar
+        side="left"
+        mode="inline"
+        class="docked-only-class hidden xl:flex z-10"
+        style={{ "background-color": "rgb(1, 2, 3)" }}
+        defaultPoppedOut
+        popOut={{
+          popupClass: "custom-popup-class",
+          popupStyle: { "--pelen-sidebar-popup-width": "32rem" },
+        }}
+        label="Modal Surface"
+      >
+        <div>body</div>
+      </Sidebar>
+    ));
+
+    const backdrop = container.querySelector("[data-sidebar-backdrop]") as HTMLElement;
+    const dialog = screen.getByRole("dialog", { name: "Modal Surface" });
+    expect(backdrop).toHaveClass("z-50", "motion-reduce:animate-none");
+    expect(dialog).toHaveClass(
+      "fixed",
+      "inset-0",
+      "z-[51]",
+      "m-auto",
+      "w-[var(--pelen-sidebar-popup-width,fit-content)]",
+      "h-[var(--pelen-sidebar-popup-height,fit-content)]",
+      "custom-popup-class",
+    );
+    expect(dialog).not.toHaveClass("docked-only-class", "hidden", "xl:flex", "z-10", "left-1/2", "-translate-x-1/2");
+    expect(dialog.style.backgroundColor).toBe("");
+    expect(dialog.style.getPropertyValue("--pelen-sidebar-popup-width")).toBe("32rem");
+    // Built-in dock button renders in a non-overlapping flex header bar
+    const header = container.querySelector("[data-sidebar-popup-header]") as HTMLElement;
+    expect(header).not.toBeNull();
+    expect(header).toHaveClass("shrink-0", "border-b");
+    expect(header).not.toHaveClass("absolute");
+  });
+
+  it("scopes inline shrink-0 to the desktop breakpoint and keeps ChatSidebar popup sizing CSS-var driven", () => {
+    const { unmount } = render(() => (
+      <Sidebar side="left" mode="inline" desktopBreakpoint="lg" label="Inline LG">
+        body
+      </Sidebar>
+    ));
+    const aside = screen.getByRole("complementary", { name: "Inline LG" });
+    expect(aside).toHaveClass("w-full", "lg:shrink-0", "lg:w-[var(--pelen-sidebar-width)]");
+    expect(aside).not.toHaveClass("shrink-0");
+    unmount();
+
+    // ChatSidebar uses popupClass var() fallbacks instead of shadowing inline --pelen-sidebar-popup-width
+    render(() => (
+      <ChatSidebar open onClose={vi.fn()} popOut defaultPoppedOut>
+        chat
+      </ChatSidebar>
+    ));
+    const chatDialog = screen.getByRole("dialog", { name: "Assistant" });
+    expect(chatDialog).toHaveClass(
+      "w-[var(--pelen-sidebar-popup-width,min(92vw,44rem))]",
+      "h-[var(--pelen-sidebar-popup-height,min(84dvh,46rem))]",
+    );
+    expect(chatDialog.style.getPropertyValue("--pelen-sidebar-popup-width")).toBe("");
+    expect(chatDialog.style.getPropertyValue("--pelen-sidebar-popup-height")).toBe("");
+  });
+
+  it("suppresses CSS transition before measuring dock-back FLIP rect, restores it on finish, captures mid-FLIP rect before cancel, and drops stale controlled veto rect", async () => {
+    let transitionAtMeasure = "";
+    const animations: Array<{ cancel: ReturnType<typeof vi.fn>; onfinish: (() => void) | null; oncancel: (() => void) | null }> = [];
+    const callOrder: string[] = [];
+
+    const [popped, setPopped] = createSignal(false);
+    let allowChange = true;
+    const { unmount } = render(() => (
+      <Sidebar
+        side="left"
+        style={{ transition: "width 200ms linear" }}
+        popOut
+        poppedOut={popped()}
+        onPoppedOutChange={(next) => {
+          if (allowChange) {
+            setPopped(next);
+          }
+        }}
+        label="FLIP Panel"
+      >
+        <div>body</div>
+      </Sidebar>
+    ));
+
+    const el = screen.getByRole("complementary", { name: "FLIP Panel" });
+    el.getBoundingClientRect = () => {
+      callOrder.push("measure");
+      transitionAtMeasure = el.style.transition;
+      return new DOMRect(0, 0, 360, 700);
+    };
+    el.animate = vi.fn(() => {
+      const anim = {
+        cancel: vi.fn(() => {
+          callOrder.push("cancel");
+          anim.oncancel?.();
+        }),
+        onfinish: null as (() => void) | null,
+        oncancel: null as (() => void) | null,
+      };
+      animations.push(anim);
+      return anim as unknown as Animation;
+    });
+
+    // Pop out via separator Enter
+    fireEvent.keyDown(screen.getByRole("separator"), { key: "Enter" });
+    expect(animations).toHaveLength(1);
+    expect(transitionAtMeasure).toBe("none");
+    expect(el.style.transition).toBe("none");
+
+    // Rapid toggle mid-FLIP (dock while first animation is still running)
+    callOrder.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Dock sidebar" }));
+    // Visual rect must be measured BEFORE canceling the in-flight animation
+    expect(callOrder.indexOf("measure")).toBeLessThan(callOrder.indexOf("cancel"));
+    expect(animations).toHaveLength(2);
+    expect(transitionAtMeasure).toBe("none");
+
+    // Finishing the dock-back animation restores the original transition
+    animations[1]!.onfinish?.();
+    expect(el.style.transition).toBe("width 200ms linear");
+
+    // Controlled veto: parent ignores onPoppedOutChange -> stale rect cleared on microtask
+    allowChange = false;
+    fireEvent.keyDown(screen.getByRole("separator"), { key: "Enter" });
+    expect(el).not.toHaveAttribute("data-popped-out");
+    await Promise.resolve();
+    // Now parent flips poppedOut directly without a fresh capture -> no stale animation runs
+    setPopped(true);
+    expect(animations).toHaveLength(2);
+    unmount();
+  });
+
+  it("traps Tab focus inside popped-out dialog, restores focus on dock, and ref-counts body scroll lock", async () => {
+    const user = userEvent.setup();
+    document.body.style.overflow = "auto";
+    const [firstPopped, setFirstPopped] = createSignal(false);
+    const [secondPopped, setSecondPopped] = createSignal(false);
+
+    const { unmount } = render(() => (
+      <>
+        <button type="button" onClick={() => setFirstPopped(true)}>
+          Open First Pop
+        </button>
+        <Sidebar
+          side="left"
+          popOut
+          poppedOut={firstPopped()}
+          onPoppedOutChange={setFirstPopped}
+          label="First Dialog"
+        >
+          <div>
+            <button type="button">First Action</button>
+            <button type="button">Last Action</button>
+          </div>
+        </Sidebar>
+        <Sidebar
+          side="right"
+          popOut={{ hideDockButton: true }}
+          poppedOut={secondPopped()}
+          onPoppedOutChange={setSecondPopped}
+          label="Empty Dialog"
+        >
+          <div>No focusable controls</div>
+        </Sidebar>
+      </>
+    ));
+
+    const trigger = screen.getByRole("button", { name: "Open First Pop" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    await Promise.resolve();
+
+    expect(document.body.style.overflow).toBe("hidden");
+    const dockBtn = screen.getByRole("button", { name: "Dock sidebar" });
+    const lastAction = screen.getByRole("button", { name: "Last Action" });
+
+    // Tab wraps from last focusable back to first (dock button)
+    lastAction.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(dockBtn);
+
+    // Shift+Tab wraps from first focusable back to last
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(lastAction);
+
+    // Second popped-out dialog with zero focusables locks scroll (ref count = 2) and keeps focus on dialog
+    setSecondPopped(true);
+    await Promise.resolve();
+    const emptyDialog = screen.getByRole("dialog", { name: "Empty Dialog" });
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(emptyDialog);
+
+    // Docking second keeps body scroll locked (ref count = 1)
+    setSecondPopped(false);
+    expect(document.body.style.overflow).toBe("hidden");
+
+    // Docking first via Dock button (which unmounts and would drop focus to body) restores overflow AND focus to external trigger
+    await user.click(dockBtn);
+    await Promise.resolve();
+    expect(document.body.style.overflow).toBe("auto");
+    expect(document.activeElement).toBe(trigger);
+
+    // Keyboard Enter on separator restores focus to separator on Escape
+    const firstSep = screen.getAllByRole("separator")[0]!;
+    expect(firstSep).toHaveAttribute("aria-keyshortcuts", "Enter Space");
+    firstSep.focus();
+    fireEvent.keyDown(firstSep, { key: "Enter" });
+    await Promise.resolve();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await Promise.resolve();
+    expect(document.activeElement).toBe(screen.getAllByRole("separator")[0]);
+
+    unmount();
+    expect(document.body.style.overflow).toBe("auto");
+  });
+
+  it("coordinates module-level Escape stack across multiple modals and docked overlays", () => {
+    const onCloseOverlay1 = vi.fn();
+    const onCloseOverlay2 = vi.fn();
+
+    render(() => (
+      <>
+        <Sidebar mode="overlay" onClose={onCloseOverlay1} label="Overlay 1">
+          o1
+        </Sidebar>
+        <Sidebar mode="overlay" onClose={onCloseOverlay2} popOut defaultPoppedOut label="Modal 1">
+          m1
+        </Sidebar>
+        <Sidebar mode="overlay" onClose={vi.fn()} popOut defaultPoppedOut label="Modal 2">
+          m2
+        </Sidebar>
+      </>
+    ));
+
+    // Escape 1: only docks topmost Modal 2
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("complementary", { name: "Modal 2" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Modal 1" })).toBeInTheDocument();
+    expect(onCloseOverlay1).not.toHaveBeenCalled();
+    expect(onCloseOverlay2).not.toHaveBeenCalled();
+
+    // Escape 2: docks Modal 1 without closing docked overlays
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("complementary", { name: "Modal 1" })).toBeInTheDocument();
+    expect(onCloseOverlay1).not.toHaveBeenCalled();
+    expect(onCloseOverlay2).not.toHaveBeenCalled();
+
+    // Escape 3: only closes the topmost docked overlay (Modal 1 became topmost when it docked)
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onCloseOverlay2).toHaveBeenCalledOnce();
+    expect(onCloseOverlay1).not.toHaveBeenCalled();
+  });
+
+  it("supports pull feedback when resistance is 0 and cancels active drag on resize, mobile drop, collapse, or resizable=false", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const [resizable, setResizable] = createSignal(true);
+      const [collapsed, setCollapsed] = createSignal(false);
+
+      const { container, unmount } = render(() => (
+        <Sidebar
+          side="left"
+          minWidth={260}
+          maxWidth={400}
+          defaultWidth={400}
+          resizable={resizable()}
+          collapsible
+          collapsed={collapsed()}
+          onCollapsedChange={setCollapsed}
+          popOut={{ threshold: 80, resistance: 0 }}
+          resizingDataAttr="customResizingAttr"
+          label="Drag Guard"
+        >
+          body
+        </Sidebar>
+      ));
+
+      const aside = screen.getByRole("complementary", { name: "Drag Guard" });
+      const sep = screen.getByRole("separator");
+
+      // resistance: 0 still exposes pulling/armed state and tension indicator
+      fireEvent.pointerDown(sep, { clientX: 400, button: 0, pointerId: 1 });
+      expect(aside).toHaveAttribute("data-resizing", "true");
+      expect(document.documentElement.dataset.customResizingAttr).toBe("true");
+      fireEvent.pointerMove(window, { clientX: 472, pointerId: 1 });
+      expect(aside).toHaveAttribute("data-popout-pulling", "true");
+      expect(aside).toHaveAttribute("data-popout-armed", "true");
+      expect(container.querySelector("[data-sidebar-popout-indicator]")).not.toBeNull();
+
+      // Window resize cancels the active drag
+      window.dispatchEvent(new Event("resize"));
+      expect(aside).not.toHaveAttribute("data-resizing");
+      expect(aside).not.toHaveAttribute("data-popout-pulling");
+      expect(document.documentElement.dataset.customResizingAttr).toBeUndefined();
+
+      // Dropping below desktop breakpoint cancels an active drag
+      fireEvent.pointerDown(sep, { clientX: 400, button: 0, pointerId: 2 });
+      expect(aside).toHaveAttribute("data-resizing", "true");
+      media.setMatches(false);
+      expect(aside).not.toHaveAttribute("data-resizing");
+      media.setMatches(true);
+
+      // Collapsing cancels an active drag
+      fireEvent.pointerDown(screen.getByRole("separator"), { clientX: 400, button: 0, pointerId: 3 });
+      expect(aside).toHaveAttribute("data-resizing", "true");
+      setCollapsed(true);
+      expect(aside).not.toHaveAttribute("data-resizing");
+      setCollapsed(false);
+
+      // Setting resizable=false cancels an active drag
+      fireEvent.pointerDown(screen.getByRole("separator"), { clientX: 400, button: 0, pointerId: 4 });
+      expect(aside).toHaveAttribute("data-resizing", "true");
+      setResizable(false);
+      expect(aside).not.toHaveAttribute("data-resizing");
+      unmount();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("resets internalPoppedOut when open toggles false->true or popOut toggles true->false->true, and guards duplicate setCollapsed", () => {
+    const onCollapsedChange = vi.fn();
+    let ctx: SidebarContextValue | undefined;
+    function Probe() {
+      ctx = useSidebar();
+      return <div>probe</div>;
+    }
+
+    const [open, setOpen] = createSignal(true);
+    const [popOutEnabled, setPopOutEnabled] = createSignal(true);
+
+    render(() => (
+      <Sidebar
+        open={open()}
+        popOut={popOutEnabled()}
+        collapsible
+        onCollapsedChange={onCollapsedChange}
+        label="Resettable"
+      >
+        <Probe />
+      </Sidebar>
+    ));
+
+    // Guard duplicate setCollapsed calls
+    ctx?.setCollapsed(false);
+    expect(onCollapsedChange).not.toHaveBeenCalled();
+    ctx?.setCollapsed(true);
+    ctx?.setCollapsed(true);
+    expect(onCollapsedChange).toHaveBeenCalledTimes(1);
+    ctx?.setCollapsed(false);
+
+    // Pop out -> close -> reopen starts docked
+    ctx?.popOut();
+    expect(screen.getByRole("dialog", { name: "Resettable" })).toBeInTheDocument();
+    setOpen(false);
+    setOpen(true);
+    expect(screen.getByRole("complementary", { name: "Resettable" })).toBeInTheDocument();
+
+    // Pop out -> disable popOut -> re-enable popOut starts docked
+    ctx?.popOut();
+    expect(screen.getByRole("dialog", { name: "Resettable" })).toBeInTheDocument();
+    setPopOutEnabled(false);
+    expect(screen.getByRole("complementary", { name: "Resettable" })).toBeInTheDocument();
+    setPopOutEnabled(true);
+    expect(screen.getByRole("complementary", { name: "Resettable" })).toBeInTheDocument();
   });
 });

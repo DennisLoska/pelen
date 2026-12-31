@@ -1,6 +1,7 @@
 import { createMemo, Show, type JSX } from "solid-js";
+import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconMaximize, IconPanelLeftOpen, IconPlus, IconX } from "../icons.js";
+import { IconMaximize, IconPanelLeftClose, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import {
   clampSidebarWidth,
@@ -65,7 +66,7 @@ export interface ChatSidebarProps extends ChatRendererProps {
   defaultPoppedOut?: boolean;
   /** Called with the next popped-out state whenever it changes. */
   onPoppedOutChange?: (poppedOut: boolean) => void;
-  /** Additional classes merged onto the `<aside>`. */
+  /** Additional classes merged onto the docked sidebar container. */
   class?: string;
   /** Sidebar content, typically a `ChatPanel variant="drawer"`. */
   children: JSX.Element;
@@ -78,6 +79,8 @@ const DEFAULT_STORAGE_KEY = "pelen-chat-width";
 const CHAT_INSET_PROP = "--pelen-chat-inset";
 const CHAT_WIDTH_PROP = "--pelen-chat-width";
 const CHAT_RESIZING_ATTR = "pelenChatResizing";
+const CHAT_POPUP_DEFAULT_CLASS =
+  "w-[var(--pelen-sidebar-popup-width,min(92vw,44rem))] h-[var(--pelen-sidebar-popup-height,min(84dvh,46rem))]";
 
 /**
  * Clamps a sidebar width (rounded to whole pixels) between `min` and
@@ -154,7 +157,7 @@ function ChatSidebarChrome(props: {
               variant="ghost"
               onClick={() => sidebar?.dock()}
             >
-              <IconPanelLeftOpen size={16} class="rotate-180" />
+              <IconPanelLeftClose size={16} class="rotate-180" />
             </IconButton>
           </Show>
           <Show when={props.onNewChat}>
@@ -176,14 +179,14 @@ function ChatSidebarChrome(props: {
 }
 
 /**
- * Renders the Chat Sidebar as a right-docked, horizontally resizable `<aside>` built on {@link Sidebar}.
+ * Renders the Chat Sidebar as a right-docked, horizontally resizable complementary landmark built on {@link Sidebar}.
  *
  * Supports two desktop modes: `"overlay"` (default) floats above the page with a shadow,
  * while `"push"` docks alongside page content with a crisp left border and publishes
  * `--pelen-chat-inset` on `document.documentElement` so {@link AppShell}, {@link Toaster},
  * and custom full-screen views shift left in sync on `>= 48rem` viewports (falling back
  * to a full-width overlay below `48rem`). Opt-in `popOut` enables pulling past `maxWidth`
- * to morph the sidebar into a centered floating window without losing chat state.
+ * to morph the sidebar into a centered floating dialog window without losing chat state.
  *
  * Descendant chat surfaces inherit its {@link ChatRendererProps}, including the
  * action handler and opt-in `showUsage` (default `false`), without duplicating the
@@ -234,11 +237,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
     return {
       ...userOpts,
       hideDockButton: true,
-      popupStyle: {
-        "--pelen-sidebar-popup-width": "min(92vw, 44rem)",
-        "--pelen-sidebar-popup-height": "min(84dvh, 46rem)",
-        ...userOpts.popupStyle,
-      },
+      popupClass: cn(CHAT_POPUP_DEFAULT_CLASS, userOpts.popupClass),
     };
   });
 

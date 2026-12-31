@@ -13,6 +13,7 @@ import {
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconGrip, IconPanelLeftClose, IconPanelLeftOpen } from "../icons.js";
+import { Button } from "../primitives/button.js";
 import { IconButton } from "../primitives/icon-button.js";
 
 /** Edge of the viewport or container to which {@link Sidebar} docks. */
@@ -43,8 +44,9 @@ export interface SidebarPopOutOptions {
   popupClass?: string;
   /**
    * Additional inline styles or CSS custom properties merged onto the popped-out surface
-   * (such as `--pelen-sidebar-popup-width`, `--pelen-sidebar-popup-max-width`,
-   * `--pelen-sidebar-popup-height`, `--pelen-sidebar-popup-max-height`, or `--pelen-sidebar-popup-radius`).
+   * (such as `--pelen-sidebar-popup-width`, `--pelen-sidebar-popup-min-width`,
+   * `--pelen-sidebar-popup-max-width`, `--pelen-sidebar-popup-height`,
+   * `--pelen-sidebar-popup-max-height`, or `--pelen-sidebar-popup-radius`).
    * @default undefined
    */
   popupStyle?: JSX.CSSProperties;
@@ -64,7 +66,7 @@ export interface SidebarPopOutOptions {
    */
   dockOnEscape?: boolean;
   /**
-   * Hides the built-in dock-back button in the popped-out surface.
+   * Hides the built-in dock-back header bar in the popped-out surface.
    * @default false
    */
   hideDockButton?: boolean;
@@ -184,9 +186,9 @@ export interface SidebarProps {
    * Defaults to `false` for `"inline"` mode and `true` for `"overlay"` / `"push"` when `onClose` is set.
    */
   closeOnEscape?: boolean;
-  /** Additional classes merged onto the sidebar container. */
+  /** Additional classes merged onto the docked sidebar container (use `popOut.popupClass` for popped-out styling). */
   class?: string;
-  /** Additional inline styles merged onto the sidebar container. */
+  /** Additional inline styles merged onto the docked sidebar container (use `popOut.popupStyle` for popped-out styling). */
   style?: JSX.CSSProperties;
   /** Sidebar content. */
   children: JSX.Element;
@@ -209,10 +211,182 @@ const MD_MEDIA_QUERY = "(min-width: 48rem)";
 const LG_MEDIA_QUERY = "(min-width: 64rem)";
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "iframe",
+  '[tabindex]:not([tabindex="-1"])',
+  '[contenteditable="true"]',
+].join(", ");
+
 const SidebarContext = createContext<SidebarContextValue | undefined>(undefined);
 
 const activeInsetsByVar = new Map<string, Map<symbol, string>>();
 const activeResizingByAttr = new Map<string, Set<symbol>>();
+const activeScrollLocks = new Set<symbol>();
+let savedBodyOverflow: string | undefined;
+
+interface ModalStackEntry {
+  token: symbol;
+  getEl: () => HTMLElement | undefined;
+  dockOnEscape: () => boolean;
+  dock: () => void;
+}
+
+interface OverlayStackEntry {
+  token: symbol;
+  onClose: () => void;
+}
+
+const poppedOutModalStack: ModalStackEntry[] = [];
+const dockedOverlayStack: OverlayStackEntry[] = [];
+let globalKeydownAttached = false;
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const candidates = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+  const result: HTMLElement[] = [];
+  for (const el of candidates) {
+    if (
+      el.getAttribute("aria-hidden") === "true" ||
+      el.hasAttribute("inert") ||
+      el.closest("[inert]") !== null ||
+      el.closest('[aria-hidden="true"]') !== null
+    ) {
+      continue;
+    }
+    result.push(el);
+  }
+  return result;
+}
+
+function handleGlobalKeyDown(e: KeyboardEvent): void {
+  if (e.key === "Tab" && poppedOutModalStack.length > 0) {
+    const top = poppedOutModalStack[poppedOutModalStack.length - 1];
+    const el = top?.getEl();
+    if (!el) {
+      return;
+    }
+    const focusables = getFocusableElements(el);
+    if (focusables.length === 0) {
+      e.preventDefault();
+      el.focus();
+      return;
+    }
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = el.ownerDocument.activeElement;
+    if (e.shiftKey) {
+      if (active === first || active === el || !el.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !el.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+    return;
+  }
+
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) {
+    return;
+  }
+
+  if (poppedOutModalStack.length > 0) {
+    const top = poppedOutModalStack[poppedOutModalStack.length - 1];
+    if (top && top.dockOnEscape()) {
+      e.preventDefault();
+      top.dock();
+    }
+    return;
+  }
+
+  if (dockedOverlayStack.length > 0) {
+    const top = dockedOverlayStack[dockedOverlayStack.length - 1];
+    if (top) {
+      e.preventDefault();
+      top.onClose();
+    }
+  }
+}
+
+function syncGlobalKeydown(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const needed = poppedOutModalStack.length > 0 || dockedOverlayStack.length > 0;
+  if (needed && !globalKeydownAttached) {
+    document.addEventListener("keydown", handleGlobalKeyDown);
+    globalKeydownAttached = true;
+  } else if (!needed && globalKeydownAttached) {
+    document.removeEventListener("keydown", handleGlobalKeyDown);
+    globalKeydownAttached = false;
+  }
+}
+
+function pushModalStack(entry: ModalStackEntry): void {
+  const existing = poppedOutModalStack.findIndex((item) => item.token === entry.token);
+  if (existing !== -1) {
+    poppedOutModalStack.splice(existing, 1);
+  }
+  poppedOutModalStack.push(entry);
+  syncGlobalKeydown();
+}
+
+function removeModalStack(token: symbol): void {
+  const idx = poppedOutModalStack.findIndex((item) => item.token === token);
+  if (idx !== -1) {
+    poppedOutModalStack.splice(idx, 1);
+    syncGlobalKeydown();
+  }
+}
+
+function pushOverlayStack(entry: OverlayStackEntry): void {
+  const existing = dockedOverlayStack.findIndex((item) => item.token === entry.token);
+  if (existing !== -1) {
+    dockedOverlayStack.splice(existing, 1);
+  }
+  dockedOverlayStack.push(entry);
+  syncGlobalKeydown();
+}
+
+function removeOverlayStack(token: symbol): void {
+  const idx = dockedOverlayStack.findIndex((item) => item.token === token);
+  if (idx !== -1) {
+    dockedOverlayStack.splice(idx, 1);
+    syncGlobalKeydown();
+  }
+}
+
+function lockBodyScroll(token: symbol): void {
+  if (typeof document === "undefined" || !document.body) {
+    return;
+  }
+  if (activeScrollLocks.has(token)) {
+    return;
+  }
+  if (activeScrollLocks.size === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  activeScrollLocks.add(token);
+}
+
+function unlockBodyScroll(token: symbol): void {
+  if (typeof document === "undefined" || !document.body) {
+    return;
+  }
+  if (!activeScrollLocks.delete(token)) {
+    return;
+  }
+  if (activeScrollLocks.size === 0) {
+    document.body.style.overflow = savedBodyOverflow ?? "";
+    savedBodyOverflow = undefined;
+  }
+}
 
 function syncInsetVar(varName: string): void {
   if (typeof document === "undefined") {
@@ -561,7 +735,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   const [internalPoppedOut, setInternalPoppedOut] = createSignal(Boolean(props.defaultPoppedOut));
   const [popOutProgress, setPopOutProgress] = createSignal(0);
   const [pullStretch, setPullStretch] = createSignal(0);
-  const [hasPoppedOutOnce, setHasPoppedOutOnce] = createSignal(Boolean(props.defaultPoppedOut));
+  const [hasPoppedOutOnce, setHasPoppedOutOnce] = createSignal(false);
+  const [isDragging, setIsDragging] = createSignal(false);
+  const [isWindowResizing, setIsWindowResizing] = createSignal(false);
 
   const bounds = createMemo(() =>
     resolveSidebarBounds(rawMinWidth(), rawMaxWidth(), viewportWidth(), maxViewportRatio()),
@@ -585,6 +761,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   const showCollapsedRail = createMemo(() => isCollapsed() && !isPoppedOut());
   const showSeparator = createMemo(() => resizable() && !isPoppedOut() && !showCollapsedRail());
   const showDockButton = createMemo(() => isPoppedOut() && !popOutOptions().hideDockButton);
+  const isActivelyResizing = createMemo(() => isDragging() || isWindowResizing());
 
   const isPushInsetActive = (): boolean =>
     Boolean(insetCssVar()) &&
@@ -612,22 +789,30 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
   let disposed = false;
   let asideEl: HTMLElement | undefined;
+  let separatorEl: HTMLElement | undefined;
   let stopDrag: (() => void) | undefined;
   let resizeSettleTimer: ReturnType<typeof setTimeout> | undefined;
   let activeFlipAnimation: Animation | undefined;
+  let restoreFlipTransition: (() => void) | undefined;
   let pendingFlipRect: DOMRect | undefined;
   let registeredInsetVar: string | undefined;
   let activeWindowResizeAttr: string | undefined;
+  let previouslyFocusedEl: HTMLElement | undefined;
+  let previouslyFocusedWasSeparator = false;
 
   const insetToken = Symbol("pelen-sidebar-inset");
   const dragResizeToken = Symbol("pelen-sidebar-drag-resize");
   const windowResizeToken = Symbol("pelen-sidebar-window-resize");
+  const modalStackToken = Symbol("pelen-sidebar-modal");
+  const overlayStackToken = Symbol("pelen-sidebar-overlay");
+  const scrollLockToken = Symbol("pelen-sidebar-scroll-lock");
 
   const clearWindowResize = (): void => {
     if (resizeSettleTimer !== undefined) {
       clearTimeout(resizeSettleTimer);
       resizeSettleTimer = undefined;
     }
+    setIsWindowResizing(false);
     if (activeWindowResizeAttr !== undefined) {
       deleteResizingEntry(activeWindowResizeAttr, windowResizeToken);
       activeWindowResizeAttr = undefined;
@@ -636,21 +821,43 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
   const cancelFlipAnimation = (): void => {
     if (activeFlipAnimation) {
+      const anim = activeFlipAnimation;
+      activeFlipAnimation = undefined;
       try {
-        activeFlipAnimation.cancel();
+        anim.cancel();
       } catch {
         // Ignore cancellation errors on finished or detached animations.
       }
-      activeFlipAnimation = undefined;
     }
+    restoreFlipTransition?.();
   };
 
   const captureRectForFlip = (): DOMRect | undefined => {
+    // Capture current visual rect BEFORE canceling any in-flight FLIP animation.
+    const rect =
+      asideEl && typeof asideEl.getBoundingClientRect === "function"
+        ? asideEl.getBoundingClientRect()
+        : undefined;
     cancelFlipAnimation();
-    if (!asideEl || typeof asideEl.getBoundingClientRect !== "function") {
-      return undefined;
+    return rect;
+  };
+
+  const rememberPrePopOutFocus = (): void => {
+    if (typeof document === "undefined") {
+      return;
     }
-    return asideEl.getBoundingClientRect();
+    const active = document.activeElement;
+    if (separatorEl && active === separatorEl) {
+      previouslyFocusedWasSeparator = true;
+      previouslyFocusedEl = undefined;
+      return;
+    }
+    previouslyFocusedWasSeparator = false;
+    if (active instanceof HTMLElement && active !== document.body) {
+      previouslyFocusedEl = active;
+    } else {
+      previouslyFocusedEl = undefined;
+    }
   };
 
   const setPoppedOutState = (next: boolean, preCapturedRect?: DOMRect): void => {
@@ -660,11 +867,23 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     if (next === isPoppedOut()) {
       return;
     }
-    pendingFlipRect = preCapturedRect ?? captureRectForFlip();
+    if (next) {
+      rememberPrePopOutFocus();
+    }
+    const captured = preCapturedRect ?? captureRectForFlip();
+    pendingFlipRect = captured;
     if (props.poppedOut === undefined) {
       setInternalPoppedOut(next);
     }
     props.onPoppedOutChange?.(next);
+    // If controlled `poppedOut` vetoes the update, drop the stale rect on the next microtask.
+    if (props.poppedOut !== undefined && captured !== undefined) {
+      queueMicrotask(() => {
+        if (pendingFlipRect === captured) {
+          pendingFlipRect = undefined;
+        }
+      });
+    }
   };
 
   const popOut = (): void => {
@@ -676,7 +895,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   };
 
   const setCollapsed = (next: boolean): void => {
-    if (!isCollapsible()) {
+    if (!isCollapsible() || next === isCollapsed()) {
       return;
     }
     if (props.collapsed === undefined) {
@@ -691,6 +910,27 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       props.onWidthChange?.(next);
     }),
   );
+
+  // Non-deferred sync so controlled or initial popped-out state never desyncs `hasPoppedOutOnce`.
+  createEffect(() => {
+    if (isPoppedOut()) {
+      setHasPoppedOutOnce(true);
+    }
+  });
+
+  // Reset internal popped-out state when `popOut` is disabled so re-enabling starts docked.
+  createEffect(() => {
+    if (!popOutEnabled()) {
+      setInternalPoppedOut(false);
+    }
+  });
+
+  // Cancel any active pointer drag if the separator disappears or viewport leaves desktop.
+  createEffect(() => {
+    if (!showSeparator() || !isDesktop()) {
+      stopDrag?.();
+    }
+  });
 
   createEffect(() => {
     if (typeof document === "undefined") {
@@ -707,6 +947,31 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     } else if (registeredInsetVar !== undefined) {
       deleteInsetEntry(registeredInsetVar, insetToken);
       registeredInsetVar = undefined;
+    }
+  });
+
+  // Coordinate background scroll lock and module-level modal/overlay Escape + Tab stacks.
+  createEffect(() => {
+    if (isOpen() && isPoppedOut()) {
+      lockBodyScroll(scrollLockToken);
+      removeOverlayStack(overlayStackToken);
+      pushModalStack({
+        token: modalStackToken,
+        getEl: () => asideEl,
+        dockOnEscape: () => popOutOptions().dockOnEscape,
+        dock,
+      });
+      return;
+    }
+    unlockBodyScroll(scrollLockToken);
+    removeModalStack(modalStackToken);
+    if (isOpen() && shouldCloseOnEscape()) {
+      pushOverlayStack({
+        token: overlayStackToken,
+        onClose: () => props.onClose?.(),
+      });
+    } else {
+      removeOverlayStack(overlayStackToken);
     }
   });
 
@@ -733,28 +998,37 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     ),
   );
 
-  // Run FLIP morph animation when poppedOut toggles while mounted.
+  // Run FLIP morph animation and focus management when poppedOut toggles while mounted.
   createEffect(
     on(
       isPoppedOut,
       (nowPoppedOut) => {
         if (nowPoppedOut) {
-          setHasPoppedOutOnce(true);
+          if (previouslyFocusedEl === undefined && !previouslyFocusedWasSeparator) {
+            rememberPrePopOutFocus();
+          }
           stopDrag?.();
           setPopOutProgress(0);
           setPullStretch(0);
         }
+
         const firstRect = pendingFlipRect;
         pendingFlipRect = undefined;
+        const el = asideEl;
 
         if (
-          asideEl &&
+          el &&
           firstRect &&
-          typeof asideEl.animate === "function" &&
-          typeof asideEl.getBoundingClientRect === "function" &&
+          typeof el.animate === "function" &&
+          typeof el.getBoundingClientRect === "function" &&
           !prefersReducedMotion()
         ) {
-          const lastRect = asideEl.getBoundingClientRect();
+          // Suppress CSS width transitions before measuring `lastRect` so dock-back measures the final rect.
+          const prevTransition = el.style.transition;
+          el.style.transition = "none";
+          const lastRect = el.getBoundingClientRect();
+          let startedAnimation = false;
+
           if (
             firstRect.width > 0 &&
             firstRect.height > 0 &&
@@ -769,8 +1043,24 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             const sy = firstRect.height / lastRect.height;
 
             cancelFlipAnimation();
+            el.style.transition = "none";
+            let restored = false;
+            const restoreTransition = (): void => {
+              if (restored) {
+                return;
+              }
+              restored = true;
+              if (el.style.transition === "none") {
+                el.style.transition = prevTransition;
+              }
+              if (restoreFlipTransition === restoreTransition) {
+                restoreFlipTransition = undefined;
+              }
+            };
+            restoreFlipTransition = restoreTransition;
+
             try {
-              activeFlipAnimation = asideEl.animate(
+              const anim = el.animate(
                 [
                   {
                     transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
@@ -789,8 +1079,34 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                   fill: "none",
                 },
               );
+              activeFlipAnimation = anim;
+              startedAnimation = true;
+              anim.onfinish = () => {
+                if (activeFlipAnimation === anim) {
+                  activeFlipAnimation = undefined;
+                }
+                restoreTransition();
+              };
+              anim.oncancel = () => {
+                if (activeFlipAnimation === anim) {
+                  activeFlipAnimation = undefined;
+                }
+                restoreTransition();
+              };
             } catch {
-              // Ignore animation errors in synthetic environments.
+              restoreTransition();
+            }
+          }
+
+          if (!startedAnimation) {
+            if (typeof requestAnimationFrame === "function") {
+              requestAnimationFrame(() => {
+                if (el.style.transition === "none") {
+                  el.style.transition = prevTransition;
+                }
+              });
+            } else {
+              el.style.transition = prevTransition;
             }
           }
         }
@@ -807,6 +1123,33 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               asideEl.focus();
             }
           });
+        } else {
+          const savedEl = previouslyFocusedEl;
+          const restoreSep = previouslyFocusedWasSeparator;
+          previouslyFocusedEl = undefined;
+          previouslyFocusedWasSeparator = false;
+          queueMicrotask(() => {
+            if (!isOpen() || isPoppedOut() || disposed || !asideEl) {
+              return;
+            }
+            const doc = asideEl.ownerDocument;
+            const active = doc.activeElement;
+            const focusLostOrOnContainer =
+              active === null ||
+              active === doc.body ||
+              active === asideEl ||
+              !asideEl.contains(active);
+            if (!focusLostOrOnContainer) {
+              return;
+            }
+            if (restoreSep && separatorEl && separatorEl.isConnected) {
+              separatorEl.focus();
+            } else if (savedEl && savedEl.isConnected && savedEl !== doc.body) {
+              savedEl.focus();
+            } else {
+              asideEl.focus();
+            }
+          });
         }
       },
       { defer: true },
@@ -815,6 +1158,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
   if (typeof window !== "undefined") {
     const onResize = (): void => {
+      stopDrag?.();
       const prevWidth = clampedWidth();
       setViewportWidth(window.innerWidth);
       if (isOpen() && !isPoppedOut() && clampedWidth() !== prevWidth) {
@@ -823,12 +1167,14 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           deleteResizingEntry(activeWindowResizeAttr, windowResizeToken);
         }
         activeWindowResizeAttr = attr;
+        setIsWindowResizing(true);
         addResizingEntry(attr, windowResizeToken);
         if (resizeSettleTimer !== undefined) {
           clearTimeout(resizeSettleTimer);
         }
         resizeSettleTimer = setTimeout(() => {
           resizeSettleTimer = undefined;
+          setIsWindowResizing(false);
           if (activeWindowResizeAttr !== undefined) {
             deleteResizingEntry(activeWindowResizeAttr, windowResizeToken);
             activeWindowResizeAttr = undefined;
@@ -848,55 +1194,49 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     stopDrag?.();
     cancelFlipAnimation();
     clearWindowResize();
+    unlockBodyScroll(scrollLockToken);
+    removeModalStack(modalStackToken);
+    removeOverlayStack(overlayStackToken);
     if (registeredInsetVar !== undefined) {
       deleteInsetEntry(registeredInsetVar, insetToken);
       registeredInsetVar = undefined;
     }
+    asideEl = undefined;
+    separatorEl = undefined;
   });
 
-  createEffect(() => {
-    if (!isOpen()) {
-      stopDrag?.();
-      cancelFlipAnimation();
-      clearWindowResize();
-      setPopOutProgress(0);
-      setPullStretch(0);
-      setHasPoppedOutOnce(Boolean(props.defaultPoppedOut));
-      return;
-    }
-    if (props.autoFocus) {
-      queueMicrotask(() => {
-        if (
-          isOpen() &&
-          !disposed &&
-          asideEl &&
-          !asideEl.contains(asideEl.ownerDocument.activeElement)
-        ) {
-          asideEl.focus();
-        }
-      });
-    }
-    if (typeof document === "undefined") {
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) {
-        return;
-      }
-      if (isPoppedOut()) {
-        if (popOutOptions().dockOnEscape) {
-          e.preventDefault();
-          dock();
+  createEffect(
+    on(isOpen, (open, prevOpen) => {
+      if (!open) {
+        stopDrag?.();
+        cancelFlipAnimation();
+        clearWindowResize();
+        setPopOutProgress(0);
+        setPullStretch(0);
+        asideEl = undefined;
+        separatorEl = undefined;
+        previouslyFocusedEl = undefined;
+        previouslyFocusedWasSeparator = false;
+        if (prevOpen) {
+          setInternalPoppedOut(false);
+          setHasPoppedOutOnce(false);
         }
         return;
       }
-      if (shouldCloseOnEscape()) {
-        props.onClose?.();
+      if (props.autoFocus) {
+        queueMicrotask(() => {
+          if (
+            isOpen() &&
+            !disposed &&
+            asideEl &&
+            !asideEl.contains(asideEl.ownerDocument.activeElement)
+          ) {
+            asideEl.focus();
+          }
+        });
       }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
-  });
+    }),
+  );
 
   const onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 || stopDrag !== undefined || typeof window === "undefined") {
@@ -909,6 +1249,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     const startWidth = clampedWidth();
     const dragSide = side();
     const dragResizeAttr = resizingDataAttr();
+    setIsDragging(true);
     addResizingEntry(dragResizeAttr, dragResizeToken);
     try {
       handle.setPointerCapture?.(activePointerId);
@@ -921,6 +1262,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       handle.removeEventListener("lostpointercapture", onLostCapture);
+      setIsDragging(false);
       deleteResizingEntry(dragResizeAttr, dragResizeToken);
       setPopOutProgress(0);
       setPullStretch(0);
@@ -1034,11 +1376,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         if (!popOutEnabled()) {
           return;
         }
-        if (isPoppedOut()) {
-          dock();
-        } else {
-          popOut();
-        }
+        popOut();
         break;
       default:
         return;
@@ -1072,12 +1410,12 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     const isChatVar = widthCssVar() === CHAT_WIDTH_CSS_VAR;
     if (desktopBreakpoint() === "lg") {
       return isChatVar
-        ? "lg:w-[var(--pelen-chat-width)] lg:transition-[width] lg:duration-[var(--pelen-chat-transition-duration,200ms)] lg:ease-[var(--ease-out-expo)]"
-        : "lg:w-[var(--pelen-sidebar-width)] lg:transition-[width] lg:duration-[var(--pelen-sidebar-transition-duration,200ms)] lg:ease-[var(--ease-out-expo)]";
+        ? "lg:w-[var(--pelen-chat-width)] lg:transition-[width] lg:duration-[var(--pelen-chat-transition-duration,200ms)] lg:ease-[var(--ease-out-expo)] data-[resizing]:transition-none motion-reduce:transition-none"
+        : "lg:w-[var(--pelen-sidebar-width)] lg:transition-[width] lg:duration-[var(--pelen-sidebar-transition-duration,200ms)] lg:ease-[var(--ease-out-expo)] data-[resizing]:transition-none motion-reduce:transition-none";
     }
     return isChatVar
-      ? "md:w-[var(--pelen-chat-width)] md:transition-[width] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]"
-      : "md:w-[var(--pelen-sidebar-width)] md:transition-[width] md:duration-[var(--pelen-sidebar-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]";
+      ? "md:w-[var(--pelen-chat-width)] md:transition-[width] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)] data-[resizing]:transition-none motion-reduce:transition-none"
+      : "md:w-[var(--pelen-sidebar-width)] md:transition-[width] md:duration-[var(--pelen-sidebar-transition-duration,200ms)] md:ease-[var(--ease-out-expo)] data-[resizing]:transition-none motion-reduce:transition-none";
   };
 
   const dockedAsideClass = (): string => {
@@ -1088,9 +1426,10 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
     if (currentMode === "inline") {
       return cn(
-        "group/sidebar relative flex shrink-0 flex-col bg-background outline-none",
+        "group/sidebar relative flex flex-col bg-background outline-none",
+        isLg ? "lg:shrink-0" : "md:shrink-0",
         borderClass,
-        showCollapsedRail() ? "w-11" : "w-full",
+        showCollapsedRail() ? "w-11 shrink-0" : "w-full",
         desktopWidthClass(),
         props.class,
       );
@@ -1099,8 +1438,8 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     const slideAnim = hasPoppedOutOnce()
       ? undefined
       : currentSide === "left"
-        ? "animate-[pelen-slide-in-left_200ms_var(--ease-out-expo)]"
-        : "animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)]";
+        ? "animate-[pelen-slide-in-left_200ms_var(--ease-out-expo)] motion-reduce:animate-none"
+        : "animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)] motion-reduce:animate-none";
 
     const shadowClass =
       currentMode === "push"
@@ -1123,17 +1462,13 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
   const poppedOutAsideClass = (): string =>
     cn(
-      "group/sidebar fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden border border-border bg-background shadow-2xl ring-1 ring-border/60 outline-none w-[var(--pelen-sidebar-popup-width,auto)] min-w-[var(--pelen-sidebar-popup-min-width,min(92vw,24rem))] max-w-[var(--pelen-sidebar-popup-max-width,min(92vw,56rem))] h-[var(--pelen-sidebar-popup-height,auto)] max-h-[var(--pelen-sidebar-popup-max-height,min(86dvh,48rem))] rounded-[var(--pelen-sidebar-popup-radius,var(--radius-xl,0.75rem))]",
-      props.class,
+      "group/sidebar fixed inset-0 z-[51] m-auto flex flex-col overflow-hidden border border-border bg-background shadow-2xl ring-1 ring-border/60 outline-none w-[var(--pelen-sidebar-popup-width,fit-content)] min-w-[var(--pelen-sidebar-popup-min-width,min(92vw,24rem))] max-w-[var(--pelen-sidebar-popup-max-width,min(92vw,56rem))] h-[var(--pelen-sidebar-popup-height,fit-content)] max-h-[var(--pelen-sidebar-popup-max-height,min(86dvh,48rem))] rounded-[var(--pelen-sidebar-popup-radius,var(--radius-xl,0.75rem))]",
       popOutOptions().popupClass,
     );
 
-  const asideStyle = (): JSX.CSSProperties => {
+  const asideStyle = (): JSX.CSSProperties | undefined => {
     if (isPoppedOut()) {
-      return {
-        ...props.style,
-        ...popOutOptions().popupStyle,
-      };
+      return popOutOptions().popupStyle;
     }
     const cssVar = widthCssVar();
     const next: JSX.CSSProperties = {
@@ -1154,7 +1489,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     return next;
   };
 
-  const isPulling = (): boolean => pullStretch() > 0 && !isPoppedOut();
+  const isPulling = (): boolean => popOutProgress() > 0 && !isPoppedOut();
   const isArmed = (): boolean => isPulling() && popOutProgress() >= 0.85;
 
   const ariaLabel = (): string | undefined =>
@@ -1169,7 +1504,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       >
         <Show
           when={side() === "left"}
-          fallback={<IconPanelLeftClose size={16} />}
+          fallback={<IconPanelLeftOpen size={16} class="rotate-180" />}
         >
           <IconPanelLeftOpen size={16} />
         </Show>
@@ -1186,7 +1521,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             aria-hidden="true"
             onClick={onBackdropClick}
             class={cn(
-              "fixed inset-0 z-50 bg-background/60 backdrop-blur-sm animate-[pelen-fade-in_180ms_ease-out]",
+              "fixed inset-0 z-50 bg-background/60 backdrop-blur-sm animate-[pelen-fade-in_180ms_ease-out] motion-reduce:animate-none",
               popOutOptions().backdropClass,
             )}
           />
@@ -1200,6 +1535,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           data-side={side()}
           data-mode={mode()}
           data-collapsed={showCollapsedRail() ? "true" : undefined}
+          data-resizing={isActivelyResizing() ? "true" : undefined}
           data-popped-out={isPoppedOut() ? "true" : undefined}
           data-popout-pulling={isPulling() ? "true" : undefined}
           data-popout-armed={isArmed() ? "true" : undefined}
@@ -1209,18 +1545,20 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         >
           <Show when={showSeparator()}>
             <div
+              ref={(el) => (separatorEl = el)}
               role="separator"
               aria-label={props.resizeLabel ?? t().resizeSidebar}
               aria-orientation="vertical"
               aria-valuemin={normalizedMin()}
               aria-valuemax={maxAllowed()}
               aria-valuenow={clampedWidth()}
+              aria-keyshortcuts={popOutEnabled() ? "Enter Space" : undefined}
               tabindex={0}
               onPointerDown={onPointerDown}
               onKeyDown={onSeparatorKeyDown}
               onDblClick={() => commitWidth(defaultWidth())}
               class={cn(
-                "group absolute inset-y-0 z-10 hidden w-2 cursor-col-resize touch-none select-none items-center justify-center transition-colors hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none",
+                "group absolute inset-y-0 z-10 hidden w-2 cursor-col-resize touch-none select-none items-center justify-center transition-colors hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none motion-reduce:transition-none",
                 desktopBreakpoint() === "lg" ? "lg:flex" : "md:flex",
                 side() === "left" ? "right-0 translate-x-1/2" : "left-0 -translate-x-1/2",
                 isPulling() &&
@@ -1232,7 +1570,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               <IconGrip
                 size={14}
                 class={cn(
-                  "text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground",
+                  "text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground motion-reduce:transition-none",
                   isPulling() && "text-primary",
                 )}
               />
@@ -1244,7 +1582,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               aria-hidden="true"
               data-sidebar-popout-indicator=""
               class={cn(
-                "pointer-events-none absolute top-1/2 z-20 flex -translate-y-1/2 select-none items-center gap-2 rounded-full border border-primary/40 bg-background/95 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg backdrop-blur-sm transition-transform",
+                "pointer-events-none absolute top-1/2 z-20 flex -translate-y-1/2 select-none items-center gap-2 rounded-full border border-primary/40 bg-background/95 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg backdrop-blur-sm transition-transform motion-reduce:transition-none",
                 side() === "left" ? "right-3" : "left-3",
                 isArmed() && "scale-105 border-primary bg-primary text-primary-foreground",
               )}
@@ -1260,7 +1598,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               >
                 <span
                   class={cn(
-                    "block h-full rounded-full transition-[width] duration-75",
+                    "block h-full rounded-full transition-[width] duration-75 motion-reduce:transition-none",
                     isArmed() ? "bg-primary-foreground" : "bg-primary",
                   )}
                   style={{ width: `${Math.round(popOutProgress() * 100)}%` }}
@@ -1270,21 +1608,31 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           </Show>
 
           <Show when={showDockButton()}>
-            <button
-              type="button"
-              data-sidebar-dock-button=""
-              aria-label={t().dockSidebar}
-              onClick={dock}
-              class="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 rounded-md border border-border bg-background/90 px-2 py-1 text-xs font-medium text-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <div
+              data-sidebar-popup-header=""
+              class="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/30 px-3 py-1.5"
             >
-              <Show
-                when={side() === "left"}
-                fallback={<IconPanelLeftOpen size={14} class="rotate-180" />}
-              >
-                <IconPanelLeftClose size={14} />
+              <Show when={props.label} fallback={<span />}>
+                <span class="truncate text-xs font-medium text-muted-foreground">{props.label}</span>
               </Show>
-              <span>{t().dockSidebar}</span>
-            </button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-sidebar-dock-button=""
+                aria-label={t().dockSidebar}
+                onClick={dock}
+                class="h-8 gap-1.5 px-2 text-xs"
+              >
+                <Show
+                  when={side() === "left"}
+                  fallback={<IconPanelLeftClose size={14} class="rotate-180" />}
+                >
+                  <IconPanelLeftClose size={14} />
+                </Show>
+                <span>{t().dockSidebar}</span>
+              </Button>
+            </div>
           </Show>
 
           <Show when={showCollapsedRail()} fallback={props.children}>
