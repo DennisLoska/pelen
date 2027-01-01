@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createRoot } from "solid-js";
+import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type {
   UsageClient,
@@ -11,8 +12,29 @@ import type {
   UsageSnapshotTotals,
 } from "../../src/chat/index.js";
 import { createUsageCost } from "../../src/ui/ai/create-usage-cost.js";
-import { UsageCostPanel } from "../../src/ui/ai/usage-cost-panel.js";
-import * as kitUi from "../../src/ui/index.js";
+import {
+  UsageAlert,
+  UsageBreakdown,
+  UsageBudget,
+  UsageRangeSelect,
+  UsageSummary,
+  type UsageCostController,
+} from "../../src/ui/index.js";
+
+/** A usage page that puts all blocks together, as an app does. */
+function UsagePage(props: { client?: UsageClient; controller?: UsageCostController }) {
+  const usage = props.controller ?? createUsageCost({ client: props.client });
+  return (
+    <>
+      <UsageRangeSelect usage={usage} />
+      <button onClick={() => void usage.refresh()}>Refresh</button>
+      <UsageAlert usage={usage} />
+      <UsageSummary usage={usage} />
+      <UsageBudget usage={usage} />
+      <UsageBreakdown usage={usage} />
+    </>
+  );
+}
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 
@@ -69,15 +91,15 @@ function budgetSnapshot(options: {
 
 async function renderComplete() {
   const fake = clientReturning(completeSnapshot);
-  const view = render(() => <UsageCostPanel client={fake.client} />);
+  const view = render(() => <UsagePage client={fake.client} />);
   await screen.findByText("$12.48");
   return { ...view, ...fake };
 }
 
-describe("UsageCostPanel states", () => {
+describe("usage blocks states", () => {
   it("renders a loading state with a live status region", async () => {
     const client: UsageClient = { get: vi.fn(() => new Promise<UsageSnapshot>(() => {})) };
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
 
     await waitFor(() => {
       const busy = container.querySelector('[aria-busy="true"]');
@@ -99,7 +121,7 @@ describe("UsageCostPanel states", () => {
       },
     };
     const { client } = clientReturning(empty);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
 
     await waitFor(() => expect(container.textContent).toMatch(/no (usage|requests|activity)/i));
     expect(container.textContent).not.toContain("Across retained usage");
@@ -119,7 +141,7 @@ describe("UsageCostPanel states", () => {
       },
     };
     const { client } = clientReturning(emptyTruncated);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
 
     await waitFor(() => expect(container.textContent).toMatch(/no (usage|requests|activity)/i));
     expect(container.textContent).toContain("History truncated");
@@ -153,7 +175,7 @@ describe("UsageCostPanel states", () => {
       byProvider: [row("openai", { estimatedCostUsd: 10.5 })],
     };
     const { client } = clientReturning(report);
-    render(() => <UsageCostPanel client={client} />);
+    render(() => <UsagePage client={client} />);
     await screen.findByText("$12.48");
 
     expect(screen.getByRole("tab", { name: "Providers" })).toBeInTheDocument();
@@ -165,7 +187,7 @@ describe("UsageCostPanel states", () => {
   it("discloses unavailable breakdowns for a legacy aggregate-only report", async () => {
     const legacy: UsageSnapshot = { generatedAt: NOW, query: {}, totals: totals() };
     const { client } = clientReturning(legacy);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
     await screen.findByText("$12.48");
 
     expect(screen.queryByRole("tablist")).toBeNull();
@@ -180,7 +202,7 @@ describe("UsageCostPanel states", () => {
       totals: totals({ unpricedRequests: 3, unreportedRequests: 2 }),
     };
     const { client } = clientReturning(incomplete);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
     await screen.findByText("$12.48");
 
     expect(container.textContent).toMatch(/unpriced/i);
@@ -195,7 +217,7 @@ describe("UsageCostPanel states", () => {
         throw new Error("offline");
       }),
     };
-    render(() => <UsageCostPanel client={client} />);
+    render(() => <UsagePage client={client} />);
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/offline/);
@@ -210,7 +232,7 @@ describe("UsageCostPanel states", () => {
       if (attempt === 1) return completeSnapshot;
       throw new Error("offline");
     });
-    const { container } = render(() => <UsageCostPanel client={{ get }} />);
+    const { container } = render(() => <UsagePage client={{ get }} />);
 
     await screen.findByText("$12.48");
     await user.click(screen.getByRole("button", { name: /refresh/i }));
@@ -221,7 +243,7 @@ describe("UsageCostPanel states", () => {
   });
 });
 
-describe("UsageCostPanel interactions", () => {
+describe("usage blocks interactions", () => {
   it("switches ranges, sends preset since bounds and omits until", async () => {
     const user = userEvent.setup();
     let attempt = 0;
@@ -230,7 +252,7 @@ describe("UsageCostPanel interactions", () => {
       const cost = attempt === 1 ? 12.48 : attempt === 2 ? 1.25 : 2.75;
       return { ...completeSnapshot, query: query ?? {}, totals: totals({ estimatedCostUsd: cost }) };
     });
-    render(() => <UsageCostPanel client={{ get }} />);
+    render(() => <UsagePage client={{ get }} />);
 
     await screen.findByText("$12.48");
     const range = screen.getByRole("combobox", { name: /range/i });
@@ -252,7 +274,7 @@ describe("UsageCostPanel interactions", () => {
   it("refreshes on demand and announces status in a live region", async () => {
     const user = userEvent.setup();
     const { client, get } = clientReturning(completeSnapshot);
-    render(() => <UsageCostPanel client={client} />);
+    render(() => <UsagePage client={client} />);
     await screen.findByText("$12.48");
     expect(get).toHaveBeenCalledTimes(1);
 
@@ -293,11 +315,9 @@ describe("UsageCostPanel interactions", () => {
     await controller.refresh();
     expect(client.get).toHaveBeenCalledTimes(1);
 
-    const other = clientReturning(completeSnapshot);
-    render(() => <UsageCostPanel controller={controller} client={other.client} />);
+    render(() => <UsagePage controller={controller} />);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(other.get).not.toHaveBeenCalled();
     expect(client.get).toHaveBeenCalledTimes(1);
     expect(screen.getByText("$12.48")).toBeInTheDocument();
     dispose();
@@ -309,14 +329,14 @@ describe("UsageCostPanel interactions", () => {
       totals: totals({ cachedInputTokens: undefined }),
     };
     const { client } = clientReturning(missing);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
     await screen.findByText("$12.48");
 
     expect(container.textContent).toContain("\u2014");
   });
 });
 
-describe("UsageCostPanel budgets", () => {
+describe("usage blocks budgets", () => {
   it("shows warn-mode caps with the retained-usage label and clamped percentages", async () => {
     const report = budgetSnapshot({
       mode: "warn",
@@ -326,7 +346,7 @@ describe("UsageCostPanel budgets", () => {
       ],
     });
     const { client } = clientReturning(report);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
 
     await screen.findByText("Across retained usage");
     expect(screen.getAllByText("Warn only").length).toBeGreaterThan(0);
@@ -341,7 +361,7 @@ describe("UsageCostPanel budgets", () => {
       total: { spentUsd: 5, capUsd: 20, utilization: 0.25, exceeded: false, blocked: false },
     });
     const { client } = clientReturning(report);
-    render(() => <UsageCostPanel client={client} />);
+    render(() => <UsagePage client={client} />);
 
     await screen.findByText("Across retained usage");
     expect(screen.getAllByText("Enforcing").length).toBeGreaterThan(0);
@@ -354,7 +374,7 @@ describe("UsageCostPanel budgets", () => {
       total: { spentUsd: 15, capUsd: 10, utilization: 1.5, exceeded: true, blocked: false },
     });
     const { client } = clientReturning(report);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
 
     await screen.findByText("Across retained usage");
     expect(screen.getAllByText("Exceeded").length).toBeGreaterThan(0);
@@ -371,7 +391,7 @@ describe("UsageCostPanel budgets", () => {
       total: { spentUsd: 15, capUsd: 10, utilization: 1.5, exceeded: true, blocked: true },
     });
     const { client } = clientReturning(report);
-    render(() => <UsageCostPanel client={client} />);
+    render(() => <UsagePage client={client} />);
 
     await screen.findByText("Across retained usage");
     expect(screen.getAllByText("Blocked").length).toBeGreaterThan(0);
@@ -383,7 +403,7 @@ describe("UsageCostPanel budgets", () => {
       total: { spentUsd: 0, capUsd: 0, exceeded: false, blocked: false },
     });
     const { client } = clientReturning(report);
-    const { container } = render(() => <UsageCostPanel client={client} />);
+    const { container } = render(() => <UsagePage client={client} />);
 
     await screen.findByText("Across retained usage");
     expect(container.textContent).not.toMatch(/NaN|Infinity/);
@@ -391,9 +411,48 @@ describe("UsageCostPanel budgets", () => {
   });
 });
 
-describe("UsageCostPanel public exports", () => {
-  it("exports the panel and controller from the ui entry point", () => {
-    expect(typeof kitUi.UsageCostPanel).toBe("function");
-    expect(typeof kitUi.createUsageCost).toBe("function");
+describe("single usage blocks", () => {
+  it("loads once for all blocks, and a block alone loads too", async () => {
+    const page = clientReturning(completeSnapshot);
+    const { unmount } = render(() => <UsagePage client={page.client} />);
+    await screen.findByText("$12.48");
+    expect(page.get).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const alone = clientReturning(completeSnapshot);
+    render(() => <UsageBreakdown usage={createUsageCost({ client: alone.client })} />);
+    expect(await screen.findByRole("tab", { name: "Providers" })).toBeInTheDocument();
+    expect(alone.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry by itself after a failed load, and says so in every block", async () => {
+    const get = vi.fn(async () => { throw new Error("offline"); });
+    render(() => <UsagePage client={{ get }} />);
+    await screen.findByRole("alert");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(get).toHaveBeenCalledTimes(1);
+    for (const name of ["Usage & cost", "Budget", "Breakdown"]) {
+      expect(screen.getByRole("group", { name })).toHaveTextContent("Could not load usage");
+    }
+  });
+
+  it("says that no budget is set", async () => {
+    render(() => <UsageBudget usage={createUsageCost({ client: clientReturning(completeSnapshot).client })} />);
+    expect(await screen.findByText("No budget is set.")).toBeInTheDocument();
+  });
+
+  it("keeps the chosen breakdown tab in another time range", async () => {
+    const user = userEvent.setup();
+    render(() => <UsagePage client={clientReturning(completeSnapshot).client} />);
+    await user.click(await screen.findByRole("tab", { name: "Models" }));
+    await user.click(screen.getByRole("combobox", { name: /range/i }));
+    await user.click(await screen.findByRole("option", { name: "All time" }));
+    expect(await screen.findByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(() => <UsagePage client={clientReturning(completeSnapshot).client} />);
+    await screen.findByText("$12.48");
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

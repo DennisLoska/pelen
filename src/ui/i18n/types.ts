@@ -419,13 +419,11 @@ export interface PelenUiAiSettingsMessages {
   readonly useLatestLadder: string;
 }
 
-/** Localized copy for {@link UsageCostPanel} and {@link CostBadge}. */
+/** Localized copy for the usage blocks, such as {@link UsageSummary}, and for {@link CostBadge}. */
 export interface PelenUiUsageMessages {
-  /** Heading of {@link UsageCostPanel}. */
+  /** Accessible name of {@link UsageSummary}. */
   readonly title: string;
-  /** Subtitle of {@link UsageCostPanel}. */
-  readonly description: string;
-  /** Accessible label for the time-range select in {@link UsageCostPanel}. */
+  /** Accessible label for the time ranges in {@link UsageRangeSelect}. */
   readonly timeRangeLabel: string;
   /** Time-range option label for `"24h"`. */
   readonly range24h: string;
@@ -435,10 +433,6 @@ export interface PelenUiUsageMessages {
   readonly range30d: string;
   /** Time-range option label for `"all"`. */
   readonly rangeAll: string;
-  /** Refresh button label in {@link UsageCostPanel}. */
-  readonly refresh: string;
-  /** Spinner label while refreshing usage data. */
-  readonly refreshing: string;
   /** Alert title when loading usage fails. */
   readonly loadErrorTitle: string;
   /** Retry button label in usage error alerts. */
@@ -471,6 +465,8 @@ export interface PelenUiUsageMessages {
   readonly budgetTitle: string;
   /** Card description for the budget section. */
   readonly budgetDescription: string;
+  /** Shown by {@link UsageBudget} when no budget is configured. */
+  readonly budgetNone: string;
   /** Badge label when budget mode is `"warn"`. */
   readonly budgetWarnOnly: string;
   /** Badge label when budget mode is `"enforce"`. */
@@ -485,8 +481,6 @@ export interface PelenUiUsageMessages {
   readonly budgetUtilizationAria: (label: string) => string;
   /** Card title for the breakdown tables section. */
   readonly breakdownTitle: string;
-  /** Card description for the breakdown tables section. */
-  readonly breakdownDescription: string;
   /** Fallback text when the ledger only provides aggregate totals. */
   readonly breakdownUnavailable: string;
   /** Fallback text when a breakdown tab has zero rows. */
@@ -797,12 +791,8 @@ export interface PelenUiEvalMessages {
   readonly resetParameterToDefault: (label: string) => string;
 }
 
-/** Localized copy for {@link VoiceSettingsCard}. */
+/** Localized copy for the voice blocks, such as {@link VoiceModeSelect} and {@link VadSettings}. */
 export interface PelenUiVoiceMessages {
-  /** Card title for {@link VoiceSettingsCard}. */
-  readonly title: string;
-  /** Card description for {@link VoiceSettingsCard}. */
-  readonly description: string;
   /** Accessible label for the 3-mode voice selector. */
   readonly modeSelectorLabel: string;
   /** Mode label for Browser Web Speech API. */
@@ -867,10 +857,6 @@ export interface PelenUiVoiceMessages {
   readonly installingLanguagePack: string;
   /** Helper note shown when the browser lacks Chrome on-device SODA APIs. */
   readonly onDeviceUnsupportedNote: string;
-  /** Empty-state heading when server-side voice settings are absent. */
-  readonly providerNotConfiguredTitle: string;
-  /** Empty-state description when server-side voice settings are absent. */
-  readonly providerNotConfiguredDescription: string;
   /** Badge marking a provider's default STT model. */
   readonly defaultModelBadge: string;
   /** Section heading for WebGPU/WASM runtime readiness in Option 3. */
@@ -907,7 +893,7 @@ export interface PelenUiVoiceMessages {
   readonly englishBadge: string;
   /** Error alert title when a local model download or cache operation fails. */
   readonly localActionErrorTitle: string;
-  /** Section heading for Voice Activity Detection (VAD) controls in {@link VoiceSettingsCard}. */
+  /** Accessible name of {@link VadSettings}. */
   readonly vadSectionTitle: string;
   /** Switch label to enable or disable continuous Voice Activity Detection (VAD). */
   readonly vadEnabledLabel: string;
@@ -939,12 +925,10 @@ export interface PelenUiVoiceMessages {
   readonly vadShortcutNone: string;
 }
 
-/** Localized copy for {@link ChatSettingsPanel}. */
+/** Localized copy for {@link ChatPreferences}. */
 export interface PelenUiChatSettingsMessages {
-  /** Card title for {@link ChatSettingsPanel}. */
+  /** Accessible name of {@link ChatPreferences}. */
   readonly title: string;
-  /** Card description for {@link ChatSettingsPanel}. */
-  readonly description: string;
   /** Switch label for showing the floating chat launcher button. */
   readonly floatingButtonLabel: string;
   /** Helper description for the floating chat button toggle. */
@@ -1039,13 +1023,13 @@ export interface PelenUiMessages {
   readonly shell: PelenUiShellMessages;
   /** Copy for chat components. */
   readonly chat: PelenUiChatMessages;
-  /** Copy for {@link ChatSettingsPanel}. */
+  /** Copy for {@link ChatPreferences}. */
   readonly chatSettings: PelenUiChatSettingsMessages;
   /** Copy for AI Settings components. */
   readonly aiSettings: PelenUiAiSettingsMessages;
   /** Copy for the blocks of one AI Capability. */
   readonly aiCapabilities: PelenUiAiCapabilityMessages;
-  /** Copy for {@link VoiceSettingsCard}. */
+  /** Copy for the voice blocks, such as {@link VoiceModeSelect}. */
   readonly voice: PelenUiVoiceMessages;
   /** Copy for usage and cost components. */
   readonly usage: PelenUiUsageMessages;

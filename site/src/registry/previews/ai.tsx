@@ -11,10 +11,14 @@ import {
   ModelManager,
   ModelPicker,
   ProviderStatusList,
-  UsageCostPanel,
-  VoiceSettingsCard,
+  UsageAlert,
+  UsageBreakdown,
+  UsageBudget,
+  UsageRangeSelect,
+  UsageSummary,
   createAiSettings,
-  createMemoryModelStore,
+  createUsageCost,
+  type UsageCostController,
 } from "@pelen/kit/ui";
 import type { AiCapability, UsageClient, UsageSnapshot } from "@pelen/kit/chat";
 import { For, type Component, type JSX } from "solid-js";
@@ -210,54 +214,24 @@ const DEMO_USAGE_SNAPSHOT: UsageSnapshot = {
   },
 };
 
-function UsageCostPanelPreview() {
+/** Blocks for the demo usage. A client can replace the one that always answers. */
+const withUsage = (blocks: (usage: UsageCostController) => JSX.Element, createClient?: () => UsageClient): Component => () => {
   const client: UsageClient = {
-    get: async (query) => ({
-      ...DEMO_USAGE_SNAPSHOT,
-      generatedAt: Date.now(),
-      query: query ?? {},
-    }),
+    get: async (query) => ({ ...DEMO_USAGE_SNAPSHOT, generatedAt: Date.now(), query: query ?? {} }),
   };
-  return <UsageCostPanel client={client} class="w-full" />;
-}
+  return <div class="grid w-full gap-4">{blocks(createUsageCost({ client: createClient?.() ?? client }))}</div>;
+};
 
-function VoiceSettingsCardPreview() {
-  const store = createMemoryModelStore();
-  return (
-    <VoiceSettingsCard
-      class="w-full"
-      defaultMode="provider"
-      persistMode={false}
-      settings={createDemoSettings(["transcription"])}
-      modelStore={store}
-      detectLocalRuntime={async () => ({
-        webgpuSupported: true,
-        webgpuAdapterAvailable: true,
-        wasmSupported: true,
-        executionProvider: "webgpu",
-        statusMessage: "WebGPU acceleration available.",
-      })}
-      downloadModel={async (model, opts) => {
-        opts?.onProgress?.({
-          modelId: model.id,
-          fileRole: "encoder",
-          fileUrl: model.files[0]?.url ?? "",
-          fileIndex: 0,
-          fileCount: model.files.length,
-          fileLoadedBytes: model.totalBytes,
-          fileTotalBytes: model.totalBytes,
-          loadedBytes: model.totalBytes,
-          totalBytes: model.totalBytes,
-          percent: 100,
-          fromCache: false,
-        });
-        for (const file of model.files) {
-          await store.put(file.url, new Uint8Array([1, 2, 3]), file.contentType);
-        }
-        return {};
-      }}
-    />
-  );
+/** Fails until the retry button is pressed. */
+function flakyUsageClient(): UsageClient {
+  let online = false;
+  return {
+    get: async (query) => {
+      if (online) return { ...DEMO_USAGE_SNAPSHOT, generatedAt: Date.now(), query: query ?? {} };
+      online = true;
+      throw new Error("The server did not answer.");
+    },
+  };
 }
 
 export const aiPreviews: Record<string, Component> = {
@@ -265,7 +239,6 @@ export const aiPreviews: Record<string, Component> = {
   "ai-settings-alert": AiSettingsAlertPreview,
   "capability-label": CapabilityLabelPreview,
   "active-route": withSettings(["chat"], () => <ActiveRoute capability="chat" />),
-  "voice-settings-card": VoiceSettingsCardPreview,
   "cost-badge": CostBadgePreview,
   "fallback-ladder-editor": withSettings(["chat", "embedding"], () => (
     <div class="grid gap-8 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
@@ -276,5 +249,9 @@ export const aiPreviews: Record<string, Component> = {
   "model-picker": withSettings(["chat"], () => <ModelPicker capability="chat" />),
   "model-manager": withSettings(["chat"], () => <ModelManager />),
   "provider-status-list": withSettings(["chat"], () => <ProviderStatusList />),
-  "usage-cost-panel": UsageCostPanelPreview,
+  "usage-alert": withUsage((usage) => <><UsageAlert usage={usage} /><UsageSummary usage={usage} /></>, flakyUsageClient),
+  "usage-range-select": withUsage((usage) => <><UsageRangeSelect usage={usage} /><UsageSummary usage={usage} /></>),
+  "usage-summary": withUsage((usage) => <UsageSummary usage={usage} />),
+  "usage-budget": withUsage((usage) => <UsageBudget usage={usage} />),
+  "usage-breakdown": withUsage((usage) => <UsageBreakdown usage={usage} />),
 };

@@ -1,24 +1,8 @@
-import { createContext, createEffect, onCleanup, useContext, type JSX } from "solid-js";
-import { usePelenApi } from "../api/pelen-api.js";
-import { createAiSettings, type AiSettingsController, type CreateAiSettingsOptions } from "./create-ai-settings.js";
+import { createContext, useContext, type JSX } from "solid-js";
+import { createAiSettings, type AiSettingsController } from "./create-ai-settings.js";
+import { loadWhenIdle } from "./load-when-idle.js";
 
 const AiSettingsContext = createContext<AiSettingsController>();
-
-/** Loads the settings unless somebody else did, and again after their target changed. */
-function loadWhenIdle(settings: AiSettingsController): void {
-  const idle = (): boolean => settings.snapshot() === undefined && !settings.loading() && !settings.error();
-  let disposed = false;
-  onCleanup(() => {
-    disposed = true;
-  });
-  createEffect(() => {
-    if (!idle()) return;
-    // Waits for an owner who loads the settings in the same tick.
-    queueMicrotask(() => {
-      if (!disposed && idle()) void settings.refresh();
-    });
-  });
-}
 
 /** Props for {@link AiSettingsProvider}. */
 export interface AiSettingsProviderProps {
@@ -94,31 +78,4 @@ export function useBlockSettings(props: { readonly settings?: AiSettingsControll
   const settings = props.settings ?? useAiSettings();
   loadWhenIdle(settings);
   return settings;
-}
-
-/** Target of a component that can work without AI settings. */
-export interface OptionalSettingsTarget {
-  readonly settings?: AiSettingsController;
-  readonly endpoint?: string;
-  readonly apiBase?: string;
-  readonly fetch?: typeof fetch;
-}
-
-/** Finds or creates settings without loading them; `undefined` when nothing tells where they are. */
-export function findSettings(target: OptionalSettingsTarget): AiSettingsController | undefined {
-  const shared = useContext(AiSettingsContext);
-  const api = usePelenApi();
-  if (target.settings !== undefined) return target.settings;
-  const named = target.endpoint !== undefined || target.apiBase !== undefined;
-  if (!named && (shared !== undefined || api === undefined)) return shared;
-  // Getters, so the settings follow a target that changes.
-  return createAiSettings({
-    get endpoint() {
-      return target.endpoint;
-    },
-    get apiBase() {
-      return target.apiBase;
-    },
-    ...(target.fetch !== undefined ? { fetch: target.fetch } : {}),
-  } as CreateAiSettingsOptions);
 }

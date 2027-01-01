@@ -114,7 +114,7 @@ const usageSnapshot = await usageClient.get({ scope: "chat" }, { signal: control
 void usageSnapshot;
 ```
 
-Every adapter (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient(trpc.eval)`) implements the exact same interface as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsProvider>`, `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
+Every adapter (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient(trpc.eval)`) implements the exact same interface as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsProvider>`, the usage blocks, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
 ### AI settings procedures
 

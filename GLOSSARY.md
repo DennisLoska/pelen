@@ -660,26 +660,28 @@ _Considered_: Audio recorder, mic controller, dictation hook.
 
 ### Voice Controller
 
-The unified SolidJS reactive voice controller (`VoiceController`, created by `createVoiceController`) coordinating Browser Web Speech API, injectable or `PelenApiProvider`-wired Provider API transcription (`transcribeChatAudio`), and Local WebGPU Engine modes with per-device `localStorage` persistence and graceful fallback reporting for `<ChatComposer>` and `<VoiceSettingsCard>`.
+The unified SolidJS reactive voice controller (`VoiceController`, created by `createVoiceController`) coordinating Browser Web Speech API, injectable or `PelenApiProvider`-wired Provider API transcription (`transcribeChatAudio`), and Local WebGPU Engine modes with per-device `localStorage` persistence and graceful fallback reporting for `<ChatComposer>` and the Voice Settings Blocks. It follows the nearest Chat Settings Provider: turning off speech-to-text or Voice Activity Detection releases the microphone. Downloads of local models belong to it (`localModels`).
 
 _Considered_: Dictation manager, STT controller.
 
-### Chat Settings Panel
+### Chat Preferences
 
-A dedicated SolidJS preferences panel (`<ChatSettingsPanel>` in `@pelen/kit/ui`) exposing toggles for the floating chat button (`showFloatingButton`), file attachment uploads (`allowAttachments`), and speech-to-text (`sttEnabled`), and conditionally embedding `<VoiceSettingsCard>` while speech-to-text is enabled. Connects automatically to the nearest `<ChatSettingsProvider>` or operates standalone via `createChatSettings`, and loads the server transcription settings through `<PelenApiProvider>` unless `voiceCardProps.settings` is passed.
+The switches for the floating chat button (`showFloatingButton`), file uploads (`allowAttachments`) and speech-to-text (`sttEnabled`), rendered by `<ChatPreferences>` in `@pelen/kit/ui`. They need a Chat Settings Provider or a `settings` prop, and bring no card.
 
+_Avoid_: Chat settings panel.
 _Considered_: Chat preferences card, assistant settings panel.
 
 ### Chat Settings Provider
 
-A SolidJS context provider (`<ChatSettingsProvider>` in `@pelen/kit/ui`) sharing a reactive `ChatSettingsController` (created by `createChatSettings`, persisted under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY` in `localStorage` by default, and read via `useChatSettings`) across descendant `<ChatLauncher>`, `<ChatPanel>`, and `<ChatSettingsPanel>` components.
+A SolidJS context provider (`<ChatSettingsProvider>` in `@pelen/kit/ui`) sharing a reactive `ChatSettingsController` (created by `createChatSettings` and read via `useChatSettings`) across descendant `<ChatLauncher>`, `<ChatPanel>`, `<ChatPreferences>` and `<VadSettings>` components and the Voice Controller. By default, `localStorage` keeps only the values that the user changed, under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY`; everything else follows the defaults.
 
 _Considered_: Chat preferences context, chat config provider.
 
-### Voice Settings Card
+### Voice Settings Blocks
 
-The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (the AI Settings Blocks for speech-to-text), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management), plus optional collapsible card disclosure via `SettingsCardConfig`.
+The components in `@pelen/kit/ui` that an app composes into its voice settings: `<VoiceModeSelect>` (browser, server or local model), `<BrowserSpeechSettings>`, `<LocalVoiceModels>` and `<VadSettings>`. None of them brings a card. Speech-to-text on the server uses the AI Settings Blocks with `capability="transcription"`.
 
+_Avoid_: Voice settings card.
 _Considered_: Speech settings panel, STT configuration card.
 
 ### Browser Speech Recognizer
@@ -789,11 +791,11 @@ The transport-independent server interface (`UsageService`, created via `createU
 _Avoid_: Ledger endpoint, settings service.
 _Considered_: Reporting service, usage reader.
 
-### Usage Cost Panel
+### Usage Blocks
 
-The SolidJS component (`<UsageCostPanel>`, backed by `createUsageCost` in `@pelen/kit/ui`) displaying a Usage Snapshot with time-range filtering, spend and token KPIs, Budget Policy utilization, and provider, model, and scope breakdowns.
+The components in `@pelen/kit/ui` that show one Usage Snapshot, shared through `createUsageCost`: `<UsageRangeSelect>`, `<UsageAlert>`, `<UsageSummary>`, `<UsageBudget>` (Budget Policy utilization) and `<UsageBreakdown>` (by provider, model and scope). The first block loads the snapshot, and none of them brings a card.
 
-_Avoid_: Billing dashboard, invoice panel.
+_Avoid_: Usage cost panel, billing dashboard, invoice panel.
 _Considered_: Usage dashboard, spend panel.
 
 ### Cost Badge

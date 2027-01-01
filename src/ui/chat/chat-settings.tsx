@@ -2,7 +2,6 @@ import {
   batch,
   createContext,
   createMemo,
-  createSignal,
   getOwner,
   runWithOwner,
   untrack,
@@ -10,11 +9,12 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
+import { createStore } from "solid-js/store";
 import type { FloatingVadPosition } from "../voice/types.js";
 import { DEFAULT_VAD_SHORTCUT } from "../voice/vad-shortcut.js";
 
-/** Default `localStorage` key storing user-facing chat settings. */
-export const DEFAULT_CHAT_SETTINGS_STORAGE_KEY = "pelen-chat-settings";
+/** Default `localStorage` key for the chat settings that the user changed. */
+export const DEFAULT_CHAT_SETTINGS_STORAGE_KEY = "pelen-chat-preferences";
 
 /** Persisted chat UI preference flags shared across chat surfaces. */
 export interface ChatSettingsState {
@@ -22,7 +22,7 @@ export interface ChatSettingsState {
   readonly showFloatingButton: boolean;
   /** Whether file attachment uploads are enabled in {@link ChatPanel} and {@link ChatComposer}. */
   readonly allowAttachments: boolean;
-  /** Whether speech-to-text microphone input and {@link VoiceSettingsCard} are enabled. */
+  /** Whether speech-to-text microphone input is enabled. */
   readonly sttEnabled: boolean;
   /** Whether continuous Voice Activity Detection (VAD) is enabled while speech-to-text is active. @default false */
   readonly vadEnabled: boolean;
@@ -37,7 +37,7 @@ export interface ChatSettingsState {
 /** Options for {@link createChatSettings}. */
 export interface CreateChatSettingsOptions {
   /**
-   * Initial default values for any flag missing from storage or after {@link ChatSettingsController.reset}.
+   * Values for every setting the user did not change, also after {@link ChatSettingsController.reset}.
    * @default undefined
    * `showFloatingButton`, `allowAttachments`, `sttEnabled`, and `showFloatingVadButton` default to `true`;
    * `vadEnabled` defaults to `false`; `floatingVadPosition` defaults to `"bottom-left"`; `vadShortcut` defaults to `"Alt+V"`.
@@ -45,11 +45,11 @@ export interface CreateChatSettingsOptions {
   defaults?: Partial<ChatSettingsState>;
   /**
    * `localStorage` key used when `persist` is enabled.
-   * @default "pelen-chat-settings"
+   * @default "pelen-chat-preferences"
    */
   storageKey?: string;
   /**
-   * Whether to read and persist settings in `localStorage`.
+   * Whether to keep the changes of the user in `localStorage`.
    * @default true
    */
   persist?: boolean;
@@ -87,9 +87,9 @@ export interface ChatSettingsController {
   readonly setFloatingVadPosition: (position: FloatingVadPosition) => void;
   /** Updates the keyboard shortcut that toggles Voice Activity Detection. */
   readonly setVadShortcut: (shortcut: string) => void;
-  /** Applies a partial update to the chat settings state. */
+  /** Applies a partial update. Values that are already set are not stored as a choice of the user. */
   readonly update: (patch: Partial<ChatSettingsState>) => void;
-  /** Resets all chat settings back to the configured defaults. */
+  /** Returns to the configured defaults and forgets the stored choices. */
   readonly reset: () => void;
 }
 
@@ -101,7 +101,7 @@ export interface ChatSettingsProviderProps {
   defaults?: Partial<ChatSettingsState>;
   /**
    * `localStorage` key read once on mount when `settings` is omitted and `persist` is enabled.
-   * @default "pelen-chat-settings"
+   * @default "pelen-chat-preferences"
    */
   storageKey?: string;
   /**
@@ -113,81 +113,66 @@ export interface ChatSettingsProviderProps {
   children: JSX.Element;
 }
 
-function getStorage(): Storage | undefined {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
+const BUILT_IN_DEFAULTS: ChatSettingsState = {
+  showFloatingButton: true,
+  allowAttachments: true,
+  sttEnabled: true,
+  vadEnabled: false,
+  showFloatingVadButton: true,
+  floatingVadPosition: "bottom-left",
+  vadShortcut: DEFAULT_VAD_SHORTCUT,
+};
+
+const readFlag = (value: unknown): boolean | undefined => (typeof value === "boolean" ? value : undefined);
+
+const READERS: { readonly [K in keyof ChatSettingsState]: (value: unknown) => ChatSettingsState[K] | undefined } = {
+  showFloatingButton: readFlag,
+  allowAttachments: readFlag,
+  sttEnabled: readFlag,
+  vadEnabled: readFlag,
+  showFloatingVadButton: readFlag,
+  floatingVadPosition: (value) => (value === "bottom-left" || value === "above-chat" ? value : undefined),
+  vadShortcut: (value) => (typeof value === "string" ? value.trim() : undefined),
+};
+
+/** The fields of `source` that are valid chat settings. */
+function validSettings(source: unknown): Partial<ChatSettingsState> {
+  if (typeof source !== "object" || source === null) return {};
+  const fields = Object.entries(READERS)
+    .map(([key, read]) => [key, read((source as Record<string, unknown>)[key])] as const)
+    .filter(([, value]) => value !== undefined);
+  return Object.fromEntries(fields) as Partial<ChatSettingsState>;
 }
 
-function isFloatingVadPosition(value: unknown): value is FloatingVadPosition {
-  return value === "bottom-left" || value === "above-chat";
-}
-
-function readStoredSettings(storageKey: string, defaults: ChatSettingsState): ChatSettingsState {
-  try {
-    const store = getStorage();
-    if (!store || typeof store.getItem !== "function") {
-      return { ...defaults };
+/** Keeps the user's choices in `localStorage`, which can be missing, full or blocked. */
+function choiceStorage(key: string) {
+  const attempt = <T,>(use: (storage: Storage) => T): T | undefined => {
+    try {
+      return typeof localStorage === "undefined" ? undefined : use(localStorage);
+    } catch {
+      return undefined;
     }
-    const raw = store.getItem(storageKey);
-    if (raw == null || raw.trim() === "") {
-      return { ...defaults };
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { ...defaults };
-    }
-    const candidate = parsed as Record<string, unknown>;
-    return {
-      showFloatingButton:
-        typeof candidate.showFloatingButton === "boolean"
-          ? candidate.showFloatingButton
-          : defaults.showFloatingButton,
-      allowAttachments:
-        typeof candidate.allowAttachments === "boolean"
-          ? candidate.allowAttachments
-          : defaults.allowAttachments,
-      sttEnabled:
-        typeof candidate.sttEnabled === "boolean" ? candidate.sttEnabled : defaults.sttEnabled,
-      vadEnabled:
-        typeof candidate.vadEnabled === "boolean" ? candidate.vadEnabled : defaults.vadEnabled,
-      showFloatingVadButton:
-        typeof candidate.showFloatingVadButton === "boolean"
-          ? candidate.showFloatingVadButton
-          : defaults.showFloatingVadButton,
-      floatingVadPosition: isFloatingVadPosition(candidate.floatingVadPosition)
-        ? candidate.floatingVadPosition
-        : defaults.floatingVadPosition,
-      vadShortcut:
-        typeof candidate.vadShortcut === "string"
-          ? candidate.vadShortcut
-          : defaults.vadShortcut,
-    };
-  } catch {
-    return { ...defaults };
-  }
-}
-
-function writeStoredSettings(storageKey: string, state: ChatSettingsState): void {
-  try {
-    const store = getStorage();
-    if (!store || typeof store.setItem !== "function") {
-      return;
-    }
-    store.setItem(storageKey, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota or privacy-mode errors; in-memory state stays updated.
-  }
+  };
+  const read = (): Partial<ChatSettingsState> =>
+    validSettings(attempt((storage) => JSON.parse(storage.getItem(key) ?? "null") as unknown));
+  return {
+    read,
+    /** Adds to what is stored now, so choices from another tab stay. */
+    add: (choices: Partial<ChatSettingsState>): void => {
+      const next = JSON.stringify({ ...read(), ...choices });
+      attempt((storage) => storage.setItem(key, next));
+    },
+    clear: (): void => {
+      attempt((storage) => storage.removeItem(key));
+    },
+  };
 }
 
 /**
  * Creates a reactive {@link ChatSettingsController} backed by optional `localStorage` persistence.
  *
- * All three preferences (`showFloatingButton`, `allowAttachments`, `sttEnabled`) default to `true`.
- * Stored payloads are validated field-by-field so corrupt JSON or non-boolean fields safely fall
- * back to the configured defaults.
+ * Only values that the user changed are stored. Everything else follows `defaults`, so a later version
+ * of an app can ship new defaults. Stored values that are not valid are ignored.
  *
  * @param options - Optional defaults, storage key, and persistence toggle.
  * @returns A reactive {@link ChatSettingsController} for reading and updating chat preferences.
@@ -204,156 +189,45 @@ function writeStoredSettings(storageKey: string, state: ChatSettingsState): void
  * ```
  */
 export function createChatSettings(options?: CreateChatSettingsOptions): ChatSettingsController {
-  const resolvedDefaults: ChatSettingsState = {
-    showFloatingButton: options?.defaults?.showFloatingButton ?? true,
-    allowAttachments: options?.defaults?.allowAttachments ?? true,
-    sttEnabled: options?.defaults?.sttEnabled ?? true,
-    vadEnabled: options?.defaults?.vadEnabled ?? false,
-    showFloatingVadButton: options?.defaults?.showFloatingVadButton ?? true,
-    floatingVadPosition: isFloatingVadPosition(options?.defaults?.floatingVadPosition)
-      ? options.defaults.floatingVadPosition
-      : "bottom-left",
-    vadShortcut:
-      typeof options?.defaults?.vadShortcut === "string"
-        ? options.defaults.vadShortcut
-        : DEFAULT_VAD_SHORTCUT,
-  };
-  const persist = options?.persist !== false;
-  const storageKey = options?.storageKey ?? DEFAULT_CHAT_SETTINGS_STORAGE_KEY;
+  const defaults: ChatSettingsState = { ...BUILT_IN_DEFAULTS, ...validSettings(options?.defaults) };
+  const storage = options?.persist === false
+    ? undefined
+    : choiceStorage(options?.storageKey ?? DEFAULT_CHAT_SETTINGS_STORAGE_KEY);
+  const [state, setState] = createStore<ChatSettingsState>({ ...defaults, ...storage?.read() });
 
-  const initial: ChatSettingsState = persist
-    ? readStoredSettings(storageKey, resolvedDefaults)
-    : { ...resolvedDefaults };
-
-  const [showFloatingButton, setShowFloatingButtonSignal] = createSignal(
-    initial.showFloatingButton,
-  );
-  const [allowAttachments, setAllowAttachmentsSignal] = createSignal(initial.allowAttachments);
-  const [sttEnabled, setSttEnabledSignal] = createSignal(initial.sttEnabled);
-  const [vadEnabled, setVadEnabledSignal] = createSignal(initial.vadEnabled);
-  const [showFloatingVadButton, setShowFloatingVadButtonSignal] = createSignal(
-    initial.showFloatingVadButton,
-  );
-  const [floatingVadPosition, setFloatingVadPositionSignal] = createSignal<FloatingVadPosition>(
-    initial.floatingVadPosition,
-  );
-  const [vadShortcut, setVadShortcutSignal] = createSignal(initial.vadShortcut);
-
-  const readSettings = (): ChatSettingsState => ({
-    showFloatingButton: showFloatingButton(),
-    allowAttachments: allowAttachments(),
-    sttEnabled: sttEnabled(),
-    vadEnabled: vadEnabled(),
-    showFloatingVadButton: showFloatingVadButton(),
-    floatingVadPosition: floatingVadPosition(),
-    vadShortcut: vadShortcut(),
-  });
-  const settings: Accessor<ChatSettingsState> = getOwner()
-    ? createMemo<ChatSettingsState>(readSettings)
-    : readSettings;
-
-  const commit = (next: ChatSettingsState): void => {
-    batch(() => {
-      setShowFloatingButtonSignal(next.showFloatingButton);
-      setAllowAttachmentsSignal(next.allowAttachments);
-      setSttEnabledSignal(next.sttEnabled);
-      setVadEnabledSignal(next.vadEnabled);
-      setShowFloatingVadButtonSignal(next.showFloatingVadButton);
-      setFloatingVadPositionSignal(next.floatingVadPosition);
-      setVadShortcutSignal(next.vadShortcut);
-      if (persist) {
-        writeStoredSettings(storageKey, next);
-      }
-    });
-  };
-
-  const currentUntracked = (): ChatSettingsState =>
-    untrack(() => ({
-      showFloatingButton: showFloatingButton(),
-      allowAttachments: allowAttachments(),
-      sttEnabled: sttEnabled(),
-      vadEnabled: vadEnabled(),
-      showFloatingVadButton: showFloatingVadButton(),
-      floatingVadPosition: floatingVadPosition(),
-      vadShortcut: vadShortcut(),
-    }));
-
-  const setShowFloatingButton = (enabled: boolean): void => {
-    commit({ ...currentUntracked(), showFloatingButton: Boolean(enabled) });
-  };
-
-  const setAllowAttachments = (enabled: boolean): void => {
-    commit({ ...currentUntracked(), allowAttachments: Boolean(enabled) });
-  };
-
-  const setSttEnabled = (enabled: boolean): void => {
-    commit({ ...currentUntracked(), sttEnabled: Boolean(enabled) });
-  };
-
-  const setVadEnabled = (enabled: boolean): void => {
-    commit({ ...currentUntracked(), vadEnabled: Boolean(enabled) });
-  };
-
-  const setShowFloatingVadButton = (enabled: boolean): void => {
-    commit({ ...currentUntracked(), showFloatingVadButton: Boolean(enabled) });
-  };
-
-  const setFloatingVadPosition = (position: FloatingVadPosition): void => {
-    if (!isFloatingVadPosition(position)) return;
-    commit({ ...currentUntracked(), floatingVadPosition: position });
-  };
-
-  const setVadShortcut = (shortcut: string): void => {
-    commit({ ...currentUntracked(), vadShortcut: shortcut.trim() });
-  };
-
+  const snapshot = (): ChatSettingsState => ({ ...state });
   const update = (patch: Partial<ChatSettingsState>): void => {
-    const current = currentUntracked();
-    commit({
-      showFloatingButton:
-        typeof patch.showFloatingButton === "boolean"
-          ? patch.showFloatingButton
-          : current.showFloatingButton,
-      allowAttachments:
-        typeof patch.allowAttachments === "boolean"
-          ? patch.allowAttachments
-          : current.allowAttachments,
-      sttEnabled: typeof patch.sttEnabled === "boolean" ? patch.sttEnabled : current.sttEnabled,
-      vadEnabled: typeof patch.vadEnabled === "boolean" ? patch.vadEnabled : current.vadEnabled,
-      showFloatingVadButton:
-        typeof patch.showFloatingVadButton === "boolean"
-          ? patch.showFloatingVadButton
-          : current.showFloatingVadButton,
-      floatingVadPosition: isFloatingVadPosition(patch.floatingVadPosition)
-        ? patch.floatingVadPosition
-        : current.floatingVadPosition,
-      vadShortcut:
-        typeof patch.vadShortcut === "string" ? patch.vadShortcut.trim() : current.vadShortcut,
+    const changes = untrack(() => Object.fromEntries(
+      Object.entries(validSettings(patch)).filter(([key, value]) => state[key as keyof ChatSettingsState] !== value),
+    )) as Partial<ChatSettingsState>;
+    if (Object.keys(changes).length === 0) return;
+    batch(() => {
+      setState(changes);
+      storage?.add(changes);
     });
-  };
-
-  const reset = (): void => {
-    commit(untrack(() => ({ ...resolvedDefaults })));
   };
 
   return {
-    showFloatingButton,
-    allowAttachments,
-    sttEnabled,
-    vadEnabled,
-    showFloatingVadButton,
-    floatingVadPosition,
-    vadShortcut,
-    settings,
-    setShowFloatingButton,
-    setAllowAttachments,
-    setSttEnabled,
-    setVadEnabled,
-    setShowFloatingVadButton,
-    setFloatingVadPosition,
-    setVadShortcut,
+    showFloatingButton: () => state.showFloatingButton,
+    allowAttachments: () => state.allowAttachments,
+    sttEnabled: () => state.sttEnabled,
+    vadEnabled: () => state.vadEnabled,
+    showFloatingVadButton: () => state.showFloatingVadButton,
+    floatingVadPosition: () => state.floatingVadPosition,
+    vadShortcut: () => state.vadShortcut,
+    settings: getOwner() ? createMemo(snapshot) : snapshot,
+    setShowFloatingButton: (enabled) => update({ showFloatingButton: enabled }),
+    setAllowAttachments: (enabled) => update({ allowAttachments: enabled }),
+    setSttEnabled: (enabled) => update({ sttEnabled: enabled }),
+    setVadEnabled: (enabled) => update({ vadEnabled: enabled }),
+    setShowFloatingVadButton: (enabled) => update({ showFloatingVadButton: enabled }),
+    setFloatingVadPosition: (position) => update({ floatingVadPosition: position }),
+    setVadShortcut: (shortcut) => update({ vadShortcut: shortcut }),
     update,
-    reset,
+    reset: () => batch(() => {
+      setState(defaults);
+      storage?.clear();
+    }),
   };
 }
 
@@ -361,7 +235,7 @@ const ChatSettingsContext = createContext<ChatSettingsController | undefined>(un
 
 /**
  * Provides a shared {@link ChatSettingsController} to descendant {@link ChatLauncher},
- * {@link ChatPanel}, and {@link ChatSettingsPanel} components.
+ * {@link ChatPanel}, {@link ChatPreferences} and {@link VadSettings} components.
  *
  * Pass an explicit `settings` controller or let the provider create and own one from
  * `defaults`, `storageKey`, and `persist`.
@@ -369,12 +243,12 @@ const ChatSettingsContext = createContext<ChatSettingsController | undefined>(un
  * @remarks `defaults`, `storageKey`, and `persist` are read once on mount when `settings` is omitted.
  * @example
  * ```tsx
- * import { ChatSettingsPanel, ChatSettingsProvider } from "@pelen/kit/ui";
+ * import { ChatPreferences, ChatSettingsProvider } from "@pelen/kit/ui";
  *
  * export function App() {
  *   return (
  *     <ChatSettingsProvider>
- *       <ChatSettingsPanel />
+ *       <ChatPreferences />
  *     </ChatSettingsProvider>
  *   );
  * }
@@ -443,4 +317,13 @@ export function ChatSettingsProvider(props: ChatSettingsProviderProps): JSX.Elem
  */
 export function useChatSettings(): ChatSettingsController | undefined {
   return useContext(ChatSettingsContext);
+}
+
+/** Settings of one block: its own `settings` prop, else the provider's. */
+export function useBlockChatSettings(props: { readonly settings?: ChatSettingsController }): ChatSettingsController {
+  const settings = props.settings ?? useChatSettings();
+  if (settings === undefined) {
+    throw new Error("Chat settings blocks need a <ChatSettingsProvider> or a `settings` prop.");
+  }
+  return settings;
 }

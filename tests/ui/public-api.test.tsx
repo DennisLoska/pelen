@@ -19,10 +19,10 @@ import type {
   ChatSessionAction,
   ChatSessionListProps,
   ChatSettingsController,
-  ChatSettingsPanelProps,
+  ChatPreferenceField,
+  ChatPreferencesProps,
   CapabilityBlockProps,
   CapabilityLabelProps,
-  ChatSettingsPanelSections,
   ChatSettingsProviderProps,
   ChatSettingsState,
   ChatSidebarMode,
@@ -44,7 +44,6 @@ import type {
   ProgressValuePosition,
   ProviderStatusField,
   ProviderStatusListProps,
-  SettingsCardConfig,
   SidebarBreakpoint,
   SidebarContextValue,
   SidebarMode,
@@ -52,7 +51,13 @@ import type {
   SidebarPopOutOptions,
   SidebarProps,
   SidebarSide,
-  VoiceSettingsCardProps,
+  UsageBudgetProps,
+  UsageCostController,
+  VadSettingsField,
+  VadSettingsProps,
+  VoiceController,
+  VoiceControllerOptions,
+  VoiceModeSelectProps,
 } from "../../dist/ui/index.js";
 import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
 import type { AiCapability } from "../../dist/chat/index.js";
@@ -63,7 +68,7 @@ describe("UI public API", () => {
     expect(Object.keys(ui).sort()).toMatchSnapshot();
     expect(Object.keys(ui)).toEqual(expect.arrayContaining([
       "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Combobox", "ColorInput", "RadioGroup", "RadioGroupItem", "RadioInput", "Slider", "RangeInput", "FileInput", "FileDropzone", "ScrollArea", "ScrollBar", "LanguagePicker", "DEFAULT_LANGUAGES", "Switch", "Checkbox", "Collapsible", "CollapsibleTrigger", "CollapsibleContent", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Divider", "HStack", "VStack", "Grid", "Table", "Kbd",
-      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "Sidebar", "useSidebar", "clampSidebarWidth", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatSettingsPanel", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsProvider", "useAiSettings", "AiSettingsAlert", "CapabilityLabel", "ActiveRoute", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
+      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "Sidebar", "useSidebar", "clampSidebarWidth", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceModeSelect", "BrowserSpeechSettings", "LocalVoiceModels", "VadSettings", "UsageAlert", "UsageRangeSelect", "UsageSummary", "UsageBudget", "UsageBreakdown", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatPreferences", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsProvider", "useAiSettings", "AiSettingsAlert", "CapabilityLabel", "ActiveRoute", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "SystemMetricCard", "Sparkline",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
       "PelenUiProvider", "usePelenUi", "getPelenUiMessages", "PELEN_UI_MESSAGES_EN", "PELEN_UI_MESSAGES_DE",
@@ -82,19 +87,26 @@ describe("UI public API", () => {
     expectTypeOf<PelenUiChatSettingsMessages>().toHaveProperty("floatingButtonLabel");
     expectTypeOf<PelenUiVoiceMessages>().toHaveProperty("modeBrowserLabel");
     expect(typeof ui.ChatSettingsProvider).toBe("function");
-    expect(typeof ui.ChatSettingsPanel).toBe("function");
+    expect(typeof ui.ChatPreferences).toBe("function");
     expect(typeof ui.createChatSettings).toBe("function");
     expect(typeof ui.useChatSettings).toBe("function");
-    expect(ui.DEFAULT_CHAT_SETTINGS_STORAGE_KEY).toBe("pelen-chat-settings");
+    expect(ui.DEFAULT_CHAT_SETTINGS_STORAGE_KEY).toBe("pelen-chat-preferences");
     expectTypeOf<ChatSettingsState>().toHaveProperty("showFloatingButton");
     expectTypeOf<CreateChatSettingsOptions>().toHaveProperty("storageKey");
     expectTypeOf<ChatSettingsController>().toHaveProperty("sttEnabled");
     expectTypeOf<ChatSettingsProviderProps>().toHaveProperty("settings");
-    expectTypeOf<ChatSettingsPanelSections>().toHaveProperty("stt");
-    expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("voiceController");
-    expect(typeof ui.VoiceSettingsCard).toBe("function");
-    expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("controller");
-    expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("settings");
+    expectTypeOf<NonNullable<ChatPreferencesProps["fields"]>>().toEqualTypeOf<readonly ChatPreferenceField[]>();
+  });
+
+  it("exports the voice and usage blocks and their props contract", () => {
+    for (const block of [
+      ui.VoiceModeSelect, ui.BrowserSpeechSettings, ui.LocalVoiceModels, ui.VadSettings,
+      ui.UsageAlert, ui.UsageRangeSelect, ui.UsageSummary, ui.UsageBudget, ui.UsageBreakdown,
+    ]) expect(typeof block).toBe("function");
+    expectTypeOf<VoiceModeSelectProps["controller"]>().toEqualTypeOf<VoiceController>();
+    expectTypeOf<NonNullable<VadSettingsProps["fields"]>>().toEqualTypeOf<readonly VadSettingsField[]>();
+    expectTypeOf<VoiceControllerOptions["settings"]>().toEqualTypeOf<ChatSettingsController | undefined>();
+    expectTypeOf<UsageBudgetProps["usage"]>().toEqualTypeOf<UsageCostController>();
   });
 
   it("exports the AI settings blocks and their props contract", () => {
@@ -180,24 +192,7 @@ describe("UI public API", () => {
     expectTypeOf<AudioPlayerProps["layout"]>().toEqualTypeOf<AudioPlayerLayout | undefined>();
   });
 
-  it("publishes SettingsCardConfig and collapsible settings card prop contracts", () => {
-    expectTypeOf<SettingsCardConfig["collapsible"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<SettingsCardConfig["defaultOpen"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<SettingsCardConfig["open"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<SettingsCardConfig["onOpenChange"]>().toEqualTypeOf<((open: boolean) => void) | undefined>();
-    expectTypeOf<SettingsCardConfig>().toHaveProperty("title");
-    expectTypeOf<SettingsCardConfig>().toHaveProperty("description");
-    expectTypeOf<SettingsCardConfig>().toHaveProperty("headerActions");
-    expectTypeOf<SettingsCardConfig>().toHaveProperty("class");
-    expectTypeOf<SettingsCardConfig>().toHaveProperty("contentClass");
-
+  it("publishes the search option of ModelManager", () => {
     expectTypeOf<ModelManagerProps["searchable"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<VoiceSettingsCardProps>().toExtend<SettingsCardConfig>();
-    expectTypeOf<VoiceSettingsCardProps["searchable"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<VoiceSettingsCardProps["showModeBadge"]>().toEqualTypeOf<boolean | undefined>();
-
-    expectTypeOf<ChatSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("defaultOpen");
-    expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("cards");
   });
 });

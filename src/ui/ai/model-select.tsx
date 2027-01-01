@@ -57,7 +57,13 @@ function ModelList(props: ModelListProps): JSX.Element {
   // Typing highlights the best match. Models that are discovered later never move the highlight.
   const highlight = (key: string | undefined): void => {
     setActive(key);
-    if (key !== undefined) document.getElementById(optionId(key))?.scrollIntoView?.({ block: "nearest" });
+    const option = key === undefined ? null : document.getElementById(optionId(key));
+    if (!option || !list) return;
+    // `scrollIntoView` would also scroll the page, which jumps while the popover has no position yet.
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   };
   createEffect(on(query, (text) => {
     const selected = selectedKey();
@@ -160,7 +166,7 @@ function ModelList(props: ModelListProps): JSX.Element {
           tabIndex={props.searchable ? -1 : 0}
           aria-activedescendant={props.searchable ? undefined : activeId()}
           onKeyDown={(event) => { if (event.target === list) onKeyDown(event); }}
-          class="max-h-72 overflow-y-auto overscroll-contain rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="relative max-h-72 overflow-y-auto overscroll-contain rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <For each={providerIds()}>
             {(provider) => {

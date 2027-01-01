@@ -23,7 +23,8 @@ import {
   ChatMessage,
   ChatPanel,
   ChatSessionList,
-  ChatSettingsPanel,
+  ChatPreferences,
+  ChatSettingsProvider,
   ChatSidebar,
   ChatThread,
   CodeBlock,
@@ -54,7 +55,10 @@ import {
   ThemeSwitcher,
   Toaster,
   ToolCallPill,
-  UsageCostPanel,
+  UsageBreakdown,
+  UsageBudget,
+  UsageRangeSelect,
+  UsageSummary,
   VideoPlayer,
   Button,
   createAiSettings,
@@ -769,15 +773,15 @@ describe("Chat components live localization", () => {
     });
   });
 
-  it("localizes ChatSettingsPanel live across en -> de -> en", async () => {
+  it("localizes ChatPreferences live across en -> de -> en", async () => {
     const [locale, setLocale] = createSignal<PelenUiLocale>("en");
     render(() => (
       <PelenUiProvider locale={locale()}>
-        <ChatSettingsPanel persist={false} />
+        <ChatSettingsProvider persist={false}><ChatPreferences /></ChatSettingsProvider>
       </PelenUiProvider>
     ));
 
-    expect(screen.getByRole("heading", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Chat" })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Floating chat button" })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "File uploads" })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Speech-to-text" })).toBeInTheDocument();
@@ -875,7 +879,7 @@ describe("AI Settings and Usage live localization", () => {
     expect(screen.getByText(/Guthaben 4,50/)).toBeInTheDocument();
   });
 
-  it("localizes UsageCostPanel, CostBadge, and formatters live across en -> de -> en", async () => {
+  it("localizes the usage blocks, CostBadge, and formatters live across en -> de -> en", async () => {
     const [locale, setLocale] = createSignal<PelenUiLocale>("en");
     const snap = makeUsageSnapshot();
     const ctrl = createUsageCost({
@@ -887,12 +891,15 @@ describe("AI Settings and Usage live localization", () => {
 
     const { container } = render(() => (
       <PelenUiProvider locale={locale()}>
-        <UsageCostPanel controller={ctrl} />
+        <UsageRangeSelect usage={ctrl} />
+        <UsageSummary usage={ctrl} />
+        <UsageBudget usage={ctrl} />
+        <UsageBreakdown usage={ctrl} />
         <CostBadge costUsd={0.42} tokens={2_400} costIncomplete />
       </PelenUiProvider>
     ));
 
-    expect(screen.getByRole("heading", { name: "Usage & cost" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Usage & cost" })).toBeInTheDocument();
     expect(screen.getByText("Estimated spend")).toBeInTheDocument();
     expect(screen.getByText("1,234")).toBeInTheDocument();
     expect(screen.getByText("$12.48")).toBeInTheDocument();
@@ -902,7 +909,7 @@ describe("AI Settings and Usage live localization", () => {
 
     setLocale("de");
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Nutzung & Kosten" })).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Nutzung & Kosten" })).toBeInTheDocument();
       expect(screen.getByText("Geschätzte Ausgaben")).toBeInTheDocument();
       expect(screen.getByText("1.234")).toBeInTheDocument();
       expect(screen.getAllByText(/12,48/).length).toBeGreaterThanOrEqual(1);
@@ -915,7 +922,7 @@ describe("AI Settings and Usage live localization", () => {
       expect(screen.getByRole("tab", { name: "Bereiche" })).toBeInTheDocument();
       expect(screen.getByText("Verlauf gekürzt")).toBeInTheDocument();
       expect(screen.getByText(/~0,420.*· 2,4k Tok\./)).toBeInTheDocument();
-      // Hidden select options in UsageCostPanel time range selector updated live!
+      // Hidden select options in the time range selector updated live!
       const hiddenRangeLabels = Array.from(
         container.querySelectorAll<HTMLOptionElement>("select option[value]"),
       ).map((el) => el.textContent);
@@ -930,7 +937,7 @@ describe("AI Settings and Usage live localization", () => {
     // Switch back to English and verify full round-trip.
     setLocale("en");
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Usage & cost" })).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Usage & cost" })).toBeInTheDocument();
       expect(screen.getByText("1,234")).toBeInTheDocument();
       expect(screen.getByText("~$0.420 · 2.4k tok")).toBeInTheDocument();
     });

@@ -9,7 +9,7 @@ description: Use when building SolidJS interfaces, AppShell layouts, 70 built-in
 
 ## When to use
 
-For SolidJS pages, `createPelenChat`, `<ChatSidebar>` voice/media, code/data/telemetry cards, AI settings blocks, `<VoiceSettingsCard>`, or `<EvalLab>`. API: `https://pelen.dev/docs/api/ui.md`.
+For SolidJS pages, chat, voice/media, code/data/telemetry cards, settings blocks, or `<EvalLab>`. API: `https://pelen.dev/docs/api/ui.md`.
 
 ## Install
 
@@ -17,7 +17,7 @@ For SolidJS pages, `createPelenChat`, `<ChatSidebar>` voice/media, code/data/tel
 npm install @pelen/kit solid-js @kobalte/core clsx tailwind-merge class-variance-authority
 ```
 
-Import Tailwind v4 bridges in your app CSS:
+In your app CSS:
 
 ```css
 @import "tailwindcss";
@@ -38,12 +38,12 @@ Import Tailwind v4 bridges in your app CSS:
 ### Shell, Rich Chat, Media, Data, Telemetry, Usage & Eval Lab
 
 - Layout, shell & theme: `HStack`, `VStack`, `Grid`, `Divider`, `AppShell` (`layout`, `collapsible`, `collapsed`, `defaultCollapsed`, `onCollapsedChange`, `collapsedBrand`, `collapsedFooter`, `mobileNav`, `navVariant`, `statusStrip`, `headerActions`, `fillViewport`, `--pelen-chat-inset`), `AppHeader`, `TopNav`, `Sidebar` (`side`, `mode`, `resizable`, `collapsible`, `popOut`, `useSidebar`, `clampSidebarWidth`), `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `createTheme`, `cn`.
-- Chat & voice: `createPelenChat`, `ChatSettingsProvider`, `ChatSettingsPanel` (`collapsible`, `defaultOpen`, `cards`), `createChatSettings`, `useChatSettings`, `ChatLauncher` (`draggable`, `position`, `storageKey`, `bottomOffset`), `FloatingVadButton` (`position="bottom-left" | "above-chat"`, `shortcut`, `respectSettings`), `ChatSidebar` (`mode="overlay" | "push"`, `--pelen-chat-inset`, `onWidthChange`, `publishInset`, `popOut`), `ChatPanel`, `ChatComposer`, `ChatActivityIndicator`, `createVoiceRecorder`, `createVoiceController` (`transcribeChatAudio`, `createBrowserSpeechRecognizer`, `createLocalWebGpuEngine`, `createVoiceActivityDetector`, `LOCAL_VOICE_MODELS`), `VoiceSettingsCard` (`SettingsCardConfig`), `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown` (`safeHref`, `stripThinking`, `headingOffset`). Pass `showUsage` for `CostBadge`.
+- Chat & voice: `createPelenChat`, `ChatSettingsProvider` (stores only user changes), `ChatPreferences` (`fields`), `VadSettings` (`fields`), `createChatSettings`, `useChatSettings`, `ChatLauncher` (`draggable`, `position`, `storageKey`, `bottomOffset`), `FloatingVadButton` (`position="bottom-left" | "above-chat"`, `shortcut`, `respectSettings`), `ChatSidebar` (`mode="overlay" | "push"`, `--pelen-chat-inset`, `onWidthChange`, `publishInset`, `popOut`), `ChatPanel`, `ChatComposer`, `ChatActivityIndicator`, `createVoiceRecorder`, `createVoiceController` (`transcribeChatAudio`, `createBrowserSpeechRecognizer`, `createLocalWebGpuEngine`, `createVoiceActivityDetector`, `LOCAL_VOICE_MODELS`, `localModels`; below `ChatSettingsProvider` or with `settings`, STT/VAD off releases the microphone), `VoiceModeSelect`, `BrowserSpeechSettings`, `LocalVoiceModels` (pass `controller`; show the one for `requestedMode()`, or AI settings blocks with `capability="transcription"`), `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown` (`safeHref`, `stripThinking`, `headingOffset`). Pass `showUsage` for `CostBadge`.
 - Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`layout="default" | "minimal"`, waveform, `onError`), `VideoPlayer` (`safeArtifactUrl` + `blob:`, `skipSeconds`, `maxHeight`, `autoplay`, `ref`, `onLoadedMetadata`, controls, settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, fallback), `MediaCard` (inline playback, `MediaCardSection`, `footer`, `onImageError`), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart` (`barWidth`), `DiffView`, `CompareBar`.
 - Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip` (`metrics`), `SystemMetricCard`, `Sparkline`.
-- AI settings blocks: wrap them in one `AiSettingsProvider` (`apiBase`, or `settings` from `createAiSettings({ client })`), in any order and number; they share one request and one draft per `capability`, and bring no card. `CapabilityLabel` (badge, or heading with `as`; `description`), `ActiveRoute`, `ModelPicker` (saves the first ladder step; `value` + `onSelect` for own state), `FallbackLadderEditor` (`readOnly`), `ProviderStatusList` (`capability`, `fields`), `ModelManager`, `AiSettingsAlert`. Own blocks: `useAiSettings().capability("chat")`. Recipe: a `Card` per capability with label, route and picker; then the ladder editors side by side; then providers and models.
-- Usage: `UsageCostPanel` (`24h`/`7d`/`30d`/`all`, budgets, breakdowns), `CostBadge`, `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target order: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
+- AI settings blocks: wrap them in one `AiSettingsProvider` (`apiBase`, or `settings` from `createAiSettings({ client })`); they share one request and one draft per `capability`. No block brings a card. `CapabilityLabel` (badge, or heading with `as`; `description`), `ActiveRoute`, `ModelPicker` (saves the first ladder step; `value` + `onSelect` for own state), `FallbackLadderEditor` (`readOnly`), `ProviderStatusList` (`capability`, `fields`), `ModelManager`, `AiSettingsAlert`. Own blocks: `useAiSettings().capability("chat")`. Recipe: a `Card` per capability with label, route and picker; then ladder editors; then providers and models.
+- Usage: pass one `createUsageCost()` as `usage` to `UsageRangeSelect` (`24h`/`7d`/`30d`/`all`), `UsageAlert`, `UsageSummary`, `UsageBudget` and `UsageBreakdown`. Also `CostBadge`, `formatCostUsd`, `formatTokenCount`. Target order: `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
 - Eval Lab (`@pelen/kit/eval`): `createEvalLab`, `EvalLab` (Overview, Datasets, Scorers, Runs, Compare, `copilotTransport`, target/scorer/combined spend).
 
 ### Pelen API & UI Context
@@ -161,15 +161,15 @@ export function JobChatDrawer(props: { chat: PelenChat; open: boolean; onClose: 
 ## Composition rules
 
 - Pass `variant="drawer"` inside `<ChatSidebar>`, `"page"` on `/chat`, `"panel"` for cards.
-- Use `<ChatSidebar mode="push">` with `<AppShell>` (`md+`) or standalone views (`--pelen-chat-inset`).
+- Use `<ChatSidebar mode="push">` with `<AppShell>` (`md+`) or `--pelen-chat-inset`.
 - Hide `<ChatLauncher hidden={isFullChatRoute()} />` on `/chat`.
 - Pass router links via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>`.
 - Mount `<Toaster />` once near the root; share one `createSystemTelemetry(...)` across cards.
-- Use `createVoiceController()` (or `createVoiceRecorder()`) to provide `ComposerVoice` for `composer.voice`.
+- `createVoiceController()` or `createVoiceRecorder()` provides `ComposerVoice`.
 
 ## Anti-patterns
 
-- Calling `createPelenChat`, `createVoiceRecorder`, `createVoiceController`, or `createSystemTelemetry` inline in JSX.
-- Importing `@pelen/kit/ui` on the server or in React apps without SolidJS peers.
-- Hardcoding colors instead of `cn(...)` with `@pelen/kit/themes` Semantic Tokens (`bg-card`, `text-foreground`) and `--syn-*`.
-- Passing unsanitized URLs instead of `<Markdown>` (`safeHref`) and `safeMediaUrl`.
+- Calling `create*` controllers inline in JSX.
+- Importing `@pelen/kit/ui` on the server or in React apps.
+- Hardcoding colors instead of Semantic Tokens (`bg-card`, `text-foreground`) and `--syn-*`.
+- Passing URLs without `safeHref` or `safeMediaUrl`.

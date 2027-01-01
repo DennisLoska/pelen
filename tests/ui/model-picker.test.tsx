@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AiProviderModels, AiRoute, AiSettingsClient, AiSettingsSnapshot } from "../../src/chat/index.js";
 import { createAiSettings, ModelPicker, type ModelPickerProps } from "../../src/ui/index.js";
 import { deferred } from "../helpers/async.js";
@@ -77,6 +77,30 @@ describe("ModelPicker", () => {
       ],
     }, expect.any(AbortSignal));
     await waitFor(() => expect(trigger()).toHaveFocus());
+  });
+
+  it("scrolls the list to the highlighted model and never the page", async () => {
+    // Rows of 40 px in a list that shows two of them. jsdom has no layout.
+    const row = (element: HTMLElement) => screen.queryAllByRole("option").indexOf(element);
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return row(this) * 40; });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(40);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(80);
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { user } = await setup();
+      await user.click(trigger());
+      const list = await screen.findByRole("listbox");
+      await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());
+      await user.keyboard("{End}");
+      expect(list.scrollTop).toBe((options().length - 2) * 40);
+      await user.keyboard("{Home}");
+      expect(list.scrollTop).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
   it("says when nothing matches", async () => {

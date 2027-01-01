@@ -1,8 +1,9 @@
-import { createEffect, createMemo, createSignal, getOwner, on, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, getOwner, on, onCleanup, type Accessor } from "solid-js";
 import { transcribeChatAudio } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
 import { usePelenUi } from "../i18n/index.js";
 import type { ComposerVoice } from "../chat/chat-composer.js";
+import { useChatSettings, type ChatSettingsController } from "../chat/chat-settings.js";
 import { createVoiceRecorder, type VoiceRecorderState } from "../chat/create-voice-recorder.js";
 import { resamplePcm } from "./audio-dsp.js";
 import {
@@ -11,6 +12,11 @@ import {
   type BrowserSpeechEnv,
   type BrowserSpeechRecognizer,
 } from "./browser-speech.js";
+import {
+  createLocalVoiceModels,
+  type LocalVoiceModelsController,
+  type LocalVoiceModelsOptions,
+} from "./create-local-voice-models.js";
 import {
   createLocalWebGpuEngine,
   type LocalWebGpuEngine,
@@ -162,7 +168,8 @@ async function defaultOpenVadMicrophone(
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     });
     if (closed || signal.aborted) {
-      close();
+      // Granted too late: `close()` already ran, without a stream to stop.
+      for (const track of stream.getTracks()) track.stop();
       throw new DOMException("Voice activity detection stopped.", "AbortError");
     }
     stream.getAudioTracks()[0]?.addEventListener("ended", () => {
@@ -233,6 +240,14 @@ async function defaultOpenVadMicrophone(
 /** Options for {@link createVoiceController}. */
 export interface VoiceControllerOptions {
   /**
+   * Chat settings that the controller follows: turning off speech-to-text cancels every recording, and
+   * turning off Voice Activity Detection stops it. Both release the microphone. Turning a setting on
+   * never starts anything.
+   * @default undefined
+   * Follows the nearest {@link ChatSettingsProvider}.
+   */
+  settings?: ChatSettingsController;
+  /**
    * Initial preferred mode when no persisted preference exists in `localStorage`.
    * @default "browser"
    */
@@ -301,6 +316,11 @@ export interface VoiceControllerOptions {
   fetch?: typeof fetch;
   /** Injectable local WebGPU/ONNX engine for Option 3 (`"local"` mode). @default undefined */
   localEngine?: LocalWebGpuEngine;
+  /**
+   * Model catalog, cache and downloads for Option 3. A `localEngine` of your own must read the same cache.
+   * @default undefined
+   */
+  localModels?: LocalVoiceModelsOptions;
   /** Injectable browser environment forwarded to Browser Web Speech detection. @default undefined */
   browserEnv?: BrowserSpeechEnv;
   /** Optional custom `SpeechRecognition` factory override. @default undefined */
@@ -365,6 +385,10 @@ export interface VoiceController extends VoiceLevelState {
   localRuntime: Accessor<LocalVoiceRuntimeInfo | null>;
   /** Re-runs WebGPU/WASM runtime detection for Option 3 and updates `modeSupport()`. */
   refreshLocalRuntime(): Promise<LocalVoiceRuntimeInfo>;
+  /** Downloads and caches of the local models for Option 3. */
+  readonly localModels: LocalVoiceModelsController;
+  /** Browser environment that `browserEnv` injected, or `undefined` for the real one. */
+  readonly browserEnv: BrowserSpeechEnv | undefined;
   /** Underlying Browser Web Speech recognizer instance (Option 1). */
   readonly browserSpeech: BrowserSpeechRecognizer;
   /** Underlying Local WebGPU/ONNX engine instance (Option 3). */
@@ -403,7 +427,7 @@ export interface VoiceController extends VoiceLevelState {
  * Persists the per-device preferred mode in `localStorage` (safely guarded for
  * SSR and private mode), automatically reports graceful fallback when a browser
  * lacks support for the requested mode, and exposes a reactive `composerVoice()`
- * adapter matching `<ChatComposer>`.
+ * adapter matching `<ChatComposer>`. The microphone opens only on `start()` or `startVad()`.
  *
  * @param options - Mode defaults, persistence key, transcription callback, and engine seams.
  * @returns A {@link VoiceController} instance.
@@ -424,6 +448,7 @@ export function createVoiceController(
 ): VoiceController {
   const api = usePelenApi();
   const ui = usePelenUi();
+  const chatSettings = options.settings ?? useChatSettings();
   const storageKey = options.storageKey ?? DEFAULT_VOICE_MODE_STORAGE_KEY;
   const persistMode = options.persistMode ?? true;
   const fallbackOrder = options.fallbackOrder ?? ALL_MODES;
@@ -498,7 +523,12 @@ export function createVoiceController(
     }
   };
 
-  const localEngine = options.localEngine ?? createLocalWebGpuEngine();
+  const { models, store, fetch: modelFetch } = options.localModels ?? {};
+  const localEngine = options.localEngine ?? createLocalWebGpuEngine({
+    ...(models?.[0] !== undefined ? { model: models[0] } : {}),
+    ...(store !== undefined ? { store } : {}),
+    ...(modelFetch !== undefined ? { fetchFn: modelFetch } : {}),
+  });
   const [localModelId, setLocalModelIdSignal] = createSignal<string>(
     localEngine.getModel?.()?.id ?? "parakeet-tdt-0.6b-v2-int8",
   );
@@ -664,6 +694,14 @@ export function createVoiceController(
     }
     return info;
   };
+
+  const localModels = createLocalVoiceModels(options.localModels ?? {}, {
+    runtimeKnown: () => localRuntime() !== null,
+    checkRuntime: refreshLocalRuntime,
+    unload: async (modelId) => {
+      if (localEngine.getLoadedModelId() === modelId) await localEngine.unload();
+    },
+  });
 
   const state: Accessor<VoiceRecorderState> = () => {
     const current = activeSessionMode ?? mode();
@@ -950,6 +988,20 @@ export function createVoiceController(
     }
   };
 
+  const followChatSettings = (settings: ChatSettingsController): void => {
+    const whenTurnedOff = (enabled: Accessor<boolean>, release: () => void): void => {
+      createEffect(on(enabled, (isOn, wasOn) => {
+        if (wasOn && !isOn) release();
+      }));
+    };
+    whenTurnedOff(settings.sttEnabled, cancel);
+    whenTurnedOff(settings.vadEnabled, stopVad);
+  };
+  if (chatSettings) {
+    if (getOwner()) followChatSettings(chatSettings);
+    else createRoot(() => followChatSettings(chatSettings));
+  }
+
   const setMode = (nextMode: VoiceMode): void => {
     if (!isVoiceMode(nextMode)) {
       return;
@@ -1164,6 +1216,8 @@ export function createVoiceController(
     setLocalModelId,
     localRuntime,
     refreshLocalRuntime,
+    localModels,
+    browserEnv: options.browserEnv,
     browserSpeech,
     localEngine,
     start,

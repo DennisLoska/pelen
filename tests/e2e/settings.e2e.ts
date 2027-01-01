@@ -13,7 +13,12 @@ const order = (ladder: Locator) =>
   ladder.locator("li [data-model]").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-model")));
 /** Chooses a model in the list that `trigger` opens. */
 async function chooseModel(page: Page, trigger: Locator, model: string): Promise<void> {
+  await trigger.scrollIntoViewIfNeeded();
+  const scrollY = await page.evaluate(() => window.scrollY);
   await trigger.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  // Opening the list leaves the page where it is.
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
   await page.getByRole("listbox").locator(`[role=option][data-model="${model}"]`).click();
   await expect(page.getByRole("listbox")).toHaveCount(0);
 }
@@ -172,7 +177,7 @@ test("edits a ladder by button, keyboard and pointer, and keeps the draft across
   await expect(activeRoute(page, reasoning)).toBeVisible();
 
   await restart("settings");
-  expect(await order(ladder)).toEqual([reasoning, fast, smart]);
+  await expect.poll(() => order(ladder)).toEqual([reasoning, fast, smart]);
 
   // Drag the first step to the end.
   await handle.scrollIntoViewIfNeeded();
@@ -249,18 +254,20 @@ test("recovers from a failed load with one alert, and refreshes the providers", 
   await expect(refresh).toBeEnabled();
 });
 
-test("configures voice settings in the Chat tab across all 3 modes and keeps the transcription model across a restart", async ({ page, open, restart, checkA11y }) => {
+test("configures voice input in the Chat tab in all 3 modes and keeps the transcription model across a restart", async ({ page, open, restart, checkA11y }) => {
   await open("settings");
 
   // Voice settings live in the Chat tab, not with the AI models
-  await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Voice input" })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Voice input" })).toBeVisible();
 
   // Option 2: Provider API (Server) is default in demo
-  const providerTab = page.getByRole("tab", { name: "Provider API (Server)" });
-  await expect(providerTab).toHaveAttribute("aria-selected", "true");
+  const mode = (name: string) => page.getByRole("radio", { name });
+  // The input is invisible; users click its label.
+  const choose = (name: string) => page.getByText(name, { exact: true }).click();
+  await expect(mode("Provider API (Server)")).toBeChecked();
   await pickerOf(page, "Speech-to-text").click();
   await page.getByRole("combobox", { name: "Search speech-to-text models" }).fill("accurate");
   await expect(page.getByRole("option")).toHaveCount(1);
@@ -277,13 +284,13 @@ test("configures voice settings in the Chat tab across all 3 modes and keeps the
   await expect(activeRoute(page, "pelenloth-stt-fast")).toBeVisible();
 
   // Option 1: Browser (Web Speech API)
-  await page.getByRole("tab", { name: "Browser (Web Speech API)" }).click();
+  await choose("Browser (Web Speech API)");
   await expect(page.getByText("Browser compatibility")).toBeVisible();
   await expect(page.getByText("Microphone permission")).toBeVisible();
   await checkA11y("settings");
 
   // Option 3: Local in Browser (WebGPU)
-  await page.getByRole("tab", { name: "Local in Browser (WebGPU)" }).click();
+  await choose("Local in Browser (WebGPU)");
   const parakeetItem = page.locator('[data-local-model-id="parakeet-tdt-0.6b-v2-int8"]');
   await expect(parakeetItem.getByText("NVIDIA Parakeet TDT 0.6B v2 (INT8)")).toBeVisible();
   await expect(parakeetItem.getByText("Recommended", { exact: true })).toBeVisible();
@@ -296,17 +303,18 @@ test("configures voice settings in the Chat tab across all 3 modes and keeps the
   await checkA11y("settings");
 
   // Restore demo default provider mode so subsequent tests start cleanly
-  await providerTab.click();
+  await choose("Provider API (Server)");
+  await expect(mode("Provider API (Server)")).toBeChecked();
 });
 
-test("toggles Chat settings and propagates them to the floating launcher, voice card, and chat composer", async ({ page, open, checkA11y }) => {
+test("toggles Chat settings and propagates them to the floating launcher, voice settings, and chat composer", async ({ page, open, checkA11y }) => {
   await open("settings");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
 
   const floatingSwitch = page.getByRole("switch", { name: "Floating chat button" });
   const attachmentsSwitch = page.getByRole("switch", { name: "File uploads" });
   const sttSwitch = page.getByRole("switch", { name: "Speech-to-text" });
-  const voiceHeading = page.getByRole("heading", { name: "Voice & Speech-to-Text" });
+  const voiceHeading = page.getByRole("heading", { name: "Voice input" });
   const launcher = page.getByRole("button", { name: "Open assistant" });
 
   await expect(floatingSwitch).toHaveAttribute("aria-checked", "true");
@@ -316,7 +324,7 @@ test("toggles Chat settings and propagates them to the floating launcher, voice 
   await expect(launcher).toBeVisible();
   await checkA11y("settings");
 
-  // Toggling Speech-to-text OFF hides VoiceSettingsCard; toggling back ON reveals it
+  // Toggling Speech-to-text OFF hides the voice settings; toggling back ON reveals it
   await sttSwitch.click();
   await expect(sttSwitch).toHaveAttribute("aria-checked", "false");
   await expect(voiceHeading).toHaveCount(0);
@@ -347,6 +355,10 @@ test("toggles Chat settings and propagates them to the floating launcher, voice 
   await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Start voice input" })).toHaveCount(0);
 
+  // Only what the user changed is stored, so later defaults still apply.
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("pelen-chat-preferences") ?? "null") as unknown);
+  expect(await stored()).toEqual({ sttEnabled: false, showFloatingButton: false, allowAttachments: false });
+
   // Restore all toggles ON and verify launcher + composer controls return
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
@@ -361,22 +373,84 @@ test("toggles Chat settings and propagates them to the floating launcher, voice 
   await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
 });
 
-test("collapses and expands the cards of the Chat tab", async ({ page, open, checkA11y }) => {
+test("releases the microphone when speech-to-text or hands-free is turned off", async ({ page, open }) => {
+  // A microphone that counts how often it is open, because headless browsers have none.
+  await page.addInitScript(() => {
+    const open = new Set<MediaStreamTrack>();
+    Object.assign(window, { openMicrophones: () => open.size, microphoneRequests: 0 });
+    navigator.mediaDevices.getUserMedia = async () => {
+      (window as unknown as { microphoneRequests: number }).microphoneRequests += 1;
+      const stream = new AudioContext().createMediaStreamDestination().stream;
+      for (const track of stream.getTracks()) {
+        open.add(track);
+        const stop = track.stop.bind(track);
+        track.stop = () => { open.delete(track); stop(); };
+      }
+      return stream;
+    };
+  });
+  const microphones = () => page.evaluate(() => (window as unknown as { openMicrophones: () => number }).openMicrophones());
   await open("settings");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  const chatTrigger = page.getByRole("button", { name: "Chat", exact: true });
-  const voiceTrigger = page.getByRole("button", { name: "Voice & Speech-to-Text", exact: true });
-  await expect(chatTrigger).toHaveAttribute("aria-expanded", "true");
-  await expect(voiceTrigger).toHaveAttribute("aria-expanded", "true");
+  const handsFree = page.getByRole("switch", { name: "Voice activity detection" });
+  const speech = page.getByRole("switch", { name: "Speech-to-text" });
+  const start = page.getByRole("button", { name: "Start voice activity detection" });
 
-  await voiceTrigger.click();
-  await expect(voiceTrigger).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toBeHidden();
-  await checkA11y("settings");
+  await handsFree.click();
+  for (const name of ["Browser (Web Speech API)", "Local in Browser (WebGPU)", "Provider API (Server)"]) {
+    await page.getByText(name, { exact: true }).click();
+  }
+  // Showing the settings and turning them on never opens it.
+  expect(await page.evaluate(() => (window as unknown as { microphoneRequests: number }).microphoneRequests)).toBe(0);
 
-  await voiceTrigger.click();
-  await expect(voiceTrigger).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toBeVisible();
+  await start.click();
+  await expect.poll(microphones).toBe(1);
+  await handsFree.click();
+  await expect.poll(microphones).toBe(0);
+
+  await handsFree.click();
+  await start.click();
+  await expect.poll(microphones).toBe(1);
+  await speech.click();
+  await expect.poll(microphones).toBe(0);
+});
+
+test("keeps a model download running while another voice mode is shown", async ({ page, open }) => {
+  // Answers with the headers and then stalls, so the download stays in progress.
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input instanceof Request ? input.url : input).startsWith("https://huggingface.co/")) return original(input, init);
+      const body = new ReadableStream({
+        start: (controller) => controller.enqueue(new Uint8Array(1024 * 1024 * 64)),
+      });
+      return Promise.resolve(new Response(body, { headers: { "content-type": "application/octet-stream" } }));
+    };
+  });
+  await open("settings");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await page.getByText("Local in Browser (WebGPU)", { exact: true }).click();
+  const model = page.locator('[data-local-model-id="parakeet-tdt-0.6b-v2-int8"]');
+  await model.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(model.getByRole("progressbar")).toHaveAttribute("aria-valuenow", /^[1-9]/);
+
+  await page.getByText("Browser (Web Speech API)", { exact: true }).click();
+  await expect(model).toHaveCount(0);
+  await page.getByText("Local in Browser (WebGPU)", { exact: true }).click();
+  await expect(model.getByRole("progressbar")).toHaveAttribute("aria-valuenow", /^[1-9]/);
+
+  // The long progress label stays inside the block at narrow widths.
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: viewport.height });
+  const overflow = await page.getByRole("group", { name: "Local in Browser (WebGPU)" }).evaluate((root) =>
+    Array.from(root.querySelectorAll("*"), (element) =>
+      Math.round(element.getBoundingClientRect().right - root.getBoundingClientRect().right)).filter((value) => value > 1));
+  expect(overflow).toEqual([]);
+  await page.setViewportSize(viewport);
+
+  await model.getByRole("button", { name: "Cancel" }).click();
+  await expect(model.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+  await page.getByText("Provider API (Server)", { exact: true }).click();
 });
 
 test("confirms a new Embedding Space and keeps the embedding and image models across a restart", async ({ page, open, restart, checkA11y }) => {

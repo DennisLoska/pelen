@@ -1,10 +1,9 @@
-import { render, screen, waitFor, within } from "@solidjs/testing-library";
+import { render, screen } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scriptedReply, scriptedTransport } from "../../src/chat/index.js";
-import { PelenApiProvider } from "../../src/ui/api/pelen-api.js";
 import { ChatPanel } from "../../src/ui/chat/chat-panel.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
 import { createPelenChat } from "../../src/ui/chat/create-pelen-chat.js";
@@ -14,11 +13,7 @@ import {
   createChatSettings,
   useChatSettings,
 } from "../../src/ui/chat/chat-settings.js";
-import { ChatSettingsPanel } from "../../src/ui/chat/chat-settings-panel.js";
-import type { VoiceController } from "../../src/ui/voice/create-voice-controller.js";
-import { LOCAL_VOICE_MODELS, createMemoryModelStore } from "../../src/ui/voice/local-models.js";
-import type { LocalVoiceModel } from "../../src/ui/voice/types.js";
-import { voiceSnapshot, withCapability, withSavedLadder } from "./fixtures/ai-settings.js";
+import { ChatPreferences } from "../../src/ui/chat/chat-preferences.js";
 
 const makeChat = (uploads?: true) => createPelenChat({
   transport: scriptedTransport({ speed: 0, script: (req) => scriptedReply(`Reply: ${req.message.content}`, { sessionId: "s1", messageId: "m1" }) }),
@@ -96,13 +91,53 @@ describe("createChatSettings", () => {
     const settings = createChatSettings();
     settings.update({ showFloatingButton: false, sttEnabled: false });
     expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBe(
-      JSON.stringify({
-        ...DEFAULT_SETTINGS_SNAPSHOT,
-        showFloatingButton: false,
-        sttEnabled: false,
-      }),
+      JSON.stringify({ showFloatingButton: false, sttEnabled: false }),
     );
     expect(createChatSettings().settings()).toEqual(settings.settings());
+  });
+
+  it("stores only the values the user changed, so later defaults still apply", () => {
+    createChatSettings({ defaults: { vadEnabled: false } }).setAllowAttachments(false);
+    expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBe(JSON.stringify({ allowAttachments: false }));
+    const later = createChatSettings({ defaults: { vadEnabled: true } });
+    expect(later.vadEnabled()).toBe(true);
+    expect(later.allowAttachments()).toBe(false);
+  });
+
+  it("does not store a value that stayed the same", () => {
+    const settings = createChatSettings();
+    settings.setVadEnabled(false);
+    settings.update({ sttEnabled: true, vadShortcut: " Alt+V " });
+    expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps a choice that equals the default, because the user made it", () => {
+    const settings = createChatSettings();
+    settings.setVadEnabled(true);
+    settings.setVadEnabled(false);
+    expect(createChatSettings({ defaults: { vadEnabled: true } }).vadEnabled()).toBe(false);
+  });
+
+  it("keeps changes that another controller stored meanwhile", () => {
+    const [first, second] = [createChatSettings(), createChatSettings()];
+    first.setAllowAttachments(false);
+    second.setVadEnabled(true);
+    expect(JSON.parse(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY) ?? "{}"))
+      .toEqual({ allowAttachments: false, vadEnabled: true });
+  });
+
+  it("ignores the whole state that earlier versions stored", () => {
+    localStorage.setItem("pelen-chat-settings", JSON.stringify({ ...DEFAULT_SETTINGS_SNAPSHOT, sttEnabled: false }));
+    expect(DEFAULT_CHAT_SETTINGS_STORAGE_KEY).toBe("pelen-chat-preferences");
+    expect(createChatSettings({ defaults: { vadEnabled: true } }).settings()).toEqual({ ...DEFAULT_SETTINGS_SNAPSHOT, vadEnabled: true });
+  });
+
+  it("forgets every stored choice on reset", () => {
+    const settings = createChatSettings();
+    settings.setSttEnabled(false);
+    settings.reset();
+    expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBeNull();
+    expect(settings.sttEnabled()).toBe(true);
   });
 
   it("recovers from corrupt JSON and ignores fields that are not valid types", () => {
@@ -186,7 +221,6 @@ describe("createChatSettings", () => {
 
     // localStorage must preserve the nested effect's sttEnabled=false update rather than overwriting it.
     expect(JSON.parse(localStorage.getItem("ordering-test-settings") ?? "{}")).toEqual({
-      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: false,
       sttEnabled: false,
@@ -196,9 +230,7 @@ describe("createChatSettings", () => {
     settings.reset();
     settings.setShowFloatingButton(false);
     expect(JSON.parse(localStorage.getItem("ordering-test-settings") ?? "{}")).toEqual({
-      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
-      allowAttachments: true,
       sttEnabled: false,
     });
 
@@ -356,7 +388,7 @@ describe("ChatSettingsProvider and useChatSettings", () => {
     const user = userEvent.setup();
     render(() => (
       <ChatSettingsProvider settings={createChatSettings({ persist: false })}>
-        <ChatSettingsPanel />
+        <ChatPreferences />
       </ChatSettingsProvider>
     ));
     const floatingSwitch = screen.getByRole("switch", { name: "Floating chat button" });
@@ -451,80 +483,6 @@ describe("ChatSettingsProvider integrations", () => {
       expect(onCancel).toHaveBeenCalled();
     },
   );
-});
-
-describe("ChatSettingsPanel", () => {
-  it("renders the three accessible switches checked by default", () => {
-    render(() => <ChatSettingsPanel persist={false} />);
-    for (const name of ["Floating chat button", "File uploads", "Speech-to-text"]) {
-      expect(screen.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
-    }
-  });
-
-  it("updates the shared controller when each switch is toggled", async () => {
-    const user = userEvent.setup();
-    const settings = createChatSettings({ persist: false });
-    render(() => <ChatSettingsProvider settings={settings}>
-      <ChatSettingsPanel />
-    </ChatSettingsProvider>);
-    await user.click(screen.getByRole("switch", { name: "Floating chat button" }));
-    await user.click(screen.getByRole("switch", { name: "File uploads" }));
-    await user.click(screen.getByRole("switch", { name: "Speech-to-text" }));
-    expect(settings.settings()).toEqual({
-      ...DEFAULT_SETTINGS_SNAPSHOT,
-      showFloatingButton: false,
-      allowAttachments: false,
-      sttEnabled: false,
-    });
-  });
-
-  it("works when settings={createChatSettings(...)} is passed inline", async () => {
-    const user = userEvent.setup();
-    render(() => <ChatSettingsPanel settings={createChatSettings({ persist: false })} />);
-    const floatingSwitch = screen.getByRole("switch", { name: "Floating chat button" });
-    const sttSwitch = screen.getByRole("switch", { name: "Speech-to-text" });
-
-    expect(floatingSwitch).toHaveAttribute("aria-checked", "true");
-    await user.click(floatingSwitch);
-    expect(floatingSwitch).toHaveAttribute("aria-checked", "false");
-
-    expect(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i })).toBeInTheDocument();
-    await user.click(sttSwitch);
-    expect(sttSwitch).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByRole("tab", { name: /Browser \(Web Speech API\)/i })).not.toBeInTheDocument();
-  });
-
-  it("renders VoiceSettingsCard while STT is enabled and removes it when disabled", async () => {
-    const user = userEvent.setup();
-    render(() => <ChatSettingsPanel persist={false} />);
-    expect(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i })).toBeInTheDocument();
-    await user.click(screen.getByRole("switch", { name: "Speech-to-text" }));
-    expect(screen.queryByRole("tab", { name: /Browser \(Web Speech API\)/i })).not.toBeInTheDocument();
-  });
-
-  it("cancels the voice controller when STT is toggled off", async () => {
-    const user = userEvent.setup();
-    const cancel = vi.fn();
-    const controller = { cancel } as unknown as VoiceController;
-    render(() => <ChatSettingsPanel voiceController={controller} persist={false} />);
-    await user.click(screen.getByRole("switch", { name: "Speech-to-text" }));
-    await waitFor(() => expect(cancel).toHaveBeenCalled());
-  });
-
-  it("honors hidden sections", () => {
-    render(() => <ChatSettingsPanel sections={{ floatingButton: false }} persist={false} />);
-    expect(screen.queryByRole("switch", { name: "Floating chat button" })).not.toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "File uploads" })).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Speech-to-text" })).toBeInTheDocument();
-  });
-
-  it("works standalone without a provider", async () => {
-    const user = userEvent.setup();
-    render(() => <ChatSettingsPanel persist={false} defaults={{ allowAttachments: false }} />);
-    expect(screen.getByRole("switch", { name: "File uploads" })).toHaveAttribute("aria-checked", "false");
-    await user.click(screen.getByRole("switch", { name: "Floating chat button" }));
-    expect(screen.getByRole("switch", { name: "Floating chat button" })).toHaveAttribute("aria-checked", "false");
-  });
 
   it("clears --pelen-launcher-inset when ChatLauncher is hidden via ChatSettingsProvider", () => {
     const settings = createChatSettings({ persist: false });
@@ -551,208 +509,40 @@ describe("ChatSettingsPanel", () => {
     ));
     expect(screen.queryByRole("button", { name: "Custom mic" })).not.toBeInTheDocument();
   });
+});
 
-  it("does not forward props.fetch to VoiceSettingsCard local model downloads", async () => {
+describe("ChatPreferences", () => {
+  it("changes the shared settings and has no accessibility violations", async () => {
     const user = userEvent.setup();
-    const panelFetch = vi.fn(async () => Response.json(voiceSnapshot));
-    const globalFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        new Response(new Uint8Array([1, 2, 3, 4]), {
-          status: 200,
-          headers: { "content-type": "application/octet-stream", "content-length": "4" },
-        }),
-      );
-    const baseModel = LOCAL_VOICE_MODELS[0]!;
-    const tinyModel: LocalVoiceModel = {
-      ...baseModel,
-      id: "tiny-test-model",
-      label: "Tiny Test Model",
-      totalBytes: 4,
-      description: "Test model for fetch isolation.",
-      files: [
-        {
-          ...baseModel.files[0]!,
-          role: "encoder",
-          filename: "tiny.onnx",
-          url: "https://models.example.test/tiny.onnx",
-          sizeBytes: 4,
-          contentType: "application/octet-stream",
-        },
-      ],
-    };
-
-    render(() => (
-      <ChatSettingsPanel
-        persist={false}
-        endpoint="/api/ai/settings"
-        fetch={panelFetch}
-        voiceCardProps={{
-          defaultMode: "local",
-          persistMode: false,
-          localModels: [tinyModel],
-          modelStore: createMemoryModelStore(),
-          detectLocalRuntime: async () => ({
-            webgpuSupported: true,
-            webgpuAdapterAvailable: true,
-            wasmSupported: true,
-            executionProvider: "webgpu",
-            statusMessage: "WebGPU ready.",
-          }),
-        }}
-      />
-    ));
-
-    const card = (await screen.findByText("Tiny Test Model")).closest("[data-local-model-id]") as HTMLElement;
-    await user.click(within(card).getByRole("button", { name: /^Download$/i }));
-    await waitFor(() =>
-      expect(globalFetch).toHaveBeenCalledWith(
-        "https://models.example.test/tiny.onnx",
-        expect.anything(),
-      ),
-    );
-    // The panel fetch is only for the AI settings, which the local mode does not need.
-    expect(panelFetch).not.toHaveBeenCalled();
-  });
-
-  it("loads speech-to-text settings only while the provider mode needs them", async () => {
-    const user = userEvent.setup();
-    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
-    render(() => (
-      <ChatSettingsPanel
-        persist={false}
-        endpoint="/api/ai/settings"
-        fetch={fetchMock}
-        voiceCardProps={{ defaultMode: "browser", persistMode: false }}
-      />
-    ));
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(fetchMock).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
-    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledOnce();
-  });
-
-  it("shows loading skeletons and retryable error alert when auto-fetching server voice settings", async () => {
-    const user = userEvent.setup();
-    let resolveFirst!: (res: Response) => void;
-    let attempt = 0;
-    const fetchMock = vi.fn(() => {
-      attempt += 1;
-      if (attempt === 1) {
-        return new Promise<Response>((resolve) => {
-          resolveFirst = resolve;
-        });
-      }
-      return Promise.resolve(Response.json(voiceSnapshot));
-    });
-
-    const { container } = render(() => (
-      <ChatSettingsPanel
-        persist={false}
-        endpoint="/api/ai/settings"
-        fetch={fetchMock}
-        voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-      />
-    ));
-
-    // Loading state renders skeletons instead of VoiceSettingsCard's "not configured" placeholder.
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-    expect(screen.queryByText(/server transcription unavailable/i)).not.toBeInTheDocument();
-
-    // Failing the initial fetch shows the error inside Option 2,
-    // so Browser and Local voice settings remain configurable while the server is offline.
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    resolveFirst(new Response("error", { status: 500 }));
-    const alertTitle = await screen.findByText("Could not load AI settings.");
-    expect(alertTitle).toBeInTheDocument();
-    expect(screen.getByText("Check your connection and try again.")).toBeInTheDocument();
-    const browserTab = screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i });
-    const localTab = screen.getByRole("tab", { name: /Local in Browser/i });
-    expect(browserTab).toBeInTheDocument();
-    expect(localTab).toBeInTheDocument();
-
-    // Clicking Try again retries the fetch and loads server voice settings once resolved.
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
-    expect(screen.queryByText("Could not load AI settings.")).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("preserves the loaded voice snapshot across STT off/on toggles without refetching", async () => {
-    const user = userEvent.setup();
-    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
-
-    render(() => (
-      <ChatSettingsPanel
-        persist={false}
-        endpoint="/api/ai/settings"
-        fetch={fetchMock}
-        voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-      />
-    ));
-
-    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    const sttSwitch = screen.getByRole("switch", { name: "Speech-to-text" });
-    await user.click(sttSwitch);
-    expect(screen.queryByText("openai / gpt-4o-mini-transcribe")).not.toBeInTheDocument();
-
-    await user.click(sttSwitch);
-    expect(screen.getByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("ignores a late save after the endpoint changed", async () => {
-    const user = userEvent.setup();
-    const labeled = (label: string) => withCapability(voiceSnapshot, "transcription", {
-      catalog: voiceSnapshot.capabilities.transcription!.catalog.map((row) => ({ ...row, label: `${label} ${row.model}` })),
-    });
-    let resolveSave!: (response: Response) => void;
-    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
-      init?.method === "PUT"
-        ? new Promise<Response>((resolve) => { resolveSave = resolve; })
-        : Promise.resolve(Response.json(labeled(String(input) === "/b" ? "B" : "A"))));
-    const [endpoint, setEndpoint] = createSignal("/a");
-    render(() => (
-      <ChatSettingsPanel
-        persist={false}
-        endpoint={endpoint()}
-        fetch={fetchMock}
-        voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-      />
-    ));
-    await user.click(await screen.findByRole("button", { name: /^Speech-to-text model A gpt-4o-mini/ }));
-    await user.click(await screen.findByRole("option", { name: /A gpt-4o-transcribe/ }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/a/ladders", expect.objectContaining({ method: "PUT" })));
-
-    setEndpoint("/b");
-    expect(await screen.findByRole("button", { name: /^Speech-to-text model B gpt-4o-mini/ })).toBeInTheDocument();
-    resolveSave(Response.json(withSavedLadder(labeled("A"), "transcription", [{ provider: "openai", model: "gpt-4o-transcribe" }])));
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(screen.getByRole("button", { name: /^Speech-to-text model B gpt-4o-mini/ })).toBeInTheDocument();
-    expect(screen.queryByText("Saved ladder")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("auto-loads server voice settings via PelenApiProvider and passes axe accessibility", async () => {
-    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
-    const { container } = render(() => (
-      <PelenApiProvider apiBase="/api">
-        <ChatSettingsPanel
-          persist={false}
-          fetch={fetchMock}
-          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-        />
-      </PelenApiProvider>
-    ));
-
-    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/ai/settings",
-      expect.objectContaining({ headers: expect.objectContaining({ accept: "application/json" }) }),
-    );
+    const settings = createChatSettings({ persist: false });
+    const { container } = render(() => <ChatSettingsProvider settings={settings}><ChatPreferences /></ChatSettingsProvider>);
+    expect(screen.getByRole("group", { name: "Chat" })).toBeInTheDocument();
+    for (const [name, read] of [
+      ["Floating chat button", settings.showFloatingButton],
+      ["File uploads", settings.allowAttachments],
+      ["Speech-to-text", settings.sttEnabled],
+    ] as const) {
+      const control = screen.getByRole("switch", { name });
+      expect(control).toHaveAttribute("aria-checked", "true");
+      expect(control).toHaveAccessibleDescription();
+      await user.click(control);
+      expect(read()).toBe(false);
+      expect(control).toHaveAttribute("aria-checked", "false");
+    }
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("shows the chosen fields in the given order", () => {
+    render(() => <ChatPreferences settings={createChatSettings({ persist: false })} fields={["speechToText", "attachments"]} />);
+    expect(screen.getAllByRole("switch").map((control) => control.getAttribute("aria-label"))).toEqual(["Speech-to-text", "File uploads"]);
+  });
+
+  it("prefers its settings prop over the provider, and needs one of them", async () => {
+    const user = userEvent.setup();
+    const [shared, own] = [createChatSettings({ persist: false }), createChatSettings({ persist: false })];
+    render(() => <ChatSettingsProvider settings={shared}><ChatPreferences settings={own} fields={["attachments"]} /></ChatSettingsProvider>);
+    await user.click(screen.getByRole("switch", { name: "File uploads" }));
+    expect([shared.allowAttachments(), own.allowAttachments()]).toEqual([true, false]);
+    expect(() => render(() => <ChatPreferences />)).toThrow("Chat settings blocks need a <ChatSettingsProvider> or a `settings` prop.");
   });
 });

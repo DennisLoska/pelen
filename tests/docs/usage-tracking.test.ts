@@ -148,7 +148,7 @@ describe("usage cost components are catalogued", () => {
     usage?: string;
   }[];
 
-  it.each(["UsageCostPanel", "CostBadge"])("catalogues %s", (component) => {
+  it.each(["UsageAlert", "UsageRangeSelect", "UsageSummary", "UsageBudget", "UsageBreakdown", "CostBadge"])("catalogues %s", (component) => {
     const entry = catalog.find((item) => item.export === component || item.name === component);
     expect(entry, `site/content/components.json must catalogue ${component}`).toBeDefined();
     expect(entry?.description?.trim().length ?? 0).toBeGreaterThan(0);
@@ -157,11 +157,13 @@ describe("usage cost components are catalogued", () => {
     );
   });
 
-  it("skills/pelen-ui/SKILL.md documents the panel, badge, formatters and controller", () => {
+  it("skills/pelen-ui/SKILL.md documents the blocks, badge, formatters and controller", () => {
     const text = read("skills/pelen-ui/SKILL.md");
 
     for (const symbol of [
-      "UsageCostPanel",
+      "UsageSummary",
+      "UsageBudget",
+      "UsageBreakdown",
       "CostBadge",
       "formatCostUsd",
       "formatTokenCount",
