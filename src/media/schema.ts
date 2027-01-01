@@ -25,11 +25,15 @@ const field = z
     /^(?:(?:content|quality|media|provenance)\.[A-Za-z]\w*|role|rights|relations)$/,
     "is no field that has a writer",
   ) as unknown as z.ZodType<AssetField>;
-/** Well-formed tags of RFC 5646. No language has a subtag of more than three letters, so `French` is refused. */
+/**
+ * Well-formed tags of RFC 5646, without the 17 irregular ones that it keeps for old data (`i-*`, `en-GB-oed`,
+ * `sgn-BE-FR`, `sgn-BE-NL`, `sgn-CH-DE`). No language has a subtag of more than three letters, so `French` is refused.
+ * Like every pattern here it has no flag `i`, because JSON Schema cannot express one.
+ */
 const language = z
   .string()
   .regex(
-    /^(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|\d{3}))?(?:-(?:[a-z\d]{5,8}|\d[a-z\d]{3}))*(?:-[a-wyz\d](?:-[a-z\d]{2,8})+)*(?:-x(?:-[a-z\d]{1,8})+)?|x(?:-[a-z\d]{1,8})+)$/i,
+    /^(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|\d{3}))?(?:-(?:[A-Za-z\d]{5,8}|\d[A-Za-z\d]{3}))*(?:-[A-WYZa-wyz\d](?:-[A-Za-z\d]{2,8})+)*(?:-[Xx](?:-[A-Za-z\d]{1,8})+)?|[Xx](?:-[A-Za-z\d]{1,8})+)$/,
     "must be a BCP 47 language tag",
   );
 const box = z
@@ -82,7 +86,7 @@ function build(object: typeof z.looseObject) {
       .regex(/^(?!\.{1,2}$)[^/\\\p{Cc}]+$/u, "must be a bare filename"),
     mediaType: z
       .string()
-      .regex(/^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/i, "must be a MIME type")
+      .regex(/^[A-Za-z0-9][\w.+-]*\/[A-Za-z0-9][\w.+-]*$/, "must be a MIME type")
       .nullable(),
     bytes: count.nullable(),
     sha256: sha256.nullable(),

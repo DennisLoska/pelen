@@ -19,6 +19,7 @@ import {
   type AssetProvenance,
   type AssetQuality,
   type AssetRelation,
+  type AssetWriter,
   type CollectedProvenance,
   type DerivedProvenance,
   type GeneratedProvenance,
@@ -144,18 +145,55 @@ describe("parseAssetMetadata", () => {
     expect(unknownAssetFields(foreign as AssetMetadata)).toEqual(["media.animation"]);
   });
 
+  const languages = [
+    "en", "en-GB", "gsw", "und", "zh-Hant-TW", "zh-cmn-Hans-CN", "es-419", "sl-rozaj-biske", "de-1996",
+    "de-DE-u-co-phonebk", "en-x-pirate", "x-klingon", "FR-ca", "EN-U-CO-PHONEBK", "EN-X-PIRATE", "X-KLINGON",
+  ];
+  const noLanguages = [
+    "fr_CA", "French", "French, maybe", "e", "en-", "-en", "en--GB", "en-GB-", "en-u", "en ", "x-", "en-GB-US",
+    // Irregular tags that RFC 5646 keeps for old data.
+    "en-GB-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak", "i-klingon", "i-lux", "i-mingo", "i-navajo",
+    "i-pwn", "i-tao", "i-tay", "i-tsu", "sgn-BE-FR", "sgn-BE-NL", "sgn-CH-DE",
+  ];
+
   it.each(["audio", "text"] as const)("takes only well-formed BCP 47 tags as the language of %s", (kind) => {
     const spoken = (language: string) => asset(kind, { media: { ...asset(kind).media, language } });
-    for (const tag of ["en", "en-GB", "gsw", "und", "zh-Hant-TW", "zh-cmn-Hans-CN", "es-419", "sl-rozaj-biske", "de-1996", "de-DE-u-co-phonebk", "en-x-pirate", "x-klingon", "FR-ca"]) {
-      expect(() => parseAssetMetadata(spoken(tag)), tag).not.toThrow();
-    }
-    for (const tag of ["fr_CA", "French", "French, maybe", "e", "en-", "-en", "en--GB", "en-GB-", "en-u", "en ", "x-", "en-GB-US"]) {
+    for (const tag of languages) expect(() => parseAssetMetadata(spoken(tag)), tag).not.toThrow();
+    for (const tag of noLanguages) {
       expect(paths(() => parseAssetMetadata(spoken(tag))), tag).toEqual(["media.language"]);
     }
   });
 
   it("can be published as JSON Schema", () => {
     expect(z.toJSONSchema(AssetMetadataSchema)).toMatchObject({ oneOf: expect.any(Array) });
+  });
+
+  it("means the same in JSON Schema, which knows no flags of a pattern", () => {
+    const patterns = (node: unknown, name: string, inside = false): RegExp[] =>
+      typeof node !== "object" || node === null
+        ? []
+        : Object.entries(node).flatMap(([key, value]) =>
+            inside && key === "pattern"
+              ? [new RegExp(value, "u")]
+              : patterns(value, name, inside || key === name),
+          );
+    const schema = z.toJSONSchema(AssetMetadataSchema);
+    const language = patterns(schema, "language");
+    const mediaType = patterns(schema, "mediaType");
+
+    expect(language).toHaveLength(2);
+    for (const pattern of language) {
+      expect(languages.filter((tag) => !pattern.test(tag))).toEqual([]);
+      expect(noLanguages.filter((tag) => pattern.test(tag))).toEqual([]);
+    }
+    expect(mediaType.length).toBeGreaterThan(0);
+    for (const pattern of mediaType) {
+      expect(pattern.test("image/png")).toBe(true);
+      expect(pattern.test("Image/PNG")).toBe(true);
+      expect(pattern.test("image")).toBe(false);
+    }
+    const upper = { ...asset().file, mediaType: "Image/PNG" };
+    expect(parseAssetMetadata(asset("image", { file: upper })).file).toEqual(upper);
   });
 });
 
@@ -247,6 +285,25 @@ describe("writeAssetFields", () => {
       { ...first, fields: ["content.style"] },
       { ...second, fields: ["content.mood", "content.setting"] },
     ]);
+  });
+
+  it.each([
+    ["NaN beside null", null, Number.NaN],
+    ["a date beside its text", "2026-05-01T10:00:00.000Z", new Date("2026-05-01T10:00:00Z")],
+    ["a bigint", 1, 1n],
+  ])("refuses a writer that JSON cannot hold: %s", (_, stored, lost) => {
+    const ann = { kind: "person", name: "Ann" } as const;
+    const base = asset("image", {
+      content: { title: "Lantern" },
+      writers: [{ ...ann, editor: stored, fields: ["content.title"] }],
+    });
+    const change = { content: { style: "engraving" } };
+    const incoming = failure(() => writeAssetFields(base, { ...ann, editor: lost } as AssetWriter, change));
+    expect([incoming.code, incoming.issues.map(({ path }) => path)]).toEqual(["invalid", ["writer.editor"]]);
+
+    const broken = { ...base, writers: [{ ...base.writers[0]!, editor: lost }] };
+    const existing = failure(() => writeAssetFields(broken, ann, change));
+    expect([existing.code, existing.issues.map(({ path }) => path)]).toEqual(["invalid", ["writers.0.editor"]]);
   });
 
   it("removes a field together with its authorship", () => {

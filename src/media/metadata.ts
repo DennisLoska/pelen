@@ -185,7 +185,7 @@ const writerIdentity = (writer: AssetWriter): string =>
  * @param writer - Author of all the values.
  * @param values - New values.
  * @returns New metadata.
- * @throws {@link AssetMetadataError} when a value breaks the schema.
+ * @throws {@link AssetMetadataError} when a value breaks the schema, or when JSON cannot hold it.
  * @example
  * ```ts
  * import { writeAssetFields } from "@pelen/kit/media";
@@ -205,6 +205,10 @@ export function writeAssetFields(
   writer: AssetWriter,
   values: AssetFieldValues,
 ): AssetMetadata {
+  // Before writers are compared: as JSON text, a value that JSON cannot hold may equal one that it can.
+  assertJson({ writer });
+  assertJson(metadata);
+
   const changed = (["content", "quality"] as const).flatMap((part) =>
     Object.entries(values[part] ?? {}).map(([name, value]) => ({
       field: `${part}.${name}` as AssetField,

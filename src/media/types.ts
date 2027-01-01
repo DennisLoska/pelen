@@ -333,7 +333,10 @@ export interface VideoMedia {
 export interface AudioMedia extends SoundTrack {
   /** Duration in seconds. */
   durationS: number | null;
-  /** Spoken language as a BCP 47 tag. */
+  /**
+   * Spoken language as a BCP 47 tag. The 17 irregular old tags (`i-*`, `en-GB-oed`, `sgn-BE-FR`, `sgn-BE-NL`, `sgn-CH-DE`) are
+   * refused: use the current tag, such as `tlh` for `i-klingon`.
+   */
   language?: string;
 }
 
@@ -341,7 +344,10 @@ export interface AudioMedia extends SoundTrack {
 export interface TextMedia {
   /** Length in Unicode code points. */
   characters: number | null;
-  /** Language as a BCP 47 tag. */
+  /**
+   * Language as a BCP 47 tag. The 17 irregular old tags (`i-*`, `en-GB-oed`, `sgn-BE-FR`, `sgn-BE-NL`, `sgn-CH-DE`) are
+   * refused: use the current tag, such as `tlh` for `i-klingon`.
+   */
   language?: string;
 }
 
