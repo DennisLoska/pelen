@@ -344,4 +344,23 @@ describe("VideoPlayer idle controls", () => {
     await fireEvent.click(clip());
     expect(media.pause).toHaveBeenCalledTimes(1);
   });
+
+  it("leaves the hidden bar inert until the revealing touch tap is over", async () => {
+    const bar = () => playButton().closest('[class*="pointer-events-"]');
+    await start();
+    vi.advanceTimersByTime(2500);
+
+    // The browser hit-tests a tap's click after pointerdown, so the bar must not take it.
+    await fireEvent.pointerDown(clip(), { button: 0, pointerType: "touch" });
+    expect(state()).toBe("visible");
+    expect(bar()).toHaveClass("pointer-events-none");
+    await fireEvent.click(clip());
+    expect(bar()).toHaveClass("pointer-events-auto");
+
+    // A tap that turns into a scroll has no click.
+    vi.advanceTimersByTime(2500);
+    await fireEvent.pointerDown(clip(), { button: 0, pointerType: "touch" });
+    await fireEvent.pointerCancel(clip(), { pointerType: "touch" });
+    expect(bar()).toHaveClass("pointer-events-auto");
+  });
 });

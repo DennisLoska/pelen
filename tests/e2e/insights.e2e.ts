@@ -265,6 +265,31 @@ test("hides the fullscreen video controls while the pointer is still", async ({ 
   await expect(player).toHaveAttribute("data-controls", "visible");
 });
 
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("spends the first tap on hidden video controls on revealing them", async ({ page, open }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open("insights");
+    const player = page.getByRole("group", { name: "Video player", exact: true });
+    // Looping keeps the clip playing, so the controls stay hidden for as long as the taps take.
+    await player.locator("video").evaluate((el: HTMLVideoElement) => {
+      el.loop = true;
+    });
+    await player.scrollIntoViewIfNeeded();
+    const mute = (await player.getByRole("button", { name: "Unmute video" }).boundingBox())!;
+    const tapMute = () => page.touchscreen.tap(mute.x + mute.width / 2, mute.y + mute.height / 2);
+    await player.getByRole("button", { name: "Play video" }).tap();
+    await expect(player).toHaveAttribute("data-controls", "hidden", { timeout: 5000 });
+
+    await tapMute();
+    await expect(player).toHaveAttribute("data-controls", "visible");
+    await expect(player.getByRole("button", { name: "Unmute video" })).toBeVisible();
+    await tapMute();
+    await expect(player.getByRole("button", { name: "Mute video", exact: true })).toBeVisible();
+  });
+});
+
 test("keeps a chart inside its panel when the window shrinks", async ({ page, open }) => {
   await open("insights");
   const chart = page.getByRole("img", { name: "Tasks by status" });

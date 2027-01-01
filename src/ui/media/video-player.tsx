@@ -149,6 +149,8 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   const [hoverRatio, setHoverRatio] = createSignal<number | null>(null);
   const [idle, setIdle] = createSignal(false);
   const [barFocused, setBarFocused] = createSignal(false);
+  /** A touch is revealing the hidden bar and its click has not arrived yet. */
+  const [tapRevealing, setTapRevealing] = createSignal(false);
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Focus that a pointer put in the bar must not keep the controls open, or fullscreen never clears.
   let pointerFocus = false;
@@ -322,20 +324,30 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
         pointerFocus = true;
         setBarFocused(false);
       }
+      const revealing = event.pointerType === "touch" && !untrack(controlsVisible);
       // Tapping the picture only closes an open menu, or reveals hidden controls on touch.
       skipNextVideoClick =
         event.button === 0 &&
-        (untrack(settingsOpen) || (event.pointerType === "touch" && !untrack(controlsVisible))) &&
+        (untrack(settingsOpen) || revealing) &&
         Boolean(
           stageEl &&
             target &&
             stageEl.contains(target) &&
             !(controlsEl && controlsEl.contains(target) && untrack(controlsVisible)),
         );
+      // The browser hit-tests a tap's click after this event has revealed the bar, so the bar stays inert until then.
+      setTapRevealing(revealing && Boolean(target && rootEl?.contains(target)));
+    };
+    const endTap = (): void => {
+      setTapRevealing(false);
     };
     window.addEventListener("pointerdown", onCapturePointerDown, { capture: true });
+    window.addEventListener("pointercancel", endTap, { capture: true });
+    window.addEventListener("click", endTap, { capture: true });
     onCleanup(() => {
       window.removeEventListener("pointerdown", onCapturePointerDown, { capture: true });
+      window.removeEventListener("pointercancel", endTap, { capture: true });
+      window.removeEventListener("click", endTap, { capture: true });
     });
   });
 
@@ -603,7 +615,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 onFocusOut={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setBarFocused(false);
                 }}
-                class={cn("flex flex-col gap-1.5", controlsVisible() ? "pointer-events-auto" : "pointer-events-none")}
+                class={cn(
+                  "flex flex-col gap-1.5",
+                  controlsVisible() && !tapRevealing() ? "pointer-events-auto" : "pointer-events-none",
+                )}
               >
               <div class="flex items-center gap-2.5">
                 <div

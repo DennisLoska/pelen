@@ -272,6 +272,57 @@ describe("BarChart", () => {
     }
   });
 
+  it("keeps the value labels of neighbouring vertical bars apart at phone width", () => {
+    const observers: ((width: number) => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(): void {
+          observers.push((width) =>
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver),
+          );
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const { container } = render(() => (
+        <>
+          <BarChart
+            title="Single"
+            orientation="vertical"
+            formatValue={(v) => `$${v}`}
+            data={months.map((label) => ({ id: label, label, value: 12500 }))}
+          />
+          <BarChart
+            title="Grouped"
+            orientation="vertical"
+            formatValue={(v) => `${v.toFixed(1)}%`}
+            series={[
+              { key: "a", label: "A" },
+              { key: "b", label: "B" },
+            ]}
+            data={["ab", "cd", "ef", "gh", "ij"].map((label) => ({ id: label, label, values: { a: 100, b: 100 } }))}
+          />
+        </>
+      ));
+      for (const resize of observers) resize(326);
+
+      for (const svg of Array.from(container.querySelectorAll('svg[role="img"]'))) {
+        const values = Array.from(svg.querySelectorAll("text.font-mono"));
+        const xs = values.map((el) => Number(el.getAttribute("x")));
+        // 10 px monospace advances about 6 px a character.
+        const labelWidth = values[0]!.textContent!.length * 6;
+        for (let i = 1; i < xs.length; i += 1) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(labelWidth);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders horizontal accessible SVG with formatted values, dashed threshold line, and click/Enter selection", async () => {
     const onBarSelect = vi.fn();
 

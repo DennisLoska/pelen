@@ -196,21 +196,23 @@ export function BarChart(props: BarChartProps): JSX.Element {
     }
   };
 
+  /** Characters in the longest formatted bar value, at least `floor`. */
+  const longestValueChars = (floor: number): number => {
+    const seriesList = activeSeries();
+    let longest = floor;
+    for (const item of props.data) {
+      const values = seriesList ? seriesList.map((s) => item.values?.[s.key]) : [item.value];
+      for (const value of values) {
+        longest = Math.max(longest, Array.from(formatVal(finiteNonNegative(value))).length);
+      }
+    }
+    return longest;
+  };
+
   const horizontalLayout = createMemo(() => {
     if (orientation() !== "horizontal") return null;
     const seriesList = activeSeries();
-    let maxValueChars = 4;
-    for (const item of props.data) {
-      if (seriesList) {
-        for (const s of seriesList) {
-          const len = Array.from(formatVal(finiteNonNegative(item.values?.[s.key]))).length;
-          if (len > maxValueChars) maxValueChars = len;
-        }
-      } else {
-        const len = Array.from(formatVal(finiteNonNegative(item.value))).length;
-        if (len > maxValueChars) maxValueChars = len;
-      }
-    }
+    const maxValueChars = longestValueChars(4);
     const viewWidth = measuredWidth();
     const plotX = 2;
     const valueWidth = Math.min(120, Math.max(48, maxValueChars * LABEL_CHAR_WIDTH + 12));
@@ -322,21 +324,16 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const count = Math.max(1, props.data.length);
     const customBarWidth = resolveCustomBarWidth(props.barWidth);
     const barWidth = customBarWidth ?? DEFAULT_BAR_WIDTH;
-    let maxValueChars = 3;
-    if (seriesCount > 1 && seriesList) {
-      for (const item of props.data) {
-        for (const s of seriesList) {
-          const len = Array.from(formatVal(finiteNonNegative(item.values?.[s.key]))).length;
-          if (len > maxValueChars) maxValueChars = len;
-        }
-      }
-    }
-    const minGroupedPitch = Math.max(24, Math.ceil(maxValueChars * 6.5) + 6);
-    const barGap =
-      seriesCount > 1 ? Math.max(4, minGroupedPitch - barWidth) : 4;
+    // Room for one value label: neighbouring bars, in one group or two, sit at least this far apart.
+    const valuePitch = Math.max(24, Math.ceil(longestValueChars(3) * 6.5) + 6);
+    const barGap = seriesCount > 1 ? Math.max(4, valuePitch - barWidth) : 4;
     const clusterWidth = seriesCount * barWidth + Math.max(0, seriesCount - 1) * barGap;
     const longestLabel = Math.max(0, ...props.data.map((item) => Array.from(item.label).length));
-    const groupMinWidth = Math.max(Math.min(96, longestLabel * LABEL_CHAR_WIDTH) + 8, Math.ceil(clusterWidth + 16));
+    const groupMinWidth = Math.max(
+      Math.min(96, longestLabel * LABEL_CHAR_WIDTH) + 8,
+      Math.ceil(clusterWidth + Math.max(16, barGap)),
+      valuePitch,
+    );
     const leftPad = 8;
     const rightPad = 8;
     const topPad = 24;
