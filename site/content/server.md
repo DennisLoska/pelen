@@ -38,7 +38,7 @@ Mount each **Pelen Feature** in its slot or omit it to skip its routes. `createP
   - **Service mode**: pass `usageFeature({ service })` to share a `UsageService` (e.g. with `createUsageTrpcRouter`).
   - Errors: `400` (`bad_request` / `unsupported_usage_query`), `503` (`usage_unavailable`), `405` (`Allow: GET`).
 - **`system: systemFeature({ sampler })`**: wraps `createSystemSampler` (`@pelen/kit/system/server`); restrict to callers allowed host telemetry.
-- **`eval: evalFeature({ engine })`**: wraps `createEvalEngine` (`@pelen/kit/eval/server`); restrict dataset, run, and tool access at the host boundary.
+- **`eval: evalFeature({ engine })`** or **`evalFeature({ workspaces })`**: wraps `createEvalEngine` (`@pelen/kit/eval/server`), which is one lab shared by everyone `authorize` lets in, or `createEvalWorkspaces`, which [separates the data of each principal](eval.md#separate-data-per-user).
 
 When `chat` and `settings` share a Router in router mode, chat follows the saved chat ladder unless `route`, `resolveLadder`, or `agent.route` is set. `chatFeature({ voice: true })` follows the saved transcription ladder the same way. With nothing saved, the Router uses its deployment ladder.
 

@@ -8,7 +8,7 @@ Evaluation stays decoupled from SQLite, Postgres, Drizzle, and application frame
 
 | Seam | Role | Built-in implementations |
 | --- | --- | --- |
-| `EvalStore` | Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. | `memoryEvalStore()` for tests and prototyping; `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` for local JSON-on-disk storage (Node, Bun, Deno). |
+| `EvalStore` | Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. | `memoryEvalStore()` for tests and prototyping; `fileEvalStore({ dir, scope? })` from `@pelen/kit/eval/fs` for local JSON-on-disk storage (Node, Bun, Deno). |
 | `EvalTarget` | Runs once per `EvalCase` to produce an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, latency, tokens, cost). | `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`. |
 | `EvalIngestionAdapter` | Maps database rows, production logs, or JSONL files into canonical `EvalIngestionItem` cases keyed by `externalId` for idempotent re-sync. | `createJsonlIngestionAdapter`, `createRecordMapperAdapter`. |
 
@@ -188,7 +188,7 @@ export const appRouter = createPelenRouter({
 
 ## AI Curation Copilot
 
-`createEvalCopilotAgent({ engine, allowPersist })` builds a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 8 `DefinedTool`s and automatic secret redaction (`redactEvalSecrets`). Set `allowPersist: false` for draft-only suggestions that require human approval before saving:
+`createEvalCopilotAgent({ engine, allowPersist })` (or `{ workspaces }`) builds a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 8 `DefinedTool`s and automatic secret redaction (`redactEvalSecrets`). Set `allowPersist: false` for draft-only suggestions that require human approval before saving:
 
 - **Datasets & cases:** `eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`
 - **Scorers:** `eval_list_custom_scorers`, `eval_upsert_scorer`
@@ -208,6 +208,44 @@ export const handleEvalCopilot = createChatHandler({
   agent: copilot,
 });
 ```
+
+## Separate data per user
+
+One `createEvalEngine` is one shared lab: every caller who passes `authorize` sees and changes the same data, and a client chooses the reviewer id it sends. When users must not see each other's data, use `createEvalWorkspaces` and pass `workspaces` instead of `engine`:
+
+```ts
+import { createEvalCopilotAgent, createEvalWorkspaces } from "@pelen/kit/eval/server";
+import { fileEvalStore } from "@pelen/kit/eval/fs";
+import { createEvalTrpcRouter } from "@pelen/kit/rpc/server";
+import { createPelenServer, evalFeature } from "@pelen/kit/server";
+
+type User = { userId: string };
+declare function verifySession(req: Request): Promise<User | null>;
+
+const workspaces = createEvalWorkspaces<User>({
+  scopeOf: (user) => user.userId,
+  store: (scope) => fileEvalStore({ dir: "./data/evals", scope }),
+  async seed(engine) {
+    if ((await engine.listDatasets()).length === 0) await engine.createDataset({ name: "My first dataset" });
+  },
+});
+
+export const userServer = createPelenServer<User>({
+  authorize: verifySession,
+  eval: evalFeature({ workspaces }),
+});
+export const userEvalRouter = createEvalTrpcRouter({ workspaces });
+export const userCopilot = createEvalCopilotAgent({ workspaces }); // for createChatEngine<User>({ agent })
+```
+
+- **Scope:** `scopeOf` names the owner of the data. Return a team id to share a workspace within a team. A missing or blank id fails with `unauthorized`.
+- **Isolation:** each scope has its own datasets, cases, scorer specs, runs, streams, baselines and reviews. The id of another scope's record answers `404`, like an unknown id. Targets, adapters, Custom Scorers and their source code are shared, because they are your code.
+- **Reviewer:** reviews record `reviewerIdOf(principal)`, or the scope. The reviewer id from the client is ignored.
+- **Store:** `store(scope)` must return the same data each time. It is called again after an idle workspace was closed, so keep in-memory stores in a `Map`. A database store filters every statement by `scope`.
+- **Limits:** `maxActiveRunsTotal` (16) caps running evaluations across all workspaces, `maxActiveRuns` (4) caps each one. Beyond `maxOpenWorkspaces` (100), the least recently used idle workspaces are closed.
+- **Standalone handlers:** `createEvalHandler` and `createEvalSSEHandler` accept a function: `engine: async (req) => workspaces.for(await userOf(req))`.
+
+Existing `fileEvalStore({ dir })` data stays in `dir` and belongs to no scope. To hand it to one user, return `fileEvalStore({ dir })` without `scope` for that user's scope.
 
 ## Usage attribution & cost visibility
 

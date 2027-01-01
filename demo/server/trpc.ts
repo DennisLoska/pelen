@@ -1,7 +1,7 @@
 import { initTRPC, StandardSchemaV1Error, TRPCError, type TRPC_ERROR_CODE_KEY } from "@trpc/server";
 import type { PromptTemplate, Router } from "@pelen/kit/ai";
 import type { AiSettingsService, ChatEngine, UsageService } from "@pelen/kit/chat/server";
-import type { EvalEngine } from "@pelen/kit/eval/server";
+import type { EvalEngine, EvalWorkspaces } from "@pelen/kit/eval/server";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
@@ -67,7 +67,7 @@ export interface AppTrpcDeps {
   aiSettingsService: AiSettingsService<undefined>;
   usageService: UsageService<undefined>;
   systemSampler: SystemSampler;
-  evalEngine: EvalEngine;
+  evalWorkspaces: EvalWorkspaces;
   ingestTodosIntoDataset: (datasetId?: string) => ReturnType<EvalEngine["ingest"]>;
   redactor?: Redactor;
 }
@@ -187,7 +187,7 @@ export function createAppTrpcRouter(deps: AppTrpcDeps) {
       aiSettings: createAiSettingsTrpcRouter({ service: deps.aiSettingsService, trpc: t }),
       usage: createUsageTrpcRouter({ service: deps.usageService, trpc: t }),
       system: createSystemTrpcRouter({ sampler: deps.systemSampler, trpc: t }),
-      eval: createEvalTrpcRouter({ engine: deps.evalEngine, trpc: t }),
+      eval: createEvalTrpcRouter({ workspaces: deps.evalWorkspaces, trpc: t }),
     },
     t,
   );

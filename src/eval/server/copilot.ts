@@ -9,7 +9,7 @@ import {
   type StandardSchemaV1,
 } from "../../ai/index.js";
 import type { EvalCaseDraft, EvalModality, EvalScorerSpec } from "../index.js";
-import type { EvalEngine } from "./engine.js";
+import { evalEngineLookup, type EvalEngineSource } from "./engine-source.js";
 import { EvalEngineError } from "./errors.js";
 import { redactEvalSecrets } from "./secrets.js";
 import {
@@ -36,11 +36,11 @@ Your responsibilities:
 5. Respect persistence boundaries: when allowPersist is disabled, present drafts clearly for human approval rather than assuming changes were saved.`;
 
 /**
- * Options for {@link createEvalCopilotTools}.
+ * Options for {@link createEvalCopilotTools}: an `engine`, or the `workspaces` of the principals who chat.
+ *
+ * @typeParam Ctx - Principal type the Chat Engine passes to each tool call.
  */
-export interface CreateEvalCopilotToolsOptions {
-  /** Eval Engine the tools read from and write to. */
-  engine: EvalEngine;
+export type CreateEvalCopilotToolsOptions<Ctx = unknown> = EvalEngineSource<Ctx> & {
   /**
    * Whether `eval_upsert_cases` and `eval_upsert_scorer` persist changes; `false` makes them return validated drafts only.
    *
@@ -53,12 +53,14 @@ export interface CreateEvalCopilotToolsOptions {
    * @default 25
    */
   maxCasesPerCall?: number;
-}
+};
 
 /**
  * Options for {@link createEvalCopilotAgent}.
+ *
+ * @typeParam Ctx - Principal type the Chat Engine passes to each tool call.
  */
-export interface CreateEvalCopilotAgentOptions extends CreateEvalCopilotToolsOptions {
+export type CreateEvalCopilotAgentOptions<Ctx = unknown> = CreateEvalCopilotToolsOptions<Ctx> & {
   /**
    * Agent name.
    *
@@ -89,7 +91,7 @@ export interface CreateEvalCopilotAgentOptions extends CreateEvalCopilotToolsOpt
    * @default 8
    */
   maxToolSteps?: number;
-}
+};
 
 function makeSchema<T>(
   validator: (value: unknown) => { ok: true; value: T } | { ok: false; issues: StandardSchemaIssue[] },
@@ -204,9 +206,10 @@ const CASE_DRAFT_JSON_SCHEMA: JsonSchema = {
 /**
  * Creates the eight validated Eval Copilot tools that let a chat agent inspect, draft and persist evaluation assets.
  *
- * @param options - Eval Engine, persistence switch and per-call case limit.
+ * @typeParam Ctx - Principal type the Chat Engine passes to each tool call.
+ * @param options - Eval Engine or Eval Workspaces, persistence switch and per-call case limit.
  * @returns `eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_list_custom_scorers`, `eval_upsert_scorer`, `eval_inspect_run_failures` and `eval_compare_runs` as `DefinedTool`s.
- * @remarks Inputs are validated with built-in Standard Schemas, so no schema library is needed. Run-failure excerpts are truncated and passed through {@link redactEvalSecrets}. With `allowPersist: false` the upsert tools only return validated drafts. Invalid tool arguments reject with a plain `Error` listing the validation issues, not an {@link EvalEngineError}. Tools reject with {@link EvalEngineError} code `not_found` for an unknown dataset or run, and `eval_draft_cases` and `eval_upsert_cases` reject with code `bad_request` when a call exceeds `maxCasesPerCall`; other Eval Engine errors pass through unchanged.
+ * @remarks With `workspaces`, every call uses the workspace of the principal who chats. Inputs are validated with built-in Standard Schemas, so no schema library is needed. Run-failure excerpts are truncated and passed through {@link redactEvalSecrets}. With `allowPersist: false` the upsert tools only return validated drafts. Invalid tool arguments reject with a plain `Error` listing the validation issues, not an {@link EvalEngineError}. Tools reject with {@link EvalEngineError} code `not_found` for an unknown dataset or run, and `eval_draft_cases` and `eval_upsert_cases` reject with code `bad_request` when a call exceeds `maxCasesPerCall`; other Eval Engine errors pass through unchanged.
  * @example
  * ```ts
  * import type { Router } from "@pelen/kit/ai";
@@ -222,10 +225,10 @@ const CASE_DRAFT_JSON_SCHEMA: JsonSchema = {
  * });
  * ```
  */
-export function createEvalCopilotTools(
-  options: CreateEvalCopilotToolsOptions,
-): readonly DefinedTool<unknown, unknown, unknown>[] {
-  const { engine } = options;
+export function createEvalCopilotTools<Ctx = unknown>(
+  options: CreateEvalCopilotToolsOptions<Ctx>,
+): readonly DefinedTool<unknown, unknown, Ctx>[] {
+  const engineFor = evalEngineLookup<Ctx>(options, "createEvalCopilotTools");
   const allowPersist = options.allowPersist ?? true;
   const maxCasesPerCall =
     options.maxCasesPerCall !== undefined &&
@@ -253,8 +256,8 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: "Listing eval datasets",
-    async execute() {
-      const datasets = await engine.listDatasets();
+    async execute(_input, ctx: Ctx) {
+      const datasets = await engineFor(ctx).listDatasets();
       return { datasets };
     },
   });
@@ -328,8 +331,8 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: "Listing eval cases",
-    async execute(input) {
-      const allMatching = await engine.listCases(input.datasetId, {
+    async execute(input, ctx: Ctx) {
+      const allMatching = await engineFor(ctx).listCases(input.datasetId, {
         ...(input.tags !== undefined ? { tags: input.tags } : {}),
         ...(input.modality !== undefined ? { modality: input.modality } : {}),
         ...(input.search !== undefined ? { search: input.search } : {}),
@@ -394,7 +397,7 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: "Drafting eval cases",
-    async execute(input) {
+    async execute(input, ctx: Ctx) {
       if (input.cases.length > maxCasesPerCall) {
         throw new EvalEngineError({
           code: "bad_request",
@@ -402,7 +405,7 @@ export function createEvalCopilotTools(
           message: `Cannot draft more than maxCasesPerCall limit of ${maxCasesPerCall} cases per call.`,
         });
       }
-      await engine.getDataset(input.datasetId);
+      await engineFor(ctx).getDataset(input.datasetId);
       return {
         datasetId: input.datasetId,
         persisted: false,
@@ -432,7 +435,7 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: allowPersist ? "Saving eval cases" : "Drafting eval cases",
-    async execute(input) {
+    async execute(input, ctx: Ctx) {
       if (input.cases.length > maxCasesPerCall) {
         throw new EvalEngineError({
           code: "bad_request",
@@ -441,7 +444,7 @@ export function createEvalCopilotTools(
         });
       }
       if (!allowPersist) {
-        await engine.getDataset(input.datasetId);
+        await engineFor(ctx).getDataset(input.datasetId);
         return {
           datasetId: input.datasetId,
           persisted: false,
@@ -450,7 +453,7 @@ export function createEvalCopilotTools(
           message: "Persistence is disabled; returning validated draft cases only.",
         };
       }
-      const saved = await engine.upsertCases(input.datasetId, input.cases);
+      const saved = await engineFor(ctx).upsertCases(input.datasetId, input.cases);
       return {
         datasetId: input.datasetId,
         persisted: true,
@@ -469,8 +472,8 @@ export function createEvalCopilotTools(
     ),
     jsonSchema: { type: "object", properties: {}, additionalProperties: false },
     activityLabel: "Listing custom scorers",
-    async execute() {
-      const customScorers = engine.listCustomScorers().map((descriptor) => {
+    async execute(_input, ctx: Ctx) {
+      const customScorers = engineFor(ctx).listCustomScorers().map((descriptor) => {
         const compact = { ...descriptor };
         // File names and hashes do not help the model.
         delete compact.source;
@@ -519,7 +522,7 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: allowPersist ? "Saving eval scorer" : "Drafting eval scorer",
-    async execute(scorer) {
+    async execute(scorer, ctx: Ctx) {
       if (!allowPersist) {
         return {
           persisted: false,
@@ -527,7 +530,7 @@ export function createEvalCopilotTools(
           message: "Persistence is disabled; returning validated draft scorer only.",
         };
       }
-      const saved = await engine.saveScorer(scorer);
+      const saved = await engineFor(ctx).saveScorer(scorer);
       return {
         persisted: true,
         scorer: saved,
@@ -576,8 +579,8 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: "Inspecting eval failures",
-    async execute(input) {
-      const detail = await engine.getRun(input.runId);
+    async execute(input, ctx: Ctx) {
+      const detail = await engineFor(ctx).getRun(input.runId);
       const limit = input.limit ?? DEFAULT_INSPECT_LIMIT;
       const allFailures = detail.results.filter((res) => res.status !== "passed");
       const failures = allFailures.slice(0, limit).map((res) => {
@@ -644,8 +647,8 @@ export function createEvalCopilotTools(
       additionalProperties: false,
     },
     activityLabel: "Comparing eval runs",
-    async execute(input) {
-      return engine.compareRuns(input.baselineRunId, input.candidateRunId);
+    async execute(input, ctx: Ctx) {
+      return engineFor(ctx).compareRuns(input.baselineRunId, input.candidateRunId);
     },
   });
 
@@ -664,7 +667,8 @@ export function createEvalCopilotTools(
 /**
  * Creates the Eval Copilot: an `AgentDefinition` wired with the eight Eval Copilot tools, curation instructions and `{ scope: "eval", tags: { role: "copilot" } }` Usage Attribution.
  *
- * @param options - Eval Engine, tool options and agent overrides.
+ * @typeParam Ctx - Principal type the Chat Engine passes to each tool call.
+ * @param options - Eval Engine or Eval Workspaces, tool options and agent overrides.
  * @returns An `AgentDefinition` named `eval-copilot` by default, ready for a chat handler's `agent` option.
  * @remarks See {@link createEvalCopilotTools} for the tools and persistence behavior.
  * @example
@@ -684,7 +688,9 @@ export function createEvalCopilotTools(
  * const handleChat = createChatHandler({ router, agent });
  * ```
  */
-export function createEvalCopilotAgent(options: CreateEvalCopilotAgentOptions): AgentDefinition {
+export function createEvalCopilotAgent<Ctx = unknown>(
+  options: CreateEvalCopilotAgentOptions<Ctx>,
+): AgentDefinition<Ctx> {
   const tools = createEvalCopilotTools(options);
   return defineAgent({
     name: options.name ?? "eval-copilot",

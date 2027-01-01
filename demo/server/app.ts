@@ -70,7 +70,8 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
     });
     const agent = createPelenlothAgent({ todoRepo, router, prompts });
     const evalCtx = await createPelenlothEval({ db, router, todoRepo, prompts, defaultJudgeRoute, redactor });
-    await evalCtx.seedEvalWorkspace();
+    // Opens the workspace now, so its seed runs before the first request.
+    await evalCtx.workspaces.for(undefined).listDatasets();
 
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
     const attachmentStore = fileAttachmentStore({
@@ -125,7 +126,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       aiSettingsService,
       usageService,
       systemSampler,
-      evalEngine: evalCtx.engine,
+      evalWorkspaces: evalCtx.workspaces,
       ingestTodosIntoDataset: evalCtx.ingestTodosIntoDataset,
       redactor,
     });
@@ -148,7 +149,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       settings: aiSettingsFeature(aiSettings),
       usage: usageFeature({ service: usageService }),
       system: systemFeature({ sampler: systemSampler }),
-      eval: evalFeature({ engine: evalCtx.engine }),
+      eval: evalFeature({ workspaces: evalCtx.workspaces }),
       health: {
         details: () => ({
           ok: true,

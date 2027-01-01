@@ -281,7 +281,7 @@ describe("persistence", () => {
   async function session<T>(use: (store: EvalStore) => Promise<T>): Promise<T> {
     const db = await openDatabase(join(dir, "pelenloth.db"));
     try {
-      return await use(createSqliteEvalStore(db));
+      return await use(createSqliteEvalStore(db, { scope: "local" }));
     } finally {
       db.close();
     }

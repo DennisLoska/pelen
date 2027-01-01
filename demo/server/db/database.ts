@@ -60,27 +60,36 @@ const schema = `
     principal TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
     PRIMARY KEY (principal, provider, model)
   );
+`;
 
-  CREATE TABLE IF NOT EXISTS eval_datasets (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+// Every key starts with the scope that owns the row, so equal ids in two scopes never collide.
+const evalSchema = `
+  CREATE TABLE IF NOT EXISTS eval_datasets (
+    scope TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scope, id)
+  );
   CREATE TABLE IF NOT EXISTS eval_cases (
-    datasetId TEXT NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
-    id TEXT NOT NULL, externalId TEXT, data TEXT NOT NULL,
-    PRIMARY KEY (datasetId, id), UNIQUE (datasetId, externalId)
+    scope TEXT NOT NULL, datasetId TEXT NOT NULL, id TEXT NOT NULL, externalId TEXT, data TEXT NOT NULL,
+    PRIMARY KEY (scope, datasetId, id), UNIQUE (scope, datasetId, externalId),
+    FOREIGN KEY (scope, datasetId) REFERENCES eval_datasets(scope, id) ON DELETE CASCADE
   );
-  CREATE TABLE IF NOT EXISTS eval_scorers (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS eval_scorers (
+    scope TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scope, id)
+  );
   CREATE TABLE IF NOT EXISTS eval_runs (
-    id TEXT PRIMARY KEY, datasetId TEXT NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
-    data TEXT NOT NULL
+    scope TEXT NOT NULL, id TEXT NOT NULL, datasetId TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (scope, id),
+    FOREIGN KEY (scope, datasetId) REFERENCES eval_datasets(scope, id) ON DELETE CASCADE
   );
-  CREATE INDEX IF NOT EXISTS runs_dataset ON eval_runs(datasetId);
+  CREATE INDEX IF NOT EXISTS runs_dataset ON eval_runs(scope, datasetId);
   CREATE TABLE IF NOT EXISTS eval_case_results (
-    runId TEXT NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
-    caseId TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (runId, caseId)
+    scope TEXT NOT NULL, runId TEXT NOT NULL, caseId TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (scope, runId, caseId),
+    FOREIGN KEY (scope, runId) REFERENCES eval_runs(scope, id) ON DELETE CASCADE
   );
   CREATE TABLE IF NOT EXISTS eval_human_reviews (
-    runId TEXT NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
-    caseId TEXT NOT NULL, reviewerId TEXT NOT NULL, data TEXT NOT NULL,
-    PRIMARY KEY (runId, caseId, reviewerId)
+    scope TEXT NOT NULL, runId TEXT NOT NULL, caseId TEXT NOT NULL, reviewerId TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (scope, runId, caseId, reviewerId),
+    FOREIGN KEY (scope, runId) REFERENCES eval_runs(scope, id) ON DELETE CASCADE
   );
 `;
 
@@ -95,6 +104,43 @@ function mergeLadders(db: SqliteDatabase): void {
     DROP TABLE IF EXISTS ai_voice_overrides;`);
 }
 
+/** Scope of the demo's only user, which also owns the eval data written before scopes existed. */
+export const LOCAL_SCOPE = "local";
+
+/** Parents first. */
+const EVAL_TABLES = [
+  "eval_datasets",
+  "eval_cases",
+  "eval_scorers",
+  "eval_runs",
+  "eval_case_results",
+  "eval_human_reviews",
+];
+
+function columnsOf(db: SqliteDatabase, table: string): string[] {
+  return db.prepare<{ name: string }>(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+}
+
+/** SQLite cannot change a primary key, so older eval tables are rebuilt and their rows move to the local scope. */
+function createEvalTables(db: SqliteDatabase): void {
+  const old = columnsOf(db, "eval_datasets");
+  if (old.length === 0 || old.includes("scope")) {
+    db.exec(evalSchema);
+    return;
+  }
+  db.exec("DROP INDEX IF EXISTS runs_dataset");
+  for (const table of EVAL_TABLES) db.exec(`ALTER TABLE ${table} RENAME TO old_${table}`);
+  db.exec(evalSchema);
+  // Reviews had no principal. Keep them editable by the local user instead of adding a second reviewer.
+  db.exec(`UPDATE OR IGNORE old_eval_human_reviews
+    SET reviewerId='${LOCAL_SCOPE}', data=json_set(data,'$.reviewerId','${LOCAL_SCOPE}') WHERE reviewerId='anonymous'`);
+  for (const table of EVAL_TABLES) {
+    const columns = columnsOf(db, `old_${table}`).join(",");
+    db.exec(`INSERT INTO ${table} (scope,${columns}) SELECT '${LOCAL_SCOPE}',${columns} FROM old_${table} ORDER BY rowid`);
+  }
+  for (const table of [...EVAL_TABLES].reverse()) db.exec(`DROP TABLE old_${table}`);
+}
+
 export async function openDatabase(dbPath?: string): Promise<SqliteDatabase> {
   const resolvedPath = dbPath?.trim() || DEFAULT_DB_PATH;
   const db = await openSqlite(resolvedPath);
@@ -102,6 +148,7 @@ export async function openDatabase(dbPath?: string): Promise<SqliteDatabase> {
     db.transaction(() => {
       db.exec(schema);
       mergeLadders(db);
+      createEvalTables(db);
       // A deliberately emptied workspace must stay empty across restarts.
       const version = db.prepare<{ user_version: number }>("PRAGMA user_version").get();
       if ((version?.user_version ?? 0) === 0) {

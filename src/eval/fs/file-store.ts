@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
@@ -22,6 +23,14 @@ export interface FileEvalStoreOptions {
    * and created on the first write; every record path is contained beneath it.
    */
   dir: string;
+  /**
+   * Owner of the records, for example a user id. Each scope gets its own folder below `dir`, named by a hash, so
+   * any non-blank string is safe.
+   *
+   * @default undefined
+   * Records are stored directly in `dir`.
+   */
+  scope?: string;
   /**
    * Maximum serialized size in bytes of any single JSON file the store writes;
    * larger payloads are rejected with `payload_too_large` (HTTP 413).
@@ -67,10 +76,10 @@ function assertValidId(id: string, label = "id"): string {
  * containment checks, per-path async write queues, atomic temp-file writes, and
  * size limits. Requires Host Capability `fs` (Node, Bun or Deno).
  *
- * @param options - Root directory and per-file size limit.
+ * @param options - Root directory, optional scope and per-file size limit.
  * @returns An `EvalStore` persisting datasets, cases, scorers, runs, results,
  *   baselines and human reviews as JSON files under `options.dir`.
- * @throws {@link EvalEngineError} with code `bad_request` when `options.dir` is empty.
+ * @throws {@link EvalEngineError} with code `bad_request` when `options.dir` is empty or `options.scope` is blank.
  * @remarks Store methods reject invalid IDs with `bad_request` and oversized writes
  * with `payload_too_large`. Reading malformed JSON rejects with a `SyntaxError`.
  * A record that is a symlink or not a regular file rejects with `internal`; the store
@@ -97,7 +106,20 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
     });
   }
 
-  const rootDir = resolve(options.dir);
+  const { scope } = options;
+  if (scope !== undefined && (typeof scope !== "string" || scope.trim().length === 0)) {
+    throw new EvalEngineError({
+      code: "bad_request",
+      status: 400,
+      message: "fileEvalStore requires a non-blank scope.",
+      retryable: false,
+    });
+  }
+
+  const rootDir =
+    scope === undefined
+      ? resolve(options.dir)
+      : resolve(options.dir, "scopes", createHash("sha256").update(scope).digest("hex"));
   const rootPrefix = rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`;
   const maxBytesPerFile =
     options.maxBytesPerFile !== undefined &&

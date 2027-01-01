@@ -21,6 +21,13 @@ export type EvalAuthorizeFn = (
 ) => boolean | Response | null | undefined | Promise<boolean | Response | null | undefined>;
 
 /**
+ * Returns the Eval Engine that serves a request, for example the Eval Workspace of its principal.
+ *
+ * @remarks It runs after `authorize`. A thrown error becomes a sanitized error response.
+ */
+export type EvalEngineForRequest = (req: Request) => EvalEngine | Promise<EvalEngine>;
+
+/**
  * Fetch-standard handler that streams one Eval Run as Eval Protocol SSE, created by {@link createEvalSSEHandler}.
  */
 export type EvalSSEHandler = (req: Request) => Promise<Response>;
@@ -29,8 +36,8 @@ export type EvalSSEHandler = (req: Request) => Promise<Response>;
  * Options for {@link createEvalSSEHandler}.
  */
 export interface CreateEvalSSEHandlerOptions {
-  /** Eval Engine whose runs are streamed. */
-  engine: EvalEngine;
+  /** Eval Engine whose runs are streamed, or a function that returns the one for a request. */
+  engine: EvalEngine | EvalEngineForRequest;
   /** Called before each request to allow or reject it; every request is allowed when omitted. */
   authorize?: EvalAuthorizeFn;
   /**
@@ -115,6 +122,13 @@ export async function authorizeEvalRequest(
     }
     return evalErrorResponse(err, onError);
   }
+}
+
+export async function resolveEvalEngine(
+  engine: EvalEngine | EvalEngineForRequest,
+  req: Request,
+): Promise<EvalEngine> {
+  return typeof engine === "function" ? engine(req) : engine;
 }
 
 function isTerminalEvent(event: EvalEvent): boolean {
@@ -376,13 +390,15 @@ export function createEvalSSEHandler(options: CreateEvalSSEHandlerOptions): Eval
       return evalJsonErrorResponse(400, "bad_request", "Missing or invalid runId in stream URL.");
     }
 
+    let engine: EvalEngine;
     let detail: EvalRunDetail;
     try {
-      detail = await options.engine.getRun(runId);
+      engine = await resolveEvalEngine(options.engine, req);
+      detail = await engine.getRun(runId);
     } catch (err) {
       return evalErrorResponse(err, options.onError);
     }
 
-    return createEvalRunSSEResponse(options.engine, detail, req, heartbeatMs);
+    return createEvalRunSSEResponse(engine, detail, req, heartbeatMs);
   };
 }

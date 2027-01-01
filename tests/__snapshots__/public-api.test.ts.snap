@@ -275,6 +275,7 @@ exports[`public package API > exports stable entrypoint surfaces 9`] = `
   "createEvalEngine",
   "createEvalHandler",
   "createEvalSSEHandler",
+  "createEvalWorkspaces",
   "createFunctionTarget",
   "createHttpTarget",
   "createJsonlIngestionAdapter",
