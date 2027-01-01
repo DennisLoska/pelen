@@ -17,9 +17,7 @@ const ICONS: Readonly<Record<AiCapability, (props: IconProps) => JSX.Element>> =
 export interface CapabilityLabelProps {
   /** AI Capability to name. */
   capability: AiCapability;
-  /** `"heading"` renders a heading element, `"badge"` a small inline badge. @default "badge" */
-  variant?: "badge" | "heading";
-  /** Heading element of the `"heading"` variant. @default "h3" */
+  /** Heading element to render. Without it, the label is a small badge. */
   as?: "h2" | "h3" | "h4";
   /** Adds one sentence about what the capability does. @default false */
   description?: boolean;
@@ -34,7 +32,7 @@ export interface CapabilityLabelProps {
  * ```tsx
  * import { CapabilityLabel } from "@pelen/kit/ui";
  *
- * const view = <CapabilityLabel capability="embedding" variant="heading" description />;
+ * const view = <CapabilityLabel capability="embedding" as="h3" description />;
  * ```
  */
 export function CapabilityLabel(props: CapabilityLabelProps): JSX.Element {
@@ -47,7 +45,7 @@ export function CapabilityLabel(props: CapabilityLabelProps): JSX.Element {
   );
   return (
     <Show
-      when={props.variant === "heading"}
+      when={props.as}
       fallback={
         <div data-capability={props.capability} class={cn("grid justify-items-start gap-1", props.class)}>
           <Badge variant="secondary" class="gap-1.5">
@@ -60,7 +58,7 @@ export function CapabilityLabel(props: CapabilityLabelProps): JSX.Element {
     >
       <div data-capability={props.capability} class={cn("grid gap-1", props.class)}>
         <Dynamic
-          component={props.as ?? "h3"}
+          component={props.as}
           class="flex items-center gap-2 text-base font-semibold leading-tight text-foreground"
         >
           <Dynamic component={ICONS[props.capability]} size={18} class="shrink-0 text-muted-foreground" />

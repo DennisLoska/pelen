@@ -47,7 +47,7 @@ const saveElsewhere = (server: CapabilityServer, capability: AiCapability, expec
 
 const everyBlock = (capability: AiCapability) => (
   <section>
-    <CapabilityLabel capability={capability} variant="heading" description />
+    <CapabilityLabel capability={capability} as="h3" description />
     <FallbackLadderEditor capability={capability} />
     <ModelPicker capability={capability} />
     <ActiveRoute capability={capability} />
@@ -220,7 +220,7 @@ describe("CapabilityLabel", () => {
     render(() => (
       <>
         <CapabilityLabel capability="chat" />
-        <CapabilityLabel capability="transcription" variant="heading" as="h2" description />
+        <CapabilityLabel capability="transcription" as="h2" description />
       </>
     ));
     expect(screen.getByText("Text")).toBeInTheDocument();

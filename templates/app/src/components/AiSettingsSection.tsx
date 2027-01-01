@@ -57,7 +57,7 @@ export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
             {(capability) => (
               <Card>
                 <CardHeader>
-                  <CapabilityLabel capability={capability} variant="heading" as="h2" description />
+                  <CapabilityLabel capability={capability} as="h2" description />
                 </CardHeader>
                 <CardContent class="grid gap-5">
                   <ActiveRoute capability={capability} />

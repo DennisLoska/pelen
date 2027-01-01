@@ -38,7 +38,7 @@ function AiSettingsRecipe(props: { capabilities: readonly AiCapability[] }) {
           <For each={props.capabilities}>{(capability) => (
             <Card>
               <CardHeader>
-                <CapabilityLabel capability={capability} variant="heading" description />
+                <CapabilityLabel capability={capability} as="h3" description />
               </CardHeader>
               <CardContent class="grid gap-5">
                 <ActiveRoute capability={capability} />
@@ -89,7 +89,7 @@ function CapabilityLabelPreview() {
       <div class="flex flex-wrap gap-2">
         <For each={CAPABILITIES}>{(capability) => <CapabilityLabel capability={capability} />}</For>
       </div>
-      <CapabilityLabel capability="embedding" variant="heading" description />
+      <CapabilityLabel capability="embedding" as="h3" description />
     </div>
   );
 }
