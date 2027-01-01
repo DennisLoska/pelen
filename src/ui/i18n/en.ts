@@ -210,7 +210,7 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
     issueRateLimited: "The provider rate limit prevented model discovery.",
     issueTimeout: "Model discovery timed out.",
     issueUnavailable: "Model discovery is temporarily unavailable.",
-    modelsTitle: "Models",
+    modelsTitle: "Text models",
     refreshModels: "Refresh models",
     filterModelsPlaceholder: "Filter by model or label…",
     providerLabel: "Provider",

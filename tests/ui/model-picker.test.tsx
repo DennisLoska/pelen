@@ -3,7 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it } from "vitest";
-import type { AiProviderModels, AiRoute, AiSettingsSnapshot } from "../../src/chat/index.js";
+import type { AiProviderModels, AiRoute, AiSettingsClient, AiSettingsSnapshot } from "../../src/chat/index.js";
 import { createAiSettings, ModelPicker, type ModelPickerProps } from "../../src/ui/index.js";
 import { deferred } from "../helpers/async.js";
 import {
@@ -128,6 +128,17 @@ describe("ModelPicker", () => {
     expect(trigger()).toHaveTextContent("Claude X");
   });
 
+  it("says nothing about a draft when the choice leads back to the saved ladder", async () => {
+    const { settings, user } = await setup();
+    const text = settings.capability("chat");
+    text.move(text.steps()[1]!.id, 0);
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /Claude X/ }));
+    await waitFor(() => expect(text.dirty()).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(screen.queryByText(/Save the ladder/)).not.toBeInTheDocument();
+  });
+
   it.each([
     [409, "The ladder changed in the meantime, so nothing was saved. Choose the model again."],
     [400, "Check that each provider and model is eligible."],
@@ -174,6 +185,29 @@ describe("ModelPicker", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(screen.queryByRole("dialog", { name: "Re-index required" })).not.toBeInTheDocument();
     expect(client.saveLadder).not.toHaveBeenCalled();
+  });
+
+  it("forgets a confirmation and a failure that belong to another server", async () => {
+    const snapshot = withCapability(defaultsSnapshot, "embedding", embeddingState);
+    const first = fakeSettingsClient(snapshot, { saveLadder: async () => { throw httpError(500); } });
+    const second = fakeSettingsClient(snapshot);
+    const [client, setClient] = createSignal<AiSettingsClient>(first);
+    render(() => {
+      const settings = createAiSettings({ get client() { return client(); } } as { client: AiSettingsClient });
+      return <><ModelPicker capability="embedding" settings={settings} /><ModelPicker capability="chat" settings={settings} /></>;
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Text model/ }));
+    await user.click(await screen.findByRole("option", { name: /GPT Mini/ }));
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: /^Embedding model/ }));
+    await user.click(await screen.findByRole("option", { name: /Nomic Embed/ }));
+    await screen.findByRole("dialog", { name: "Re-index required" });
+    setClient(second);
+    expect(await screen.findByText("Qwen Embed")).toBeInTheDocument();
+    expect(second.get).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Re-index required" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("is disabled and says so when the server does not allow changes", async () => {

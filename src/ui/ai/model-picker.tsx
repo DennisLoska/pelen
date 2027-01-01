@@ -68,7 +68,8 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const labelId = createUniqueId();
   const prompt = createReindexPrompt(current);
   const [result, setResult] = createSignal<AiLadderWriteResult>();
-  createEffect(on(current, () => {
+  // Another capability, or another server: its settings have to load first.
+  createEffect(on([current, () => current().available()], () => {
     prompt.cancel();
     setResult(undefined);
   }, { defer: true }));

@@ -76,7 +76,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
       if (step) moveTo(step, index);
     },
   });
-  createEffect(on(current, () => {
+  // Another capability, or another server: its settings have to load first.
+  createEffect(on([current, () => current().available()], () => {
     drag.flush();
     prompt.cancel();
     setAnnouncement("");
@@ -85,8 +86,9 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   const finish = (result: AiLadderWriteResult): void => {
     if (result !== "saved") return;
     setAnnouncement(aiT().ladderSavedAnnouncement);
-    // The button that was pressed is disabled now and would lose the focus.
-    if (root?.contains(document.activeElement) || document.activeElement === document.body) root?.focus({ preventScroll: true });
+    // The button that was pressed is disabled or gone now and would lose the focus.
+    const focused = document.activeElement;
+    if (focused === document.body || (root?.contains(focused) && focused?.matches(":disabled"))) root?.focus({ preventScroll: true });
   };
   const save = (extra: AiLadderSaveOptions = {}): void => {
     drag.flush();
@@ -320,7 +322,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               <Button variant="outline" size="sm" loading={current().saving()} onClick={() => save({ overwrite: true })}>
                 {aiT().overwriteLadder}
               </Button>
-              <Button variant="ghost" size="sm" onClick={discard}>{aiT().useLatestLadder}</Button>
+              <Button variant="ghost" size="sm" disabled={current().saving()} onClick={discard}>{aiT().useLatestLadder}</Button>
             </div>
           </div>
         </Show>

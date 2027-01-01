@@ -3,6 +3,7 @@ import type {
   AiCapability,
   AiCapabilityModel,
   AiCapabilityState,
+  AiLadderState,
   AiModelsQuery,
   AiProviderModels,
   AiRoute,
@@ -101,7 +102,8 @@ export interface AiCapabilityController {
   discard(): void;
   /**
    * Makes a model the first step. A model that already is a step moves to the front; any other model
-   * replaces the first step. Saves at once, or changes the draft while there is one.
+   * replaces the first step. Saves at once, or changes the draft while there is one. A draft started
+   * while the save runs becomes `stale`.
    */
   use(route: AiRoute, options?: AiLadderWriteOptions): Promise<AiLadderWriteResult>;
   /** Saves the draft. */
@@ -199,13 +201,24 @@ export function createCapabilitySettings(
       toSteps(current === undefined ? state()?.routes ?? [] : editableSteps(current), previous, createId);
   }, []);
 
-  /** Turns `next` into the draft, or drops the draft when nothing differs from the ladder any more. */
+  /** Drops a draft that equals `current`. */
+  const dropUnchanged = (current: AiLadderState | undefined): void => {
+    const pending = untrack(draft);
+    if (current === undefined || pending === undefined || !sameRoutes(pending.steps, editableSteps(current))) return;
+    setDraft(undefined);
+    setFailure(undefined);
+  };
+
+  /**
+   * Turns `next` into the draft, or drops the draft when nothing differs from the ladder any more.
+   * While a write runs the ladder is about to change, so the draft stays until the write has ended.
+   */
   const edit = (next: readonly LadderStep[]): void => {
     const current = ladder();
     if (current === undefined) return;
     batch(() => {
       setFailure(undefined);
-      setDraft((previous) => sameRoutes(next, editableSteps(current))
+      setDraft((previous) => !saving() && sameRoutes(next, editableSteps(current))
         ? undefined
         : { revision: previous?.revision ?? current.revision, steps: next });
     });
@@ -219,7 +232,7 @@ export function createCapabilitySettings(
   const send = async (
     routes: readonly AiRoute[] | null,
     expectedRevision: string,
-    onSaved: (revision: string | undefined) => void,
+    onSaved?: (saved: AiLadderState | undefined) => void,
   ): Promise<AiLadderWriteResult> => {
     const run = generation;
     batch(() => {
@@ -230,7 +243,11 @@ export function createCapabilitySettings(
     try {
       await host.write(
         (client, signal) => client.saveLadder({ capability, expectedRevision, routes }, signal),
-        (snapshot) => onSaved(snapshot.capabilities[capability]?.ladder?.revision),
+        (snapshot) => {
+          const saved = snapshot.capabilities[capability]?.ladder;
+          onSaved?.(saved);
+          dropUnchanged(saved);
+        },
       );
     } catch (cause) {
       result = ladderFailure(cause);
@@ -239,13 +256,17 @@ export function createCapabilitySettings(
     setSaving(false);
     // The caller decides with the current ladder in view.
     if (result === "conflict") await host.refresh();
+    if (run === generation) dropUnchanged(untrack(ladder));
     return result;
   };
-  /** Like `send`, for writes of the draft: the editor shows why they failed. */
+  /** Like `send`, for writes of the editor, which shows why they failed while that matters. */
   const sendDraft = async (...args: Parameters<typeof send>): Promise<AiLadderWriteResult> => {
     const run = generation;
+    const isReset = args[0] === null;
     const result = await send(...args);
-    if (run === generation && result !== "saved") setFailure(result as AiLadderFailure);
+    if (run === generation && result !== "saved" && (isReset || draft() !== undefined)) {
+      setFailure(result as AiLadderFailure);
+    }
     return result;
   };
   const needsReindex = (routes: readonly AiRoute[]): boolean => {
@@ -309,16 +330,14 @@ export function createCapabilitySettings(
       if (current === undefined) return "unavailable";
       if (activeDraft() !== undefined) {
         edit(toSteps(withPick(capability, catalog(), steps(), route), steps(), createId));
-        return "drafted";
+        return activeDraft() === undefined ? "saved" : "drafted";
       }
       const active = activeSteps(current);
       const next = withPick(capability, catalog(), active, route);
       if (!current.invalid && sameRoutes(next, active)) return "saved";
       if (!options?.confirmReindex && needsReindex(next)) return "reindex_required";
-      return send(next, current.revision, (revision) => {
-        // Edits made while the request was running continue on top of it.
-        setDraft((started) => (started && revision !== undefined ? { ...started, revision } : started));
-      });
+      // A draft started meanwhile does not know the choice. It becomes stale, so the user decides.
+      return send(next, current.revision);
     }),
 
     save: (options) => enqueue(async () => {
@@ -328,10 +347,11 @@ export function createCapabilitySettings(
       if (sent === undefined) return "saved";
       const routes = plainRoutes(sent.steps);
       if (!options?.confirmReindex && needsReindex(routes)) return "reindex_required";
-      return sendDraft(routes, options?.overwrite ? current.revision : sent.revision, (revision) => {
-        setDraft((latest) => (latest === sent || latest === undefined || revision === undefined
+      return sendDraft(routes, options?.overwrite ? current.revision : sent.revision, (saved) => {
+        // Edits made meanwhile were made on top of the steps that are saved now.
+        setDraft((latest) => (latest === sent || latest === undefined
           ? undefined
-          : { ...latest, revision }));
+          : { ...latest, revision: saved?.revision ?? latest.revision }));
       });
     }),
 
@@ -339,7 +359,10 @@ export function createCapabilitySettings(
       const current = ladder();
       if (current === undefined) return "unavailable";
       if (!options?.confirmReindex && needsReindex(current.deployment)) return "reindex_required";
-      return sendDraft(null, current.revision, () => setDraft(undefined));
+      const dropped = draft();
+      return sendDraft(null, current.revision, () => {
+        setDraft((latest) => (latest === dropped ? undefined : latest));
+      });
     }),
 
     models: discovery.entry,
@@ -347,12 +370,8 @@ export function createCapabilitySettings(
     refreshModels: discovery.refresh,
 
     reconcile(snapshot) {
-      const current = snapshot.capabilities[capability]?.ladder;
-      const pending = untrack(draft);
-      if (current && pending && sameRoutes(pending.steps, editableSteps(current))) {
-        setDraft(undefined);
-        setFailure(undefined);
-      }
+      // A running write compares the draft itself when it ends.
+      if (!untrack(saving)) dropUnchanged(snapshot.capabilities[capability]?.ladder);
     },
     clear() {
       generation += 1;

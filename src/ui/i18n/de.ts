@@ -203,7 +203,7 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     issueRateLimited: "Das Ratenlimit des Anbieters hat die Modellerkennung verhindert.",
     issueTimeout: "Zeitüberschreitung bei der Modellerkennung.",
     issueUnavailable: "Die Modellerkennung ist vorübergehend nicht verfügbar.",
-    modelsTitle: "Modelle",
+    modelsTitle: "Text-Modelle",
     refreshModels: "Modelle aktualisieren",
     filterModelsPlaceholder: "Nach Modell oder Bezeichnung filtern…",
     providerLabel: "Anbieter",

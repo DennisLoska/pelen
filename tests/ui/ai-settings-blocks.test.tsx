@@ -142,9 +142,12 @@ describe("AI settings blocks", () => {
   it.each(["en", "de"] as const)("name their capability in every block (%s)", async (locale) => {
     const t = getPelenUiMessages(locale).aiCapabilities;
     const { container } = renderBlocks(() => (
-      <PelenUiProvider locale={locale}><For each={ALL_CAPABILITIES}>{everyBlock}</For></PelenUiProvider>
+      <PelenUiProvider locale={locale}><For each={ALL_CAPABILITIES}>{everyBlock}</For><ModelManager /></PelenUiProvider>
     ));
     await screen.findByText("alpha / chat-a");
+    expect(screen.getByRole("group", { name: getPelenUiMessages(locale).aiSettings.modelsTitle })).toHaveAccessibleName(
+      expect.stringContaining(t.name("chat")),
+    );
     for (const capability of ALL_CAPABILITIES) {
       const blocks = container.querySelectorAll(`[data-capability="${capability}"]`);
       expect(blocks).toHaveLength(5);

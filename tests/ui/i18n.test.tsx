@@ -328,7 +328,7 @@ describe("Select and Combobox live option-label reactivity", () => {
       const allOptions = Array.from(
         container.querySelectorAll<HTMLOptionElement>('select option[value="all"]'),
       ).map((el) => el.textContent);
-      expect(allOptions).toEqual(["Modelle", "Modelle"]);
+      expect(allOptions).toEqual(["Text-Modelle", "Text-Modelle"]);
     });
   });
 
@@ -824,13 +824,13 @@ describe("AI Settings and Usage live localization", () => {
     ));
     const texts = {
       en: {
-        groups: ["Active text model", "Text model", "Text fallback ladder", "Models", "Providers"],
+        groups: ["Active text model", "Text model", "Text fallback ladder", "Text models", "Providers"],
         buttons: ["Save text ladder", "Discard text ladder changes", "Reset text ladder to defaults", "Add step to the text ladder", "Move Claude X down", "Refresh models"],
         tablist: "Provider",
         texts: ["Deployment Defaults", "ready", /^cooldown/, "unconfigured"],
       },
       de: {
-        groups: ["Aktives Text-Modell", "Text-Modell", "Text-Fallback-Kette", "Modelle", "Anbieter"],
+        groups: ["Aktives Text-Modell", "Text-Modell", "Text-Fallback-Kette", "Text-Modelle", "Anbieter"],
         buttons: ["Text-Kette speichern", "Änderungen der Text-Kette verwerfen", "Text-Kette auf Standard zurücksetzen", "Schritt hinzufügen: Text-Kette", "Claude X nach unten verschieben", "Modelle aktualisieren"],
         tablist: "Anbieter",
         texts: ["Standardkonfiguration", "bereit", /^Abkühlzeit/, "nicht konfiguriert"],

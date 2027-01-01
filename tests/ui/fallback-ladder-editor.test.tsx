@@ -279,6 +279,32 @@ describe("FallbackLadderEditor failures", () => {
     expect(order()).toEqual(["gpt-x", "claude-x"]);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("leaves the focus on a control that is used while a save is running", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { user } = await setup(defaultsSnapshot, { client: { saveLadder: () => answer.promise } });
+    await user.click(button("Move GPT X up"));
+    await user.click(button("Save text ladder"));
+    const handle = button("Reorder Claude X");
+    handle.focus();
+    answer.resolve(withSavedLadder(defaultsSnapshot, "chat", [GPT, CLAUDE, DEEPSEEK]));
+    expect(await screen.findByText("Ladder saved.")).toBeInTheDocument();
+    expect(handle).toHaveFocus();
+  });
+
+  it("cannot drop the draft while it replaces a newer ladder", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { user, settings } = await setup(defaultsSnapshot, {
+      client: {
+        get: vi.fn(async () => withSavedLadder(defaultsSnapshot, "chat", [SONNET])).mockResolvedValueOnce(defaultsSnapshot),
+        saveLadder: () => answer.promise,
+      },
+    });
+    await user.click(button("Remove GPT X"));
+    await settings.refresh();
+    await user.click(await screen.findByRole("button", { name: "Replace with my changes" }));
+    expect(button("Drop my changes")).toBeDisabled();
+  });
 });
 
 describe("FallbackLadderEditor reordering", () => {

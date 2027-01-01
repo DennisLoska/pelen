@@ -130,6 +130,10 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
   const [failure, setFailure] = createSignal<{ provider: string; result: AiModelEnabledResult }>();
   let disposed = false;
   onCleanup(() => { disposed = true; });
+  // Another server: its settings have to load first.
+  createEffect(() => {
+    if (settings.snapshot() === undefined) setFailure(undefined);
+  });
 
   // Every registered provider stays listed, so enabling its last model never removes the tab.
   const providers = createMemo(() => settings.snapshot()?.providers ?? []);
@@ -168,7 +172,7 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
     if (disposed) return;
     setPending((keys) => keys.filter((_, index) => index !== keys.indexOf(key)));
     if (result === "saved") setAnnouncement(t().modelEnabledAnnouncement(model, enabled));
-    else setFailure({ provider, result });
+    else if (result !== "aborted") setFailure({ provider, result });
   };
   const refresh = async (): Promise<void> => {
     const all = providers().map(({ id }) => id);

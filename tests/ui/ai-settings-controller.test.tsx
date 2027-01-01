@@ -331,6 +331,22 @@ describe("setModelEnabled", () => {
     expect(settings.error()).toBe(false);
   });
 
+  it("is aborted when the target changes", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const old = fakeSettingsClient(defaultsSnapshot, { setModelEnabled: () => answer.promise });
+    const [client, setClient] = createSignal<AiSettingsClient>(old);
+    await createRoot(async (dispose) => {
+      const settings = createAiSettings({ get client() { return client(); } } as { client: AiSettingsClient });
+      await settings.refresh();
+      const toggling = settings.setModelEnabled({ ...mini, enabled: false });
+      await vi.waitFor(() => expect(old.setModelEnabled).toHaveBeenCalledOnce());
+      setClient(fakeSettingsClient(savedSnapshot));
+      answer.resolve(disable(mini));
+      expect(await toggling).toBe("aborted");
+      dispose();
+    });
+  });
+
   it("changes nothing when the server does not let users change models", async () => {
     const { client, settings } = await setup({ ...defaultsSnapshot, models: { editable: false, disabled: [], inUse: [] } });
     expect(await settings.setModelEnabled({ ...mini, enabled: false })).toBe("unavailable");
@@ -440,6 +456,79 @@ describe("capability ladder", () => {
     expect(plain(text.steps())).toEqual([claude, gpt, mini]);
     expect(text.dirty()).toBe(true);
     expect(text.stale()).toBe(false);
+  });
+
+  it("keeps an edit that undoes a change while its save is running", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const get = vi.fn(async () => defaultsSnapshot);
+    const { client, settings, text } = await setup(defaultsSnapshot, { get, saveLadder: () => answer.promise });
+    text.move(text.steps()[1]!.id, 0);
+    const saving = text.save();
+    await vi.waitFor(() => expect(client.saveLadder).toHaveBeenCalledOnce());
+    text.move(text.steps()[1]!.id, 0);
+    // A refresh that still shows the old ladder does not drop the edit either.
+    await settings.refresh();
+    answer.resolve(withSavedLadder(defaultsSnapshot, "chat", [gpt, claude, deepseek]));
+    expect(await saving).toBe("saved");
+    expect(plain(text.steps())).toEqual([claude, gpt, deepseek]);
+    expect([text.dirty(), text.stale()]).toEqual([true, false]);
+  });
+
+  it("is clean when the save of a change that was undone fails", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { client, text } = await setup(defaultsSnapshot, { saveLadder: () => answer.promise });
+    text.move(text.steps()[1]!.id, 0);
+    const saving = text.save();
+    await vi.waitFor(() => expect(client.saveLadder).toHaveBeenCalledOnce());
+    text.move(text.steps()[1]!.id, 0);
+    answer.reject(httpError(503));
+    expect(await saving).toBe("unavailable");
+    expect([text.dirty(), text.failure()]).toEqual([false, undefined]);
+  });
+
+  it("asks about edits that were made while a reset was running", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { client, text } = await setup(savedSnapshot, { saveLadder: () => answer.promise });
+    const resetting = text.reset();
+    await vi.waitFor(() => expect(client.saveLadder).toHaveBeenCalledOnce());
+    text.add(mini);
+    answer.resolve(withSavedLadder(savedSnapshot, "chat", null));
+    expect(await resetting).toBe("saved");
+    expect(plain(text.steps())).toEqual([gpt, claude, mini]);
+    expect([text.dirty(), text.stale()]).toEqual([true, true]);
+  });
+
+  it("asks about edits that were made while a choice was being saved", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { client, text } = await setup(defaultsSnapshot, { saveLadder: () => answer.promise });
+    const choosing = text.use(mini);
+    await vi.waitFor(() => expect(client.saveLadder).toHaveBeenCalledOnce());
+    text.remove(text.steps()[2]!.id);
+    answer.resolve(withSavedLadder(defaultsSnapshot, "chat", [mini, gpt, deepseek]));
+    expect(await choosing).toBe("saved");
+    expect(plain(text.steps())).toEqual([claude, gpt]);
+    expect([text.dirty(), text.stale()]).toEqual([true, true]);
+    expect(text.state()?.ladder?.saved).toEqual([mini, gpt, deepseek]);
+  });
+
+  it("does not report a draft when a choice leads back to the saved ladder", async () => {
+    const { client, text } = await setup();
+    text.move(text.steps()[1]!.id, 0);
+    expect(await text.use(claude)).toBe("saved");
+    expect(text.dirty()).toBe(false);
+    expect(client.saveLadder).not.toHaveBeenCalled();
+  });
+
+  it("shows no conflict when somebody else saved the same ladder", async () => {
+    let server = defaultsSnapshot;
+    const { text } = await setup(defaultsSnapshot, {
+      get: async () => server,
+      saveLadder: async () => { throw httpError(409); },
+    });
+    text.add(mini);
+    server = withSavedLadder(server, "chat", [claude, gpt, deepseek, mini]);
+    await text.save();
+    expect([text.dirty(), text.stale(), text.failure()]).toEqual([false, false, undefined]);
   });
 
   it("keeps the draft after a conflict until the user overwrites or drops it", async () => {

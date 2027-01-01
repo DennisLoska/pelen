@@ -64,8 +64,11 @@ export type CreateAiSettingsOptions =
       fetch?: undefined;
     };
 
-/** Result of {@link AiSettingsController.setModelEnabled}: `"in_use"` means that an active ladder contains the model. */
-export type AiModelEnabledResult = "saved" | "in_use" | "unavailable";
+/**
+ * Result of {@link AiSettingsController.setModelEnabled}: `"in_use"` means that an active ladder contains the
+ * model, `"aborted"` that the target changed or the settings were disposed before the change was done.
+ */
+export type AiModelEnabledResult = "saved" | "in_use" | "unavailable" | "aborted";
 
 /** Reactive AI Settings returned by {@link createAiSettings}, shared by every block that shows them. */
 export interface AiSettingsController {
@@ -267,7 +270,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     } catch (cause) {
       result = ladderFailure(cause) === "conflict" ? "in_use" : "unavailable";
     }
-    if (disposed || owner !== session) return result;
+    if (disposed || owner !== session) return "aborted";
     // A newer click on the same model keeps its own optimistic state.
     setToggles((map) => {
       if (map.get(key) !== input) return map;
