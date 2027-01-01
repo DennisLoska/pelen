@@ -869,6 +869,22 @@ export interface PelenUiEvalMessages {
   readonly tabCompare: string;
   /** Accessible label for the scorer checks list. */
   readonly scorerChecks: string;
+  /** Label of the button that opens the source code of a scorer. */
+  readonly scorerSource: string;
+  /** Formats the accessible label of that button; starts with the visible label. */
+  readonly scorerSourceOf: (name: string) => string;
+  /** Badge for source code from the host application. */
+  readonly scorerSourceApp: string;
+  /** Badge for source code of a built-in scorer. */
+  readonly scorerSourceBuiltin: string;
+  /** Hint that the source code can only be read. */
+  readonly scorerSourceReadOnly: string;
+  /** Message shown when the source code could not be loaded. */
+  readonly scorerSourceFailed: string;
+  /** Label of the button that loads the source code again. */
+  readonly scorerSourceRetry: string;
+  /** Badge on a run result whose scorer source is different today. */
+  readonly scorerSourceChanged: string;
   /** Formats the reset-to-default button `aria-label` for a scorer parameter. */
   readonly resetParameterToDefault: (label: string) => string;
 }

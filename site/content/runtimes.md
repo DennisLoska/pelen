@@ -221,7 +221,7 @@ These four Host Entry Points run on Node, Bun, and Deno:
 
 - `@pelen/kit/ai/fs`: `fileCooldownStore()`, `loadPromptFile()`, `loadPromptDir()`, and `openCodeAuthFile()` (pass it to `opencodeGo()` as `credentialSource: openCodeAuthFile()`).
 - `@pelen/kit/chat/fs`: `fileAttachmentStore({ directory })` (atomic `PELENAT1` container files with constant-time principal isolation; use `memoryAttachmentStore()` or a durable object-store adapter on edge Runtimes).
-- `@pelen/kit/eval/fs`: `fileEvalStore({ dir })`.
+- `@pelen/kit/eval/fs`: `fileEvalStore({ dir })`, plus `loadScorerDir()` and `loadDatasetDir()`, which import one scorer or dataset per file. Node before 22.18 needs `--experimental-strip-types` to import TypeScript files.
 - `@pelen/kit/system/native`: `createNativeSystemProbe()` and `createNativeSystemSampler()`.
 
 ```ts

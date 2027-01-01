@@ -185,6 +185,13 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       fix: "run `npm run skills:write` and commit src/skills/data.ts",
     },
     {
+      id: "scorer-sources",
+      kind: "exec",
+      command: ["node", "scripts/build-scorer-sources.mjs", "--check"],
+      file: "src/eval/server/scorers/builtin-sources.ts",
+      fix: "run `npm run scorers:write` and commit src/eval/server/scorers/builtin-sources.ts",
+    },
+    {
       id: "themes-css",
       kind: "exec",
       command: ["node", "scripts/build-themes.mjs", "--check"],

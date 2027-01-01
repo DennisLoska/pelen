@@ -670,17 +670,19 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
     }
   });
 
-  it("lists custom scorers without their source excerpts", async () => {
+  it("lists custom scorers without their source", async () => {
     const scorer = defineCustomScorer({
       name: "Tone",
       rules: { ok: { label: "OK" } },
-      source: { code: "SECRET_EXCERPT" },
       grade: () => ({ checks: { ok: true } }),
     });
-    const engine = createEvalEngine({ scorerRegistry: createDefaultScorerRegistry({ customScorers: { tone: scorer } }) });
+    const engine = createEvalEngine({ scorerRegistry: createDefaultScorerRegistry({
+      customScorers: { tone: scorer },
+      sources: [{ key: "tone", filename: "tone.ts", language: "ts", code: "HIDDEN_CODE", sha256: "0".repeat(64), origin: "app" }],
+    }) });
     const tool = findTool(createEvalCopilotTools({ engine, allowPersist: false }), "eval_list_custom_scorers");
     const result = await tool.run({}, undefined);
     expect(result).toMatchObject({ customScorers: [{ id: "tone", name: "Tone", rules: [{ key: "ok" }] }] });
-    expect(JSON.stringify(result)).not.toContain("SECRET_EXCERPT");
+    expect(JSON.stringify(result)).not.toMatch(/HIDDEN_CODE|tone\.ts/);
   });
 });

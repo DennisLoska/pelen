@@ -3,6 +3,7 @@ import type {
   EvalCase,
   EvalCustomScorerDescriptor,
   EvalScorerResult,
+  EvalScorerSource,
   EvalScorerSpec,
   EvalTargetOutput,
 } from "../../index.js";
@@ -60,4 +61,6 @@ export interface EvalScorerRegistry {
   listKinds(): readonly string[];
   /** Returns a Custom Scorer Descriptor for every registered custom scorer; optional so existing registries keep working. */
   listCustom?(): readonly EvalCustomScorerDescriptor[];
+  /** Returns the source of the custom or built-in scorer under exactly this key, or `undefined` when there is none to show. */
+  getSource?(key: string): Promise<EvalScorerSource | undefined>;
 }

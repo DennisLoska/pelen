@@ -45,6 +45,7 @@ import {
   type EvalRunDetail,
   type EvalScorerPreviewRequest,
   type EvalScorerPreviewResult,
+  type EvalScorerSource,
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
@@ -670,6 +671,9 @@ export function trpcEvalClient(client: EvalTrpcClientLike): EvalClient {
             >,
         }
       : {}),
+    getScorerSource(key: string, signal?: AbortSignal) {
+      return client.getScorerSource.query({ key }, callOpts(signal)) as Promise<EvalScorerSource>;
+    },
     listTargets(signal?: AbortSignal) {
       return client.listTargets.query(undefined, callOpts(signal)) as Promise<
         EvalTargetDescriptor[]

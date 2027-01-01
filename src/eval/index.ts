@@ -117,3 +117,9 @@ export {
   type EvalScorerParameterValue,
   type EvalScorerRule,
 } from "./custom-scorers.js";
+
+export {
+  scorerSourceKey,
+  type EvalScorerSource,
+  type EvalScorerSourceInfo,
+} from "./scorer-source.js";

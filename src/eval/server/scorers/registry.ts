@@ -1,6 +1,7 @@
 import type {
   EvalCustomScorerDescriptor,
   EvalScorerKind,
+  EvalScorerSource,
   EvalScorerSpec,
 } from "../../index.js";
 import { EvalEngineError } from "../errors.js";
@@ -26,6 +27,13 @@ export interface CreateDefaultScorerRegistryOptions {
    * @default undefined — only built-in scorers are registered.
    */
   customScorers?: Readonly<Record<string, EvalScorerFn>>;
+  /**
+   * Sources of the custom scorers, matched by `key`. `loadScorerDir` from `@pelen/kit/eval/fs` reads them from
+   * disk; runtimes without a filesystem pass sources generated at build time.
+   *
+   * @default [] (custom scorers show no source)
+   */
+  sources?: readonly EvalScorerSource[];
 }
 
 /**
@@ -33,7 +41,7 @@ export interface CreateDefaultScorerRegistryOptions {
  *
  * @param options - Judge router and custom scorers.
  * @returns An {@link EvalScorerRegistry} with 10 deterministic, 3 technical media and 2 LLM/VLM judge kinds.
- * @remarks `custom` specs resolve by spec id, then `config.customId`. A custom scorer registered under a built-in kind overrides it.
+ * @remarks `custom` specs resolve by spec id, then `config.customId`. A custom scorer registered under a built-in kind overrides it. Registering a key again drops its source.
  * @example
  * ```ts
  * import { createDefaultScorerRegistry, createEvalEngine } from "@pelen/kit/eval/server";
@@ -81,6 +89,9 @@ export function createDefaultScorerRegistry(
     }
   }
 
+  // Maps, so keys such as "constructor" never reach an object prototype.
+  const sources = new Map((options.sources ?? []).map((source) => [source.key, source]));
+
   return {
     register(kindOrId: string, scorer: EvalScorerFn): void {
       if (typeof kindOrId !== "string" || kindOrId.trim().length === 0) {
@@ -91,6 +102,8 @@ export function createDefaultScorerRegistry(
         });
       }
       custom.set(kindOrId, scorer);
+      // The old source no longer describes the function that runs.
+      sources.delete(kindOrId);
     },
 
     has(kindOrId: string): boolean {
@@ -106,7 +119,30 @@ export function createDefaultScorerRegistry(
     },
 
     listCustom(): readonly EvalCustomScorerDescriptor[] {
-      return Array.from(custom, ([id, scorer]) => describeCustomScorer(id, scorer));
+      return Array.from(custom, ([id, scorer]) => {
+        const source = sources.get(id);
+        if (source === undefined) {
+          return describeCustomScorer(id, scorer);
+        }
+        const { key, filename, language, sha256, origin } = source;
+        return {
+          ...describeCustomScorer(id, scorer),
+          source: { key, filename, language, sha256, origin },
+        };
+      });
+    },
+
+    async getSource(key: string): Promise<EvalScorerSource | undefined> {
+      // An override without source must not show the built-in code it replaces.
+      if (custom.has(key)) {
+        return sources.get(key);
+      }
+      if (!builtins.has(key)) {
+        return undefined;
+      }
+      // Loaded on demand: most servers never show the built-in code.
+      const { BUILTIN_SCORER_SOURCES } = await import("./builtin-sources.js");
+      return BUILTIN_SCORER_SOURCES.find((source) => source.key === key);
     },
 
     resolve(spec: EvalScorerSpec): EvalScorerFn {

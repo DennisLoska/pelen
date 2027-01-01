@@ -11,6 +11,7 @@ import {
 import {
   findCustomScorer,
   resolveScorerConfig,
+  scorerSourceKey,
   type EvalCustomScorerDescriptor,
   type EvalScorerKind,
   type EvalScorerPreviewRequest,
@@ -35,6 +36,7 @@ import type { EvalLabController } from "./create-eval-lab.js";
 import { ScorerCheckList } from "./scorer-check-list.js";
 import { ScorerInspector } from "./scorer-inspector.js";
 import { omitConfigKeys, ScorerParameterFields } from "./scorer-parameter-fields.js";
+import { ScorerSourceView } from "./scorer-source-view.js";
 
 /** Props for {@link EvalScorerStudio}. */
 export interface EvalScorerStudioProps {
@@ -223,6 +225,12 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   });
   // `match` is a new object on every edit; this reference is stable, so typing never remounts fields.
   const descriptor = createMemo(() => match()?.descriptor);
+  const sourceKey = createMemo(() =>
+    scorerSourceKey(
+      { id: draftId(), kind: kind(), config: configObject() },
+      props.controller.customScorers(),
+    ),
+  );
   const hasParameters = (): boolean => (descriptor()?.parameters.length ?? 0) > 0;
   const advancedOpen = (): boolean => advancedOverride() ?? !hasParameters();
   const jsonOpen = (): boolean =>
@@ -745,6 +753,14 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                   <Badge variant="info" class="self-start">{`Overrides ${kind()}`}</Badge>
                 </Show>
                 <Show when={descriptor()}>{(item) => <ScorerInspector descriptor={item()} />}</Show>
+                <Show when={sourceKey()} keyed>
+                  {(key) => (
+                    <ScorerSourceView
+                      scorerName={descriptor()?.name ?? key}
+                      load={() => props.controller.getScorerSource(key)}
+                    />
+                  )}
+                </Show>
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div class="flex flex-col gap-1.5">

@@ -19,6 +19,8 @@ import {
   type EvalRun,
   type EvalScorerPreviewRequest,
   type EvalScorerPreviewResult,
+  type EvalScorerSource,
+  type EvalScorerSourceInfo,
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
@@ -560,6 +562,39 @@ export function createDemoEvalClient(): EvalClient {
     ],
   ]);
 
+  const toneSourceInfo: EvalScorerSourceInfo = {
+    key: "support-tone",
+    filename: "support-tone.ts",
+    language: "ts",
+    sha256: "f2fb75d0043351111e784fcb6c422f5cf0a8e2ed286dc5f7a936b9f7a3781a30",
+    origin: "app",
+  };
+  const toneSource: EvalScorerSource = {
+    ...toneSourceInfo,
+    code: `import { defineCustomScorer } from "@pelen/kit/eval/server";
+
+export default defineCustomScorer({
+  name: "Support tone",
+  parameters: {
+    maxWords: { type: "number", label: "Maximum words", default: 60, min: 10, max: 300, integer: true },
+  },
+  rules: {
+    polite: { label: "Polite tone", required: true },
+    short: { label: "Stays concise", weight: 2 },
+  },
+  grade({ output, config }) {
+    const text = output.text ?? "";
+    const words = text.split(/\\s+/).filter(Boolean).length;
+    return {
+      checks: {
+        polite: words > 0 && !/\\bas an AI\\b/i.test(text),
+        short: words <= config.maxWords || config.maxWords / words,
+      },
+    };
+  },
+});
+`,
+  };
   const toneScorer: EvalCustomScorerDescriptor = {
     id: "support-tone",
     name: "Support tone",
@@ -593,6 +628,7 @@ export function createDemoEvalClient(): EvalClient {
         unit: "words",
       },
     ],
+    source: toneSourceInfo,
     notes: "Use this scorer for customer-facing support replies where clarity and brevity matter.",
     example: {
       prompt: "My invoice charged twice after upgrading to Pro.",
@@ -951,6 +987,13 @@ export function createDemoEvalClient(): EvalClient {
     },
     async listCustomScorers() {
       return [structuredClone(toneScorer)];
+    },
+    async getScorerSource(key: string): Promise<EvalScorerSource> {
+      if (key === toneSource.key) return { ...toneSource };
+      const { createDefaultScorerRegistry } = await import("@pelen/kit/eval/server");
+      const source = await createDefaultScorerRegistry().getSource?.(key);
+      if (!source) throw new Error(`No source is available for scorer "${key}".`);
+      return source;
     },
     async saveScorer(scorer: EvalScorerSpec) {
       const idx = scorers.findIndex((s) => s.id === scorer.id);

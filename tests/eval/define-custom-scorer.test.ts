@@ -113,7 +113,6 @@ describe("defineCustomScorer definition checks", () => {
     ["duplicate options", { parameters: { a: { type: "enum", label: "A", default: "y", options: [{ value: "y" }, { value: "y" }] } } }],
     ["unknown type", { parameters: { a: { type: "regex", label: "A", default: "" } } }],
     ["long notes", { notes: "n".repeat(4_001) }],
-    ["long source", { source: { code: "c".repeat(20_001) } }],
     ["non-JSON example", { example: { outputJson: () => 1 } }],
     ["BigInt example", { example: { outputJson: 1n } }],
     ["missing grade", { grade: undefined }],
@@ -146,14 +145,14 @@ describe("defineCustomScorer definition checks", () => {
     expect(descriptor.parameters).toEqual(Object.entries(parameters).map(([key, spec]) => ({ key, ...spec })));
   });
 
-  it("copies notes, source and example instead of keeping author references", () => {
+  it("copies notes and example instead of keeping author references", () => {
     const outputJson = { tasks: ["a"] };
     const { descriptor } = defineCustomScorer({
-      ...base, notes: "Note.", source: { code: "x", language: "ts" }, example: { prompt: "p", outputJson },
+      ...base, notes: "Note.", example: { prompt: "p", outputJson },
     });
     outputJson.tasks.push("b");
     expect(descriptor).toMatchObject({
-      notes: "Note.", source: { code: "x", language: "ts" }, example: { prompt: "p", outputJson: { tasks: ["a"] } },
+      notes: "Note.", example: { prompt: "p", outputJson: { tasks: ["a"] } },
     });
     expect(Object.isFrozen(outputJson)).toBe(false);
   });

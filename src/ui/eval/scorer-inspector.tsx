@@ -1,8 +1,6 @@
 import { createUniqueId, For, Show, type JSX } from "solid-js";
 import type { EvalCustomScorerDescriptor } from "../../eval/index.js";
-import { CodeBlock } from "../code/code-block.js";
 import { Badge } from "../primitives/badge.js";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
 
 /** Read-only explanation of how a Custom Scorer grades. @internal */
 export function ScorerInspector(props: { descriptor: EvalCustomScorerDescriptor }): JSX.Element {
@@ -54,21 +52,6 @@ export function ScorerInspector(props: { descriptor: EvalCustomScorerDescriptor 
         <p class="whitespace-pre-line break-words text-xs leading-relaxed text-muted-foreground">
           {props.descriptor.notes}
         </p>
-      </Show>
-      <Show when={props.descriptor.source}>
-        {(source) => (
-          <Collapsible>
-            <CollapsibleTrigger
-              type="button"
-              class="cursor-pointer rounded-sm text-xs font-medium text-foreground underline underline-offset-4"
-            >
-              Source excerpt (provided by the author)
-            </CollapsibleTrigger>
-            <CollapsibleContent class="pt-2">
-              <CodeBlock code={source().code} language={source().language} maxHeight={320} />
-            </CollapsibleContent>
-          </Collapsible>
-        )}
       </Show>
     </section>
   );

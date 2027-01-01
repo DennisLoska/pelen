@@ -1,12 +1,14 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import {
   mergeEvalUsage,
+  scorerSourceKey,
   type EvalCase,
   type EvalCaseResult,
   type EvalCaseStatus,
   type EvalHumanReview,
   type EvalRun,
   type EvalRunMetrics,
+  type EvalScorerResult,
   type EvalUsageMetrics,
 } from "../../eval/index.js";
 import { CostBadge } from "../ai/cost-badge.js";
@@ -151,6 +153,15 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
       { defer: true },
     ),
   );
+
+  const scorerSource = (result: EvalScorerResult) => {
+    const config = props.controller.scorers().find((spec) => spec.id === result.scorerId)?.config;
+    const key = scorerSourceKey(
+      { id: result.scorerId, kind: result.kind, ...(config !== undefined ? { config } : {}) },
+      props.controller.customScorers(),
+    );
+    return key === undefined ? undefined : () => props.controller.getScorerSource(key);
+  };
 
   const selectedRun = createMemo<EvalRun | undefined>(() => {
     const id = props.controller.selectedRunId();
@@ -646,6 +657,8 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
               }
             }}
             onDiagnose={props.onDiagnose}
+            scorerSource={scorerSource}
+            changedScorerIds={props.controller.changedScorerIds()}
           />
         </div>
       </div>

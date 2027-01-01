@@ -34,6 +34,7 @@ import {
   EvalHumanReviewSchema,
   EvalRunConfigSchema,
   EvalRunSchema,
+  EvalScorerSourceSchema,
   EvalScorerResultSchema,
   EvalScorerSpecSchema,
   EvalUpsertCasesInputSchema,
@@ -1312,6 +1313,7 @@ describe("pelen/rpc & pelen/rpc/server Eval router + trpcEvalClient end-to-end",
       saveScorer: { mutate: async () => { throw new Error("unused"); } },
       deleteScorer: { mutate: async () => ({ deleted: true }) },
       previewScorer: { mutate: async () => { throw new Error("unused"); } },
+      getScorerSource: { query: async () => { throw new Error("unused"); } },
       listTargets: { query: async () => [] },
       listRuns: { query: async () => [] },
       getRun: { query: async () => { throw new Error("unused"); } },
@@ -1587,6 +1589,27 @@ describe("custom scorers over tRPC", () => {
     expect(actions).toEqual(["listCustomScorers"]);
     expect(listed.map((item) => EvalCustomScorerDescriptorSchema.parse(item))).toEqual(listed);
     expect(listed[0]?.parameters.map((p) => p.type)).toEqual(["number", "boolean", "string", "enum", "string_list"]);
+  });
+
+  it("reads a scorer source and reports an unknown key as NOT_FOUND", async () => {
+    const { client, actions, engine } = setup();
+    const source = await client.getScorerSource("latency_budget");
+    expect(actions).toEqual(["getScorerSource"]);
+    expect(EvalScorerSourceSchema.parse(source)).toEqual(await engine.getScorerSource("latency_budget"));
+    await expect(client.getScorerSource("../limited")).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    await expect(client.getScorerSource("limited")).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  });
+
+  it("keeps dataset scorers and run versions in the schemas", () => {
+    const at = "2027-01-01T00:00:00.000Z";
+    const dataset = { id: "d", name: "D", revision: 1, scorerIds: ["latency"], createdAt: at, updatedAt: at };
+    expect(EvalDatasetSchema.parse(dataset)).toEqual(dataset);
+    const run = {
+      id: "r", datasetId: "d", datasetRevision: 1, targetId: "t", scorerIds: ["latency"], scorerVersions: { latency: "a".repeat(64) },
+      status: "completed", config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 1_000 }, createdAt: at,
+    };
+    expect(EvalRunSchema.parse(run)).toEqual(run);
+    expect(EvalRunSchema.safeParse({ ...run, scorerVersions: { latency: "nope" } }).success).toBe(false);
   });
 
   it("reports the engine message for invalid parameters", async () => {

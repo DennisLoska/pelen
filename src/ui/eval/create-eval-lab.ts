@@ -17,6 +17,7 @@ import {
   type EvalRunStreamState,
   type EvalScorerPreviewRequest,
   type EvalScorerPreviewResult,
+  type EvalScorerSource,
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
@@ -81,6 +82,8 @@ export interface EvalLabController {
   reviews: Accessor<readonly EvalHumanReview[]>;
   /** Judge-Human Concordance metrics for the selected run. */
   concordance: Accessor<EvalConcordanceMetrics | undefined>;
+  /** Identifiers of Eval Scorers whose source changed since the selected run. */
+  changedScorerIds: Accessor<readonly string[]>;
   /** Selected baseline run ID for side-by-side comparison. */
   baselineRunId: Accessor<string | undefined>;
   /** Sets the baseline run ID for comparison. */
@@ -142,6 +145,8 @@ export interface EvalLabController {
   deleteScorer(scorerId: string): Promise<void>;
   /** Dry-runs a scorer spec against a sample case draft and output. */
   previewScorer(request: EvalScorerPreviewRequest): Promise<EvalScorerPreviewResult | undefined>;
+  /** Loads the read-only source of one scorer by registry key (see `scorerSourceKey`). */
+  getScorerSource(key: string): Promise<EvalScorerSource | undefined>;
   /** Disposes the controller and aborts all in-flight requests and streams. */
   dispose(): void;
 }
@@ -254,6 +259,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   const [streamState, setStreamState] = createSignal<EvalRunStreamState | undefined>(undefined);
   const [reviews, setReviews] = createSignal<readonly EvalHumanReview[]>([]);
   const [concordance, setConcordance] = createSignal<EvalConcordanceMetrics | undefined>(undefined);
+  const [changedScorerIds, setChangedScorerIds] = createSignal<readonly string[]>([]);
   const [baselineRunId, setBaselineRunId] = createSignal<string | undefined>(undefined);
   const [candidateRunId, setCandidateRunId] = createSignal<string | undefined>(undefined);
   const [comparison, setComparison] = createSignal<EvalBaselineComparison | undefined>(undefined);
@@ -306,6 +312,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setSelectedCaseId(undefined);
     setReviews([]);
     setConcordance(undefined);
+    setChangedScorerIds([]);
   };
 
   const patchRun = (runId: string, patch: Partial<EvalRun>): void => {
@@ -389,6 +396,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       setCaseResults([...detail.results]);
       setReviews(detail.reviews ? [...detail.reviews] : []);
       setConcordance(detail.concordance);
+      setChangedScorerIds(detail.changedScorerIds ?? []);
       setSelectedCaseId((prev) =>
         prev && detail.results.some((r) => r.caseId === prev)
           ? prev
@@ -574,6 +582,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setSelectedCaseId(undefined);
     setReviews([]);
     setConcordance(undefined);
+    setChangedScorerIds([]);
     setStreamState({
       ...initialEvalRunStreamState(createdRun.id),
       datasetId: createdRun.datasetId,
@@ -907,6 +916,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   ): Promise<EvalScorerPreviewResult | undefined> =>
     runAction((signal) => client.previewScorer(request, signal));
 
+  const getScorerSource = async (key: string): Promise<EvalScorerSource | undefined> =>
+    runAction((signal) => client.getScorerSource(key, signal));
+
   return {
     activeTab,
     setActiveTab,
@@ -924,6 +936,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     streamState,
     reviews,
     concordance,
+    changedScorerIds,
     baselineRunId,
     setBaselineRunId,
     candidateRunId,
@@ -949,6 +962,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     saveScorer,
     deleteScorer,
     previewScorer,
+    getScorerSource,
     dispose,
   };
 }

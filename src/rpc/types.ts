@@ -26,6 +26,7 @@ import type {
   EvalRun,
   EvalRunDetail,
   EvalScorerPreviewResult,
+  EvalScorerSource,
   EvalScorerSpec,
   EvalTargetDescriptor,
 } from "../eval/index.js";
@@ -43,6 +44,7 @@ import type {
   EvalRunIdInputSchema,
   EvalScorerIdInputSchema,
   EvalScorerPreviewInputSchema,
+  EvalScorerSourceInputSchema,
   EvalScorerSpecSchema,
   EvalStartRunInputSchema,
   EvalSubmitReviewInputSchema,
@@ -329,6 +331,14 @@ export interface EvalTrpcClientLike {
       input?: void,
       opts?: TrpcCallOptions,
     ): Promise<TrpcSerialized<EvalCustomScorerDescriptor[]>>;
+  };
+  /** Query procedure reading the source code of one scorer. */
+  getScorerSource: {
+    /** Reads the source of the scorer registered under `key`. */
+    query(
+      input: z.input<typeof EvalScorerSourceInputSchema>,
+      opts?: TrpcCallOptions,
+    ): Promise<TrpcSerialized<EvalScorerSource>>;
   };
   /** Query procedure listing registered Eval Targets. */
   listTargets: {

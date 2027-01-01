@@ -561,7 +561,7 @@ export const PATH_RULES = Object.freeze([
       "src/chat/server/stores/memory-attachments.ts",
       "src/chat/transports/scripted.ts",
       "src/eval/artifact-url.ts",
-      "src/eval/fs/",
+      "src/eval/fs/file-store.ts",
       "src/eval/server/errors.ts",
       "src/eval/server/scorers/media.ts",
       "src/eval/server/stores/",

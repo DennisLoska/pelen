@@ -245,7 +245,7 @@ export const handleChat = createChatHandler(chatOptions);
 | `@pelen/kit/system/native` | Host (`os`/`fs`/`child_process`): native system probe and sampler | None |
 | `@pelen/kit/eval` | Eval types, SSE reducer, Wilson CI & concordance stats, JSONL codec, client | None |
 | `@pelen/kit/eval/server` | Eval stores, deterministic/LLM/VLM scorers, run engine, Copilot tools, handlers | None |
-| `@pelen/kit/eval/fs` | Host (`fs`): JSON-on-disk `fileEvalStore` | None |
+| `@pelen/kit/eval/fs` | Host (`fs`): JSON-on-disk `fileEvalStore`, `loadScorerDir`, `loadDatasetDir` | None |
 | `@pelen/kit/rpc` | Shared Zod v4 schemas, `createPelenClient`, tRPC client adapters | `zod@^4`, `@trpc/client@^11` |
 | `@pelen/kit/rpc/server` | tRPC v11 routers (`createPelenRouter`, `createEvalTrpcRouter`), Fetch/Hono adapters | `zod@^4`, `@trpc/server@^11` |
 | `@pelen/kit/ui` | SolidJS + `@kobalte/core` primitives, `<AppShell>`, chat, AI settings, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |

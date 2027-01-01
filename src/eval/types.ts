@@ -1,4 +1,5 @@
 import type { EvalCustomScorerDescriptor, EvalScorerCheck } from "./custom-scorers.js";
+import type { EvalScorerSource } from "./scorer-source.js";
 
 /**
  * Modality of an Eval Artifact, matching the `kind` discriminant of {@link EvalArtifact}.
@@ -284,6 +285,8 @@ export interface EvalDataset {
   caseCount?: number;
   /** Tags for filtering datasets. */
   tags?: readonly string[];
+  /** Eval Scorers that runs of this dataset apply when the request names none; every enabled scorer applies when absent or all are disabled. */
+  scorerIds?: readonly string[];
   /** Free-form host metadata. */
   metadata?: Record<string, unknown>;
   /** Identifier of the Eval Run pinned as the Eval Baseline, or `null` when none is pinned. */
@@ -304,6 +307,8 @@ export interface EvalDatasetInput {
   description?: string;
   /** Tags for filtering datasets. */
   tags?: readonly string[];
+  /** Eval Scorers that runs of this dataset apply when the request names none; an empty list clears the choice, so every enabled scorer applies. */
+  scorerIds?: readonly string[];
   /** Free-form host metadata. */
   metadata?: Record<string, unknown>;
 }
@@ -718,6 +723,8 @@ export interface EvalRun {
   targetId: string;
   /** Identifiers of the Eval Scorers applied. */
   scorerIds: readonly string[];
+  /** SHA-256 of each applied scorer's source by Eval Scorer identifier; scorers without exposed source are missing. */
+  scorerVersions?: Readonly<Record<string, string>>;
   /** Lifecycle status. */
   status: EvalRunStatus;
   /** Resolved execution settings. */
@@ -948,7 +955,7 @@ export interface EvalStartRunRequest {
   datasetId: string;
   /** Identifier of the Eval Target to run. */
   targetId: string;
-  /** Identifiers of the Eval Scorers to apply; every enabled scorer applies when absent. */
+  /** Identifiers of the Eval Scorers to apply; the dataset's `scorerIds`, then every enabled scorer, apply when absent. */
   scorerIds?: readonly string[];
   /** Execution settings; omitted fields use Eval Engine defaults. */
   config?: Partial<EvalRunConfig>;
@@ -970,6 +977,8 @@ export interface EvalRunDetail {
   reviews?: readonly EvalHumanReview[];
   /** Judge-Human Concordance of the run. */
   concordance?: EvalConcordanceMetrics;
+  /** Identifiers of applied Eval Scorers whose source changed since the run started; absent when none did. */
+  changedScorerIds?: readonly string[];
 }
 
 /**
@@ -1113,6 +1122,12 @@ export interface EvalClient {
   ): Promise<EvalScorerPreviewResult>;
   /** Lists the Custom Scorer Descriptors registered on the server. */
   listCustomScorers?(signal?: AbortSignal): Promise<EvalCustomScorerDescriptor[]>;
+  /**
+   * Fetches the source code of one scorer by registry key (see {@link scorerSourceKey}).
+   *
+   * @throws {@link EvalClientError} Rejects with status `404` when the key is unknown or the host does not expose its source.
+   */
+  getScorerSource(key: string, signal?: AbortSignal): Promise<EvalScorerSource>;
   /** Lists the Eval Targets registered on the server. */
   listTargets(signal?: AbortSignal): Promise<EvalTargetDescriptor[]>;
   /** Lists Eval Runs, optionally only those of one dataset. */
