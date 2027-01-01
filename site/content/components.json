@@ -531,21 +531,21 @@
     "propsInterface": "ChatSidebarProps"
   },
   {
-    "slug": "chat-settings-panel",
-    "name": "ChatSettingsPanel",
-    "export": "ChatSettingsPanel",
+    "slug": "chat-preferences",
+    "name": "ChatPreferences",
+    "export": "ChatPreferences",
     "category": "chat",
-    "description": "Dedicated chat preferences panel with toggles for the floating chat button, file uploads, and speech-to-text, plus an embedded VoiceSettingsCard while speech-to-text is enabled; supports optional collapsible cards and per-card SettingsCardConfig customization.",
-    "usage": "import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider } from \"@pelen/kit/ui\";\n\nexport function ChatSettingsPage() {\n  return (\n    <PelenApiProvider apiBase=\"/api\">\n      <ChatSettingsProvider>\n        <ChatSettingsPanel />\n      </ChatSettingsProvider>\n    </PelenApiProvider>\n  );\n}",
-    "propsInterface": "ChatSettingsPanelProps"
+    "description": "Switches for the floating chat button, file uploads, and speech-to-text. Changes the settings of the nearest ChatSettingsProvider, or the ones you pass; fields selects the switches and their order. Brings no card, so you choose what is around it.",
+    "usage": "import { Card, CardContent, CardHeader, CardTitle, ChatPreferences, ChatSettingsProvider } from \"@pelen/kit/ui\";\n\nexport function ChatSettingsPage() {\n  return (\n    <ChatSettingsProvider>\n      <Card>\n        <CardHeader><CardTitle>Chat</CardTitle></CardHeader>\n        <CardContent><ChatPreferences fields={[\"attachments\", \"speechToText\"]} /></CardContent>\n      </Card>\n    </ChatSettingsProvider>\n  );\n}",
+    "propsInterface": "ChatPreferencesProps"
   },
   {
     "slug": "chat-settings-provider",
     "name": "ChatSettingsProvider",
     "export": "ChatSettingsProvider",
     "category": "chat",
-    "description": "Provides a shared reactive ChatSettingsController (created via createChatSettings, persisted in localStorage by default, and read with useChatSettings) to descendant ChatLauncher, ChatPanel, and ChatSettingsPanel components.",
-    "usage": "import { ChatSettingsPanel, ChatSettingsProvider, useChatSettings } from \"@pelen/kit/ui\";\n\nfunction UploadStatus() {\n  const settings = useChatSettings();\n  return <span>{settings?.allowAttachments() === false ? \"Uploads disabled\" : \"Uploads enabled\"}</span>;\n}\n\nexport function App() {\n  return (\n    <ChatSettingsProvider>\n      <UploadStatus />\n      <ChatSettingsPanel />\n    </ChatSettingsProvider>\n  );\n}",
+    "description": "Provides a shared reactive ChatSettingsController (created via createChatSettings, which stores the values the user changed in localStorage by default, and read with useChatSettings) to descendant ChatLauncher, ChatPanel, ChatPreferences, and VadSettings components, and to createVoiceController.",
+    "usage": "import { ChatPreferences, ChatSettingsProvider, useChatSettings } from \"@pelen/kit/ui\";\n\nfunction UploadStatus() {\n  const settings = useChatSettings();\n  return <span>{settings?.allowAttachments() === false ? \"Uploads disabled\" : \"Uploads enabled\"}</span>;\n}\n\nexport function App() {\n  return (\n    <ChatSettingsProvider>\n      <UploadStatus />\n      <ChatPreferences />\n    </ChatSettingsProvider>\n  );\n}",
     "propsInterface": "ChatSettingsProviderProps"
   },
   {
@@ -585,13 +585,40 @@
     "propsInterface": "ActiveRouteProps"
   },
   {
-    "slug": "voice-settings-card",
-    "name": "VoiceSettingsCard",
-    "export": "VoiceSettingsCard",
-    "category": "ai",
-    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (the AI settings blocks for speech-to-text), and Local in Browser (WebGPU/ONNX downloadable models), plus continuous Voice Activity Detection (VAD) toggles, floating button placement, keyboard shortcut configuration, and optional collapsible card disclosure via SettingsCardConfig.",
-    "usage": "import { VoiceSettingsCard, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <VoiceSettingsCard controller={voice} />;\n}",
-    "propsInterface": "VoiceSettingsCardProps"
+    "slug": "voice-mode-select",
+    "name": "VoiceModeSelect",
+    "export": "VoiceModeSelect",
+    "category": "chat",
+    "description": "Lets users choose where speech becomes text: in the browser, on the server, or with a local model. Warns when the chosen mode does not work here and names the one that is used instead.",
+    "usage": "import { Match, Switch } from \"solid-js\";\nimport { AiSettingsProvider, BrowserSpeechSettings, LocalVoiceModels, ModelPicker, VoiceModeSelect, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <VoiceModeSelect controller={voice} />\n      <Switch>\n        <Match when={voice.requestedMode() === \"browser\"}><BrowserSpeechSettings controller={voice} /></Match>\n        <Match when={voice.requestedMode() === \"provider\"}><ModelPicker capability=\"transcription\" /></Match>\n        <Match when={voice.requestedMode() === \"local\"}><LocalVoiceModels controller={voice} /></Match>\n      </Switch>\n    </AiSettingsProvider>\n  );\n}",
+    "propsInterface": "VoiceModeSelectProps"
+  },
+  {
+    "slug": "browser-speech-settings",
+    "name": "BrowserSpeechSettings",
+    "export": "BrowserSpeechSettings",
+    "category": "chat",
+    "description": "Settings for the speech recognition of the browser: whether it works here, the language, the microphone permission, and recognition on the device in Chrome. Showing it never opens the microphone.",
+    "usage": "import { BrowserSpeechSettings, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function SpeechSettings() {\n  const voice = createVoiceController({ defaultMode: \"browser\" });\n  return <BrowserSpeechSettings controller={voice} />;\n}",
+    "propsInterface": "BrowserSpeechSettingsProps"
+  },
+  {
+    "slug": "local-voice-models",
+    "name": "LocalVoiceModels",
+    "export": "LocalVoiceModels",
+    "category": "chat",
+    "description": "Lets users download, choose, and delete the speech models that run in the browser on WebGPU or WASM. Downloads belong to the voice controller, so they go on while the block is not shown.",
+    "usage": "import { LocalVoiceModels, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function LocalModels() {\n  const voice = createVoiceController({ defaultMode: \"local\" });\n  return <LocalVoiceModels controller={voice} />;\n}",
+    "propsInterface": "LocalVoiceModelsProps"
+  },
+  {
+    "slug": "vad-settings",
+    "name": "VadSettings",
+    "export": "VadSettings",
+    "category": "chat",
+    "description": "Settings for Voice Activity Detection: on or off, the floating button and its position, and the keyboard shortcut. The details show only while detection is on; fields selects the settings and their order.",
+    "usage": "import { ChatSettingsProvider, VadSettings } from \"@pelen/kit/ui\";\n\nexport function HandsFree() {\n  return (\n    <ChatSettingsProvider>\n      <VadSettings fields={[\"enabled\", \"shortcut\"]} />\n    </ChatSettingsProvider>\n  );\n}",
+    "propsInterface": "VadSettingsProps"
   },
   {
     "slug": "floating-vad-button",
@@ -648,13 +675,49 @@
     "propsInterface": "CostBadgeProps"
   },
   {
-    "slug": "usage-cost-panel",
-    "name": "UsageCostPanel",
-    "export": "UsageCostPanel",
+    "slug": "usage-alert",
+    "name": "UsageAlert",
+    "export": "UsageAlert",
     "category": "ai",
-    "description": "Composed Usage & Cost reporting panel backed by createUsageCost with preset time-range switching (24h, 7d, 30d, all), KPI cards, Budget Policy utilization bars, and provider, model, and scope breakdowns.",
-    "usage": "import { UsageCostPanel } from \"@pelen/kit/ui\";\n\n// Talks to usageFeature() / createUsageHandler() at GET /api/ai/usage, or pass client={trpcUsageClient(trpc)}.\nexport function UsagePage() {\n  return <UsageCostPanel endpoint=\"/api/ai/usage\" initialRange=\"7d\" />;\n}",
-    "propsInterface": "UsageCostPanelProps"
+    "description": "The one alert for usage that could not be loaded, with a retry button. It renders nothing otherwise, and the other usage blocks only say that their part is missing.",
+    "usage": "import { UsageAlert, UsageSummary, createUsageCost } from \"@pelen/kit/ui\";\n\nexport function Usage() {\n  const usage = createUsageCost({ apiBase: \"/api\" });\n  return (\n    <>\n      <UsageAlert usage={usage} />\n      <UsageSummary usage={usage} />\n    </>\n  );\n}",
+    "propsInterface": "UsageAlertProps"
+  },
+  {
+    "slug": "usage-range-select",
+    "name": "UsageRangeSelect",
+    "export": "UsageRangeSelect",
+    "category": "ai",
+    "description": "Chooses the time range of the usage: 24 hours, 7 days, 30 days, or everything. Every block with the same usage follows, and screen readers hear when the new data has arrived.",
+    "usage": "import { UsageRangeSelect, UsageSummary, createUsageCost } from \"@pelen/kit/ui\";\n\nexport function Usage() {\n  const usage = createUsageCost({ apiBase: \"/api\", initialRange: \"24h\" });\n  return (\n    <>\n      <UsageRangeSelect usage={usage} />\n      <UsageSummary usage={usage} />\n    </>\n  );\n}",
+    "propsInterface": "UsageRangeSelectProps"
+  },
+  {
+    "slug": "usage-summary",
+    "name": "UsageSummary",
+    "export": "UsageSummary",
+    "category": "ai",
+    "description": "Estimated spend, requests, tokens, and cached input of the chosen time range, and what the estimate leaves out: requests without a price, missing token counts, and a shortened history.",
+    "usage": "import { UsageSummary, createUsageCost } from \"@pelen/kit/ui\";\n\n// Talks to usageFeature() / createUsageHandler() at GET /api/ai/usage, or pass client: trpcUsageClient(trpc).\nexport function Usage() {\n  const usage = createUsageCost({ endpoint: \"/api/ai/usage\" });\n  return <UsageSummary usage={usage} />;\n}",
+    "propsInterface": "UsageSummaryProps"
+  },
+  {
+    "slug": "usage-budget",
+    "name": "UsageBudget",
+    "export": "UsageBudget",
+    "category": "ai",
+    "description": "How much of the total budget and of each provider's budget is used, and whether the Budget Policy only warns or stops requests. Budgets count all retained usage, not only the chosen time range.",
+    "usage": "import { UsageBudget, createUsageCost } from \"@pelen/kit/ui\";\n\nexport function Usage() {\n  const usage = createUsageCost({ apiBase: \"/api\" });\n  return <UsageBudget usage={usage} />;\n}",
+    "propsInterface": "UsageBudgetProps"
+  },
+  {
+    "slug": "usage-breakdown",
+    "name": "UsageBreakdown",
+    "export": "UsageBreakdown",
+    "category": "ai",
+    "description": "Requests, tokens, and estimated spend by provider, model, and scope, the most expensive first. Shows only the dimensions that the Usage Ledger records.",
+    "usage": "import { UsageBreakdown, createUsageCost } from \"@pelen/kit/ui\";\n\nexport function Usage() {\n  const usage = createUsageCost({ apiBase: \"/api\" });\n  return <UsageBreakdown usage={usage} />;\n}",
+    "propsInterface": "UsageBreakdownProps"
   },
   {
     "slug": "code-block",

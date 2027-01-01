@@ -2,26 +2,33 @@ import type { UiMessage } from "@pelen/kit/chat";
 import {
   AttachmentStrip,
   Badge,
+  BrowserSpeechSettings,
   Button,
   ChatActivityIndicator,
   ChatComposer,
   ChatLauncher,
   ChatMessage,
   ChatPanel,
+  ChatPreferences,
   ChatSessionList,
-  ChatSettingsPanel,
   ChatSettingsProvider,
   ChatSidebar,
   ChatThread,
   FloatingVadButton,
+  LocalVoiceModels,
   Markdown,
   ToolCallPill,
+  VadSettings,
+  VoiceModeSelect,
   cn,
+  createLocalWebGpuEngine,
   createMemoryModelStore,
+  createVoiceController,
   useChatSettings,
   type ChatPanelProps,
   type ChatSidebarMode,
   type ComposerAttachment,
+  type VoiceController,
 } from "@pelen/kit/ui";
 import { PALETTES } from "@pelen/kit/themes";
 import {
@@ -31,6 +38,7 @@ import {
   onCleanup,
   splitProps,
   type Component,
+  type JSX,
 } from "solid-js";
 import { usePreviewTheme } from "../../docs/theme-strip.js";
 import {
@@ -39,7 +47,7 @@ import {
   demoSessions,
   demoSuggestions,
 } from "../demo-data.js";
-import { createDemoSettings, usePreviewToast } from "./shared.js";
+import { usePreviewToast } from "./shared.js";
 
 function Reply() {
   return <Markdown text={"**pelen** renders _safe_ Markdown.\n\n- lists\n- `code`\n- [links](https://example.com)"} />;
@@ -245,28 +253,38 @@ function ChatActivityPreview() {
   );
 }
 
-function ChatSettingsPanelPreview() {
+const withChatSettings = (blocks: () => JSX.Element): Component => () => (
+  <ChatSettingsProvider persist={false} defaults={{ vadEnabled: true }}>
+    <div class="w-full">{blocks()}</div>
+  </ChatSettingsProvider>
+);
+
+/** A voice controller whose downloads finish without the network. */
+const withVoice = (blocks: (voice: VoiceController) => JSX.Element): Component => () => {
   const store = createMemoryModelStore();
-  return (
-    <ChatSettingsPanel
-      class="w-full"
-      persist={false}
-      voiceCardProps={{
-        defaultMode: "provider",
-        persistMode: false,
-        settings: createDemoSettings(["transcription"]),
-        modelStore: store,
-        detectLocalRuntime: async () => ({
-          webgpuSupported: true,
-          webgpuAdapterAvailable: true,
-          wasmSupported: true,
-          executionProvider: "webgpu",
-          statusMessage: "WebGPU acceleration available.",
-        }),
-      }}
-    />
-  );
-}
+  const voice = createVoiceController({
+    persistMode: false,
+    transcribeAudio: async () => ({ text: "" }),
+    localEngine: createLocalWebGpuEngine({
+      store,
+      detectRuntime: async () => ({
+        webgpuSupported: true,
+        webgpuAdapterAvailable: true,
+        wasmSupported: true,
+        executionProvider: "webgpu",
+        statusMessage: "WebGPU acceleration available.",
+      }),
+    }),
+    localModels: {
+      store,
+      download: async (model) => {
+        for (const file of model.files) await store.put(file.url, new Uint8Array([1, 2, 3]), file.contentType);
+        return {};
+      },
+    },
+  });
+  return <div class="w-full">{blocks(voice)}</div>;
+};
 
 function ChatSettingsSummary() {
   const settings = useChatSettings();
@@ -290,9 +308,7 @@ function ChatSettingsProviderPreview() {
     <ChatSettingsProvider persist={false}>
       <div class="grid w-full gap-4">
         <ChatSettingsSummary />
-        <ChatSettingsPanel
-          voiceCardProps={{ defaultMode: "provider", persistMode: false, settings: createDemoSettings(["transcription"]) }}
-        />
+        <ChatPreferences />
       </div>
     </ChatSettingsProvider>
   );
@@ -331,7 +347,11 @@ export const chatPreviews: Record<string, Component> = {
   "chat-panel": DemoChatPanel,
   "chat-launcher": () => <SidebarExample launcher />,
   "chat-sidebar": () => <SidebarExample />,
-  "chat-settings-panel": ChatSettingsPanelPreview,
+  "chat-preferences": withChatSettings(() => <ChatPreferences />),
+  "vad-settings": withChatSettings(() => <VadSettings />),
+  "voice-mode-select": withVoice((voice) => <VoiceModeSelect controller={voice} />),
+  "browser-speech-settings": withVoice((voice) => <BrowserSpeechSettings controller={voice} />),
+  "local-voice-models": withVoice((voice) => <LocalVoiceModels controller={voice} />),
   "chat-settings-provider": ChatSettingsProviderPreview,
   "floating-vad-button": FloatingVadButtonPreview,
   "chat-activity-indicator": ChatActivityPreview,

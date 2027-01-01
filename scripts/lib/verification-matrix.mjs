@@ -238,6 +238,7 @@ const SHARED_UI_ELSEWHERE = {
   settings: [
     "src/ui/primitives/kbd.tsx",
     "src/ui/primitives/language-picker.tsx",
+    "src/ui/primitives/radio-group.tsx",
     "src/ui/primitives/switch.tsx",
   ],
 };
@@ -293,6 +294,15 @@ const CAPTURE_SPECS = [
   "tests/e2e/playwright.config.ts",
 ];
 
+/** Blocks that only a settings page shows. */
+const CHAT_SETTING_BLOCKS = ["src/ui/chat/chat-preferences.tsx", "src/ui/chat/chat-setting-row.tsx"];
+const VOICE_SETTING_BLOCKS = [
+  "src/ui/voice/browser-speech-settings.tsx",
+  "src/ui/voice/local-voice-models.tsx",
+  "src/ui/voice/vad-settings.tsx",
+  "src/ui/voice/voice-mode-select.tsx",
+];
+
 const perSurface = (label, files, rows, withShots) =>
   Object.entries(files).map(([surface, paths]) =>
     rule(`${label} ${surface}`, paths, rows, [surface], withShots ? [surface] : []),
@@ -316,14 +326,14 @@ export const PATH_RULES = Object.freeze([
   rule("site and public skills", ["site/", "skills/"], ["V6"]),
   // The tasks journey opens the app's sidebar, the eval journey the Eval Copilot. Screenshots show both closed.
   rule("src/ui/chat/", ["src/ui/chat/"], UI, ["tasks", "chat", "eval"], ["chat"], {
-    except: [...SIDEBAR, ...CHAT_PAGE, "src/ui/chat/chat-settings-panel.tsx"],
+    except: [...SIDEBAR, ...CHAT_PAGE, ...CHAT_SETTING_BLOCKS],
   }),
-  rule("chat settings panel", ["src/ui/chat/chat-settings-panel.tsx"], UI, ["settings"], ["settings"]),
-  // Shared chat settings context consumed by ChatSettingsPanel (settings) and chat surfaces.
+  rule("chat setting blocks", CHAT_SETTING_BLOCKS, UI, ["settings"], ["settings"]),
+  // Shared chat settings context consumed by ChatPreferences (settings) and chat surfaces.
   rule("chat settings", ["src/ui/chat/chat-settings.tsx"], UI, ["settings"], ["settings"]),
   rule("assistant sidebar", SIDEBAR, UI, ["tasks", "eval"], ["tasks", "eval"]),
   rule("chat page", CHAT_PAGE, UI, ["chat"], ["chat"]),
-  // Home of `formatBytes`, used by the system view (database size) and VoiceSettingsCard (model sizes).
+  // Home of `formatBytes`, used by the system view (database size) and LocalVoiceModels (model sizes).
   rule(
     "file sizes",
     ["src/ui/chat/attachment-strip.tsx"],
@@ -348,10 +358,10 @@ export const PATH_RULES = Object.freeze([
     [],
   ),
   rule("src/ui/voice/", ["src/ui/voice/"], UI, ["tasks", "chat", "settings"], ["chat", "settings"], {
-    except: ["src/ui/voice/voice-settings-card.tsx", "src/ui/voice/onnx-worker.ts"],
+    except: [...VOICE_SETTING_BLOCKS, "src/ui/voice/onnx-worker.ts"],
   }),
   rule("voice onnx worker", ["src/ui/voice/onnx-worker.ts"], ["V1"], [], []),
-  rule("voice settings card", ["src/ui/voice/voice-settings-card.tsx"], UI, ["settings"], ["settings"]),
+  rule("voice setting blocks", VOICE_SETTING_BLOCKS, UI, ["settings"], ["settings"]),
   rule("src/ui/ai/", ["src/ui/ai/"], UI, ["settings"], ["settings"], {
     except: ["src/ui/ai/cost-badge.tsx"],
   }),
@@ -407,7 +417,6 @@ export const PATH_RULES = Object.freeze([
       "src/ui/primitives/color-input.tsx",
       "src/ui/primitives/combobox.tsx",
       "src/ui/primitives/file-input.tsx",
-      "src/ui/primitives/radio-group.tsx",
       "src/ui/primitives/scroll-area.tsx",
       "src/ui/primitives/slider.tsx",
       "src/ui/shell/page-header.tsx",

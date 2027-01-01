@@ -34,8 +34,8 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **Primitives** | `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Select`, `Combobox`, `Dialog`, `Sheet`, `Tabs`, `DataTable`, `CodeBlock`, `DiffView`, `Toaster` |
 | **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
 | **Layout** | `AppShell`, `AppHeader`, `TopNav`, `Sidebar`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
-| **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatSettingsPanel`, `ChatSettingsProvider`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
-| **AI Settings** | `AiSettingsProvider`, `AiSettingsAlert`, `CapabilityLabel`, `ActiveRoute`, `ModelPicker`, `FallbackLadderEditor`, `ProviderStatusList`, `ModelManager`, `VoiceSettingsCard`, `UsageCostPanel`, `CostBadge`, `createAiSettings`, `useAiSettings` |
+| **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatPreferences`, `ChatSettingsProvider`, `VoiceModeSelect`, `BrowserSpeechSettings`, `LocalVoiceModels`, `VadSettings`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
+| **AI Settings** | `AiSettingsProvider`, `AiSettingsAlert`, `CapabilityLabel`, `ActiveRoute`, `ModelPicker`, `FallbackLadderEditor`, `ProviderStatusList`, `ModelManager`, `UsageAlert`, `UsageRangeSelect`, `UsageSummary`, `UsageBudget`, `UsageBreakdown`, `CostBadge`, `createAiSettings`, `useAiSettings`, `createUsageCost` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
 | **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints`, `PelenUiProvider`, `usePelenUi`, `getPelenUiMessages`, `PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE` |
@@ -187,26 +187,76 @@ export function AiSettings() {
 
 ## Chat Settings & Voice Controls
 
-Wrap your workspace in `<ChatSettingsProvider>` (or pass a shared `createChatSettings()` controller) so `<ChatSettingsPanel>`, `<ChatLauncher>`, and every `<ChatPanel>` stay synchronized on three user-facing toggles persisted in `localStorage` under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY`:
-
-- **Floating chat button (`showFloatingButton`):** hides or shows `<ChatLauncher>` across pages.
-- **File uploads (`allowAttachments`):** enables or disables file attachment controls in `<ChatPanel>` and `<ChatComposer>`.
-- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled. Pass `collapsible`, `defaultOpen`, or per-card `SettingsCardConfig` overrides (`cards`) on `<ChatSettingsPanel>` or `<VoiceSettingsCard>` to make settings cards expandable and collapsible.
+Wrap your workspace in `<ChatSettingsProvider>` so that the settings blocks, `<ChatLauncher>`, every `<ChatPanel>` and `createVoiceController()` follow the same settings. Like the AI settings blocks, these blocks bring no card:
 
 ```tsx
-import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider, createVoiceController } from "@pelen/kit/ui";
+import { Match, Show, Switch } from "solid-js";
+import {
+  ActiveRoute, AiSettingsProvider, BrowserSpeechSettings, ChatPreferences, ChatSettingsProvider, LocalVoiceModels,
+  ModelPicker, VadSettings, VoiceModeSelect, createVoiceController, useChatSettings,
+} from "@pelen/kit/ui";
 
-export function ChatPreferences() {
+function Voice() {
+  const chat = useChatSettings();
   const voice = createVoiceController({ apiBase: "/api" });
   return (
-    <PelenApiProvider apiBase="/api">
-      <ChatSettingsProvider>
-        <ChatSettingsPanel voiceController={voice} />
-      </ChatSettingsProvider>
-    </PelenApiProvider>
+    <Show when={chat?.sttEnabled()}>
+      <VoiceModeSelect controller={voice} />
+      <Switch>
+        <Match when={voice.requestedMode() === "browser"}><BrowserSpeechSettings controller={voice} /></Match>
+        <Match when={voice.requestedMode() === "provider"}>
+          <ActiveRoute capability="transcription" />
+          <ModelPicker capability="transcription" />
+        </Match>
+        <Match when={voice.requestedMode() === "local"}><LocalVoiceModels controller={voice} /></Match>
+      </Switch>
+      <VadSettings />
+    </Show>
+  );
+}
+
+export function ChatSettingsPage() {
+  return (
+    <ChatSettingsProvider>
+      <AiSettingsProvider apiBase="/api">
+        <ChatPreferences />
+        <Voice />
+      </AiSettingsProvider>
+    </ChatSettingsProvider>
   );
 }
 ```
+
+- **`ChatPreferences`:** the floating chat button (`showFloatingButton`), file uploads (`allowAttachments`) and speech-to-text (`sttEnabled`). `fields` selects the switches and their order.
+- **`VadSettings`:** hands-free voice input, its floating button and the keyboard shortcut. `fields` works the same way.
+- **Microphone:** it opens only when the user starts a recording or presses "Allow microphone". Turning off speech-to-text or Voice Activity Detection anywhere releases it, because the voice controller follows the settings. Create the controller below the provider, or pass it `settings`.
+- **Mode changes:** model downloads belong to the voice controller and ladder drafts to the AI settings. Both survive when their block is not shown.
+- **Server speech-to-text:** has no blocks of its own. Use the AI settings blocks with `capability="transcription"`.
+- **Storage:** only values that the user changed are stored, in `localStorage` under `DEFAULT_CHAT_SETTINGS_STORAGE_KEY`. Everything else follows `defaults`, so you can change a default later. `reset()` forgets the stored values.
+
+## Usage & Cost
+
+`createUsageCost()` loads the usage of one time range. Pass it to as many blocks as you need; they share one request:
+
+```tsx
+import { UsageAlert, UsageBreakdown, UsageBudget, UsageRangeSelect, UsageSummary, createUsageCost } from "@pelen/kit/ui";
+
+export function UsagePage() {
+  const usage = createUsageCost({ apiBase: "/api", initialRange: "7d" });
+  return (
+    <>
+      <UsageRangeSelect usage={usage} />
+      <UsageAlert usage={usage} />
+      <UsageSummary usage={usage} />
+      <UsageBudget usage={usage} />
+      <UsageBreakdown usage={usage} />
+    </>
+  );
+}
+```
+
+- **Refresh:** call `usage.refresh()` from a button of your own. After a failed refresh the blocks keep the last data, and `UsageAlert` offers another try.
+- **Budgets:** count all retained usage. The time range does not change them.
 
 ## Managed Chat Uploads & Media Fallbacks
 
