@@ -34,7 +34,7 @@ export function UsageBlock(props: {
       role="group"
       aria-label={props.label}
       aria-busy={props.usage.loading() || props.usage.refreshing() ? "true" : undefined}
-      class={cn("@container grid min-w-0 content-start gap-3", props.class)}
+      class={cn("@container grid min-w-0 grid-cols-1 content-start gap-3", props.class)}
     >
       <Switch>
         <Match when={props.usage.snapshot()}>{(snapshot) => props.children(snapshot)}</Match>

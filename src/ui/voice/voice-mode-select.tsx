@@ -43,7 +43,7 @@ export function VoiceModeSelect(props: VoiceModeSelectProps): JSX.Element {
   const t = () => ui.messages().voice;
   const controller = props.controller;
   return (
-    <div class={cn("grid min-w-0 content-start gap-3", props.class)}>
+    <div class={cn("grid min-w-0 grid-cols-1 content-start gap-3", props.class)}>
       <RadioGroup
         label={t().modeSelectorLabel}
         value={controller.requestedMode()}

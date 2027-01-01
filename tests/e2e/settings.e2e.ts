@@ -433,6 +433,16 @@ test("keeps a model download running while another voice mode is shown", async (
   await expect(model).toHaveCount(0);
   await page.getByText("Local in Browser (WebGPU)", { exact: true }).click();
   await expect(model.getByRole("progressbar")).toHaveAttribute("aria-valuenow", /^[1-9]/);
+
+  // The long progress label stays inside the block at narrow widths.
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: viewport.height });
+  const overflow = await page.getByRole("group", { name: "Local in Browser (WebGPU)" }).evaluate((root) =>
+    Array.from(root.querySelectorAll("*"), (element) =>
+      Math.round(element.getBoundingClientRect().right - root.getBoundingClientRect().right)).filter((value) => value > 1));
+  expect(overflow).toEqual([]);
+  await page.setViewportSize(viewport);
+
   await model.getByRole("button", { name: "Cancel" }).click();
   await expect(model.getByRole("button", { name: "Download", exact: true })).toBeVisible();
   await page.getByText("Provider API (Server)", { exact: true }).click();

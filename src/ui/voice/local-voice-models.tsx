@@ -65,7 +65,7 @@ function ModelItem(props: { controller: VoiceController; model: LocalVoiceModel 
     <li
       data-local-model-id={model.id}
       aria-labelledby={nameId}
-      class={cn("grid gap-3 rounded-lg border p-3", active() ? "border-primary/60" : "border-border")}
+      class={cn("grid grid-cols-1 gap-3 rounded-lg border p-3", active() ? "border-primary/60" : "border-border")}
     >
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div class="flex min-w-0 flex-1 basis-56 flex-col gap-1">
@@ -155,7 +155,7 @@ export function LocalVoiceModels(props: LocalVoiceModelsProps): JSX.Element {
   const controller = props.controller;
   onMount(() => void controller.localModels.refresh());
   return (
-    <div role="group" aria-label={t().modeLocalLabel} class={cn("grid min-w-0 content-start gap-4", props.class)}>
+    <div role="group" aria-label={t().modeLocalLabel} class={cn("grid min-w-0 grid-cols-1 content-start gap-4", props.class)}>
       <RuntimeStatus controller={controller} />
       <Show when={controller.localModels.error()}>
         {(message) => (
@@ -166,7 +166,7 @@ export function LocalVoiceModels(props: LocalVoiceModelsProps): JSX.Element {
           </Alert>
         )}
       </Show>
-      <ul role="list" aria-label={t().localModelsLabel} class="grid gap-3">
+      <ul role="list" aria-label={t().localModelsLabel} class="grid grid-cols-1 gap-3">
         <For each={controller.localModels.models}>
           {(model) => <ModelItem controller={controller} model={model} />}
         </For>
