@@ -123,7 +123,8 @@ export function Assistant() {
 }
 
 export function UsageOverview() {
-  return <UsageSummary usage={createUsageCost()} />;
+  const usage = createUsageCost();
+  return <UsageSummary usage={usage} />;
 }
 ```
 

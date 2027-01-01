@@ -89,7 +89,10 @@ function BreakdownTable(props: { keyHeader: string; rows: readonly UsageSnapshot
  * ```tsx
  * import { UsageBreakdown, createUsageCost } from "@pelen/kit/ui";
  *
- * export const Breakdown = () => <UsageBreakdown usage={createUsageCost({ apiBase: "/api" })} />;
+ * export function Breakdown() {
+ *   const usage = createUsageCost({ apiBase: "/api" });
+ *   return <UsageBreakdown usage={usage} />;
+ * }
  * ```
  */
 export function UsageBreakdown(props: UsageBreakdownProps): JSX.Element {

@@ -626,7 +626,7 @@
     "export": "FloatingVadButton",
     "category": "chat",
     "description": "Floating Voice Activity Detection (VAD) toggle button with global keyboard shortcut support (Alt+V by default). Anchors in the bottom-left corner or above ChatLauncher, honors ChatSettingsProvider (sttEnabled, vadEnabled, showFloatingVadButton, floatingVadPosition, vadShortcut), and keeps its keyboard shortcut active even when visually hidden.",
-    "usage": "import { ChatSettingsProvider, FloatingVadButton, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceOverlay() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return (\n    <ChatSettingsProvider defaults={{ vadEnabled: true }}>\n      <FloatingVadButton controller={voice} />\n    </ChatSettingsProvider>\n  );\n}",
+    "usage": "import { ChatSettingsProvider, FloatingVadButton, createVoiceController } from \"@pelen/kit/ui\";\n\nfunction VadButton() {\n  // Below the provider, so the controller follows the settings.\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <FloatingVadButton controller={voice} />;\n}\n\nexport function VoiceOverlay() {\n  return (\n    <ChatSettingsProvider defaults={{ vadEnabled: true }}>\n      <VadButton />\n    </ChatSettingsProvider>\n  );\n}",
     "propsInterface": "FloatingVadButtonProps"
   },
   {

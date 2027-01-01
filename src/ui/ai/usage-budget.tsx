@@ -101,7 +101,10 @@ function BudgetCapRow(props: { label: string; cap: UsageSnapshotCap }): JSX.Elem
  * ```tsx
  * import { UsageBudget, createUsageCost } from "@pelen/kit/ui";
  *
- * export const Budget = () => <UsageBudget usage={createUsageCost({ apiBase: "/api" })} />;
+ * export function Budget() {
+ *   const usage = createUsageCost({ apiBase: "/api" });
+ *   return <UsageBudget usage={usage} />;
+ * }
  * ```
  */
 export function UsageBudget(props: UsageBudgetProps): JSX.Element {

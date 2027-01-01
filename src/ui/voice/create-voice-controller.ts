@@ -168,7 +168,8 @@ async function defaultOpenVadMicrophone(
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     });
     if (closed || signal.aborted) {
-      close();
+      // Granted too late: `close()` already ran, without a stream to stop.
+      for (const track of stream.getTracks()) track.stop();
       throw new DOMException("Voice activity detection stopped.", "AbortError");
     }
     stream.getAudioTracks()[0]?.addEventListener("ended", () => {

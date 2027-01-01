@@ -347,8 +347,8 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
         setState("idle");
         setElapsedMs(0);
         setLevels([]);
+        opts.onError?.(error);
       }
-      opts.onError?.(error);
     } finally {
       starting = false;
     }

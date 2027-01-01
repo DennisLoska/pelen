@@ -58,7 +58,10 @@ function Footnotes(props: { snapshot: UsageSnapshot }): JSX.Element {
  * ```tsx
  * import { UsageSummary, createUsageCost } from "@pelen/kit/ui";
  *
- * export const Usage = () => <UsageSummary usage={createUsageCost({ apiBase: "/api" })} />;
+ * export function Usage() {
+ *   const usage = createUsageCost({ apiBase: "/api" });
+ *   return <UsageSummary usage={usage} />;
+ * }
  * ```
  */
 export function UsageSummary(props: UsageSummaryProps): JSX.Element {

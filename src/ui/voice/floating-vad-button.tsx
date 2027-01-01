@@ -73,11 +73,16 @@ function normalizeOffset(value: string | number | undefined): string | undefined
  * ```tsx
  * import { ChatSettingsProvider, FloatingVadButton, createVoiceController } from "@pelen/kit/ui";
  *
- * export function App() {
+ * function VadButton() {
+ *   // Below the provider, so the controller follows the settings.
  *   const voice = createVoiceController();
+ *   return <FloatingVadButton controller={voice} />;
+ * }
+ *
+ * export function App() {
  *   return (
  *     <ChatSettingsProvider defaults={{ vadEnabled: true }}>
- *       <FloatingVadButton controller={voice} />
+ *       <VadButton />
  *     </ChatSettingsProvider>
  *   );
  * }

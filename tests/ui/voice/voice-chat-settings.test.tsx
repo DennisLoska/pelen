@@ -57,6 +57,45 @@ describe("createVoiceController with chat settings", () => {
     expect(voice.state()).toBe("idle");
   });
 
+  it.each(["setVadEnabled", "setSttEnabled"] as const)(
+    "releases a microphone for voice activity detection that is granted only after %s(false)",
+    async (turnOff) => {
+      let grant!: (stream: MediaStream) => void;
+      const getUserMedia = vi.fn(() => new Promise<MediaStream>((resolve) => { grant = resolve; }));
+      class FakeAudioContext {
+        close = async () => undefined;
+      }
+      disposers.push(installMediaGlobals({ getUserMedia, audioContext: FakeAudioContext }).restore);
+      const settings = voiceSettings();
+      const voice = controllerWith({ settings });
+      const started = voice.startVad();
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+
+      settings[turnOff](false);
+      const stop = vi.fn();
+      grant({ getTracks: () => [{ stop }], getAudioTracks: () => [] } as unknown as MediaStream);
+      await started;
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(voice.vadActive()).toBe(false);
+      expect(voice.error()).toBeNull();
+    },
+  );
+
+  it("does not report a denied microphone after speech-to-text was turned off", async () => {
+    let deny!: (error: Error) => void;
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>((_resolve, reject) => { deny = reject; }));
+    disposers.push(installMediaGlobals({ getUserMedia, mediaRecorder: class {} }).restore);
+    const settings = voiceSettings();
+    const onError = vi.fn();
+    const voice = controllerWith({ settings, onError });
+    const started = voice.start();
+    settings.setSttEnabled(false);
+    deny(new Error("denied"));
+    await started;
+    expect(voice.error()).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it.each(["setVadEnabled", "setSttEnabled"] as const)("stops voice activity detection on %s(false)", async (turnOff) => {
     const close = vi.fn();
     const settings = voiceSettings();
