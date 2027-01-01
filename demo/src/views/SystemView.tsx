@@ -1,7 +1,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import {
-  Badge, Button, CpuCard, DataTable, DiskCard, formatBytes, GpuCard, IconDatabase, IconRefresh, RamCard,
-  SystemStatusStrip, type SystemTelemetryController,
+  Badge, Button, DataTable, formatBytes, IconDatabase, IconRefresh,
+  SystemMetricCard, SystemStatusStrip, type SystemTelemetryController,
 } from "@pelen/kit/ui";
 import type { Workspace } from "../lib/trpc.ts";
 
@@ -21,8 +21,9 @@ export function SystemView(props: { store: Workspace; telemetry: SystemTelemetry
         <p role="alert" class="text-destructive">{error().message}</p>
       }</Show>
       <div class="grid gap-4 lg:grid-cols-2">
-        <CpuCard telemetry={props.telemetry} /><RamCard telemetry={props.telemetry} />
-        <GpuCard telemetry={props.telemetry} /><DiskCard telemetry={props.telemetry} />
+        <For each={["cpu", "ram", "gpu", "disk"] as const}>{metric =>
+          <SystemMetricCard metric={metric} telemetry={props.telemetry} />
+        }</For>
       </div>
       <Show when={props.store.meta()}>{meta => <>
         <section class="panel grid gap-4">

@@ -733,54 +733,18 @@
     "name": "SystemStatusStrip",
     "export": "SystemStatusStrip",
     "category": "system",
-    "description": "Compact or full-bar live hardware telemetry strip displaying CPU, RAM, optional GPU, and Disk I/O with threshold-aware semantic tones.",
+    "description": "Compact or full-bar live hardware telemetry strip displaying CPU, RAM, optional GPU, and Disk I/O with threshold-aware semantic tones, in any order and subset (`metrics`).",
     "usage": "import { SystemStatusStrip, createSystemTelemetry } from \"@pelen/kit/ui\";\nimport { sseSystemTelemetryClient } from \"@pelen/kit/system\";\n\nexport function TelemetryBar() {\n  const telemetry = createSystemTelemetry({\n    client: sseSystemTelemetryClient(\"/api/system/stream\"),\n  });\n  return <SystemStatusStrip telemetry={telemetry} variant=\"bar\" />;\n}",
     "propsInterface": "SystemStatusStripProps"
   },
   {
-    "slug": "hardware-card",
-    "name": "HardwareCard",
-    "export": "HardwareCard",
+    "slug": "system-metric-card",
+    "name": "SystemMetricCard",
+    "export": "SystemMetricCard",
     "category": "system",
-    "description": "Shared card frame with icon, title, subtitle, threshold badge, and Sparkline companion used by CpuCard, GpuCard, RamCard, and DiskCard.",
-    "usage": "import { HardwareCard, IconServer, Sparkline } from \"@pelen/kit/ui\";\n\nexport function ClusterCard() {\n  return (\n    <HardwareCard title=\"Inference node\" subtitle=\"us-east-1\" icon={<IconServer size={15} />} badge=\"42°C\">\n      <Sparkline values={[22, 34, 41, 38, 46, 52]} />\n    </HardwareCard>\n  );\n}",
-    "propsInterface": "HardwareCardProps"
-  },
-  {
-    "slug": "cpu-card",
-    "name": "CpuCard",
-    "export": "CpuCard",
-    "category": "system",
-    "description": "CPU telemetry card displaying aggregate utilization, sparkline history, per-core bars, load averages, model name, and package temperature.",
-    "usage": "import { CpuCard } from \"@pelen/kit/ui\";\nimport type { SystemSnapshot } from \"@pelen/kit/system\";\n\nexport function CpuOverview(props: { snapshot: SystemSnapshot }) {\n  return <CpuCard snapshot={props.snapshot} />;\n}",
-    "propsInterface": "CpuCardProps"
-  },
-  {
-    "slug": "gpu-card",
-    "name": "GpuCard",
-    "export": "GpuCard",
-    "category": "system",
-    "description": "GPU telemetry card showing per-GPU utilization, sparkline, VRAM progress bar, temperature, power draw, and fan speed.",
-    "usage": "import { GpuCard } from \"@pelen/kit/ui\";\nimport type { SystemSnapshot } from \"@pelen/kit/system\";\n\nexport function GpuOverview(props: { snapshot: SystemSnapshot }) {\n  return <GpuCard snapshot={props.snapshot} />;\n}",
-    "propsInterface": "GpuCardProps"
-  },
-  {
-    "slug": "ram-card",
-    "name": "RamCard",
-    "export": "RamCard",
-    "category": "system",
-    "description": "Memory telemetry card rendering used, cached, free, and swap breakdown with a stacked progress bar, GiB readouts, and sparkline.",
-    "usage": "import { RamCard } from \"@pelen/kit/ui\";\nimport type { SystemSnapshot } from \"@pelen/kit/system\";\n\nexport function RamOverview(props: { snapshot: SystemSnapshot }) {\n  return <RamCard snapshot={props.snapshot} />;\n}",
-    "propsInterface": "RamCardProps"
-  },
-  {
-    "slug": "disk-card",
-    "name": "DiskCard",
-    "export": "DiskCard",
-    "category": "system",
-    "description": "Storage telemetry card rendering per-mount capacity bars, available GiB, read/write throughput, and IOPS badges.",
-    "usage": "import { DiskCard } from \"@pelen/kit/ui\";\nimport type { SystemSnapshot } from \"@pelen/kit/system\";\n\nexport function StorageOverview(props: { snapshot: SystemSnapshot }) {\n  return <DiskCard snapshot={props.snapshot} />;\n}",
-    "propsInterface": "DiskCardProps"
+    "description": "One card per host resource (cpu, gpu, ram or disk) with a headline percentage, status badge, threshold tone, sparkline history, and per-core, per-GPU, memory, or per-mount details.",
+    "usage": "import { createSystemTelemetry, SystemMetricCard } from \"@pelen/kit/ui\";\n\nexport function HostPanel() {\n  const telemetry = createSystemTelemetry({ sseEndpoint: \"/api/system/stream\" });\n  return (\n    <div class=\"grid gap-4 md:grid-cols-2\">\n      <SystemMetricCard metric=\"cpu\" telemetry={telemetry} />\n      <SystemMetricCard metric=\"disk\" telemetry={telemetry} />\n    </div>\n  );\n}",
+    "propsInterface": "SystemMetricCardProps"
   },
   {
     "slug": "metric-card",
@@ -805,8 +769,8 @@
     "name": "BarChart",
     "export": "BarChart",
     "category": "primitives",
-    "description": "Responsive, accessible SVG bar chart supporting horizontal and vertical layouts, customizable barWidth, grouped multi-series comparisons, dashed threshold lines, and keyboard-selectable bars.",
-    "usage": "import { BarChart } from \"@pelen/kit/ui\";\n\nexport function ScorerBreakdown() {\n  return (\n    <BarChart\n      title=\"Scorer Pass Rates\"\n      barWidth={20}\n      maxValue={100}\n      formatValue={(v) => `${v}%`}\n      thresholdLine={{ value: 85, label: \"Target 85%\" }}\n      data={[\n        { id: \"schema\", label: \"JSON Schema\", value: 98 },\n        { id: \"latency\", label: \"Latency Budget\", value: 91 },\n        { id: \"judge\", label: \"Rubric Judge\", value: 86 },\n      ]}\n    />\n  );\n}",
+    "description": "Responsive, accessible SVG bar chart drawn in measured pixels with thin bars, supporting horizontal and vertical layouts, customizable barWidth, grouped multi-series comparisons, dashed threshold lines, and keyboard-selectable bars.",
+    "usage": "import { BarChart } from \"@pelen/kit/ui\";\n\nexport function ScorerBreakdown() {\n  return (\n    <BarChart\n      title=\"Scorer Pass Rates\"\n      maxValue={100}\n      formatValue={(v) => `${v}%`}\n      thresholdLine={{ value: 85, label: \"Target 85%\" }}\n      data={[\n        { id: \"schema\", label: \"JSON Schema\", value: 98 },\n        { id: \"latency\", label: \"Latency Budget\", value: 91 },\n        { id: \"judge\", label: \"Rubric Judge\", value: 86 },\n      ]}\n    />\n  );\n}",
     "propsInterface": "BarChartProps"
   },
   {
@@ -814,8 +778,8 @@
     "name": "VideoPlayer",
     "export": "VideoPlayer",
     "category": "media",
-    "description": "Theater-style HTML5 video player with floating hover controls, scrub preview, volume slider, fullscreen, and a settings popover for playback speed (0.5x–2x), ±1 frame stepping, loop, and download.",
-    "usage": "import { VideoPlayer } from \"@pelen/kit/ui\";\n\nexport function TransitionClip() {\n  return (\n    <VideoPlayer\n      src=\"/media/transition-clip.mp4\"\n      poster=\"/media/transition-poster.png\"\n      title=\"Scene 04 transition\"\n      subtitle=\"24 fps · 1080p\"\n      fps={24}\n      durationSec={6}\n    />\n  );\n}",
+    "description": "Theater-style HTML5 video player with floating controls that hide while idle, back and forward buttons (skipSeconds), scrub preview, volume slider, fullscreen, and a settings popover for playback speed (0.5x–2x), loop, and download.",
+    "usage": "import { VideoPlayer } from \"@pelen/kit/ui\";\n\nexport function TransitionClip() {\n  return (\n    <VideoPlayer\n      src=\"/media/transition-clip.mp4\"\n      poster=\"/media/transition-poster.png\"\n      title=\"Scene 04 transition\"\n      subtitle=\"24 fps · 1080p\"\n      skipSeconds={5}\n      durationSec={6}\n    />\n  );\n}",
     "propsInterface": "VideoPlayerProps"
   },
   {

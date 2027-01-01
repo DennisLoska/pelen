@@ -4,11 +4,7 @@ import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SystemSnapshot, SystemTelemetryClient } from "../../src/system/index.js";
 import {
-  CpuCard,
-  DiskCard,
-  GpuCard,
-  HardwareCard,
-  RamCard,
+  SystemMetricCard,
   SystemStatusStrip,
   createSystemTelemetry,
 } from "../../src/ui/index.js";
@@ -507,7 +503,7 @@ describe("Hardware Telemetry UI Components", () => {
     expect(hasThresholdTone).toBe(true);
   });
 
-  it("renders HardwareCard, CpuCard, GpuCard, RamCard, and DiskCard with full telemetry metrics and sparklines", async () => {
+  it("renders one anatomy for every metric: title, headline, caption, sparkline and details", async () => {
     const snap = makeSnapshot();
     const client: SystemTelemetryClient = { snapshot: vi.fn(async () => snap) };
 
@@ -515,83 +511,156 @@ describe("Hardware Telemetry UI Components", () => {
       const telemetry = createSystemTelemetry({ client, intervalMs: 60_000 });
       return (
         <main>
-          <HardwareCard title="System Overview" badge="Live">
-            <span>Host healthy</span>
-          </HardwareCard>
-          <CpuCard telemetry={telemetry} />
-          <GpuCard telemetry={telemetry} />
-          <RamCard telemetry={telemetry} />
-          <DiskCard telemetry={telemetry} />
+          <SystemMetricCard metric="cpu" telemetry={telemetry} />
+          <SystemMetricCard metric="gpu" telemetry={telemetry} />
+          <SystemMetricCard metric="ram" telemetry={telemetry} />
+          <SystemMetricCard metric="disk" telemetry={telemetry} />
         </main>
       );
     }
 
     const { container } = render(() => <Dashboard />);
-
     await waitFor(() => expect(screen.getAllByText(/42(\.0)?%/).length).toBeGreaterThan(0));
 
-    // HardwareCard
-    expect(screen.getByText("System Overview")).toBeInTheDocument();
-    expect(screen.getByText("Host healthy")).toBeInTheDocument();
+    const card = (metric: string) => container.querySelector<HTMLElement>(`section[data-system-metric="${metric}"]`)!;
+    const slot = (metric: string, name: string) => card(metric).querySelector(`[data-slot="${name}"]`)?.textContent;
 
-    // CpuCard: usage, temp, load avg, model, SVG sparkline
-    expect(screen.getByText(/61°C/)).toBeInTheDocument();
+    for (const metric of ["cpu", "gpu", "ram", "disk"]) {
+      expect(card(metric).querySelector("h3")?.textContent).toBeTruthy();
+      expect(card(metric).querySelector('[data-slot="headline"]')).not.toBeNull();
+      expect(card(metric).querySelector('[data-slot="caption"]')).not.toBeNull();
+      expect(card(metric).querySelector("svg polyline")).not.toBeNull();
+    }
+
+    expect(slot("cpu", "headline")).toBe("42.0%");
+    expect(slot("cpu", "badge")).toBe("61°C");
+    expect(card("cpu").textContent).toContain("AMD Ryzen 9 7950X");
     expect(screen.getByText(/0\.80?/)).toBeInTheDocument();
 
-    // GpuCard: name, util, VRAM, temp, power, fan
-    expect(screen.getByText(/RTX 4090/)).toBeInTheDocument();
+    expect(slot("gpu", "headline")).toBe("77.0%");
+    expect(slot("gpu", "badge")).toBe("70°C");
+    expect(card("gpu").textContent).toContain("RTX 4090");
     expect(screen.getByText(/12\.0 GiB/)).toBeInTheDocument();
     expect(screen.getByText(/24\.0 GiB/)).toBeInTheDocument();
-    expect(screen.getByText(/70°C/)).toBeInTheDocument();
     expect(screen.getByText(/310\s*W/i)).toBeInTheDocument();
     expect(screen.getByText(/60(\.0)?%/)).toBeInTheDocument();
 
-    // RamCard: used, total, cached, swap
+    expect(slot("ram", "headline")).toBe("50.0%");
     expect(screen.getByText(/16\.0 GiB/)).toBeInTheDocument();
     expect(screen.getByText(/32\.0 GiB/)).toBeInTheDocument();
     expect(screen.getByText(/^6\.0 GiB$/)).toBeInTheDocument();
 
-    // DiskCard: mounts, throughput via formatBytesPerSec, IOPS
     expect(screen.getByText("/")).toBeInTheDocument();
-    expect(screen.getByText("/data")).toBeInTheDocument();
     expect(screen.getByText(/120\.0 MB\/s/)).toBeInTheDocument();
     expect(screen.getByText(/45\.0 MB\/s/)).toBeInTheDocument();
     expect(screen.getByText(/320/)).toBeInTheDocument();
-
-    // Inline SVG sparklines rendered across CPU / GPU / RAM cards
-    const sparklines = container.querySelectorAll("svg polyline, svg path");
-    expect(sparklines.length).toBeGreaterThan(0);
   });
 
-  it("renders a graceful empty state in GpuCard when no GPUs are present", async () => {
-    const noGpuSnap = makeSnapshot({ gpus: [] });
+  it("headlines the fullest mount and plots total disk throughput", () => {
+    const first = makeSnapshot();
+    const second = makeSnapshot({ disks: first.disks.map((d) => ({ ...d, readBytesPerSec: 0, writeBytesPerSec: 0 })) });
+    const total = first.disks.reduce((sum, d) => sum + (d.readBytesPerSec ?? 0) + (d.writeBytesPerSec ?? 0), 0);
+
+    const { container } = render(() => <SystemMetricCard metric="disk" snapshot={second} history={[first, second]} />);
+
+    expect(container.querySelector('[data-slot="headline"]')?.textContent).toBe("80.0%");
+    expect(container.querySelector('[data-slot="caption"]')?.textContent).toBe("/data");
+    expect(container.querySelector("section")).toHaveAttribute("data-tone", "warning");
+    // Busy first sample sits high in the chart, idle second sample on the baseline.
+    const [busy, idle] = container
+      .querySelector("svg polyline")!
+      .getAttribute("points")!
+      .split(" ")
+      .map((point) => Number(point.split(",")[1]));
+    expect(total).toBeGreaterThan(0);
+    expect(busy!).toBeLessThan(idle!);
+    expect(container.textContent).toContain("0 B/s");
+  });
+
+  it("headlines the busiest GPU and lists every GPU when there are several", () => {
+    const base = makeSnapshot().gpus[0]!;
+    const snap = makeSnapshot({
+      gpus: [
+        { ...base, index: 0, name: "Idle GPU", utilizationPercent: 3, temperatureC: 40 },
+        { ...base, index: 1, name: "Busy GPU", utilizationPercent: 91, temperatureC: 82 },
+      ],
+    });
+
+    const { container } = render(() => <SystemMetricCard metric="gpu" snapshot={snap} />);
+
+    expect(container.querySelector('[data-slot="headline"]')?.textContent).toBe("91.0%");
+    expect(container.querySelector('[data-slot="badge"]')?.textContent).toBe("82°C");
+    expect(container.querySelector("section")).toHaveAttribute("data-tone", "critical");
+    expect(screen.getByText("Idle GPU")).toBeInTheDocument();
+    expect(screen.getByText("40°C")).toBeInTheDocument();
+  });
+
+  it("accepts a custom title and class", () => {
+    const { container } = render(() => (
+      <SystemMetricCard metric="cpu" snapshot={makeSnapshot()} title="Host CPU" class="col-span-2" />
+    ));
+    expect(screen.getByRole("heading", { name: "Host CPU" })).toBeInTheDocument();
+    expect(container.querySelector("section")).toHaveClass("col-span-2");
+  });
+
+  it("renders a graceful empty state when no GPUs or mounts are present", async () => {
     const { container } = render(() => (
       <main>
-        <GpuCard snapshot={noGpuSnap} />
+        <SystemMetricCard metric="gpu" snapshot={makeSnapshot({ gpus: [] })} />
+        <SystemMetricCard metric="disk" snapshot={makeSnapshot({ disks: [] })} />
       </main>
     ));
 
-    expect(screen.getByText(/no gpu|no graphics|not detected|unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText(/no gpu/i)).toBeInTheDocument();
+    expect(screen.getByText(/no storage/i)).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="headline"]')).toBeNull();
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("passes vitest-axe with zero accessibility violations across status strip and hardware cards", async () => {
+  it("passes vitest-axe with zero accessibility violations across status strip and metric cards", async () => {
     const snap = makeSnapshot();
     const { container } = render(() => (
       <main>
         <SystemStatusStrip snapshot={snap} variant="bar" />
         <SystemStatusStrip snapshot={snap} variant="compact" />
-        <HardwareCard title="Custom Hardware">
-          <p>Details</p>
-        </HardwareCard>
-        <CpuCard snapshot={snap} />
-        <GpuCard snapshot={snap} />
-        <RamCard snapshot={snap} />
-        <DiskCard snapshot={snap} />
+        <SystemMetricCard metric="cpu" snapshot={snap} />
+        <SystemMetricCard metric="gpu" snapshot={snap} />
+        <SystemMetricCard metric="ram" snapshot={snap} />
+        <SystemMetricCard metric="disk" snapshot={snap} />
       </main>
     ));
 
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("shows only the chosen strip metrics, in the given order", () => {
+    const snap = makeSnapshot();
+    const shown = (root: Element) =>
+      Array.from(root.querySelectorAll("[data-metric]")).map((el) => el.getAttribute("data-metric"));
+    const [metrics, setMetrics] = createSignal<readonly ("cpu" | "gpu" | "ram" | "disk")[] | undefined>(undefined);
+
+    const { container } = render(() => <SystemStatusStrip snapshot={snap} metrics={metrics()} />);
+    expect(shown(container)).toEqual(["cpu", "ram", "gpu", "disk"]);
+
+    setMetrics(["disk", "gpu"]);
+    expect(shown(container)).toEqual(["disk", "gpu"]);
+    setMetrics(["gpu", "cpu", "disk"]);
+    expect(shown(container)).toEqual(["gpu", "cpu", "disk"]);
+  });
+
+  it("derives the strip's overall tone from the shown metrics only", () => {
+    const snap = makeSnapshot({
+      cpu: { usagePercent: 99, cores: [99], loadAvg: [9, 9, 9] },
+    });
+    const { container } = render(() => (
+      <>
+        <SystemStatusStrip snapshot={snap} metrics={["cpu", "ram"]} />
+        <SystemStatusStrip snapshot={snap} metrics={["ram", "disk"]} />
+      </>
+    ));
+    const [withCpu, withoutCpu] = Array.from(container.querySelectorAll("[data-variant]"));
+    expect(withCpu).toHaveAttribute("data-tone", "critical");
+    expect(withoutCpu).toHaveAttribute("data-tone", "normal");
   });
 
   it("passes vitest-axe while SystemStatusStrip is loading with an onClick button", async () => {
@@ -614,57 +683,13 @@ describe("Hardware Telemetry UI Components", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("updates HardwareCard badge (string <-> element) and actions slots reactively", () => {
-    const [badge, setBadge] = createSignal<JSX.Element | string>("Live");
-    const [actions, setActions] = createSignal<JSX.Element>(
-      <button type="button" data-testid="action-a">
-        Pause
-      </button>,
-    );
-
-    render(() => (
-      <HardwareCard title="Reactive Card" badge={badge()} actions={actions()}>
-        <span>Body</span>
-      </HardwareCard>
-    ));
-
-    expect(screen.getByText("Live")).toBeInTheDocument();
-    expect(screen.getByTestId("action-a")).toBeInTheDocument();
-
-    // Transition badge from string to custom element (must NOT stay wrapped inside <Badge>)
-    setBadge(<span data-testid="custom-badge-1">Custom 1</span>);
-    const customBadge1 = screen.getByTestId("custom-badge-1");
-    expect(customBadge1).toBeInTheDocument();
-    expect(customBadge1.parentElement?.className).not.toContain("bg-secondary");
-    expect(screen.queryByText("Live")).not.toBeInTheDocument();
-
-    // Update non-string badge to another element
-    setBadge(<span data-testid="custom-badge-2">Custom 2</span>);
-    expect(screen.getByTestId("custom-badge-2")).toBeInTheDocument();
-    expect(screen.queryByTestId("custom-badge-1")).not.toBeInTheDocument();
-
-    // Transition back to string badge
-    setBadge("Recovered");
-    expect(screen.getByText("Recovered")).toBeInTheDocument();
-    expect(screen.queryByTestId("custom-badge-2")).not.toBeInTheDocument();
-
-    // Update actions slot to a new element
-    setActions(
-      <button type="button" data-testid="action-b">
-        Resume
-      </button>,
-    );
-    expect(screen.getByTestId("action-b")).toBeInTheDocument();
-    expect(screen.queryByTestId("action-a")).not.toBeInTheDocument();
-  });
-
   it("preserves GPU and Disk item DOM nodes across live snapshot updates via <Index>", () => {
     const [snap, setSnap] = createSignal<SystemSnapshot>(makeSnapshot());
 
     const { container } = render(() => (
       <div>
-        <GpuCard snapshot={snap()} />
-        <DiskCard snapshot={snap()} />
+        <SystemMetricCard metric="gpu" snapshot={snap()} />
+        <SystemMetricCard metric="disk" snapshot={snap()} />
       </div>
     ));
 
@@ -768,7 +793,7 @@ describe("Hardware Telemetry UI Components", () => {
     expect(boundHandler).toHaveBeenCalledWith("gpu-panel", expect.any(MouseEvent));
   });
 
-  it("guards NaN and Infinity numerators in GpuCard, DiskCard, and CpuCard without emitting NaN attributes or styles", () => {
+  it("guards NaN and Infinity numerators in the gpu, disk and cpu cards without emitting NaN attributes or styles", () => {
     const nanSnap = makeSnapshot({
       cpu: {
         usagePercent: Number.NaN,
@@ -797,9 +822,9 @@ describe("Hardware Telemetry UI Components", () => {
 
     const { container } = render(() => (
       <div>
-        <CpuCard snapshot={nanSnap} />
-        <GpuCard snapshot={nanSnap} />
-        <DiskCard snapshot={nanSnap} />
+        <SystemMetricCard metric="cpu" snapshot={nanSnap} />
+        <SystemMetricCard metric="gpu" snapshot={nanSnap} />
+        <SystemMetricCard metric="disk" snapshot={nanSnap} />
       </div>
     ));
 
@@ -827,7 +852,7 @@ describe("Hardware Telemetry UI Components", () => {
       ],
     });
 
-    const { container } = render(() => <GpuCard snapshot={minimalGpuSnap} />);
+    const { container } = render(() => <SystemMetricCard metric="gpu" snapshot={minimalGpuSnap} />);
     expect(screen.getByText("Minimal GPU")).toBeInTheDocument();
     // No empty flex-wrap footer div rendered
     const footerCandidates = Array.from(container.querySelectorAll("div")).filter(
@@ -954,36 +979,35 @@ describe("Hardware Telemetry UI Components", () => {
     expect(screen.getAllByText("999.9 MB/s").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("reserves stable tabular-nums widths on fluctuating readouts in CpuCard, RamCard, GpuCard, and DiskCard", () => {
+  it("reserves stable tabular-nums widths on fluctuating readouts in every metric card", () => {
     const snap = makeSnapshot();
     render(() => (
       <div>
-        <CpuCard snapshot={snap} />
-        <RamCard snapshot={snap} />
-        <GpuCard snapshot={snap} />
-        <DiskCard snapshot={snap} />
+        <SystemMetricCard metric="cpu" snapshot={snap} />
+        <SystemMetricCard metric="ram" snapshot={snap} />
+        <SystemMetricCard metric="gpu" snapshot={snap} />
+        <SystemMetricCard metric="disk" snapshot={snap} />
       </div>
     ));
 
-    // CpuCard temperature badge readout
+    // CPU temperature badge readout
     const cpuTemp = screen.getByText("61°C");
     expect(cpuTemp).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
 
-    // RamCard header percentage badge and breakdown GiB readouts
-    const ramPctBadge = screen.getAllByText("50.0%")[0];
-    expect(ramPctBadge).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right");
+    // RAM headline and breakdown GiB readouts
+    expect(screen.getByText("50.0%")).toHaveClass("inline-block", "min-w-[6.5ch]", "tabular-nums");
     expect(screen.getByText("16.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
     expect(screen.getByText("/ 32.0 GiB")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-left");
     expect(screen.getByText("6.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
     expect(screen.getByText("10.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
 
-    // GpuCard utilization and footer readouts
-    expect(screen.getByText("77.0%")).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right", "tabular-nums");
+    // GPU headline and footer readouts
+    expect(screen.getByText("77.0%")).toHaveClass("inline-block", "min-w-[6.5ch]", "tabular-nums");
     expect(screen.getByText("70°C")).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
     expect(screen.getByText("310 W")).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
     expect(screen.getByText("60%")).toHaveClass("inline-block", "min-w-[4.5ch]", "text-right");
 
-    // DiskCard throughput and IOPS readouts
+    // Disk throughput and IOPS readouts
     expect(screen.getByText("120.0 MB/s")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-right");
     expect(screen.getByText("45.0 MB/s")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-right");
     expect(screen.getByText("320")).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");

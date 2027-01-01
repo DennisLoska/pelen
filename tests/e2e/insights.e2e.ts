@@ -17,7 +17,7 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
     rects.map((rect) => Number(rect.getAttribute("width"))),
   );
   expect(priorityBarWidths.length).toBeGreaterThan(0);
-  expect(priorityBarWidths.every((w) => w === 34)).toBe(true);
+  expect(priorityBarWidths.every((w) => w === 8)).toBe(true);
 
   const completionBar = page.getByRole("progressbar", { name: "Completion progress" });
   await expect(completionBar).toBeVisible();
@@ -185,7 +185,7 @@ test("keeps the video controls at 44px on a phone", async ({ page, open }) => {
   const player = page.getByRole("group", { name: "Video player", exact: true });
   await player.scrollIntoViewIfNeeded();
   const frame = (await player.boundingBox())!;
-  for (const name of ["Play video", "Unmute video", "Video settings", "Fullscreen"]) {
+  for (const name of ["Play video", "Skip back 10 seconds", "Skip forward 10 seconds", "Unmute video", "Video settings", "Fullscreen"]) {
     const box = (await player.getByRole("button", { name }).boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
@@ -224,4 +224,61 @@ test("keeps the video controls at 44px on a phone", async ({ page, open }) => {
   expect(mobileRow!.strictlyOrdered).toBe(true);
   expect(mobileRow!.fitsInside).toBe(true);
   expect(mobileRow!.noHorizontalOverflow).toBe(true);
+});
+
+test("draws thin bars at one chart unit per pixel at desktop and phone width", async ({ page, open }) => {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open("insights");
+    for (const [name, edge] of [["Tasks by status", "height"], ["Tasks by priority", "width"]] as const) {
+      const chart = page.getByRole("img", { name });
+      await expect
+        .poll(() => chart.evaluate((svg) => svg.getBoundingClientRect().width / Number(svg.getAttribute("width"))))
+        .toBeCloseTo(1, 2);
+      // A zero value draws nothing, so only rects with an area have a thickness to measure.
+      const bars = await chart
+        .locator('rect:not([width="0"])')
+        .evaluateAll((rects, side) => rects.map((rect) => rect.getBoundingClientRect()[side as "width" | "height"]), edge);
+      expect(bars.length).toBeGreaterThan(0);
+      for (const bar of bars) expect(bar).toBeCloseTo(8, 0);
+    }
+  }
+});
+
+test("hides the fullscreen video controls while the pointer is still", async ({ page, open }) => {
+  await open("insights");
+  const player = page.getByRole("group", { name: "Video player", exact: true });
+  await player.scrollIntoViewIfNeeded();
+  const video = player.locator("video");
+  await player.getByRole("button", { name: "Fullscreen" }).click();
+  await expect(player.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+  await player.getByRole("button", { name: "Skip forward 10 seconds" }).click();
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThan(4);
+  await player.getByRole("button", { name: "Skip back 10 seconds" }).click();
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(1);
+
+  await player.getByRole("button", { name: "Play video" }).click();
+  await expect(player).toHaveAttribute("data-controls", "visible");
+  await expect(player).toHaveAttribute("data-controls", "hidden", { timeout: 4000 });
+  await expect(video).toHaveCSS("cursor", "none");
+  await page.mouse.move(200, 200);
+  await expect(player).toHaveAttribute("data-controls", "visible");
+});
+
+test("keeps a chart inside its panel when the window shrinks", async ({ page, open }) => {
+  await open("insights");
+  const chart = page.getByRole("img", { name: "Tasks by status" });
+  await expect(chart).toBeVisible();
+  for (const width of [390, 1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(() =>
+        chart.evaluate((svg) => {
+          const panel = svg.closest("section")!.getBoundingClientRect();
+          const drawn = svg.getBoundingClientRect();
+          return drawn.right <= panel.right && drawn.width > panel.width * 0.7 && panel.right <= window.innerWidth;
+        }),
+      )
+      .toBe(true);
+  }
 });

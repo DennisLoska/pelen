@@ -85,7 +85,7 @@ const requiredFacts: Record<string, string[]> = {
     "CodeBlock",
     "DataTable",
     "SequenceCard",
-    "CpuCard",
+    "SystemMetricCard",
     "Button",
     "IconButton",
     "Badge",

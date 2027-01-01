@@ -629,6 +629,10 @@ export interface PelenUiMediaMessages {
   readonly videoPlayerFor: (title: string) => string;
   /** Fallback accessible label for the {@link VideoPlayer} seek slider. */
   readonly videoTimeline: string;
+  /** Formats the label of the back button in {@link VideoPlayer}. */
+  readonly skipBack: (seconds: number) => string;
+  /** Formats the label of the forward button in {@link VideoPlayer}. */
+  readonly skipForward: (seconds: number) => string;
   /** Accessible label for playing video. */
   readonly playVideo: string;
   /** Accessible label for pausing video. */
@@ -645,16 +649,6 @@ export interface PelenUiMediaMessages {
   readonly videoSettingsMenu: string;
   /** Heading for the playback speed controls in {@link VideoPlayer}. */
   readonly playbackSpeed: string;
-  /** Heading for the frame step controls in {@link VideoPlayer}. */
-  readonly frameStep: string;
-  /** Button label for stepping backward one frame in {@link VideoPlayer}. */
-  readonly previousFrameLabel: string;
-  /** Button label for stepping forward one frame in {@link VideoPlayer}. */
-  readonly nextFrameLabel: string;
-  /** Formats the tooltip for stepping backward one frame. */
-  readonly previousFrameTitle: (fps: number) => string;
-  /** Formats the tooltip for stepping forward one frame. */
-  readonly nextFrameTitle: (fps: number) => string;
   /** Toggle label for looping playback in {@link VideoPlayer}. */
   readonly loopVideo: string;
   /** Formats the download clip `aria-label` in {@link VideoPlayer}. */
@@ -701,7 +695,7 @@ export interface PelenUiMediaMessages {
   readonly noAssetsDescription: string;
 }
 
-/** Localized copy for system telemetry strip and hardware cards. */
+/** Localized copy for system telemetry strip and metric cards. */
 export interface PelenUiSystemMessages {
   /** Accessible label for a clickable {@link SystemStatusStrip} before telemetry arrives. */
   readonly loadingTelemetry: string;
@@ -713,41 +707,43 @@ export interface PelenUiSystemMessages {
   readonly gpu: string;
   /** Label for disk telemetry in {@link SystemStatusStrip}. */
   readonly disk: string;
-  /** Default card title for {@link RamCard}. */
+  /** Default card title for {@link SystemMetricCard}. */
   readonly memoryTitle: string;
-  /** Default card title for {@link DiskCard}. */
+  /** Default card title for {@link SystemMetricCard}. */
   readonly storageTitle: string;
-  /** Formats the CPU core count label in {@link CpuCard}. */
+  /** Formats the CPU core count label in {@link SystemMetricCard}. */
   readonly cores: (count: number) => string;
-  /** Label for CPU load average in {@link CpuCard}. */
+  /** Label for CPU load average in {@link SystemMetricCard}. */
   readonly loadAvg: string;
-  /** Empty-state text when no GPUs are present in {@link GpuCard}. */
+  /** Empty-state text when no GPUs are present in {@link SystemMetricCard}. */
   readonly noGpuDetected: string;
-  /** Label for GPU video memory in {@link GpuCard}. */
+  /** Label for GPU video memory in {@link SystemMetricCard}. */
   readonly vram: string;
-  /** Formats the VRAM progressbar `aria-label` in {@link GpuCard}. */
+  /** Formats the VRAM progressbar `aria-label` in {@link SystemMetricCard}. */
   readonly vramUsageAria: (gpuName: string) => string;
-  /** Prefix label for GPU temperature in {@link GpuCard}. */
+  /** Prefix label for GPU temperature in {@link SystemMetricCard}. */
   readonly tempPrefix: string;
-  /** Prefix label for GPU fan speed in {@link GpuCard}. */
+  /** Prefix label for GPU fan speed in {@link SystemMetricCard}. */
   readonly fanPrefix: string;
-  /** Accessible label for the RAM usage progressbar in {@link RamCard}. */
+  /** Accessible label for the RAM usage progressbar in {@link SystemMetricCard}. */
   readonly memoryUsageAria: string;
-  /** Label for cached memory in {@link RamCard}. */
+  /** Label for cached memory in {@link SystemMetricCard}. */
   readonly cached: string;
-  /** Label for free memory in {@link RamCard}. */
+  /** Label for free memory in {@link SystemMetricCard}. */
   readonly free: string;
-  /** Label for swap memory in {@link RamCard}. */
+  /** Label for swap memory in {@link SystemMetricCard}. */
   readonly swap: string;
-  /** Accessible label for the swap usage progressbar in {@link RamCard}. */
+  /** Accessible label for the swap usage progressbar in {@link SystemMetricCard}. */
   readonly swapUsageAria: string;
-  /** Empty-state text when no storage mounts are present in {@link DiskCard}. */
+  /** Empty-state text when no storage mounts are present in {@link SystemMetricCard}. */
   readonly noStorageMounts: string;
-  /** Formats the disk usage progressbar `aria-label` in {@link DiskCard}. */
+  /** Formats the disk usage progressbar `aria-label` in {@link SystemMetricCard}. */
   readonly diskUsageAria: (mount: string) => string;
-  /** Prefix for disk read throughput badges in {@link DiskCard}. */
+  /** Label for total disk throughput in {@link SystemMetricCard}. */
+  readonly throughput: string;
+  /** Prefix for disk read throughput badges in {@link SystemMetricCard}. */
   readonly readPrefix: string;
-  /** Prefix for disk write throughput badges in {@link DiskCard}. */
+  /** Prefix for disk write throughput badges in {@link SystemMetricCard}. */
   readonly writePrefix: string;
 }
 

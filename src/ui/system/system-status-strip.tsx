@@ -1,4 +1,4 @@
-import { createMemo, Show, splitProps, type JSX } from "solid-js";
+import { createMemo, For, Show, splitProps, type JSX } from "solid-js";
 import {
   formatBytesPerSec,
   formatGib,
@@ -18,6 +18,9 @@ import {
   toneTextClass,
   type HardwareTone,
 } from "./hardware-card.js";
+import type { SystemMetric } from "./system-metric-card.js";
+
+const ALL_METRICS: readonly SystemMetric[] = ["cpu", "ram", "gpu", "disk"];
 
 /** Display density of {@link SystemStatusStrip}. */
 export type SystemStatusStripVariant = "compact" | "bar";
@@ -28,6 +31,8 @@ export interface SystemStatusStripProps {
   telemetry?: SystemTelemetryController;
   /** Direct {@link SystemSnapshot} (takes precedence over `telemetry` when provided). */
   snapshot?: SystemSnapshot;
+  /** Metrics to show, in display order; the overall tone covers only these. @default ["cpu", "ram", "gpu", "disk"] */
+  metrics?: readonly SystemMetric[];
   /** Visual presentation: full horizontal `"bar"` or dense `"compact"` strip. @default "bar" */
   variant?: SystemStatusStripVariant;
   /** Optional click handler; renders an accessible native `<button>` when provided. */
@@ -37,7 +42,7 @@ export interface SystemStatusStripProps {
 }
 
 /**
- * Renders a live compact or full-bar hardware telemetry strip showing CPU, RAM, optional GPU, and Disk I/O.
+ * Renders a live compact or full-bar hardware telemetry strip showing CPU, RAM, optional GPU, and Disk I/O, in any order and subset.
  *
  * @example
  * ```tsx
@@ -52,11 +57,12 @@ export interface SystemStatusStripProps {
 export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().system;
-  const [local] = splitProps(props, ["telemetry", "snapshot", "variant", "onClick", "class"]);
+  const [local] = splitProps(props, ["telemetry", "snapshot", "metrics", "variant", "onClick", "class"]);
   const variant = () => local.variant ?? "bar";
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
 
-  const metrics = createMemo(() => {
+  const order = () => local.metrics ?? ALL_METRICS;
+  const readings = createMemo(() => {
     const s = snap();
     if (!s) return undefined;
     const cpuPct = s.cpu.usagePercent;
@@ -82,6 +88,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
       }
     }
 
+    const tones: Record<SystemMetric, HardwareTone> = { cpu: cpuTone, ram: ramTone, gpu: gpuTone, disk: "normal" };
     return {
       snap: s,
       cpuPct,
@@ -89,14 +96,14 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
       ramTone,
       primaryGpu,
       gpuTone,
-      overallTone: maxHardwareTone(cpuTone, ramTone, gpuTone),
+      overallTone: maxHardwareTone(...order().map((metric) => tones[metric])),
       diskIoBytesPerSec: totalRead + totalWrite,
       hasDiskIo,
     };
   });
 
   const stripClasses = () => {
-    const tone = metrics()?.overallTone ?? "normal";
+    const tone = readings()?.overallTone ?? "normal";
     return cn(
       variant() === "compact"
         ? "inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-card/90 px-2.5 py-1 text-xs text-card-foreground"
@@ -109,95 +116,99 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
     );
   };
 
-  const renderBody = (): JSX.Element => (
-    <Show
-      when={metrics()}
-      fallback={
-        <div class="flex items-center gap-3">
-          <Skeleton class="h-3.5 w-14" />
-          <Skeleton class="h-3.5 w-16" />
-          <Skeleton class="h-3.5 w-14" />
-        </div>
-      }
-    >
-      {(m) => (
-        <>
+  type Readings = NonNullable<ReturnType<typeof readings>>;
+  const segments: Record<SystemMetric, (m: () => Readings) => JSX.Element> = {
+    cpu: (m) => (
+      <span
+        data-metric="cpu"
+        data-tone={m().cpuTone}
+        class="inline-flex items-center gap-1.5 whitespace-nowrap"
+      >
+        <IconCpu size={13} class="shrink-0 text-muted-foreground" />
+        <span class="text-muted-foreground">{t().cpu}</span>
+        <span
+          class={cn(
+            "inline-block min-w-[6.5ch] text-right font-mono font-medium tabular-nums",
+            toneTextClass(m().cpuTone),
+          )}
+        >
+          {formatPercent(m().cpuPct)}
+        </span>
+      </span>
+    ),
+    ram: (m) => (
+      <span
+        data-metric="ram"
+        data-tone={m().ramTone}
+        class="inline-flex items-center gap-1.5 whitespace-nowrap"
+      >
+        <IconMemory size={13} class="shrink-0 text-muted-foreground" />
+        <span class="text-muted-foreground">{t().ram}</span>
+        <span
+          class={cn(
+            "inline-block min-w-[9.5ch] text-right font-mono font-medium tabular-nums",
+            toneTextClass(m().ramTone),
+          )}
+        >
+          {formatGib(m().snap.memory.usedBytes)}
+        </span>
+        <Show when={variant() === "bar"}>
+          <span class="inline-block min-w-[11.5ch] text-left font-mono text-muted-foreground tabular-nums">
+            / {formatGib(m().snap.memory.totalBytes)}
+          </span>
+        </Show>
+      </span>
+    ),
+    gpu: (m) => (
+      <Show when={m().primaryGpu}>
+        {(gpu) => (
           <span
-            data-metric="cpu"
-            data-tone={m().cpuTone}
+            data-metric="gpu"
+            data-tone={m().gpuTone}
             class="inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <IconCpu size={13} class="shrink-0 text-muted-foreground" />
-            <span class="text-muted-foreground">{t().cpu}</span>
+            <IconGpu size={13} class="shrink-0 text-muted-foreground" />
+            <span class="text-muted-foreground">{t().gpu}</span>
             <span
               class={cn(
                 "inline-block min-w-[6.5ch] text-right font-mono font-medium tabular-nums",
-                toneTextClass(m().cpuTone),
+                toneTextClass(m().gpuTone),
               )}
             >
-              {formatPercent(m().cpuPct)}
+              {formatPercent(gpu().utilizationPercent)}
             </span>
-          </span>
-
-          <span
-            data-metric="ram"
-            data-tone={m().ramTone}
-            class="inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <IconMemory size={13} class="shrink-0 text-muted-foreground" />
-            <span class="text-muted-foreground">{t().ram}</span>
-            <span
-              class={cn(
-                "inline-block min-w-[9.5ch] text-right font-mono font-medium tabular-nums",
-                toneTextClass(m().ramTone),
-              )}
-            >
-              {formatGib(m().snap.memory.usedBytes)}
-            </span>
-            <Show when={variant() === "bar"}>
-              <span class="inline-block min-w-[11.5ch] text-left font-mono text-muted-foreground tabular-nums">
-                / {formatGib(m().snap.memory.totalBytes)}
+            <Show when={gpu().temperatureC !== undefined}>
+              <span class="inline-block min-w-[5.5ch] text-right font-mono text-muted-foreground tabular-nums">
+                {formatTempC(gpu().temperatureC!)}
               </span>
             </Show>
           </span>
+        )}
+      </Show>
+    ),
+    disk: (m) => (
+      <Show when={m().hasDiskIo}>
+        <span data-metric="disk" class="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <IconHardDrive size={13} class="shrink-0 text-muted-foreground" />
+          <span class="text-muted-foreground">{t().disk}</span>
+          <span class="inline-block min-w-[11.5ch] text-right font-mono font-medium tabular-nums text-foreground">
+            {formatBytesPerSec(m().diskIoBytesPerSec)}
+          </span>
+        </span>
+      </Show>
+    ),
+  };
 
-          <Show when={m().primaryGpu}>
-            {(gpu) => (
-              <span
-                data-metric="gpu"
-                data-tone={m().gpuTone}
-                class="inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <IconGpu size={13} class="shrink-0 text-muted-foreground" />
-                <span class="text-muted-foreground">{t().gpu}</span>
-                <span
-                  class={cn(
-                    "inline-block min-w-[6.5ch] text-right font-mono font-medium tabular-nums",
-                    toneTextClass(m().gpuTone),
-                  )}
-                >
-                  {formatPercent(gpu().utilizationPercent)}
-                </span>
-                <Show when={gpu().temperatureC !== undefined}>
-                  <span class="inline-block min-w-[5.5ch] text-right font-mono text-muted-foreground tabular-nums">
-                    {formatTempC(gpu().temperatureC!)}
-                  </span>
-                </Show>
-              </span>
-            )}
-          </Show>
-
-          <Show when={m().hasDiskIo}>
-            <span data-metric="disk" class="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <IconHardDrive size={13} class="shrink-0 text-muted-foreground" />
-              <span class="text-muted-foreground">{t().disk}</span>
-              <span class="inline-block min-w-[11.5ch] text-right font-mono font-medium tabular-nums text-foreground">
-                {formatBytesPerSec(m().diskIoBytesPerSec)}
-              </span>
-            </span>
-          </Show>
-        </>
-      )}
+  const renderBody = (): JSX.Element => (
+    <Show
+      when={readings()}
+      fallback={
+        <div class="flex items-center gap-3">
+          <For each={order()}>{() => <Skeleton class="h-3.5 w-14" />}</For>
+        </div>
+      }
+    >
+      {(m) => <For each={order()}>{(metric) => segments[metric](m)}</For>}
     </Show>
   );
 
@@ -207,7 +218,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
       fallback={
         <div
           data-variant={variant()}
-          data-tone={metrics()?.overallTone ?? "normal"}
+          data-tone={readings()?.overallTone ?? "normal"}
           class={stripClasses()}
         >
           {renderBody()}
@@ -216,9 +227,9 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
     >
       <button
         type="button"
-        aria-label={!metrics() ? t().loadingTelemetry : undefined}
+        aria-label={!readings() ? t().loadingTelemetry : undefined}
         data-variant={variant()}
-        data-tone={metrics()?.overallTone ?? "normal"}
+        data-tone={readings()?.overallTone ?? "normal"}
         class={stripClasses()}
         onClick={(e) => {
           const handler = local.onClick;

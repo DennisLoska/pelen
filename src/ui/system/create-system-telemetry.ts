@@ -140,7 +140,7 @@ function resolveClient(
  * ```
  * @example
  * ```tsx
- * import { CpuCard, createSystemTelemetry, SystemStatusStrip } from "@pelen/kit/ui";
+ * import { createSystemTelemetry, SystemMetricCard, SystemStatusStrip } from "@pelen/kit/ui";
  *
  * function HostMonitor() {
  *   const telemetry = createSystemTelemetry({
@@ -151,7 +151,7 @@ function resolveClient(
  *   return (
  *     <>
  *       <SystemStatusStrip telemetry={telemetry} />
- *       <CpuCard telemetry={telemetry} />
+ *       <SystemMetricCard metric="cpu" telemetry={telemetry} />
  *     </>
  *   );
  * }
