@@ -172,7 +172,7 @@ test("edits a ladder by button, keyboard and pointer, and keeps the draft across
   await expect(activeRoute(page, reasoning)).toBeVisible();
 
   await restart("settings");
-  expect(await order(ladder)).toEqual([reasoning, fast, smart]);
+  await expect.poll(() => order(ladder)).toEqual([reasoning, fast, smart]);
 
   // Drag the first step to the end.
   await handle.scrollIntoViewIfNeeded();
