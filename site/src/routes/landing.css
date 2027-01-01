@@ -384,23 +384,8 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding-top: clamp(8.2rem, 16vh, 10.2rem);
-}
-
-/* Autonomous 3D Celestial Armillary Gyroscope nestled beneath the lowered P-E-L-E-N arch */
-.hero-celestial-core {
-  position: relative;
-  width: clamp(9.5rem, 14.5vw, 13.1rem);
-  aspect-ratio: 1;
-  margin-bottom: clamp(0.15rem, 0.7vh, 0.55rem);
-  pointer-events: none;
-}
-
-.hero-celestial-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
+  /* The star letters scale with width: keep the headline below the lowest stars of both E's. */
+  padding-top: max(clamp(8.2rem, 16vh, 10.2rem), min(20vw, 18.5rem) + 1rem);
 }
 
 /* Monumental Single-Column Display Headline */
@@ -1524,10 +1509,6 @@
 
   .landing-hero-sanctuary {
     padding-top: 6.15rem;
-  }
-
-  .hero-celestial-core {
-    width: min(46vw, 11.25rem);
   }
 
   .landing-hero h1 {

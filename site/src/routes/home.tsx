@@ -40,7 +40,6 @@ import { SiteBrand } from "../lib/site-brand";
 import { DemoAiSettings } from "../registry/previews";
 import { LandingChatWorkbench } from "./landing-chat-workbench";
 import {
-  HeroCelestialCore,
   HeroConstellationPelen,
   HeroPortalBackdrop,
   SectionSigilDivider,
@@ -254,8 +253,6 @@ function LandingHero() {
       <HeroConstellationPelen />
 
       <div class="landing-inner landing-hero-sanctuary">
-        <HeroCelestialCore />
-
         <h1 id="landing-title">
           <span class="landing-h1-line">The open-source</span>{" "}
           <span class="landing-h1-line">
