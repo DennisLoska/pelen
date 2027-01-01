@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal, onMount, Show } from "solid-js";
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UiMessage } from "../../src/chat/index.js";
@@ -417,6 +419,20 @@ describe("Button, IconButton & Tabs polish", () => {
   it("fills the outline Badge so it reads as large as the other variants", () => {
     render(() => <Badge variant="outline">Draft</Badge>);
     expect(screen.getByText("Draft")).toHaveClass("bg-foreground/8", "border-border");
+  });
+
+  it("keeps coloured outline Badges unfilled so their small text stays readable", () => {
+    const root = resolve("src/ui");
+    const coloured = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".tsx"))
+      .flatMap((file) => readFileSync(resolve(root, file), "utf8").match(/<Badge\b[^<]*?>/g) ?? [])
+      .filter((tag) => tag.includes('variant="outline"') && /\btext-(warning|destructive)\b/.test(tag));
+
+    expect(coloured).toHaveLength(6);
+    for (const tag of coloured) expect(tag).toContain("bg-transparent");
+
+    render(() => <Badge variant="outline" class="bg-transparent text-warning">Not loaded</Badge>);
+    expect(screen.getByText("Not loaded")).not.toHaveClass("bg-foreground/8");
   });
 
   it("applies compact mobile sizing classes on TabsTrigger", () => {

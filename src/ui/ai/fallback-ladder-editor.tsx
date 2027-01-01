@@ -1016,7 +1016,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                               fallback={
                                 <Badge
                                   variant="outline"
-                                  class="shrink-0 border-warning/50 px-1.5 py-0 text-[11px] leading-5 text-warning"
+                                  class="shrink-0 border-warning/50 bg-transparent px-1.5 py-0 text-[11px] leading-5 text-warning"
                                 >
                                   {ui.messages().aiCapabilities.notLoaded}
                                 </Badge>
