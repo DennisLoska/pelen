@@ -9,7 +9,7 @@ import {
   scopeNextToastTheme,
   usePreviewTheme,
 } from "../../site/src/docs/theme-strip.js";
-import { previews } from "../../site/src/registry/previews.js";
+import { previews } from "../../site/src/registry/previews/index.js";
 
 const toastIds: number[] = [];
 

@@ -23,7 +23,7 @@ import { PropsTable } from "../../site/src/docs/props-table.js";
 import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
 import { Skills } from "../../site/src/routes/skills.js";
 import { createDemoEvalClient } from "../../site/src/registry/demo-data.js";
-import { DemoEvalLab } from "../../site/src/registry/previews.js";
+import { DemoEvalLab } from "../../site/src/registry/previews/index.js";
 import { deferred } from "../helpers/async.js";
 
 function stubClipboard(writeText: (text: string) => Promise<void>) {

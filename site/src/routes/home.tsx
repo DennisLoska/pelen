@@ -37,7 +37,7 @@ import { StarterShowcase } from "../docs/starter-showcase";
 import { extractRouterExample } from "../lib/router-example";
 import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/site";
 import { SiteBrand } from "../lib/site-brand";
-import { DemoAiSettings } from "../registry/previews";
+import { DemoAiSettings } from "../registry/previews/index";
 import { LandingChatWorkbench } from "./landing-chat-workbench";
 import {
   HeroConstellationPelen,

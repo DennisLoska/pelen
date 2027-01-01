@@ -1,6 +1,6 @@
 import markdown from "../../content/system.md?raw";
 import { DocPage } from "../docs/doc-page";
-import { DemoSystemTelemetry } from "../registry/previews";
+import { DemoSystemTelemetry } from "../registry/previews/index";
 
 export function System() {
   return (

@@ -36,6 +36,10 @@ const components = JSON.parse(
   usage: string;
   propsInterface: string;
 }>;
+const previewsDir = resolve(repoRoot, "site/src/registry/previews");
+/** Source of one preview module, or of all of them when `file` is omitted. */
+const readPreviews = (file?: string) =>
+  (file ? [file] : readdirSync(previewsDir)).map((name) => readFileSync(join(previewsDir, name), "utf8")).join("\n");
 const slugs = [
   "button", "icon-button", "badge", "card", "input", "textarea", "label", "field", "select", "combobox", "language-picker",
   "switch", "checkbox", "radio-group", "radio-input", "slider", "range-input", "color-input", "file-input", "file-dropzone",
@@ -64,7 +68,7 @@ describe("site docs", () => {
   });
 
   it("embeds EvalLab previews at headingLevel 2 and documents headingLevel and smart dataset selection", () => {
-    const previews = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+    const previews = readPreviews("eval.tsx");
     expect(previews).toMatch(/<EvalLab[^>]*headingLevel=\{2\}/);
 
     const docPage = readFileSync(resolve(repoRoot, "site/src/docs/doc-page.tsx"), "utf8");
@@ -342,7 +346,7 @@ describe("site docs", () => {
 
   it("provides preview theme context, portal scoping, and single-Toaster toast scoping in ThemeStrip and previews", () => {
     const stripSource = readFileSync(resolve(repoRoot, "site/src/docs/theme-strip.tsx"), "utf8");
-    const previewsSource = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+    const previewsSource = readPreviews();
     const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
     expect(stripSource).toContain("export function usePreviewTheme");
     expect(stripSource).toContain("export function scopeNextToastTheme");
@@ -356,7 +360,7 @@ describe("site docs", () => {
 
   it("groups docs navigation into collapsible top-level sections, renders a single-row desktop footer, and registers the collapsible preview", () => {
     const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
-    const previewsSource = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+    const previewsSource = readPreviews("primitives.tsx");
 
     const navStart = appSource.indexOf("const nav");
     expect(navStart, "app.tsx must define the nav section list").toBeGreaterThanOrEqual(0);
@@ -415,10 +419,7 @@ describe("site docs", () => {
     expect(appSource).toMatch(/<ThemeSwitcher\b[^>]*\balign="start"/);
     expect(appSource).toMatch(/<ThemeSwitcher\b[^>]*\bmode="popover"/);
 
-    const previewsIndex = previewsSource.indexOf("export const previews");
-    expect(previewsIndex, "previews.tsx must export previews").toBeGreaterThanOrEqual(0);
-    const previewsBlock = previewsSource.slice(previewsIndex);
-    expect(previewsBlock, 'previews must register "collapsible"').toMatch(/["']collapsible["']\s*:/);
+    expect(previewsSource, 'previews must register "collapsible"').toMatch(/["']collapsible["']\s*:/);
   });
 
   it("escapes prop types containing backslashes before pipes without splitting GFM table columns", () => {
