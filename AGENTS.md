@@ -18,7 +18,7 @@
    - `@pelen/kit/system/native` — Host Entry Point (Host Capabilities `os`, `fs`, `child_process`): native System Probe (`createNativeSystemProbe`) and `createNativeSystemSampler`.
    - `@pelen/kit/eval` — isomorphic evaluation domain types, artifact URL sanitizer, SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient`.
    - `@pelen/kit/eval/server` — server-side evaluation stores, deterministic/LLM/VLM/panel scorers, concurrent run engine, ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handler wired to `@pelen/kit/ai`.
-   - `@pelen/kit/eval/fs` — Host Entry Point (Host Capability `fs`): JSON-on-disk `fileEvalStore`.
+   - `@pelen/kit/eval/fs` — Host Entry Point (Host Capability `fs`): JSON-on-disk `fileEvalStore`, scorer and dataset directory loaders (`loadScorerDir`, `loadDatasetDir`).
    - `@pelen/kit/server` — runtime-agnostic `createPelenServer` composer (Pelen Server) with `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature` and `chatRoute`: one `authorize`, one `onError`, uniform `{ error: { code, message, retryable } }` bodies, built-in Origin Guard, health/version endpoints, Custom Routes.
    - `@pelen/kit/rpc` — isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`zod` and `@trpc/client` are optional `peerDependencies`, plus type-only `@trpc/server`).
    - `@pelen/kit/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
@@ -108,6 +108,7 @@ Hard rules:
 - `npm run guard:bundle` — Scan a built client bundle directory (`-- --bundle <dir> [--canary <value>]`) for leaked credentials, Canary Keys, and server-only SQLite imports
 - `npm run test` — Build + full Vitest suite (`node` + `jsdom`/Solid projects)
 - `npm run build` — Build `dist/` (`ai`, `ai/fs`, `themes`, `chat`, `chat/fs`, `system`, `system/native`, `eval`, `eval/fs`, `server`, `rpc`, `ui`, `skills`, `testing`, `cli`)
+- `npm run scorers:write`: Regenerate `src/eval/server/scorers/builtin-sources.ts`, the built-in scorer code shown in the Eval Lab (`docs:check` and `build` fail on drift)
 - `npm run template:write` — Regenerate `src/cli/template.ts` (and sync template dependency ranges) from `templates/app/`
 - `npm run test:bun` / `npm run test:deno` — Build + Node-project Vitest suite under Bun (`bun --bun run test:bun`) or Deno
 - `npm run docs:coverage` — Doc Coverage Gate over the built `.d.ts` (TSDoc rules + Doc Example compilation; run `npm run build` first; `-- --entry <slug>` to scope)

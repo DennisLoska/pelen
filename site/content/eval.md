@@ -63,7 +63,47 @@ export const scorerRegistry = createDefaultScorerRegistry({
 - **Typed parameters:** supports `number`, `boolean`, `string`, `enum`, and `string_list`. Only overrides are stored so untouched fields track code defaults; invalid inputs return HTTP `400`.
 - **Results and discovery:** `EvalScorerResult.checks` stores per-rule outcomes, `details.config` records active parameters, and `GET /custom-scorers` (or tRPC `eval.listCustomScorers` / `client.listCustomScorers()`) exposes each `EvalCustomScorerDescriptor`.
 
-Descriptors (including defaults, `notes`, `source`, and `example`) are visible to anyone who can open the lab, so never include secrets in them.
+Descriptors (including defaults, `notes`, and `example`) are visible to anyone who can open the lab, so never include secrets in them.
+
+### Scorer and dataset files
+
+Keep each scorer and each dataset in its own file. The file name is its key, and each file has one default export:
+
+```text
+server/eval/
+  scorers/reply-quality.ts      export default defineCustomScorer({ ... })
+  scorers/_shared/words.ts      helpers, never registered or shown
+  datasets/support-faq.ts       export default defineEvalDataset({ ... })
+```
+
+`loadScorerDir` returns the scorer functions and their real source code. `loadDatasetDir` returns validated datasets that you write to the engine:
+
+```ts
+import { loadDatasetDir, loadScorerDir } from "@pelen/kit/eval/fs";
+import { createDefaultScorerRegistry, createEvalEngine } from "@pelen/kit/eval/server";
+
+const { scorers, sources } = await loadScorerDir({
+  dir: new URL("./eval/scorers/", import.meta.url),
+  exposeSource: true,
+});
+const engine = createEvalEngine({
+  scorerRegistry: createDefaultScorerRegistry({ customScorers: scorers, sources }),
+});
+
+for (const { key, targetId, cases, ...input } of await loadDatasetDir({ dir: new URL("./eval/datasets/", import.meta.url) })) {
+  const dataset = await engine.createDataset({ ...input, metadata: { key, targetId } });
+  await engine.upsertCases(dataset.id, cases);
+}
+```
+
+- **Source in the lab:** the Scorers tab and every run result have a read-only **Source** view. It shows the exact file that runs, and the real code of built-in scorers. No route can change it.
+- **Your decision:** `exposeSource` is required. With `true`, everyone who can open the lab can read these files. With `false`, the lab shows no code for them.
+- **Safety checks:** loading fails for symlinks, files over 128 KiB, and text shaped like an API key. The key check is a tripwire, not a guarantee.
+- **Changed scorers:** each run records a hash per scorer in `scorerVersions`. The lab marks results with **Source changed since this run** when the code differs now.
+- **Scorers per dataset:** a run applies the `scorerIds` of its request, then those of the dataset, then every enabled scorer.
+- **TypeScript files:** Bun and Deno import them directly. Node needs 22.18, or `--experimental-strip-types` before that.
+- **Bundled and edge servers:** keep the scorer files on disk, or import the scorers yourself and pass `sources` generated at build time to `createDefaultScorerRegistry`.
+- **API:** `engine.getScorerSource(key)`, `GET /scorer-sources/:key`, tRPC `eval.getScorerSource`, and `client.getScorerSource(key)`. `scorerSourceKey(spec, descriptors)` returns the key for a scorer spec.
 
 ### Hard-Fail Invariant
 

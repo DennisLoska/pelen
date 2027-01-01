@@ -6,7 +6,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "node --env-file-if-exists=.env node_modules/vite/bin/vite.js",
+    "dev": "node --experimental-strip-types --env-file-if-exists=.env node_modules/vite/bin/vite.js",
     "build": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "node --experimental-strip-types --env-file-if-exists=.env server/main.ts"

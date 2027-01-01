@@ -870,7 +870,7 @@ _Considered_: tRPC handler, RPC adapter, Fetch endpoint.
 
 ### Eval Dataset
 
-A named, versioned collection (`EvalDataset`) of Eval Cases whose monotonic `revision` increments on every case mutation so Eval Runs can pin an exact snapshot.
+A named, versioned collection (`EvalDataset`) of Eval Cases whose monotonic `revision` increments on every case mutation so Eval Runs can pin an exact snapshot. Its optional `scorerIds` name the Eval Scorers that its runs apply by default. In code it is written with `defineEvalDataset` and loaded with `loadDatasetDir`.
 
 _Considered_: Benchmark, suite, test set.
 
@@ -913,9 +913,15 @@ _Considered_: Plugin scorer, user scorer, code grader.
 
 ### Custom Scorer Descriptor
 
-A JSON-safe public description (`EvalCustomScorerDescriptor`) of a registered Custom Scorer served by `EvalEngine.listCustomScorers()` (`GET /custom-scorers` and tRPC `eval.listCustomScorers`), containing its registration id, name, Scorer Rules, Scorer Parameters, and optional author-supplied notes, source excerpt, and preview example; never contains executable code.
+A JSON-safe public description (`EvalCustomScorerDescriptor`) of a registered Custom Scorer served by `EvalEngine.listCustomScorers()` (`GET /custom-scorers` and tRPC `eval.listCustomScorers`), containing its registration id, name, Scorer Rules, Scorer Parameters, and optional author-supplied notes, preview example, and Scorer Source metadata without the code.
 
 _Considered_: Scorer manifest, custom scorer schema.
+
+### Scorer Source
+
+The real, read-only source code of one Eval Scorer (`EvalScorerSource`) with its registry key, file name, SHA-256 hash, and origin (`app` or `builtin`), loaded from disk by `loadScorerDir` when the host sets `exposeSource`, and served by `EvalEngine.getScorerSource()` (`GET /scorer-sources/:key` and tRPC `eval.getScorerSource`). Eval Runs pin the hashes in `scorerVersions`.
+
+_Considered_: Source excerpt, code snippet, scorer file.
 
 ### Scorer Rule
 

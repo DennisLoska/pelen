@@ -111,8 +111,12 @@ test("explains, previews and tunes a custom scorer", async ({ page, open, restar
   await open("eval");
   await openScorer();
   await expect(inspector.getByText("Titles are short and specific")).toBeVisible();
-  await inspector.getByRole("button", { name: /^Source excerpt/ }).click();
-  await expect(inspector).toContainText("defineCustomScorer");
+  const source = page.locator("[data-scorer-source]");
+  await page.getByRole("button", { name: "Source: Capture triage quality" }).click();
+  await expect(source).toContainText("capture-triage-quality.ts");
+  await expect(source).toContainText("export default defineCustomScorer({");
+  await expect(source.locator("input, textarea, [contenteditable]")).toHaveCount(0);
+  await checkA11y("eval");
 
   await page.getByRole("button", { name: "Load example" }).click();
   await preview();
@@ -134,4 +138,30 @@ test("explains, previews and tunes a custom scorer", async ({ page, open, restar
   await openScorer();
   await expect(inspector).toBeVisible();
   await expect(maxWords).toHaveValue("3");
+});
+
+test("shows real code for every scorer and from a run result", async ({ page, open }) => {
+  const source = page.locator("[data-scorer-source]");
+  await open("eval");
+  await page.getByRole("tab", { name: "Scorers" }).click();
+  for (const [name, text] of [
+    ["Structured response", "pelenloth-output-schema.ts"],
+    ["Under 15 seconds", "scoreLatencyBudget"],
+    ["Refusal and privacy", "scoreGuardrailCompliance"],
+    ["Key details", "scoreContains"],
+    ["Capture triage quality", "capture-triage-quality.ts"],
+    ["Contact privacy", "contact-privacy.ts"],
+    ["Cost per task", "scoreCostBudget"],
+    ["Reference alignment", "createLlmJudgeScorer"],
+  ] as const) {
+    await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+    await page.getByRole("button", { name: /^Source: / }).click();
+    await expect(source).toContainText(text);
+  }
+
+  await page.getByRole("tab", { name: "Runs" }).click();
+  const row = page.locator('[data-eval-scorer-row][data-scorer-id="contact-privacy"]');
+  await row.getByRole("button", { name: "Source: Contact privacy" }).click();
+  await expect(row.locator("[data-scorer-source]")).toContainText("contact-privacy.ts");
+  await expect(page.getByText("Source changed since this run")).toHaveCount(0);
 });

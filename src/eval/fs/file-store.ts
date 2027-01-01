@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
+import { mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
 import type {
@@ -14,6 +13,7 @@ import type {
 import { EvalEngineError } from "../server/errors.js";
 import { applyCaseFilter, mergeUpsertedCases } from "../server/stores/helpers.js";
 import type { EvalCaseListFilter, EvalStore } from "../server/stores/types.js";
+import { getFsErrorCode, openRegularFile } from "./regular-file.js";
 
 /** Options for {@link fileEvalStore}. */
 export interface FileEvalStoreOptions {
@@ -33,20 +33,7 @@ export interface FileEvalStoreOptions {
 }
 
 const DEFAULT_MAX_BYTES_PER_FILE = 20_971_520;
-// Zero where the platform has no such flag. `O_NONBLOCK` keeps a FIFO from blocking `open`.
-const NO_FOLLOW_FLAG = constants.O_NOFOLLOW ?? 0;
-const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | NO_FOLLOW_FLAG;
-/** How often a read without `O_NOFOLLOW` starts over when the record is replaced while it opens. */
-const MAX_OPEN_ATTEMPTS = 5;
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
-
-function getFsErrorCode(err: unknown): string | undefined {
-  if (typeof err === "object" && err !== null && "code" in err) {
-    const code = (err as { code?: unknown }).code;
-    return typeof code === "string" ? code : undefined;
-  }
-  return undefined;
-}
 
 /** No valid ID starts with a dot, but editors leave such files, often dangling symlinks like `.#name.json`. */
 function isHiddenFile(name: string): boolean {
@@ -154,35 +141,13 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
     let raw: string;
     let handle: FileHandle | undefined;
     try {
-      for (let attempt = 1; ; attempt += 1) {
-        // Without the flag, `open` follows a symlink: check the entry first, then that the same file was opened.
-        const entry = NO_FOLLOW_FLAG === 0 ? await lstat(filePath, { bigint: true }) : undefined;
-        if (entry && !entry.isFile()) {
-          throw notARegularFile();
-        }
-        handle = await open(filePath, READ_FLAGS);
-        const opened = await handle.stat({ bigint: true });
-        if (!opened.isFile()) {
-          throw notARegularFile();
-        }
-        if (!entry || (entry.dev === opened.dev && entry.ino === opened.ino)) {
-          break;
-        }
-        // Usually a concurrent save that renamed a new file into place. A symlink fails the next check.
-        if (attempt === MAX_OPEN_ATTEMPTS) {
-          throw notARegularFile();
-        }
-        await handle.close();
-        handle = undefined;
-      }
+      handle = await openRegularFile(filePath, notARegularFile);
       raw = await handle.readFile("utf8");
     } catch (err) {
-      const code = getFsErrorCode(err);
-      if (code === "ENOENT") {
+      if (getFsErrorCode(err) === "ENOENT") {
         return null;
       }
-      // `O_NOFOLLOW` reports a symlink as the last path component with this code.
-      throw code === "ELOOP" ? notARegularFile(err) : err;
+      throw err;
     } finally {
       await handle?.close().catch(() => {});
     }

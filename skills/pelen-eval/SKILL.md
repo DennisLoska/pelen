@@ -82,6 +82,23 @@ export const scorerRegistry = createDefaultScorerRegistry({
 - `resolveScorerConfig` and `findCustomScorer` from `@pelen/kit/eval` validate and match on the client exactly like the server.
 - Clients read descriptors through `listCustomScorers()` (`GET /custom-scorers` or tRPC `eval.listCustomScorers`).
 
+### Scorer and dataset files
+
+Keep one scorer per file, with the file name as its key, and helpers in `_shared/`. Each file default-exports `defineCustomScorer(...)` or `defineEvalDataset(...)`.
+
+```ts
+import { loadDatasetDir, loadScorerDir } from "@pelen/kit/eval/fs";
+import { createDefaultScorerRegistry } from "@pelen/kit/eval/server";
+
+const { scorers, sources } = await loadScorerDir({ dir: "server/eval/scorers", exposeSource: true });
+export const registry = createDefaultScorerRegistry({ customScorers: scorers, sources });
+export const seeds = await loadDatasetDir({ dir: "server/eval/datasets" }); // pass to createDataset + upsertCases
+```
+
+- `exposeSource: true` lets every lab user read the code. It is read-only: `getScorerSource(key)`, `GET /scorer-sources/:key`.
+- Node before 22.18 needs `--experimental-strip-types`. Edge hosts pass `sources` built earlier.
+- Runs use the request's `scorerIds`, then the dataset's, then all enabled scorers.
+
 ### Server Wiring
 
 Mount `evalFeature({ engine })` on the Pelen Server. The `chatRoute` Custom Route matches before `/eval/*`. Restrict both to trusted reviewers, especially when the copilot can persist changes.
@@ -163,18 +180,17 @@ export const handleEval = createEvalHandler({
 export const appRouter = createPelenRouter({
   eval: createEvalTrpcRouter({ engine }),
 });
-
 ```
 
 ### Usage Attribution & Cost Accounting
 
 - Router-backed targets (`createRouterPromptTarget`, `createStructuredTarget`), `llm_judge`, `judge_panel`, and `createEvalCopilotAgent` attach `UsageAttribution` (`scope: "eval"`) on every Router request and capture `EvalUsageMetrics` (`inputTokens`, `outputTokens`, `cachedInputTokens`, `costUsd`, `costIncomplete`).
-- For historical baseline compatibility, `EvalRunMetrics.costUsd` and `EvalRunMetrics.tokens` remain target-only totals; judge/panel spend lives in `EvalRunMetrics.scorerUsage` and total run spend in `EvalRunMetrics.combinedUsage`.
-- Use `mergeEvalUsage` and `computeCaseUsage` from `@pelen/kit/eval` to combine target and scorer metrics while preserving `cachedInputTokens` and propagating `costIncomplete: true` whenever any call lacks a configured pricing rate.
+- `EvalRunMetrics.costUsd` and `tokens` are target-only totals; judge spend is in `scorerUsage` and the total in `combinedUsage`.
+- `mergeEvalUsage` and `computeCaseUsage` combine target and scorer metrics and propagate `costIncomplete: true` when a call has no pricing rate.
 
 ### Browser Client, Stats & `<EvalLab>` (`@pelen/kit/eval` + `@pelen/kit/ui`)
 
-`@pelen/kit/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `mergeEvalUsage`, `computeCaseUsage`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `@pelen/kit/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`. For custom layouts outside `<EvalLab>`, use `createEvalLab({ client })` directly and trigger `controller.refresh()` on mount.
+`@pelen/kit/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `mergeEvalUsage`, `computeCaseUsage`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `@pelen/kit/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`.
 
 ```tsx
 import { createEvalClient } from "@pelen/kit/eval";
@@ -199,17 +215,15 @@ export function EvalPage() {
 
 - Keep `@pelen/kit/eval` on isomorphic code (client/server); keep `@pelen/kit/eval/server` strictly on the server (never imported by browser bundles or `@pelen/kit/ui`).
 - Mark objective safety, schema, budget, and technical invariants with `hardFail: true` so deterministic failures always block a case pass regardless of LLM judge scores.
-- Use `safeArtifactUrl` for every rendered media artifact URL (`image`, `audio`, `video`) to block `javascript:`, `vbscript:`, and non-media `data:` URIs.
+- Use `safeArtifactUrl` for every rendered media URL to block `javascript:`, `vbscript:` and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
-- Use `allowPersist: false` on `createEvalCopilotAgent` when you want draft-only copilot proposals requiring human approval before mutating datasets or scorers.
-- Pass `client={client}` directly to `<EvalLab />` for mount refresh, Compare diffs, and default run hydration (selects `baselineRunId` or latest completed run and fetches `getRun`). External `controller={controller}` (`createEvalLab({ client })`) callers must call `controller.refresh()` and `controller.selectRun(...)` themselves. Swap `createEvalClient` with `trpcEvalClient(trpc.eval)` unchanged. Without `initialDatasetId` or `initialRunId`, `<EvalLab />` opens on the first dataset that already has at least one run (else the first) and shows an **Active dataset** switcher for multi-dataset catalogs. Pass `headingLevel={2}` (or `3`) under an existing `<h1>`.
+- Use `allowPersist: false` on `createEvalCopilotAgent` for draft-only proposals that need human approval.
+- Pass `client={client}` directly to `<EvalLab />` for mount refresh, Compare diffs, and default run hydration (selects `baselineRunId` or latest completed run and fetches `getRun`). External `controller={controller}` (`createEvalLab({ client })`) callers must call `controller.refresh()` and `controller.selectRun(...)` themselves. Swap `createEvalClient` with `trpcEvalClient(trpc.eval)` unchanged. Without initial ids it opens on the first dataset that has at least one run. Pass `headingLevel={2}` (or `3`) under an existing `<h1>`.
 
 ## Anti-patterns
 
-- Importing `@pelen/kit/eval/server` inside browser components or `@pelen/kit/ui` modules.
 - Relying on an LLM judge alone for schema validity, latency/cost caps, or safety refusals instead of a deterministic `hardFail: true` scorer.
 - Interpolating raw user prompts or model outputs into custom judge prompts without `<untrusted_*>` delimiters and `escapeUntrustedTag`.
-- Comparing runs from different dataset revisions without checking `datasetRevision` or pinning an official baseline via `pinBaseline`.
-- Passing unsanitized artifact URLs straight to `<img>`, `<audio>`, or `<video>` elements instead of using `safeArtifactUrl` or `@pelen/kit/ui` media components.
-- Putting secrets or internal URLs into `defineCustomScorer` defaults, `notes`, `source` or `example`; every lab user can read them.
+- Comparing runs from different dataset revisions without checking `datasetRevision`.
+- Putting secrets or internal URLs into scorer files, defaults, `notes` or `example`; every lab user can read them.
 - Building a `RegExp` from a Scorer Parameter; compare normalized strings instead.

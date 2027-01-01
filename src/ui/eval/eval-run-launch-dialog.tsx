@@ -67,9 +67,15 @@ function clampConcurrency(raw: string | number | undefined, fallback = DEFAULT_C
   return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.trunc(num)));
 }
 
-function defaultSelectedScorerIds(scorers: readonly EvalScorerSpec[]): string[] {
-  const enabled = scorers.filter((s) => s.enabled).map((s) => s.id);
-  return enabled.length > 0 ? enabled : scorers.map((s) => s.id);
+function defaultSelectedScorerIds(
+  scorers: readonly EvalScorerSpec[],
+  dataset: EvalDataset | undefined,
+): string[] {
+  const enabled = scorers.filter((s) => s.enabled);
+  // Same order as the engine: the dataset's own scorers, then every enabled one.
+  const own = enabled.filter((s) => dataset?.scorerIds?.includes(s.id));
+  const selected = own.length > 0 ? own : enabled.length > 0 ? enabled : scorers;
+  return selected.map((s) => s.id);
 }
 
 /**
@@ -130,8 +136,13 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
 
   const [datasetId, setDatasetId] = createSignal(resolveInitialDataset());
   const [targetId, setTargetId] = createSignal(resolveInitialTarget());
+  const defaultScorers = (): string[] =>
+    defaultSelectedScorerIds(
+      props.scorers,
+      props.datasets.find((d) => d.id === datasetId()),
+    );
   const [selectedScorerIds, setSelectedScorerIds] = createSignal<string[]>(
-    defaultSelectedScorerIds(props.scorers),
+    defaultScorers(),
   );
   let initializedForOpen = props.open && props.scorers.length > 0;
   const [concurrencyText, setConcurrencyText] = createSignal<string>(
@@ -140,6 +151,12 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
   const [label, setLabel] = createSignal("");
   const [launching, setLaunching] = createSignal(false);
   const [launchError, setLaunchError] = createSignal<string | undefined>(undefined);
+
+  const selectDataset = (id: string): void => {
+    if (id === datasetId()) return;
+    setDatasetId(id);
+    setSelectedScorerIds(defaultScorers());
+  };
 
   createEffect(
     on(
@@ -151,7 +168,7 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
         }
         setDatasetId(resolveInitialDataset());
         setTargetId(resolveInitialTarget());
-        setSelectedScorerIds(defaultSelectedScorerIds(props.scorers));
+        setSelectedScorerIds(defaultScorers());
         initializedForOpen = props.scorers.length > 0;
         setConcurrencyText(String(clampConcurrency(props.defaultConcurrency)));
         setLabel("");
@@ -167,13 +184,13 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
       ([datasets, targets, scorers]) => {
         if (!props.open) return;
         if (datasetId().length === 0 || !datasets.some((d) => d.id === datasetId())) {
-          setDatasetId(resolveInitialDataset());
+          selectDataset(resolveInitialDataset());
         }
         if (targetId().length === 0 || !targets.some((t) => t.id === targetId())) {
           setTargetId(resolveInitialTarget());
         }
         if (!initializedForOpen && scorers.length > 0) {
-          setSelectedScorerIds(defaultSelectedScorerIds(scorers));
+          setSelectedScorerIds(defaultScorers());
           initializedForOpen = true;
         } else {
           const validIds = new Set(scorers.map((s) => s.id));
@@ -272,7 +289,7 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
               options={datasetOptions()}
               value={datasetId()}
               disabled={launching() || props.datasets.length === 0}
-              onChange={setDatasetId}
+              onChange={selectDataset}
               placeholder="No datasets available"
             />
 

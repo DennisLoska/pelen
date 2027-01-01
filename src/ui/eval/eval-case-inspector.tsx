@@ -7,12 +7,14 @@ import {
   type EvalHumanReview,
   type EvalHumanReviewInput,
   type EvalScorerResult,
+  type EvalScorerSource,
   type EvalUsageMetrics,
 } from "../../eval/index.js";
 import { CostBadge } from "../ai/cost-badge.js";
 import { formatCostUsd, formatTokenCount } from "../ai/format-usage.js";
 import { cn } from "../cn.js";
 import { CodeBlock } from "../code/code-block.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconSparkles } from "../icons.js";
 import { Badge, type BadgeProps } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
@@ -22,6 +24,7 @@ import { EvalArtifactPreview } from "./eval-artifact-preview.js";
 import { formatLatency } from "./eval-format.js";
 import { EvalHumanReviewForm } from "./eval-human-review-form.js";
 import { ScorerCheckList } from "./scorer-check-list.js";
+import { ScorerSourceView } from "./scorer-source-view.js";
 
 /** Props for {@link EvalCaseInspector}. */
 export interface EvalCaseInspectorProps {
@@ -35,6 +38,12 @@ export interface EvalCaseInspectorProps {
   onSubmitReview?: (input: EvalHumanReviewInput) => void | Promise<void>;
   /** Optional handler wired to the "Diagnose failure" action button (for example Eval Copilot). */
   onDiagnose?: (result: EvalCaseResult) => void;
+  /** Returns the loader for a scorer's read-only source, or `undefined` when it has none; no source is offered when omitted. */
+  scorerSource?: (
+    scorer: EvalScorerResult,
+  ) => (() => Promise<EvalScorerSource | undefined>) | undefined;
+  /** Identifiers of Eval Scorers whose source changed since the run. */
+  changedScorerIds?: readonly string[];
   /** Additional classes merged onto the outer container. */
   class?: string;
 }
@@ -104,7 +113,12 @@ function formatCaseUsageBreakdown(
   return parts.length > 0 ? parts.join(" \u00b7 ") : undefined;
 }
 
-function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
+function ScorerBreakdownRow(props: {
+  scorer: EvalScorerResult;
+  sourceChanged: boolean;
+  loadSource?: () => Promise<EvalScorerSource | undefined>;
+}): JSX.Element {
+  const ui = usePelenUi();
   const isHardFailure = () => props.scorer.hardFail && !props.scorer.passed;
   const scorerCostUsd = () =>
     isUsableNonNegative(props.scorer.usage?.costUsd) ? props.scorer.usage?.costUsd : undefined;
@@ -135,6 +149,9 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
           </Show>
           <Show when={props.scorer.hardFail && props.scorer.passed}>
             <Badge variant="secondary">Hard Fail</Badge>
+          </Show>
+          <Show when={props.sourceChanged}>
+            <Badge variant="warning">{ui.messages().eval.scorerSourceChanged}</Badge>
           </Show>
         </div>
 
@@ -224,6 +241,10 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
             </For>
           </div>
         </div>
+      </Show>
+
+      <Show when={props.loadSource}>
+        {(load) => <ScorerSourceView scorerName={props.scorer.scorerName} load={() => load()()} />}
       </Show>
     </div>
   );
@@ -722,7 +743,15 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
               </div>
             </CardHeader>
             <CardContent class="flex flex-col gap-2.5 p-4 pt-2">
-              <For each={sortedScorers()}>{(scorer) => <ScorerBreakdownRow scorer={scorer} />}</For>
+              <For each={sortedScorers()}>
+                {(scorer) => (
+                  <ScorerBreakdownRow
+                    scorer={scorer}
+                    sourceChanged={props.changedScorerIds?.includes(scorer.scorerId) ?? false}
+                    loadSource={props.scorerSource?.(scorer)}
+                  />
+                )}
+              </For>
             </CardContent>
           </Card>
         </Show>

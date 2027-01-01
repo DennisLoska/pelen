@@ -75,7 +75,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       redactor,
     });
     const agent = createPelenlothAgent({ todoRepo, router, prompts });
-    const evalCtx = createPelenlothEval({ db, router, todoRepo, prompts, defaultJudgeRoute, redactor });
+    const evalCtx = await createPelenlothEval({ db, router, todoRepo, prompts, defaultJudgeRoute, redactor });
     await evalCtx.seedEvalWorkspace();
 
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });

@@ -19,14 +19,12 @@ const RESERVED_KEYS: ReadonlySet<string> = new Set([
 ]);
 const MAX_NAME_LENGTH = 200;
 const MAX_TEXT_LENGTH = 4_000;
-const MAX_SOURCE_LENGTH = 20_000;
 
 // Symbol.for keeps descriptors readable when a bundler duplicates this module.
 const BRAND = Symbol.for("@pelen/kit/custom-scorer");
 
-type DescriptorBody = Omit<EvalCustomScorerDescriptor, "id">;
+type DescriptorBody = Omit<EvalCustomScorerDescriptor, "id" | "source">;
 type DescriptorExample = NonNullable<DescriptorBody["example"]>;
-type DescriptorSource = NonNullable<DescriptorBody["source"]>;
 
 type ParameterValueOf<S> = S extends { type: "number" }
   ? number
@@ -131,8 +129,6 @@ export interface CustomScorerDefinition<
   rules: R;
   /** Author notes, up to 4,000 characters. */
   notes?: string;
-  /** Source excerpt to show, up to 20,000 characters. */
-  source?: EvalCustomScorerDescriptor["source"];
   /** JSON-serializable sample inputs for the scorer preview. */
   example?: EvalCustomScorerDescriptor["example"];
   /** Called for each Eval Case to return one outcome per declared rule. */
@@ -149,8 +145,8 @@ export interface DefinedCustomScorer<
     Record<string, EvalScorerParameterSpec>
   >,
 > extends EvalScorerFn {
-  /** Frozen public description without the registration id. */
-  readonly descriptor: Omit<EvalCustomScorerDescriptor, "id">;
+  /** Frozen public description without the registration id and source. */
+  readonly descriptor: Omit<EvalCustomScorerDescriptor, "id" | "source">;
   /** Frozen default parameter values. */
   readonly defaults: InferScorerConfig<P>;
 }
@@ -323,16 +319,6 @@ function buildRule(key: string, rule: CustomScorerRuleDefinition): EvalScorerRul
   };
 }
 
-function buildSource(source: DescriptorSource): DescriptorSource {
-  assertObject(source, "source");
-  return {
-    code: text(source.code, "source code", MAX_SOURCE_LENGTH),
-    ...(source.language !== undefined
-      ? { language: text(source.language, "source language", MAX_NAME_LENGTH) }
-      : {}),
-  };
-}
-
 function cloneJson(value: unknown): unknown {
   let json: string | undefined;
   try {
@@ -424,7 +410,7 @@ function buildDescriptor(
   if (typeof definition.grade !== "function") {
     throw badRequest("Custom scorer grade must be a function.");
   }
-  const { description, notes, source, example } = definition;
+  const { description, notes, example } = definition;
   assertObject(definition.rules, "rules");
   if (definition.parameters !== undefined) {
     assertObject(definition.parameters, "parameters");
@@ -443,7 +429,6 @@ function buildDescriptor(
       buildParameter(key, spec),
     ),
     ...(notes !== undefined ? { notes: text(notes, "notes", MAX_TEXT_LENGTH) } : {}),
-    ...(source !== undefined ? { source: buildSource(source) } : {}),
     ...(example !== undefined ? { example: buildExample(example) } : {}),
   });
 }
@@ -456,7 +441,7 @@ function buildDescriptor(
  * @param definition - Name, rules, optional parameters and the `grade` function.
  * @returns An Eval Scorer function to register under a spec id, `config.customId` or built-in kind.
  * @throws {@link EvalEngineError} with code `bad_request` when the definition is invalid.
- * @remarks The descriptor, including defaults, `notes`, `source` and `example`, is visible to every Eval Lab user, so never put secrets in it. The score is the weighted average of the rules that applied, and a failed `required` rule forces the scorer's own score to `0`. The returned scorer rejects with code `bad_request` for an invalid config or an incomplete `grade` result.
+ * @remarks The descriptor, including defaults, `notes` and `example`, is visible to every Eval Lab user, so never put secrets in it. The score is the weighted average of the rules that applied, and a failed `required` rule forces the scorer's own score to `0`. The returned scorer rejects with code `bad_request` for an invalid config or an incomplete `grade` result.
  * @example
  * ```ts
  * import { createDefaultScorerRegistry, defineCustomScorer } from "@pelen/kit/eval/server";

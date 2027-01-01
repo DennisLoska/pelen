@@ -72,6 +72,12 @@ export {
 } from "./scorers/define.js";
 
 export {
+  defineEvalDataset,
+  type EvalDatasetDefinition,
+  type EvalDatasetSeed,
+} from "./datasets.js";
+
+export {
   DETERMINISTIC_SCORERS,
   scoreContains,
   scoreCostBudget,
@@ -137,7 +143,8 @@ export {
 export {
   createEvalCopilotAgent,
   createEvalCopilotTools,
-  redactEvalSecrets,
   type CreateEvalCopilotAgentOptions,
   type CreateEvalCopilotToolsOptions,
 } from "./copilot.js";
+
+export { redactEvalSecrets } from "./secrets.js";

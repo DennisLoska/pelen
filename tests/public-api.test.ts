@@ -472,7 +472,7 @@ describe("public package API", () => {
       import("../dist/eval/server/index.js"),
       import("../dist/eval/fs/index.js"),
     ]);
-    expect(Object.keys(evalFs).sort()).toEqual(["fileEvalStore"]);
+    expect(Object.keys(evalFs).sort()).toEqual(["fileEvalStore", "loadDatasetDir", "loadScorerDir"]);
     expect(Object.keys(evalServer)).not.toContain("fileEvalStore");
 
     const [systemServer, systemNative] = await Promise.all([

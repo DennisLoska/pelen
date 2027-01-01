@@ -15,3 +15,5 @@
 - `EvalScorerSpec.config` persists sparse overrides only (omitting keys equal to unset defaults) so code-defined defaults remain live and `EvalScorerStudio` can distinguish default vs. overridden parameters; resolved parameter values are recorded in `EvalScorerResult.details.config` for historical run traceability.
 - `EvalScorerResult.checks` carries per-rule outcomes across SSE streams, tRPC responses, and JSON-backed stores.
 - All descriptor fields (including parameter defaults, notes, and any opt-in `source` excerpt) are exposed to authorized Evaluation Lab clients and must never contain secrets.
+
+**Amended 2027-01-01 (#546):** The author-supplied `source` excerpt is gone, because both demo excerpts had drifted from the code they described. `loadScorerDir` (`@pelen/kit/eval/fs`) now reads the real file that the server imports, the host opts in with `exposeSource`, and descriptors carry only the file name and hash. Built-in scorers show code that `scripts/build-scorer-sources.mjs` extracts, with a drift check. Functions are still never serialized, and no route accepts code.

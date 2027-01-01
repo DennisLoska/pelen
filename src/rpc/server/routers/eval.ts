@@ -14,6 +14,7 @@ import {
   EvalRunIdInputSchema,
   EvalScorerIdInputSchema,
   EvalScorerPreviewInputSchema,
+  EvalScorerSourceInputSchema,
   EvalScorerSpecSchema,
   EvalStartRunInputSchema,
   EvalSubmitReviewInputSchema,
@@ -40,6 +41,7 @@ export type EvalTrpcAction =
   | "deleteScorer"
   | "previewScorer"
   | "listCustomScorers"
+  | "getScorerSource"
   | "listTargets"
   | "listRuns"
   | "getRun"
@@ -343,6 +345,12 @@ export function createEvalTrpcRouter<
     listCustomScorers: t.procedure.query(({ ctx }) =>
       invoke(ctx, "listCustomScorers", () => opts.engine.listCustomScorers()),
     ),
+
+    getScorerSource: t.procedure
+      .input(EvalScorerSourceInputSchema)
+      .query(({ ctx, input }) =>
+        invoke(ctx, "getScorerSource", () => opts.engine.getScorerSource(input.key)),
+      ),
 
     listTargets: t.procedure.query(({ ctx }) =>
       invoke(ctx, "listTargets", () => opts.engine.listTargets()),

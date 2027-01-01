@@ -1,15 +1,15 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../../demo/server/db/database.ts";
 import { createSqliteEvalStore } from "../../demo/server/db/pelen-stores.ts";
-import { createPelenlothScorerRegistry } from "../../demo/server/eval/custom-scorers.ts";
-import { seedEvalWorkspace } from "../../demo/server/eval/setup.ts";
-import type { EvalScorerSpec } from "@pelen/kit/eval";
-import { createEvalEngine, memoryEvalStore, type EvalStore } from "@pelen/kit/eval/server";
+import { createPelenlothScorerRegistry, seedEvalWorkspace } from "../../demo/server/eval/setup.ts";
+import { scorerSourceKey, type EvalScorerSpec } from "@pelen/kit/eval";
+import { createEvalEngine, createFunctionTarget, memoryEvalStore, type EvalStore } from "@pelen/kit/eval/server";
 
-const engineFor = (store: EvalStore) => createEvalEngine({ store, scorerRegistry: createPelenlothScorerRegistry() });
+const scorerRegistry = await createPelenlothScorerRegistry();
+const engineFor = (store: EvalStore) => createEvalEngine({ store, scorerRegistry });
 const spec = (customId: string, config: Record<string, unknown> = {}): EvalScorerSpec => ({
   id: "tuned",
   name: "Tuned",
@@ -344,5 +344,36 @@ describe("persistence", () => {
         "pelenloth-output-schema",
       ]);
     });
+  });
+
+  it("seeds datasets from files and shows the code of every scorer", async () => {
+    const store = memoryEvalStore();
+    const engine = createEvalEngine({
+      store,
+      scorerRegistry,
+      targets: [createFunctionTarget({ id: "pelenloth-magic-capture", name: "Capture", modalities: ["text"], execute: async () => ({ text: "x", json: { tasks: [] } }) })],
+    });
+    await seedEvalWorkspace(engine, { provider: "a", model: "b" });
+
+    const datasets = await engine.listDatasets();
+    expect(datasets.map(({ name, caseCount, metadata }) => [name, caseCount, metadata])).toEqual([
+      ["Guardrails & Prompt-Injection Safety", 4, { targetId: "pelenloth-safety-agent" }],
+      ["Task Magic Capture & Triage", 6, { targetId: "pelenloth-magic-capture" }],
+    ]);
+    const specs = await engine.listScorers();
+    expect(specs).toHaveLength(8);
+    expect(specs.map((item) => item.id)).toEqual(expect.arrayContaining([...datasets[0]!.scorerIds!]));
+
+    for (const item of specs) {
+      const key = scorerSourceKey(item, engine.listCustomScorers());
+      const source = await engine.getScorerSource(key!);
+      expect(source.code.length, item.id).toBeGreaterThan(0);
+      if (source.origin === "app") {
+        const file = new URL(`../../demo/server/eval/scorers/${source.filename}`, import.meta.url);
+        expect(Buffer.from(source.code).equals(readFileSync(file)), item.id).toBe(true);
+      }
+    }
+    const [run] = await engine.listRuns();
+    expect(Object.keys(run!.scorerVersions!).sort()).toEqual(specs.map((item) => item.id).sort());
   });
 });

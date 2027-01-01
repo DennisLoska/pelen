@@ -1,3 +1,4 @@
+import type { EvalScorerSourceInfo } from "./scorer-source.js";
 import type { EvalScorerSpec } from "./types.js";
 
 const MAX_STRING_LENGTH = 2_000;
@@ -125,13 +126,8 @@ export interface EvalCustomScorerDescriptor {
   parameters: readonly EvalScorerParameter[];
   /** Author notes about how the Custom Scorer grades. */
   notes?: string;
-  /** Source excerpt supplied by the author; never derived from the scorer function. */
-  source?: {
-    /** Excerpt text. */
-    code: string;
-    /** Language identifier for highlighting, such as `"ts"`. */
-    language?: string;
-  };
+  /** File, hash and origin of the scorer's source when the host exposes it; read the code with {@link EvalClient.getScorerSource}. */
+  source?: EvalScorerSourceInfo;
   /** Sample inputs for the scorer preview. */
   example?: {
     /** Sample case prompt. */

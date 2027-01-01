@@ -4,6 +4,7 @@ import {
   computeRunMetrics,
   findCustomScorer,
   parseEvalDatasetJsonl,
+  scorerSourceKey,
   serializeEvalDatasetJsonl,
   type CompareRunsOptions,
   type EvalBaselineComparison,
@@ -21,6 +22,7 @@ import {
   type EvalRunDetail,
   type EvalScorerPreviewRequest,
   type EvalScorerPreviewResult,
+  type EvalScorerSource,
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
@@ -254,6 +256,12 @@ export interface EvalEngine {
   ): Promise<EvalScorerPreviewResult>;
   /** Returns copies of the descriptors of every registered Custom Scorer; empty when the registry cannot list them. */
   listCustomScorers(): EvalCustomScorerDescriptor[];
+  /**
+   * Resolves to the source code of the scorer registered under `key` (see {@link scorerSourceKey}).
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the key is unknown or its source is not exposed.
+   */
+  getScorerSource(key: string): Promise<EvalScorerSource>;
 
   /**
    * Returns copies of the descriptors of every registered Eval Target.
@@ -470,6 +478,57 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
     }
   }
 
+  async function scorerVersions(
+    specs: readonly EvalScorerSpec[],
+  ): Promise<Record<string, string>> {
+    const descriptors = scorerRegistry.listCustom?.() ?? [];
+    const versions = await Promise.all(
+      specs.map(async (spec): Promise<[string, string][]> => {
+        const key = scorerSourceKey(spec, descriptors);
+        const source = key === undefined ? undefined : await scorerRegistry.getSource?.(key);
+        return source === undefined ? [] : [[spec.id, source.sha256]];
+      }),
+    );
+    return Object.fromEntries(versions.flat());
+  }
+
+  /** Scorers that were deleted or no longer expose source cannot be compared, so they are left out. */
+  async function changedScorerIds(run: EvalRun): Promise<string[]> {
+    const then = run.scorerVersions;
+    if (then === undefined) {
+      return [];
+    }
+    const specs = (await store.listScorers()).filter((spec) => Object.hasOwn(then, spec.id));
+    const now = await scorerVersions(specs);
+    return Object.keys(now).filter((id) => now[id] !== then[id]);
+  }
+
+  async function resolveRunScorers(
+    request: EvalStartRunRequest,
+    dataset: EvalDataset,
+  ): Promise<EvalScorerSpec[]> {
+    const ids = request.scorerIds ?? dataset.scorerIds;
+    if (ids === undefined) {
+      return (await store.listScorers()).filter((spec) => spec.enabled);
+    }
+    const specs: EvalScorerSpec[] = [];
+    for (const id of ids) {
+      const spec = await store.getScorer(id);
+      if (spec === null) {
+        throw new EvalEngineError({
+          code: "not_found",
+          status: 404,
+          message: `Scorer "${id}" not found.`,
+        });
+      }
+      // Only a request can run a disabled scorer: a dataset's list is a default, not a choice for this run.
+      if (request.scorerIds !== undefined || spec.enabled) {
+        specs.push(spec);
+      }
+    }
+    return specs;
+  }
+
   async function abortActiveRun(active: ActiveRunState, reason: string): Promise<void> {
     active.cancelled = true;
     active.finalized = true;
@@ -505,6 +564,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
         revision: 1,
         caseCount: 0,
         ...(validated.tags !== undefined ? { tags: [...validated.tags] } : {}),
+        ...(validated.scorerIds?.length ? { scorerIds: [...validated.scorerIds] } : {}),
         ...(validated.metadata !== undefined ? { metadata: structuredClone(validated.metadata) } : {}),
         baselineRunId: null,
         createdAt: now,
@@ -530,6 +590,11 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
             : {}),
           updatedAt: new Date().toISOString(),
         };
+        if (validated.scorerIds?.length === 0) {
+          delete updated.scorerIds;
+        } else if (validated.scorerIds !== undefined) {
+          updated.scorerIds = [...validated.scorerIds];
+        }
         return store.saveDataset(updated);
       });
     },
@@ -790,6 +855,18 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
 
     listCustomScorers,
 
+    async getScorerSource(key: string): Promise<EvalScorerSource> {
+      const source = await scorerRegistry.getSource?.(key);
+      if (source === undefined) {
+        throw new EvalEngineError({
+          code: "not_found",
+          status: 404,
+          message: `No source is available for scorer "${key}".`,
+        });
+      }
+      return { ...source };
+    },
+
     listTargets(): EvalTargetDescriptor[] {
       return Array.from(targetsById.values(), (target) => structuredClone(target.descriptor));
     },
@@ -813,11 +890,13 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
         store.listHumanReviews(runId),
       ]);
       const concordance = computeConcordance(results, reviews);
+      const changed = await changedScorerIds(run);
       return {
         run,
         results,
         reviews,
         concordance,
+        ...(changed.length > 0 ? { changedScorerIds: changed } : {}),
       };
     },
 
@@ -844,26 +923,9 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
           });
         }
 
-        let resolvedScorers: EvalScorerSpec[];
-        if (request.scorerIds !== undefined) {
-          resolvedScorers = [];
-          for (const scorerId of request.scorerIds) {
-            const spec = await store.getScorer(scorerId);
-            if (spec === null) {
-              throw new EvalEngineError({
-                code: "not_found",
-                status: 404,
-                message: `Scorer "${scorerId}" not found.`,
-              });
-            }
-            resolvedScorers.push(spec);
-          }
-        } else {
-          const allScorers = await store.listScorers();
-          resolvedScorers = allScorers.filter((s) => s.enabled);
-        }
-
+        const resolvedScorers = await resolveRunScorers(request, dataset);
         assertCustomConfig(resolvedScorers);
+        const versions = await scorerVersions(resolvedScorers);
 
         const rawConfig = request.config ?? {};
         const config: EvalRunConfig = {
@@ -897,6 +959,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
           datasetRevision: dataset.revision,
           targetId: target.descriptor.id,
           scorerIds: resolvedScorers.map((s) => s.id),
+          ...(Object.keys(versions).length > 0 ? { scorerVersions: versions } : {}),
           status: "running",
           config,
           ...(request.label !== undefined ? { label: request.label } : {}),

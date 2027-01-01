@@ -11,6 +11,7 @@ import {
 import type { EvalCaseDraft, EvalModality, EvalScorerSpec } from "../index.js";
 import type { EvalEngine } from "./engine.js";
 import { EvalEngineError } from "./errors.js";
+import { redactEvalSecrets } from "./secrets.js";
 import {
   isRecord,
   MESSAGE_ROLES,
@@ -25,19 +26,6 @@ const DEFAULT_MAX_CASES_PER_CALL = 25;
 const DEFAULT_INSPECT_LIMIT = 20;
 const MAX_INSPECT_LIMIT = 100;
 const MAX_EXCERPT_LENGTH = 500;
-
-const SECRET_PATTERNS: readonly [RegExp, string][] = [
-  [/\bsk-ant-[A-Za-z0-9_-]{8,}/g, "[REDACTED]"],
-  [/\bsk-(?:proj-|svcacct-|live-|test-)?[A-Za-z0-9_-]{12,}/g, "[REDACTED]"],
-  [/\bgh[pousr]_[A-Za-z0-9]{16,}/g, "[REDACTED]"],
-  [/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]"],
-  [/\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g, "[REDACTED]"],
-  [/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]"],
-  [
-    /\b((?:api[_-]?key|access[_-]?token|secret[_-]?key|password)\s*[:=]\s*["']?)[^\s"',;]{8,}(["']?)/gi,
-    "$1[REDACTED]$2",
-  ],
-];
 
 const DEFAULT_COPILOT_SYSTEM_PROMPT = `You are the Pelen Eval Copilot, an AI evaluation engineering assistant.
 Your responsibilities:
@@ -129,28 +117,6 @@ function fail(
     ok: false,
     issues: [{ message, ...(path !== undefined ? { path } : {}) }],
   };
-}
-
-/**
- * Redacts API keys, Bearer tokens, JWTs and common credential assignments from text before it reaches an AI Copilot.
- *
- * @param text - Text that may contain secrets, such as a target output excerpt.
- * @returns The text with Anthropic, OpenAI, GitHub and AWS keys, JWTs, Bearer tokens and `api_key=`-style values replaced by `[REDACTED]`.
- * @remarks Pattern-based and best-effort: it never replaces keeping secrets out of datasets and outputs.
- * @example
- * ```ts
- * import { redactEvalSecrets } from "@pelen/kit/eval/server";
- *
- * const safe = redactEvalSecrets("curl -H 'Authorization: Bearer abc.def.ghi.jkl'");
- * // "curl -H 'Authorization: Bearer [REDACTED]'"
- * ```
- */
-export function redactEvalSecrets(text: string): string {
-  let sanitized = text;
-  for (const [pattern, replacement] of SECRET_PATTERNS) {
-    sanitized = sanitized.replace(pattern, replacement);
-  }
-  return sanitized;
 }
 
 function buildOutputExcerpt(
@@ -506,6 +472,7 @@ export function createEvalCopilotTools(
     async execute() {
       const customScorers = engine.listCustomScorers().map((descriptor) => {
         const compact = { ...descriptor };
+        // File names and hashes do not help the model.
         delete compact.source;
         return compact;
       });

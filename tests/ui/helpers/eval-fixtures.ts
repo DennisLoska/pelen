@@ -416,6 +416,14 @@ export function mockEvalClient(
     saveScorer: vi.fn(async (scorer: EvalScorerSpec) => scorer),
     deleteScorer: vi.fn(async () => undefined),
     previewScorer: vi.fn(async () => ({ result: leakedPromptResult().scorerResults[0]! })),
+    getScorerSource: vi.fn(async (key: string) => ({
+      key,
+      filename: `${key}.ts`,
+      language: "ts" as const,
+      code: `// source of ${key}\n`,
+      sha256: "a".repeat(64),
+      origin: "app" as const,
+    })),
     listTargets: vi.fn(async () => promptTargets()),
     listRuns: vi.fn(async (datasetId?: string) =>
       runs.filter((run) => !datasetId || run.datasetId === datasetId),

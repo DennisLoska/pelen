@@ -33,6 +33,8 @@ import {
   type EvalScorerPreviewRequest,
   type EvalScorerResult,
   type EvalScorerRule,
+  type EvalScorerSource,
+  type EvalScorerSourceInfo,
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
@@ -79,6 +81,7 @@ const externalIdSchema = z.string().trim().min(1).max(MAX_EXTERNAL_ID_LEN);
 const isoTimestampSchema = z.string().min(1).max(MAX_TIMESTAMP_LEN);
 const tagsArraySchema = z.array(z.string().min(1).max(MAX_TAG_LEN)).max(MAX_TAGS);
 const metadataRecordSchema = z.record(z.string().max(MAX_EXTERNAL_ID_LEN), z.unknown());
+const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const unitScoreSchema = z.number().finite().min(0).max(1);
 
 const safeArtifactUrlSchema = z
@@ -277,6 +280,7 @@ export const EvalDatasetInputSchema = z.object({
   name: z.string().trim().min(1).max(MAX_SHORT_TEXT_LEN),
   description: z.string().max(MAX_DESCRIPTION_LEN).optional(),
   tags: tagsArraySchema.optional(),
+  scorerIds: z.array(EvalIdSchema).max(MAX_SCORERS).optional(),
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalDatasetInput>;
 
@@ -291,6 +295,7 @@ export const EvalDatasetSchema = z.object({
   revision: z.number().int().nonnegative(),
   caseCount: z.number().int().nonnegative().optional(),
   tags: tagsArraySchema.optional(),
+  scorerIds: z.array(EvalIdSchema).max(MAX_SCORERS).optional(),
   metadata: metadataRecordSchema.optional(),
   baselineRunId: EvalIdSchema.nullable().optional(),
   createdAt: isoTimestampSchema,
@@ -431,6 +436,20 @@ export const EvalScorerRuleSchema = z.object({
   required: z.boolean(),
 }) satisfies z.ZodType<EvalScorerRule>;
 
+/** Zod v4 schema for an {@link EvalScorerSourceInfo}. */
+export const EvalScorerSourceInfoSchema = z.object({
+  key: z.string().min(1).max(MAX_EXTERNAL_ID_LEN),
+  filename: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+  language: z.enum(["ts", "js"]),
+  sha256: sha256Schema,
+  origin: z.enum(["app", "builtin"]),
+}) satisfies z.ZodType<EvalScorerSourceInfo>;
+
+/** Zod v4 schema for an {@link EvalScorerSource}. */
+export const EvalScorerSourceSchema = EvalScorerSourceInfoSchema.extend({
+  code: z.string(),
+}) satisfies z.ZodType<EvalScorerSource>;
+
 /** Zod v4 schema for an {@link EvalCustomScorerDescriptor}. */
 export const EvalCustomScorerDescriptorSchema = z.object({
   id: z.string().min(1).max(MAX_EXTERNAL_ID_LEN),
@@ -439,12 +458,7 @@ export const EvalCustomScorerDescriptorSchema = z.object({
   rules: z.array(EvalScorerRuleSchema).max(MAX_LIST_ITEMS),
   parameters: z.array(EvalScorerParameterSchema).max(MAX_LIST_ITEMS),
   notes: z.string().max(MAX_DESCRIPTION_LEN).optional(),
-  source: z
-    .object({
-      code: z.string().min(1).max(MAX_TEXT_LEN),
-      language: z.string().min(1).max(MAX_SHORT_TEXT_LEN).optional(),
-    })
-    .optional(),
+  source: EvalScorerSourceInfoSchema.optional(),
   example: z
     .object({
       prompt: z.string().max(MAX_TEXT_LEN).optional(),
@@ -598,6 +612,7 @@ export const EvalRunSchema = z.object({
   datasetRevision: z.number().int().nonnegative(),
   targetId: EvalIdSchema,
   scorerIds: z.array(EvalIdSchema).max(MAX_SCORERS),
+  scorerVersions: z.record(EvalIdSchema, sha256Schema).optional(),
   status: EvalRunStatusSchema,
   config: EvalRunConfigSchema,
   metrics: EvalRunMetricsSchema.optional(),
@@ -760,6 +775,11 @@ export const EvalIngestInputSchema = z.object({
 /** Zod v4 input schema for procedures addressing one Eval Scorer by `scorerId`. */
 export const EvalScorerIdInputSchema = z.object({
   scorerId: EvalIdSchema,
+});
+
+/** Zod v4 input schema for reading the source of one scorer by registry `key`. */
+export const EvalScorerSourceInputSchema = z.object({
+  key: z.string().min(1).max(MAX_EXTERNAL_ID_LEN),
 });
 
 /** Zod v4 input schema for previewing an Eval Scorer against a case draft and target output. */

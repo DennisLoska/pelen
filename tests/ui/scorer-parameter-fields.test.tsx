@@ -160,8 +160,7 @@ describe("omitConfigKeys", () => {
 });
 
 describe("ScorerInspector", () => {
-  it("explains rules, notes and the collapsed source excerpt", async () => {
-    const user = userEvent.setup();
+  it("explains rules and notes", async () => {
     const { container } = render(() => (
       <ScorerInspector
         descriptor={{
@@ -170,7 +169,6 @@ describe("ScorerInspector", () => {
             { key: "a", label: "Has tasks", weight: 3, required: true, description: "At least one." },
             { key: "b", label: "Clear titles", weight: 1, required: false },
           ],
-          source: { code: "const hidden = 1;", language: "ts" },
         }}
       />
     ));
@@ -180,9 +178,6 @@ describe("ScorerInspector", () => {
     expect(rows[1]).toHaveTextContent(/Clear titles.*25%/);
     expect(region).toHaveTextContent("Rules are defined in your server code. Parameters below can be changed here.");
     expect(region).toHaveTextContent("Written by QA.");
-    expect(region).not.toHaveTextContent("const hidden");
-    await user.click(within(region).getByRole("button", { name: "Source excerpt (provided by the author)" }));
-    expect(region).toHaveTextContent("const hidden = 1;");
     expect(await axe(container)).toHaveNoViolations();
   });
 

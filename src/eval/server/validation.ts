@@ -234,11 +234,13 @@ export function validateDatasetInput(body: unknown): EvalDatasetInput {
   const name = assertNonEmptyString(body.name, "name");
   assertOptionalString(body.description, "description");
   assertOptionalStringArray(body.tags, "tags");
+  assertOptionalStringArray(body.scorerIds, "scorerIds");
   assertOptionalRecord(body.metadata, "metadata");
   return {
     name,
     ...(body.description !== undefined ? { description: body.description as string } : {}),
     ...(body.tags !== undefined ? { tags: [...(body.tags as string[])] } : {}),
+    ...(body.scorerIds !== undefined ? { scorerIds: [...(body.scorerIds as string[])] } : {}),
     ...(body.metadata !== undefined
       ? { metadata: structuredClone(body.metadata as Record<string, unknown>) }
       : {}),
@@ -252,11 +254,13 @@ export function validateDatasetPatch(body: unknown): Partial<EvalDatasetInput> {
   const name = assertOptionalNonEmptyString(body.name, "name");
   assertOptionalString(body.description, "description");
   assertOptionalStringArray(body.tags, "tags");
+  assertOptionalStringArray(body.scorerIds, "scorerIds");
   assertOptionalRecord(body.metadata, "metadata");
   return {
     ...(name !== undefined ? { name } : {}),
     ...(body.description !== undefined ? { description: body.description as string } : {}),
     ...(body.tags !== undefined ? { tags: [...(body.tags as string[])] } : {}),
+    ...(body.scorerIds !== undefined ? { scorerIds: [...(body.scorerIds as string[])] } : {}),
     ...(body.metadata !== undefined
       ? { metadata: structuredClone(body.metadata as Record<string, unknown>) }
       : {}),
