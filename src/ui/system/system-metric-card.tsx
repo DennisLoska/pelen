@@ -79,6 +79,7 @@ interface MetricReading {
   caption: JSX.Element;
   subtitle?: string;
   badge?: string;
+  badgeClass?: string;
 }
 
 interface MetricDefinition {
@@ -348,7 +349,9 @@ function DiskDetails(props: { snapshot: SystemSnapshot }): JSX.Element {
   );
 }
 
-const temperature = (value: number | undefined) => (value === undefined ? {} : { badge: formatTempC(value) });
+/** A changing temperature reserves its width so the card header does not jitter. */
+const temperature = (value: number | undefined) =>
+  value === undefined ? {} : { badge: formatTempC(value), badgeClass: "min-w-[5.5ch] text-right" };
 
 const METRICS: Record<SystemMetric, MetricDefinition> = {
   cpu: {
@@ -488,7 +491,7 @@ export function SystemMetricCard(props: SystemMetricCardProps): JSX.Element {
               variant={tone() === "critical" ? "destructive" : tone() === "warning" ? "warning" : "secondary"}
               class="shrink-0 font-mono tabular-nums"
             >
-              <span data-slot="badge" class="inline-block min-w-[5.5ch] text-right">{badge()}</span>
+              <span data-slot="badge" class={cn("inline-block", reading()?.badgeClass)}>{badge()}</span>
             </Badge>
           )}
         </Show>

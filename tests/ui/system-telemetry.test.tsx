@@ -565,6 +565,9 @@ describe("Hardware Telemetry UI Components", () => {
 
     expect(container.querySelector('[data-slot="headline"]')?.textContent).toBe("80.0%");
     expect(container.querySelector('[data-slot="caption"]')?.textContent).toBe("/data");
+    // The mount count is a compact chip; only temperatures reserve a fixed width.
+    expect(container.querySelector('[data-slot="badge"]')?.textContent).toBe(String(first.disks.length));
+    expect(container.querySelector('[data-slot="badge"]')).not.toHaveClass("min-w-[5.5ch]");
     expect(container.querySelector("section")).toHaveAttribute("data-tone", "warning");
     // Busy first sample sits high in the chart, idle second sample on the baseline.
     const [busy, idle] = container
