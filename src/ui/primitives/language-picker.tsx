@@ -1139,7 +1139,7 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
         {renderTriggerBody(sheetOpen)}
       </SheetTrigger>
       <SheetContent side="bottom">
-        <SheetTitle class="mb-3">{title()}</SheetTitle>
+        <SheetTitle>{title()}</SheetTitle>
         <LanguageListPanel
           idPrefix={`${uid}-sheet`}
           languages={dedupedLanguages}

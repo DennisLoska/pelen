@@ -337,7 +337,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
   );
 
   const renderDrawerContent = (allowDefaultFooter: boolean) => (
-    <SheetContent side="left" class="p-0">
+    <SheetContent side="left" class="gap-0 p-0">
       <SheetTitle class="sr-only">{ui.messages().shell.navigation}</SheetTitle>
       <Show when={drawerOpen()}>
         <div class="flex-1 overflow-y-auto px-2 pb-3 pt-14">

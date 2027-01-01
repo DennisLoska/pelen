@@ -63,7 +63,7 @@ export function InstallTabs(props: InstallTabsProps): JSX.Element {
       class={cn("overflow-hidden rounded-xl border border-border bg-surface", props.class)}
     >
       <div class="flex items-center justify-between gap-2 border-b border-border bg-muted/40 pr-1.5">
-        <TabsList class="h-10 gap-0 rounded-none border-0 bg-transparent p-0 px-1">
+        <TabsList class="h-10 self-center gap-0 rounded-none border-0 bg-transparent p-0 px-1">
           <For each={PACKAGE_MANAGERS}>
             {(pm) => (
               <TabsTrigger value={pm} touchTarget="compact" class="h-8 px-3 font-mono text-xs">

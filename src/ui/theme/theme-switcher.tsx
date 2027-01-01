@@ -217,7 +217,7 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
         {renderIcon()}
       </SheetTrigger>
       <SheetContent side="bottom">
-        <SheetTitle class="mb-3">{ui.messages().theme.theme}</SheetTitle>
+        <SheetTitle>{ui.messages().theme.theme}</SheetTitle>
         <div class="max-h-[60vh] overflow-y-auto pr-0.5">
           <ThemeRadioGroup
             preference={theme.preference}

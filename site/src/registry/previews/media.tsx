@@ -181,25 +181,15 @@ function AssetGridPreview() {
 
 function VideoPlayerPreview() {
   return (
-    <div class="flex w-full max-w-xl flex-col gap-3">
-      <VideoPlayer
-        class="w-full"
-        src={assetUrl("media/demo-clip.mp4")}
-        poster={assetUrl("media/demo-poster.webp")}
-        fps={24}
-        durationSec={5}
-        downloadName="autumn-forest.mp4"
-        muted
-      />
-      <AudioPlayer
-        class="w-full"
-        src={assetUrl("media/demo-audio.mp3")}
-        title="Anchor of the Soul"
-        subtitle="Paired soundtrack · 112 kbps"
-        durationSec={12}
-        downloadName="anchor-of-the-soul.mp3"
-      />
-    </div>
+    <VideoPlayer
+      class="w-full max-w-xl"
+      src={assetUrl("media/demo-clip.mp4")}
+      poster={assetUrl("media/demo-poster.webp")}
+      fps={24}
+      durationSec={5}
+      downloadName="autumn-forest.mp4"
+      muted
+    />
   );
 }
 

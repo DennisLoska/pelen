@@ -88,6 +88,8 @@ const NEW_ICON_NAMES = [
   "IconFilter",
   "IconSliders",
   "IconMoreVertical",
+  "IconBrain",
+  "IconCoins",
 ] as const;
 
 const iconExports = icons as unknown as Record<string, unknown>;
@@ -98,7 +100,7 @@ const getCatalog = (): readonly IconMetaLike[] | undefined => {
   return Array.isArray(value) ? (value as readonly IconMetaLike[]) : undefined;
 };
 
-describe("original 68-icon geometric library", () => {
+describe("original 70-icon geometric library", () => {
   describe("exports and backwards compatibility", () => {
     it("exports ICON_CATALOG and createIcon from src/ui/icons.js and re-exports them from src/ui/index.js", () => {
       expect(Array.isArray(iconExports.ICON_CATALOG)).toBe(true);
@@ -131,10 +133,10 @@ describe("original 68-icon geometric library", () => {
   });
 
   describe("ICON_CATALOG metadata and uniqueness", () => {
-    it("contains exactly 68 unique icons across all 7 categories with valid non-empty tags", () => {
+    it("contains exactly 70 unique icons across all 7 categories with valid non-empty tags", () => {
       const catalog = getCatalog();
       expect(catalog).toBeDefined();
-      expect(catalog).toHaveLength(68);
+      expect(catalog).toHaveLength(70);
 
       const seenNames = new Set<string>();
       const seenComponents = new Set<IconComponent>();
@@ -267,7 +269,7 @@ describe("original 68-icon geometric library", () => {
     it("renders every icon in ICON_CATALOG with the accessible 24x24 geometric SVG contract", () => {
       const catalog = getCatalog();
       expect(catalog).toBeDefined();
-      expect(catalog!.length).toBe(68);
+      expect(catalog!.length).toBe(70);
 
       for (const meta of catalog!) {
         const Icon = meta.component;

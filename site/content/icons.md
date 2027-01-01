@@ -1,6 +1,6 @@
 # Icons
 
-`@pelen/kit/ui` includes 68 geometric icons on a 24x24 SVG grid with zero external icon dependencies. Every icon is tree-shakeable and inherits `currentColor`.
+`@pelen/kit/ui` includes 70 geometric icons on a 24x24 SVG grid with zero external icon dependencies. Every icon is tree-shakeable and inherits `currentColor`.
 
 ## Usage
 

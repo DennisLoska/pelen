@@ -91,7 +91,7 @@ export function StarterShowcase(props: StarterShowcaseProps): JSX.Element {
     <div class={cn("min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-sm", props.class)}>
       <Tabs defaultValue="settings" class="gap-0">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/70 px-3 py-2">
-          <TabsList class="min-w-0 max-w-full flex-wrap h-auto gap-1 rounded-none bg-transparent p-0">
+          <TabsList class="min-w-0 max-w-full self-center flex-wrap h-auto gap-1 rounded-none bg-transparent p-0">
             <For each={VIEWS}>
               {(view) => (
                 <TabsTrigger value={view.id} class="min-h-8 gap-1.5 px-2.5 text-xs">

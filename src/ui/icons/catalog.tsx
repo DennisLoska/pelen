@@ -37,7 +37,7 @@ const icon = (
   component: Component<IconProps>,
 ): IconMeta => ({ name, category, tags, component });
 
-/** Complete catalog of all 68 original geometric icons shipped by `@pelen/kit/ui`. */
+/** Complete catalog of all 70 original geometric icons shipped by `@pelen/kit/ui`. */
 export const ICON_CATALOG: readonly IconMeta[] = [
   // Navigation (12)
   icon("IconMenu", "navigation", ["menu", "hamburger", "navigation", "sidebar", "bars"], nav.IconMenu),
@@ -53,7 +53,7 @@ export const ICON_CATALOG: readonly IconMeta[] = [
   icon("IconPanelLeftOpen", "navigation", ["panel", "sidebar", "expand", "open", "layout"], nav.IconPanelLeftOpen),
   icon("IconExternalLink", "navigation", ["external", "link", "open", "new-tab", "outbound"], nav.IconExternalLink),
 
-  // Chat (8)
+  // Chat (9)
   icon("IconMessage", "chat", ["message", "chat", "bubble", "conversation", "thread"], chat.IconMessage),
   icon("IconPaperclip", "chat", ["paperclip", "attach", "attachment", "file", "upload"], chat.IconPaperclip),
   icon("IconMic", "chat", ["mic", "microphone", "voice", "record", "speech"], chat.IconMic),
@@ -62,6 +62,7 @@ export const ICON_CATALOG: readonly IconMeta[] = [
   icon("IconBot", "chat", ["bot", "robot", "ai", "agent", "assistant"], chat.IconBot),
   icon("IconUser", "chat", ["user", "person", "profile", "account", "human"], chat.IconUser),
   icon("IconPin", "chat", ["pin", "sticky", "bookmark", "attach", "anchor"], chat.IconPin),
+  icon("IconBrain", "chat", ["brain", "llm", "model", "reasoning", "thinking"], chat.IconBrain),
 
   // Media (11)
   icon("IconAudio", "media", ["audio", "waveform", "sound", "equalizer", "music"], media.IconAudio),
@@ -102,7 +103,7 @@ export const ICON_CATALOG: readonly IconMeta[] = [
   icon("IconMoreVertical", "actions", ["more", "kebab", "overflow", "options", "menu"], actions.IconMoreVertical),
   icon("IconGrip", "actions", ["grip", "drag", "handle", "reorder", "move"], actions.IconGrip),
 
-  // Status (8)
+  // Status (9)
   icon("IconCheck", "status", ["check", "done", "success", "complete", "selected"], status.IconCheck),
   icon("IconAlert", "status", ["alert", "warning", "error", "caution", "triangle"], status.IconAlert),
   icon("IconShield", "status", ["shield", "security", "safe", "protect", "verified"], status.IconShield),
@@ -111,6 +112,7 @@ export const ICON_CATALOG: readonly IconMeta[] = [
   icon("IconLock", "status", ["lock", "private", "secure", "key", "auth"], status.IconLock),
   icon("IconEye", "status", ["eye", "view", "preview", "visible", "inspect"], status.IconEye),
   icon("IconBell", "status", ["bell", "notification", "alert", "reminder"], status.IconBell),
+  icon("IconCoins", "status", ["coins", "cost", "price", "usage", "budget"], status.IconCoins),
 
   // Code (7)
   icon("IconCode", "code", ["code", "brackets", "syntax", "snippet", "source"], code.IconCode),

@@ -98,7 +98,7 @@ function Actions() {
     <div class="flex flex-wrap gap-2">
       <Button>Save changes</Button>
       <Button variant="outline">Cancel</Button>
-      <Button variant="destructive" size="sm">Delete</Button>
+      <Button variant="destructive">Delete</Button>
       <Button loading>Saving…</Button>
     </div>
   );
@@ -349,7 +349,7 @@ function DocumentFileDropzone() {
 
 function InstallTabs() {
   return (
-    <Tabs defaultValue="npm">
+    <Tabs defaultValue="npm" class="w-full max-w-xs">
       <TabsList>
         <TabsTrigger value="npm">npm</TabsTrigger>
         <TabsTrigger value="bun">bun</TabsTrigger>
@@ -362,7 +362,7 @@ function InstallTabs() {
 
 function RouteDetails() {
   return (
-    <Collapsible defaultOpen class="w-full max-w-sm rounded-lg border border-border bg-card">
+    <Collapsible defaultOpen class="w-full max-w-sm self-start rounded-lg border border-border bg-card">
       <CollapsibleTrigger class="group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-accent/60">
         <span>Fallback ladder</span>
         <IconChevronRight
@@ -456,6 +456,9 @@ function FiltersDrawer() {
       <SheetContent side="right">
         <PreviewPortalTheme>
           <SheetTitle>Filters</SheetTitle>
+          <Checkbox label="Vision" defaultChecked />
+          <Checkbox label="Tool calls" defaultChecked />
+          <Checkbox label="JSON output" />
           <SheetClose class={buttonVariants()}>Done</SheetClose>
         </PreviewPortalTheme>
       </SheetContent>

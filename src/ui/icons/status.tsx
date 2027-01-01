@@ -60,3 +60,16 @@ export const IconBell = createIcon("IconBell", () => (
     <path d="M9.75 19.25a2.4 2.4 0 0 0 4.5 0" />
   </>
 ));
+
+/** Geometric stacked coins icon for cost and budgets. */
+export const IconCoins = createIcon("IconCoins", () => (
+  <>
+    <ellipse cx="9" cy="6" rx="5.5" ry="2.5" />
+    <path d="M3.5 6v8c0 1.1 1.5 2 3.75 2.35" />
+    <path d="M3.5 10c0 1.1 1.5 2 3.75 2.35" />
+    <path d="M14.5 6v3" />
+    <ellipse cx="15" cy="12" rx="5.5" ry="2.5" />
+    <path d="M9.5 12v6c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5v-6" />
+    <path d="M9.5 15c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5" />
+  </>
+));

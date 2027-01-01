@@ -20,7 +20,7 @@ The package publishes 19 Entry Points: 15 Web-standard Core entries (including `
 | `@pelen/kit/eval` / `@pelen/kit/eval/server` | Web Core (browser & server) | Multimodal evaluation datasets, 15 deterministic/technical/LLM-judge scorers, Hard-Fail Invariant, live Eval Protocol SSE, baseline comparison, Human Review concordance, and AI Curation Copilot. |
 | `@pelen/kit/eval/fs` | Host (Node, Bun, Deno) | JSON-on-disk `fileEvalStore({ dir })`. |
 | `@pelen/kit/rpc` / `@pelen/kit/rpc/server` | Web Core (browser & server) | Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, `zodChatTool`, `zodStructuredSchema`, and drop-in client adapters (including `trpcEvalClient`). |
-| `@pelen/kit/ui` | Web Core (SolidJS browser) | 80+ accessible components built on `@kobalte/core` and Tailwind v4, 68 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, `AiSettingsPanel`, and `EvalLab`. |
+| `@pelen/kit/ui` | Web Core (SolidJS browser) | 80+ accessible components built on `@kobalte/core` and Tailwind v4, 70 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, `AiSettingsPanel`, and `EvalLab`. |
 | `@pelen/kit/skills` | Web Core (anywhere) | Packaged agent skills (`PELEN_SKILLS`, `listSkills`, `getSkill`). |
 | `@pelen/kit/testing` | Web Core (Node, Bun, Deno, edge) | Framework-free test kit: Test Clock, Scripted Providers (`reply.*`/`fail.*`), `createTestRouter`, `expectRoutes`, seam fakes, and `runChatTurn`. No peer dependencies. |
 

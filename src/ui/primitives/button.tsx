@@ -85,8 +85,8 @@ export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement>
  *   return (
  *     <div class="flex flex-wrap gap-2">
  *       <Button onClick={() => console.log("saved")}>Save changes</Button>
- *       <Button variant="outline" size="sm">Cancel</Button>
- *       <Button variant="destructive" size="sm">Delete</Button>
+ *       <Button variant="outline">Cancel</Button>
+ *       <Button variant="destructive">Delete</Button>
  *       <Button loading>Saving…</Button>
  *     </div>
  *   );

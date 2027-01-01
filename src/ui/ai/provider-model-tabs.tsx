@@ -174,7 +174,7 @@ export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
       </Show>
       <Show when={tabIds().length > 0}>
         <Tabs value={activeProvider()} onChange={handleTabChange} class="gap-3">
-          <TabsList aria-label={props.tabsLabel} class="w-fit max-w-full">
+          <TabsList aria-label={props.tabsLabel}>
             <For each={tabIds()}>
               {(id) => {
                 const tab = () => tabById().get(id);
