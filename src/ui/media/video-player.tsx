@@ -17,8 +17,6 @@ import { usePelenUi } from "../i18n/index.js";
 import {
   IconAlert,
   IconCheck,
-  IconChevronLeft,
-  IconChevronRight,
   IconDownload,
   IconMaximize,
   IconPause,
@@ -30,12 +28,14 @@ import {
 import { formatMediaTime } from "./media-utils.js";
 
 const PLAYBACK_RATES = [0.5, 1, 1.25, 1.5, 2] as const;
-const DEFAULT_FPS = 24;
+const DEFAULT_SKIP_SECONDS = 10;
+const CONTROLS_IDLE_MS = 2500;
 const HAVE_METADATA = 1;
 const BLOB_SCHEME_RE = /^\s*blob:/i;
 const CONTROL_BUTTON_CLASS =
   "inline-flex shrink-0 min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary md:min-h-0 md:min-w-0 md:size-8";
 const SETTINGS_ROW_CLASS = "min-h-11 md:min-h-0 md:h-7";
+const SKIP_BUTTON_CLASS = cn(CONTROL_BUTTON_CLASS, "font-mono text-[11px] tabular-nums");
 
 /** Props for {@link VideoPlayer}. */
 export interface VideoPlayerProps {
@@ -47,8 +47,8 @@ export interface VideoPlayerProps {
   title?: string;
   /** Optional secondary subtitle shown beneath the hover title. */
   subtitle?: string;
-  /** Frame rate used by `-1 frame` / `+1 frame` controls inside the settings menu. @default 24 */
-  fps?: number;
+  /** Seconds the back and forward buttons and the arrow keys jump. @default 10 */
+  skipSeconds?: number;
   /** Optional known duration in seconds used before media metadata loads. */
   durationSec?: number;
   /** Muted state; reactive prop updates sync to the player. @default false */
@@ -105,8 +105,10 @@ function sanitizePosterUrl(url: string | undefined): string | undefined {
 }
 
 /**
- * Theater-style HTML5 video player with floating hover controls, scrub preview, volume slider, fullscreen, and a settings popover for playback speed, ±1 frame stepping, loop, and download.
+ * Theater-style HTML5 video player with floating controls, back and forward buttons, scrub preview, volume slider, fullscreen, and a settings popover for playback speed, loop, and download.
  *
+ * @remarks While playing, the controls and cursor hide after 2.5 s without pointer or key activity, unless
+ * the settings menu is open or a control is keyboard focused. A touch tap on hidden controls only reveals them.
  * @example
  * ```tsx
  * import { VideoPlayer } from "@pelen/kit/ui";
@@ -117,7 +119,6 @@ function sanitizePosterUrl(url: string | undefined): string | undefined {
  *       src="https://example.com/media/transition-clip.mp4"
  *       poster="https://example.com/media/transition-poster.png"
  *       title="Scene 04 transition"
- *       fps={24}
  *       durationSec={6}
  *       loop
  *     />
@@ -146,13 +147,20 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [fullscreen, setFullscreen] = createSignal(false);
   const [hoverRatio, setHoverRatio] = createSignal<number | null>(null);
+  const [idle, setIdle] = createSignal(false);
+  const [barFocused, setBarFocused] = createSignal(false);
+  /** A touch is revealing the hidden bar and its click has not arrived yet. */
+  const [tapRevealing, setTapRevealing] = createSignal(false);
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  // Focus that a pointer put in the bar must not keep the controls open, or fullscreen never clears.
+  let pointerFocus = false;
 
   const safeSrc = createMemo(() => sanitizeVideoSrc(props.src));
   const safePoster = createMemo(() => sanitizePosterUrl(props.poster));
-  const effectiveFps = createMemo(() =>
-    props.fps !== undefined && Number.isFinite(props.fps) && props.fps > 0
-      ? props.fps
-      : DEFAULT_FPS,
+  const skipSeconds = createMemo(() =>
+    props.skipSeconds !== undefined && Number.isFinite(props.skipSeconds) && props.skipSeconds > 0
+      ? props.skipSeconds
+      : DEFAULT_SKIP_SECONDS,
   );
 
   const effectiveDuration = createMemo(() => {
@@ -168,7 +176,16 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     return Math.min(100, Math.max(0, (currentTime() / dur) * 100));
   });
 
-  const controlsVisible = createMemo(() => !playing() || settingsOpen());
+  const controlsVisible = createMemo(() => !playing() || settingsOpen() || barFocused() || !idle());
+
+  /** Shows the controls and restarts the idle countdown. */
+  const wake = (): void => {
+    clearTimeout(idleTimer);
+    setIdle(false);
+    if (untrack(playing)) idleTimer = setTimeout(() => setIdle(true), CONTROLS_IDLE_MS);
+  };
+  createEffect(on([playing, settingsOpen], wake));
+  onCleanup(() => clearTimeout(idleTimer));
 
   const syncVideoProps = (el: HTMLVideoElement): void => {
     const rate = playbackRate();
@@ -303,19 +320,36 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     if (typeof window === "undefined") return;
     const onCapturePointerDown = (event: PointerEvent): void => {
       const target = event.target as Node | null;
+      // Read before the focus reset below: keyboard focus alone may be what keeps the bar on screen.
+      const shown = untrack(controlsVisible);
+      if (target && rootEl?.contains(target)) {
+        pointerFocus = true;
+        setBarFocused(false);
+      }
+      const revealing = event.pointerType === "touch" && !shown;
+      // Tapping the picture only closes an open menu, or reveals hidden controls on touch.
       skipNextVideoClick =
-        untrack(settingsOpen) &&
         event.button === 0 &&
+        (untrack(settingsOpen) || revealing) &&
         Boolean(
           stageEl &&
             target &&
             stageEl.contains(target) &&
-            !(controlsEl && controlsEl.contains(target)),
+            !(controlsEl && controlsEl.contains(target) && shown),
         );
+      // The browser hit-tests a tap's click after this event has revealed the bar, so the bar stays inert until then.
+      setTapRevealing(revealing && Boolean(target && rootEl?.contains(target)));
+    };
+    const endTap = (): void => {
+      setTapRevealing(false);
     };
     window.addEventListener("pointerdown", onCapturePointerDown, { capture: true });
+    window.addEventListener("pointercancel", endTap, { capture: true });
+    window.addEventListener("click", endTap, { capture: true });
     onCleanup(() => {
       window.removeEventListener("pointerdown", onCapturePointerDown, { capture: true });
+      window.removeEventListener("pointercancel", endTap, { capture: true });
+      window.removeEventListener("click", endTap, { capture: true });
     });
   });
 
@@ -397,14 +431,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     }
   };
 
-  const stepFrame = (direction: -1 | 1): void => {
-    if (playing()) {
-      pausePlayback();
-    }
-    const delta = direction / effectiveFps();
+  const skip = (direction: -1 | 1): void => {
     const base =
       videoEl && Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : currentTime();
-    seekTo(base + delta);
+    seekTo(base + direction * skipSeconds());
   };
 
   const toggleFullscreen = (): void => {
@@ -417,6 +447,9 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   };
 
   const handleKeyDown: JSX.EventHandler<HTMLDivElement, KeyboardEvent> = (event) => {
+    pointerFocus = false;
+    if (controlsEl?.contains(document.activeElement)) setBarFocused(true);
+    wake();
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "BUTTON" || target.tagName === "A")) {
@@ -435,18 +468,12 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     } else if (event.key === "f" || event.key === "F") {
       event.preventDefault();
       toggleFullscreen();
-    } else if (event.key === ",") {
-      event.preventDefault();
-      stepFrame(-1);
-    } else if (event.key === ".") {
-      event.preventDefault();
-      stepFrame(1);
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      seekTo(currentTime() - 5);
+      skip(-1);
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      seekTo(currentTime() + 5);
+      skip(1);
     } else if (event.key === "Escape" && settingsOpen()) {
       event.preventDefault();
       setSettingsOpen(false);
@@ -478,6 +505,17 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
           role="group"
           tabIndex={props.tabIndex ?? 0}
           onKeyDown={handleKeyDown}
+          onPointerMove={wake}
+          onPointerDown={wake}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "touch" || !playing()) return;
+            clearTimeout(idleTimer);
+            setIdle(true);
+          }}
+          onFocusOut={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) pointerFocus = false;
+          }}
+          data-controls={controlsVisible() ? "visible" : "hidden"}
           aria-label={props["aria-label"] || (props.title ? t().videoPlayerFor(props.title) : t().videoPlayer)}
           class={cn(
             "group/player relative flex flex-col overflow-hidden rounded-xl border border-border/80 bg-black text-white shadow-sm select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -503,7 +541,8 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
             }}
             onDblClick={toggleFullscreen}
             class={cn(
-              "relative flex w-full cursor-pointer items-center justify-center bg-black",
+              "relative flex w-full items-center justify-center bg-black",
+              controlsVisible() ? "cursor-pointer" : "cursor-none",
               fullscreen() ? "h-full min-h-0 flex-1" : "aspect-video",
             )}
           >
@@ -532,16 +571,14 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 setPlaying(false);
                 props.onError?.();
               }}
-              class="block h-full w-full cursor-pointer object-contain"
+              class={cn("block h-full w-full object-contain", controlsVisible() ? "cursor-pointer" : "cursor-none")}
             />
 
             <Show when={props.title || props.subtitle}>
               <div
                 class={cn(
                   "pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/75 via-black/30 to-transparent px-4 pb-8 pt-3 transition-opacity duration-200",
-                  controlsVisible()
-                    ? "opacity-100"
-                    : "opacity-0 group-hover/player:opacity-100 group-focus-visible/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
+                  controlsVisible() ? "opacity-100" : "opacity-0",
                 )}
               >
                 <Show when={props.title}>
@@ -567,9 +604,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
             <div
               class={cn(
                 "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 pb-2.5 pt-10 transition-opacity duration-200",
-                controlsVisible()
-                  ? "opacity-100"
-                  : "opacity-0 group-hover/player:opacity-100 group-focus-visible/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
+                controlsVisible() ? "opacity-100" : "opacity-0",
               )}
             >
               <div
@@ -578,56 +613,68 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 }}
                 onClick={(e) => e.stopPropagation()}
                 onDblClick={(e) => e.stopPropagation()}
-                class="pointer-events-auto flex flex-col gap-1.5"
-              >
-              <div
-                class="group/scrub relative flex h-4 w-full cursor-pointer items-center"
-                onPointerMove={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  if (rect.width > 0) {
-                    setHoverRatio(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
-                  }
+                onFocusIn={() => setBarFocused(!pointerFocus)}
+                onFocusOut={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setBarFocused(false);
                 }}
-                onPointerLeave={() => setHoverRatio(null)}
+                class={cn(
+                  "flex flex-col gap-1.5",
+                  controlsVisible() && !tapRevealing() ? "pointer-events-auto" : "pointer-events-none",
+                )}
               >
-                <div class="relative h-1 w-full overflow-hidden rounded-full bg-white/25 transition-all duration-150 group-hover/scrub:h-1.5 group-focus-within/scrub:ring-2 group-focus-within/scrub:ring-primary group-focus-within/scrub:ring-offset-1 group-focus-within/scrub:ring-offset-black">
-                  <Show when={hoverRatio() !== null}>
+              <div class="flex items-center gap-2.5">
+                <div
+                  class="group/scrub relative flex h-4 min-w-0 flex-1 cursor-pointer items-center"
+                  onPointerMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width > 0) {
+                      setHoverRatio(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
+                    }
+                  }}
+                  onPointerLeave={() => setHoverRatio(null)}
+                >
+                  <div class="relative h-1 w-full overflow-hidden rounded-full bg-white/25 transition-all duration-150 group-hover/scrub:h-1.5 group-focus-within/scrub:ring-2 group-focus-within/scrub:ring-primary group-focus-within/scrub:ring-offset-1 group-focus-within/scrub:ring-offset-black">
+                    <Show when={hoverRatio() !== null}>
+                      <div
+                        class="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-white/30"
+                        style={{ width: `${Math.round((hoverRatio() ?? 0) * 100)}%` }}
+                      />
+                    </Show>
                     <div
-                      class="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-white/30"
-                      style={{ width: `${Math.round((hoverRatio() ?? 0) * 100)}%` }}
+                      class="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-primary"
+                      style={{ width: `${progressPercent()}%` }}
                     />
-                  </Show>
-                  <div
-                    class="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-primary"
-                    style={{ width: `${progressPercent()}%` }}
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    class="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 scale-0 rounded-full bg-white shadow-sm ring-2 ring-primary/80 transition-transform duration-150 group-hover/scrub:scale-100 group-focus-within/scrub:scale-100"
+                    style={{ left: `${progressPercent()}%` }}
+                  />
+                  <input
+                    type="range"
+                    min={0}
+                    max={effectiveDuration()}
+                    step={0.1}
+                    disabled={effectiveDuration() === 0}
+                    value={
+                      effectiveDuration() > 0
+                        ? Math.min(effectiveDuration(), Math.max(0, currentTime()))
+                        : 0
+                    }
+                    aria-label={props.title ? t().seekMedia(props.title) : t().videoTimeline}
+                    aria-valuetext={t().timeOf(formatMediaTime(currentTime()), formatMediaTime(effectiveDuration()))}
+                    onInput={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
+                    onChange={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
+                    class="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
                   />
                 </div>
-                <span
-                  aria-hidden="true"
-                  class="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 scale-0 rounded-full bg-white shadow-sm ring-2 ring-primary/80 transition-transform duration-150 group-hover/scrub:scale-100 group-focus-within/scrub:scale-100"
-                  style={{ left: `${progressPercent()}%` }}
-                />
-                <input
-                  type="range"
-                  min={0}
-                  max={effectiveDuration()}
-                  step={1 / effectiveFps()}
-                  disabled={effectiveDuration() === 0}
-                  value={
-                    effectiveDuration() > 0
-                      ? Math.min(effectiveDuration(), Math.max(0, currentTime()))
-                      : 0
-                  }
-                  aria-label={props.title ? t().seekMedia(props.title) : t().videoTimeline}
-                  aria-valuetext={t().timeOf(formatMediaTime(currentTime()), formatMediaTime(effectiveDuration()))}
-                  onInput={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
-                  onChange={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
-                  class="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-                />
+                <span class="shrink-0 font-mono text-xs text-white/90 tabular-nums">
+                  {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
+                </span>
               </div>
 
               <div class="flex items-center justify-between gap-2">
-                <div class="flex min-w-0 items-center gap-1.5">
+                <div class="flex min-w-0 items-center gap-1">
                   <button
                     type="button"
                     aria-label={playing() ? t().pauseVideo : t().playVideo}
@@ -639,7 +686,26 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     </Show>
                   </button>
 
-                  <div class="group/vol flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={t().skipBack(skipSeconds())}
+                    title={t().skipBack(skipSeconds())}
+                    onClick={() => skip(-1)}
+                    class={SKIP_BUTTON_CLASS}
+                  >
+                    {`-${skipSeconds()}`}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t().skipForward(skipSeconds())}
+                    title={t().skipForward(skipSeconds())}
+                    onClick={() => skip(1)}
+                    class={SKIP_BUTTON_CLASS}
+                  >
+                    {`+${skipSeconds()}`}
+                  </button>
+
+                  <div class="group/vol flex min-w-0 items-center gap-1">
                     <button
                       type="button"
                       aria-label={muted() ? t().unmuteVideo : t().muteVideo}
@@ -664,9 +730,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     </div>
                   </div>
 
-                  <span class="min-w-0 truncate pl-1 font-mono text-xs text-white/90 tabular-nums">
-                    {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
-                  </span>
                 </div>
 
                 <div class="flex shrink-0 items-center gap-1">
@@ -721,43 +784,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                   </button>
                                 )}
                               </For>
-                            </div>
-                          </div>
-
-                          <div class="h-px bg-white/10" />
-
-                          <div class="flex flex-col gap-1.5">
-                            <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
-                              <span>{t().frameStep}</span>
-                              <span class="font-mono tabular-nums text-white/55">{`${effectiveFps()} fps`}</span>
-                            </div>
-                            <div class="grid grid-cols-2 gap-1.5">
-                              <button
-                                type="button"
-                                aria-label={t().previousFrameLabel}
-                                title={t().previousFrameTitle(effectiveFps())}
-                                onClick={() => stepFrame(-1)}
-                                class={cn(
-                                  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                                  SETTINGS_ROW_CLASS,
-                                )}
-                              >
-                                <IconChevronLeft size={12} />
-                                <span>{t().previousFrameLabel}</span>
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={t().nextFrameLabel}
-                                title={t().nextFrameTitle(effectiveFps())}
-                                onClick={() => stepFrame(1)}
-                                class={cn(
-                                  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                                  SETTINGS_ROW_CLASS,
-                                )}
-                              >
-                                <span>{t().nextFrameLabel}</span>
-                                <IconChevronRight size={12} />
-                              </button>
                             </div>
                           </div>
 

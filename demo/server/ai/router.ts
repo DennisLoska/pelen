@@ -92,7 +92,6 @@ export function buildRouter(
     .usage(usageLedger)
     .policy({ fallbackOn: ["rate_limited", "provider_unavailable", "timeout", "auth", "unsupported_capability"] })
     .pricing({
-      "deepseek-v4.1-flash": { inputPerMillionUsd: 0.3, outputPerMillionUsd: 1.2 },
       "gpt-6-luna": { inputPerMillionUsd: 0.4, outputPerMillionUsd: 1.6 },
       "gpt-6.2-sol": { inputPerMillionUsd: 2, outputPerMillionUsd: 8 },
       "claude-sonnet-5-5": { inputPerMillionUsd: 3, outputPerMillionUsd: 15 },

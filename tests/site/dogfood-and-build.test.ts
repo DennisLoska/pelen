@@ -21,11 +21,7 @@ const NEW_COMPONENTS = [
   { name: "SequenceCard", defaultSlug: "sequence-card" },
   { name: "ChatActivityIndicator", defaultSlug: "chat-activity-indicator" },
   { name: "SystemStatusStrip", defaultSlug: "system-status-strip" },
-  { name: "HardwareCard", defaultSlug: "hardware-card" },
-  { name: "CpuCard", defaultSlug: "cpu-card" },
-  { name: "GpuCard", defaultSlug: "gpu-card" },
-  { name: "RamCard", defaultSlug: "ram-card" },
-  { name: "DiskCard", defaultSlug: "disk-card" },
+  { name: "SystemMetricCard", defaultSlug: "system-metric-card" },
 ] as const;
 
 const NEW_ROUTES = ["/icons", "/system", "/rpc", "/agents"] as const;

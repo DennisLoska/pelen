@@ -653,16 +653,11 @@ export {
   type SystemStatusStripVariant,
 } from "./system/system-status-strip.js";
 export {
-  HardwareCard,
   Sparkline,
-  type HardwareCardProps,
   type HardwareTone,
   type SparklineProps,
 } from "./system/hardware-card.js";
-export { CpuCard, type CpuCardProps } from "./system/cpu-card.js";
-export { GpuCard, type GpuCardProps } from "./system/gpu-card.js";
-export { RamCard, type RamCardProps } from "./system/ram-card.js";
-export { DiskCard, type DiskCardProps } from "./system/disk-card.js";
+export { SystemMetricCard, type SystemMetric, type SystemMetricCardProps } from "./system/system-metric-card.js";
 export {
   createEvalLab,
   type CreateEvalLabOptions,

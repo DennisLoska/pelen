@@ -1,16 +1,10 @@
 import {
   Badge,
   Button,
-  CpuCard,
-  DiskCard,
-  GpuCard,
-  HardwareCard,
-  IconServer,
-  RamCard,
-  Sparkline,
+  SystemMetricCard,
   SystemStatusStrip,
 } from "@pelen/kit/ui";
-import { createSignal, onCleanup, type Component } from "solid-js";
+import { createSignal, For, onCleanup, type Component } from "solid-js";
 import { demoSystemHistory, demoSystemSnapshot, makeDemoSystemSnapshot } from "../demo-data.js";
 
 function SystemStatusStripPreview() {
@@ -26,41 +20,24 @@ function SystemStatusStripPreview() {
   );
 }
 
-function HardwareCardPreview() {
+const METRICS = ["cpu", "ram", "gpu", "disk"] as const;
+
+function SystemMetricCardPreview() {
+  const [metric, setMetric] = createSignal<(typeof METRICS)[number]>("cpu");
   return (
-    <HardwareCard
-      class="w-full max-w-sm"
-      title="Inference node"
-      subtitle="gpu-worker-01 · linux"
-      icon={<IconServer size={15} />}
-      badge="56°C"
-      tone="normal"
-    >
-      <div class="grid gap-2">
-        <div class="flex items-baseline justify-between text-xs text-muted-foreground">
-          <span>Queue utilization</span>
-          <span class="font-mono font-semibold text-foreground">48%</span>
-        </div>
-        <Sparkline values={[28, 34, 41, 39, 52, 46, 48, 54, 49, 48]} />
+    <div class="grid w-full max-w-sm gap-3">
+      <div class="flex flex-wrap gap-2">
+        <For each={METRICS}>
+          {(id) => (
+            <Button size="sm" variant={metric() === id ? "default" : "outline"} onClick={() => setMetric(id)}>
+              {id.toUpperCase()}
+            </Button>
+          )}
+        </For>
       </div>
-    </HardwareCard>
+      <SystemMetricCard metric={metric()} snapshot={demoSystemSnapshot} history={demoSystemHistory} />
+    </div>
   );
-}
-
-function CpuCardPreview() {
-  return <CpuCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} history={demoSystemHistory} />;
-}
-
-function GpuCardPreview() {
-  return <GpuCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} history={demoSystemHistory} />;
-}
-
-function RamCardPreview() {
-  return <RamCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} history={demoSystemHistory} />;
-}
-
-function DiskCardPreview() {
-  return <DiskCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} />;
 }
 
 /** Interactive live-mock telemetry dashboard for `/system` (zero network calls). */
@@ -101,10 +78,7 @@ export function DemoSystemTelemetry() {
       </div>
       <SystemStatusStrip snapshot={latest()} variant="bar" />
       <div class="grid gap-4 md:grid-cols-2">
-        <CpuCard snapshot={latest()} history={history()} />
-        <RamCard snapshot={latest()} history={history()} />
-        <GpuCard snapshot={latest()} history={history()} />
-        <DiskCard snapshot={latest()} />
+        <For each={METRICS}>{(metric) => <SystemMetricCard metric={metric} snapshot={latest()} history={history()} />}</For>
       </div>
     </section>
   );
@@ -112,9 +86,5 @@ export function DemoSystemTelemetry() {
 
 export const systemPreviews: Record<string, Component> = {
   "system-status-strip": SystemStatusStripPreview,
-  "hardware-card": HardwareCardPreview,
-  "cpu-card": CpuCardPreview,
-  "gpu-card": GpuCardPreview,
-  "ram-card": RamCardPreview,
-  "disk-card": DiskCardPreview,
+  "system-metric-card": SystemMetricCardPreview,
 };

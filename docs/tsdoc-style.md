@@ -186,13 +186,13 @@ Functions, callable consts, components and non-error classes with a public const
 /**
  * @example
  * ```tsx
- * import { CpuCard } from "@pelen/kit/ui";
+ * import { SystemMetricCard } from "@pelen/kit/ui";
  * import type { SystemSnapshot } from "@pelen/kit/system";
  *
  * declare const snapshot: SystemSnapshot;
  *
  * function HostPanel() {
- *   return <CpuCard snapshot={snapshot} />;
+ *   return <SystemMetricCard metric="cpu" snapshot={snapshot} />;
  * }
  * ```
  */

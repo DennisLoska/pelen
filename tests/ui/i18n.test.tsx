@@ -30,18 +30,15 @@ import {
   CodeBlock,
   Combobox,
   CostBadge,
-  CpuCard,
   DataTable,
   Dialog,
   DialogContent,
   DialogTitle,
   DiffView,
-  DiskCard,
   EvalLab,
   FallbackLadderEditor,
   FileDropzone,
   FileInput,
-  GpuCard,
   ImageViewer,
   LanguagePicker,
   ModelManager,
@@ -50,10 +47,10 @@ import {
   PELEN_UI_MESSAGES_EN,
   PelenUiProvider,
   ProviderStatusList,
-  RamCard,
   Select,
   SequenceCard,
   Spinner,
+  SystemMetricCard,
   SystemStatusStrip,
   ThemeSwitcher,
   Toaster,
@@ -1004,10 +1001,10 @@ describe("Shell, Code, Data, Media, and System localization", () => {
             });
             return (
               <>
-                <CpuCard snapshot={sysSnapshot()} />
-                <GpuCard snapshot={sysSnapshot()} />
-                <RamCard />
-                <DiskCard snapshot={sysSnapshot()} />
+                <SystemMetricCard metric="cpu" snapshot={sysSnapshot()} />
+                <SystemMetricCard metric="gpu" snapshot={sysSnapshot()} />
+                <SystemMetricCard metric="ram" />
+                <SystemMetricCard metric="disk" snapshot={sysSnapshot()} />
               </>
             );
           })()}

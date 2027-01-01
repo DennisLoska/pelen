@@ -35,7 +35,7 @@ describe("planFor path map", () => {
     ["src/ui/ai/cost-badge.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval", "chat,eval"],
     ["src/ui/ai/format-usage.ts", "V0 V1 V2 V3 V9", "tasks,chat,eval,settings", "chat,eval,settings"],
     ["src/ui/eval/eval-lab.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
-    ["src/ui/system/cpu-card.tsx", "V0 V1 V2 V3 V9", "system", "system"],
+    ["src/ui/system/system-metric-card.tsx", "V0 V1 V2 V3 V9", "system", "system"],
     ["src/ui/system/hardware-card.tsx", "V0 V1 V2 V3 V9", "tasks,system", "tasks,eval,settings,system"],
     ["src/ui/system/system-status-strip.tsx", "V0 V1 V2 V3 V9", "system", "system"],
     ["src/ui/primitives/button.tsx", "V0 V1 V2 V3 V9", "tasks,eval", ALL],

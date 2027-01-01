@@ -73,17 +73,10 @@ for await (const snapshot of client.stream?.(controller.signal) ?? []) {
 
 ## SolidJS UI components
 
-Connect `createSystemTelemetry` from `@pelen/kit/ui` directly to `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`:
+Connect `createSystemTelemetry` from `@pelen/kit/ui` directly to `<SystemStatusStrip>` and one `<SystemMetricCard>` per host resource:
 
 ```tsx
-import {
-  CpuCard,
-  DiskCard,
-  GpuCard,
-  RamCard,
-  SystemStatusStrip,
-  createSystemTelemetry,
-} from "@pelen/kit/ui";
+import { SystemMetricCard, SystemStatusStrip, createSystemTelemetry } from "@pelen/kit/ui";
 
 export function HostMonitor() {
   const telemetry = createSystemTelemetry({
@@ -96,15 +89,17 @@ export function HostMonitor() {
     <div class="grid gap-4">
       <SystemStatusStrip telemetry={telemetry} variant="bar" />
       <div class="grid gap-4 md:grid-cols-2">
-        <CpuCard telemetry={telemetry} />
-        <RamCard telemetry={telemetry} />
-        <GpuCard telemetry={telemetry} />
-        <DiskCard telemetry={telemetry} />
+        <SystemMetricCard metric="cpu" telemetry={telemetry} />
+        <SystemMetricCard metric="ram" telemetry={telemetry} />
+        <SystemMetricCard metric="gpu" telemetry={telemetry} />
+        <SystemMetricCard metric="disk" telemetry={telemetry} />
       </div>
     </div>
   );
 }
 ```
+
+`SystemMetricCard` takes `metric` (`"cpu"`, `"gpu"`, `"ram"`, `"disk"`), `telemetry` or `snapshot`, `history`, `title` and `class`. The disk card headlines the fullest mount and plots total read and write throughput. `SystemStatusStrip` takes `metrics` to choose what it shows and in which order, for example `metrics={["gpu", "cpu"]}`; its tone covers only those.
 
 To stream over tRPC instead of SSE, pass `client: trpcSystemTelemetryClient(trpc)` from `@pelen/kit/rpc` to `createSystemTelemetry({ client })` (see [RPC](rpc.md)).
 

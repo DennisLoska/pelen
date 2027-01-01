@@ -318,7 +318,6 @@ function VideoArtifactBody(props: { artifact: EvalVideoArtifact }): JSX.Element 
             src={validUrl()}
             poster={safePoster()}
             title={props.artifact.label}
-            fps={props.artifact.fps}
             durationSec={props.artifact.durationSec}
           />
         )}

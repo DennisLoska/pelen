@@ -4,13 +4,35 @@ const ONE_MILLION = 1_000_000;
 const MODELS_PREFIX = "models/";
 
 /**
- * Built-in prices for common OpenAI, Anthropic and Google Gemini Models, used for usage cost estimates.
+ * Built-in prices for common OpenAI, Anthropic, Google Gemini, Muse and DeepSeek Models, used for usage cost estimates.
  *
  * @remarks Frozen. Keys are bare Model IDs; {@link estimateUsageCostUsd} checks exact keys first and
  * falls back from a single `models/` prefix to the bare ID. Models missing from the table are estimated at `0`.
  * Pass {@link RouterConfig.pricing} to add or override entries.
  */
 export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
+  // Muse, DeepSeek and Claude Haiku 5.5: list rates read on 2027-01-01.
+  // Muse: https://models.dev (`opencode-go`, updated 2026-12-16)
+  "muse-ember-1.1": Object.freeze({
+    inputPerMillionUsd: 0.07,
+    outputPerMillionUsd: 0.35,
+    cachedInputPerMillionUsd: 0.002,
+  }),
+  // DeepSeek: https://api-docs.deepseek.com/quick_start/pricing. Peak rate, so estimates never run
+  // low; off-peak (all but 01:00-04:00 and 06:00-10:00 UTC on weekdays) is half.
+  "deepseek-v4.1-flash": Object.freeze({
+    inputPerMillionUsd: 0.3,
+    outputPerMillionUsd: 1.2,
+    cachedInputPerMillionUsd: 0.006,
+  }),
+  // Claude Haiku 5.5: https://platform.claude.com/docs/en/about-claude/pricing. Rate for prompts up
+  // to 100,000 tokens; longer prompts cost five times as much, which a flat table cannot express.
+  "claude-haiku-5-5": Object.freeze({
+    inputPerMillionUsd: 0.1,
+    outputPerMillionUsd: 0.5,
+    cachedInputPerMillionUsd: 0.01,
+    cacheWritePerMillionUsd: 0.125,
+  }),
   // OpenAI
   "gpt-4o": Object.freeze({
     inputPerMillionUsd: 2.5,

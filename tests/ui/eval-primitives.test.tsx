@@ -231,6 +231,98 @@ describe("ProgressBar", () => {
 });
 
 describe("BarChart", () => {
+  it("draws in measured pixels so bars and text keep their size at any width", () => {
+    const observers: ((width: number) => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(): void {
+          observers.push((width) =>
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver),
+          );
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const data = ["low", "medium", "high", "urgent"].map((label, i) => ({ id: label, label, value: i + 1 }));
+      const { container } = render(() => (
+        <>
+          <BarChart title="Across" orientation="horizontal" data={data} />
+          <BarChart title="Up" orientation="vertical" data={data} />
+        </>
+      ));
+      const svgs = () => Array.from(container.querySelectorAll('svg[role="img"]'));
+
+      for (const width of [960, 326]) {
+        for (const resize of observers) resize(width);
+        const [across, up] = svgs();
+        for (const svg of [across!, up!]) {
+          expect(svg.getAttribute("width")).toBe(String(width));
+          expect(svg.getAttribute("viewBox")!.split(" ")[2]).toBe(String(width));
+          expect(svg.getAttribute("height")).toBe(svg.getAttribute("viewBox")!.split(" ")[3]);
+        }
+        expect(Array.from(across!.querySelectorAll("rect")).every((r) => r.getAttribute("height") === "8")).toBe(true);
+        expect(Array.from(up!.querySelectorAll("rect")).every((r) => r.getAttribute("width") === "8")).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the value labels of neighbouring vertical bars apart at phone width", () => {
+    const observers: ((width: number) => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(): void {
+          observers.push((width) =>
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver),
+          );
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const { container } = render(() => (
+        <>
+          <BarChart
+            title="Single"
+            orientation="vertical"
+            formatValue={(v) => `$${v}`}
+            data={months.map((label) => ({ id: label, label, value: 12500 }))}
+          />
+          <BarChart
+            title="Grouped"
+            orientation="vertical"
+            formatValue={(v) => `${v.toFixed(1)}%`}
+            series={[
+              { key: "a", label: "A" },
+              { key: "b", label: "B" },
+            ]}
+            data={["ab", "cd", "ef", "gh", "ij"].map((label) => ({ id: label, label, values: { a: 100, b: 100 } }))}
+          />
+        </>
+      ));
+      for (const resize of observers) resize(326);
+
+      for (const svg of Array.from(container.querySelectorAll('svg[role="img"]'))) {
+        const values = Array.from(svg.querySelectorAll("text.font-mono"));
+        const xs = values.map((el) => Number(el.getAttribute("x")));
+        // 10 px monospace advances about 6 px a character.
+        const labelWidth = values[0]!.textContent!.length * 6;
+        for (let i = 1; i < xs.length; i += 1) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(labelWidth);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders horizontal accessible SVG with formatted values, dashed threshold line, and click/Enter selection", async () => {
     const onBarSelect = vi.fn();
 
@@ -561,14 +653,14 @@ describe("BarChart", () => {
     expect(Number(clampSvgs[1]!.querySelector("rect")!.getAttribute("rx"))).toBe(3);
     expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("height"))).toBe(4);
     expect(Number(clampSvgs[2]!.querySelector("rect")!.getAttribute("rx"))).toBe(2);
-    expect(Number(clampSvgs[3]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
-    expect(Number(clampSvgs[4]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
-    expect(Number(clampSvgs[5]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
-    expect(Number(clampSvgs[6]!.querySelector("rect")!.getAttribute("height"))).toBe(14);
-    expect(Number(clampSvgs[7]!.querySelector("rect")!.getAttribute("height"))).toBe(10);
-    expect(Number(clampSvgs[8]!.querySelector("rect")!.getAttribute("width"))).toBe(28);
-    expect(Number(clampSvgs[9]!.querySelector("rect")!.getAttribute("width"))).toBe(28);
-    expect(Number(clampSvgs[10]!.querySelector("rect")!.getAttribute("width"))).toBe(28);
+    expect(Number(clampSvgs[3]!.querySelector("rect")!.getAttribute("height"))).toBe(8);
+    expect(Number(clampSvgs[4]!.querySelector("rect")!.getAttribute("height"))).toBe(8);
+    expect(Number(clampSvgs[5]!.querySelector("rect")!.getAttribute("height"))).toBe(8);
+    expect(Number(clampSvgs[6]!.querySelector("rect")!.getAttribute("height"))).toBe(8);
+    expect(Number(clampSvgs[7]!.querySelector("rect")!.getAttribute("height"))).toBe(8);
+    expect(Number(clampSvgs[8]!.querySelector("rect")!.getAttribute("width"))).toBe(8);
+    expect(Number(clampSvgs[9]!.querySelector("rect")!.getAttribute("width"))).toBe(8);
+    expect(Number(clampSvgs[10]!.querySelector("rect")!.getAttribute("width"))).toBe(8);
     unmountClamp();
 
     // Narrow grouped vertical bars with 4-char labels ("100%") keep non-overlapping value label pitch
@@ -655,10 +747,10 @@ describe("BarChart", () => {
     const svgs = Array.from(container.querySelectorAll('svg[role="img"]'));
     expect(svgs).toHaveLength(4);
 
-    // 1. Horizontal single-series default: height=14, rx=3, exact refined label/row spacing
+    // 1. Horizontal single-series default: height=8, rx=3, exact refined label/row spacing
     const hSingleRects = Array.from(svgs[0]!.querySelectorAll("rect"));
     expect(hSingleRects.length).toBe(6); // 2 rows * (track + fill + hit)
-    expect(hSingleRects.every((r) => Number(r.getAttribute("height")) === 14)).toBe(true);
+    expect(hSingleRects.every((r) => Number(r.getAttribute("height")) === 8)).toBe(true);
     expect(hSingleRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
     const hSingleRow0Y = Number(hSingleRects[0]!.getAttribute("y"));
     const hSingleRow1Y = Number(hSingleRects[3]!.getAttribute("y"));
@@ -667,15 +759,15 @@ describe("BarChart", () => {
     )!;
     // labelY = rowY + 12, barStartY = rowY + labelLineHeight(15) + labelBarGap(4) = rowY + 19 -> delta = 7
     expect(hSingleRow0Y - Number(hSingleLabel0.getAttribute("y"))).toBe(7);
-    // Next bar starts after barHeight(14) + rowGap(12) + labelLineHeight(15) + labelBarGap(4) -> 31 units below row0 bar bottom
-    expect(hSingleRow1Y - (hSingleRow0Y + 14)).toBe(31);
+    // Next bar starts after barHeight(8) + rowGap(12) + labelLineHeight(15) + labelBarGap(4) -> 31 units below row0 bar bottom
+    expect(hSingleRow1Y - (hSingleRow0Y + 8)).toBe(31);
     const hSingleVal98 = Array.from(svgs[0]!.querySelectorAll("text")).find((t) => t.textContent === "98%")!;
-    expect(Number(hSingleVal98.getAttribute("y"))).toBe(hSingleRow0Y + 14 / 2 + 4);
+    expect(Number(hSingleVal98.getAttribute("y"))).toBe(hSingleRow0Y + 8 / 2 + 4);
 
-    // 2. Horizontal grouped default: height=10, rx=3, >= 14px pitch between paired bars/labels
+    // 2. Horizontal grouped default: height=8, rx=3, >= 14px pitch between paired bars/labels
     const hGroupedRects = Array.from(svgs[1]!.querySelectorAll("rect"));
     expect(hGroupedRects.length).toBe(12); // 2 rows * 2 series * (track + fill + hit)
-    expect(hGroupedRects.every((r) => Number(r.getAttribute("height")) === 10)).toBe(true);
+    expect(hGroupedRects.every((r) => Number(r.getAttribute("height")) === 8)).toBe(true);
     expect(hGroupedRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
     const hGroupedVals = Array.from(svgs[1]!.querySelectorAll("text")).filter(
       (t) => t.textContent === "82%" || t.textContent === "96%",
@@ -685,28 +777,28 @@ describe("BarChart", () => {
       Math.abs(Number(hGroupedVals[1]!.getAttribute("y")) - Number(hGroupedVals[0]!.getAttribute("y"))),
     ).toBe(14);
 
-    // 3. Vertical single-series default: width=28, rx=3
+    // 3. Vertical single-series default: width=8, rx=3
     const vSingleRects = Array.from(svgs[2]!.querySelectorAll("rect"));
     expect(vSingleRects).toHaveLength(4);
-    expect(vSingleRects.every((r) => Number(r.getAttribute("width")) === 28)).toBe(true);
+    expect(vSingleRects.every((r) => Number(r.getAttribute("width")) === 8)).toBe(true);
     expect(vSingleRects.every((r) => Number(r.getAttribute("rx")) === 3)).toBe(true);
 
-    // 4. Vertical grouped default: width=28, rx=3, non-overlapping bars
+    // 4. Vertical grouped default: width=8, rx=3, non-overlapping bars
     const vGroupedRects = Array.from(svgs[3]!.querySelectorAll("rect"));
     expect(vGroupedRects).toHaveLength(4);
     for (const rect of vGroupedRects) {
-      expect(Number(rect.getAttribute("width"))).toBe(28);
+      expect(Number(rect.getAttribute("width"))).toBe(8);
       expect(Number(rect.getAttribute("rx"))).toBe(3);
     }
     const vGroupedXs = vGroupedRects.map((r) => Number(r.getAttribute("x")));
     for (let i = 1; i < vGroupedXs.length; i += 1) {
-      expect(vGroupedXs[i]!).toBeGreaterThanOrEqual(vGroupedXs[i - 1]! + 28 + 4);
+      expect(vGroupedXs[i]!).toBeGreaterThanOrEqual(vGroupedXs[i - 1]! + 8 + 4);
     }
 
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("expands default vertical grouped barGap for wide value labels and matches explicit barWidth={28}", () => {
+  it("expands default vertical grouped barGap for wide value labels and matches explicit barWidth={8}", () => {
     const series = [
       { key: "baseline", label: "Baseline" },
       { key: "candidate", label: "Candidate" },
@@ -729,9 +821,9 @@ describe("BarChart", () => {
           data={data}
         />
         <BarChart
-          title="Explicit 28 Grouped Wide Labels"
+          title="Explicit 8 Grouped Wide Labels"
           orientation="vertical"
-          barWidth={28}
+          barWidth={8}
           maxValue={100}
           formatValue={formatValue}
           series={series}
@@ -744,7 +836,7 @@ describe("BarChart", () => {
     expect(defaultSvg).toBeDefined();
     expect(explicitSvg).toBeDefined();
 
-    // Omitting barWidth produces identical layout to passing barWidth={28}
+    // Omitting barWidth produces identical layout to passing barWidth={8}
     expect(defaultSvg!.getAttribute("viewBox")).toBe(explicitSvg!.getAttribute("viewBox"));
     const defaultRects = Array.from(defaultSvg!.querySelectorAll("rect"));
     const explicitRects = Array.from(explicitSvg!.querySelectorAll("rect"));
@@ -752,7 +844,7 @@ describe("BarChart", () => {
     expect(defaultRects.map((r) => r.getAttribute("x"))).toEqual(
       explicitRects.map((r) => r.getAttribute("x")),
     );
-    expect(defaultRects.every((r) => Number(r.getAttribute("width")) === 28)).toBe(true);
+    expect(defaultRects.every((r) => Number(r.getAttribute("width")) === 8)).toBe(true);
 
     // "100.0%" is 6 chars -> minGroupedPitch = ceil(6 * 6.5) + 6 = 45 -> pitch within group >= 45
     const xs = defaultRects.map((r) => Number(r.getAttribute("x")));
@@ -815,13 +907,12 @@ describe("VideoPlayer", () => {
     expect(videoEl?.getAttribute("poster")).toBe("/clips/poster.png");
   });
 
-  it("supports play/pause, timeline scrubbing, mute toggle, and settings menu for playback rate (0.5x–2x), ±1 frame stepping, loop, and download", async () => {
+  it("supports play/pause, timeline scrubbing, mute toggle, and settings menu for playback rate (0.5x–2x), skipping, loop, and download", async () => {
     const { container } = render(() => (
       <main>
         <VideoPlayer
           src="/clips/sample.mp4"
           title="Eval Clip"
-          fps={25}
           downloadName="eval-clip.mp4"
         />
       </main>
@@ -863,8 +954,14 @@ describe("VideoPlayer", () => {
     await fireEvent.click(toggleMuteAgain);
     expect(video.muted).toBe(initiallyMuted);
 
-    // Frame stepping and playback rate are hidden behind the settings popover by default.
-    expect(screen.queryByRole("button", { name: /\+1\s*frame/i })).toBeNull();
+    // Back and forward live in the bar; playback rate stays behind the settings popover.
+    const beforeSkip = video.currentTime;
+    await fireEvent.click(screen.getByRole("button", { name: "Skip back 10 seconds" }));
+    expect(video.currentTime).toBe(0);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip forward 10 seconds" }));
+    expect(video.currentTime).toBe(10);
+    video.currentTime = beforeSkip;
+    expect(screen.queryByRole("button", { name: "1.5x" })).toBeNull();
 
     const settingsBtn = screen.getByRole("button", { name: /video settings/i });
     await fireEvent.click(settingsBtn);
@@ -874,15 +971,7 @@ describe("VideoPlayer", () => {
     expect(video.playbackRate).toBe(1.5);
     expect(rate15).toHaveAttribute("aria-pressed", "true");
 
-    const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
-    const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
-
-    const beforeStep = video.currentTime;
-    await fireEvent.click(nextFrameBtn);
-    expect(video.currentTime).toBeCloseTo(beforeStep + 1 / 25, 4);
-
-    await fireEvent.click(prevFrameBtn);
-    expect(video.currentTime).toBeCloseTo(beforeStep, 4);
+    expect(screen.queryByRole("button", { name: /frame/i })).toBeNull();
 
     const loopToggle = screen.getByRole("button", { name: /loop video/i });
     expect(loopToggle).toHaveAttribute("aria-pressed", "false");
@@ -897,29 +986,26 @@ describe("VideoPlayer", () => {
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
-  it("defaults fps to 24 and clamps -1 frame at 0", async () => {
-    const { container } = render(() => <VideoPlayer src="/clips/default-fps.mp4" />);
-
-    const video = container.querySelector("video") as HTMLVideoElement | null;
-    expect(video).not.toBeNull();
-    if (!video) return;
-
+  it("skips by skipSeconds from the buttons and arrow keys, clamped to the clip", async () => {
+    const { container } = render(() => <VideoPlayer src="/clips/skip.mp4" skipSeconds={3} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
     Object.defineProperty(video, "duration", { value: 5, configurable: true });
     await fireEvent(video, new Event("loadedmetadata"));
+    const player = screen.getByRole("group", { name: "Video player" });
 
-    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
-
-    const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
-    const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
-
-    await fireEvent.click(prevFrameBtn);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip back 3 seconds" }));
     expect(video.currentTime).toBe(0);
-
-    await fireEvent.click(nextFrameBtn);
-    expect(video.currentTime).toBeCloseTo(1 / 24, 4);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip forward 3 seconds" }));
+    expect(video.currentTime).toBe(3);
+    await fireEvent.keyDown(player, { key: "ArrowRight" });
+    expect(video.currentTime).toBe(5);
+    await fireEvent.keyDown(player, { key: "ArrowLeft" });
+    expect(video.currentTime).toBe(2);
+    await fireEvent.keyDown(player, { key: "." });
+    expect(video.currentTime).toBe(2);
   });
 
-  it("dismisses open settings popover on mouse and touch video taps without toggling playback, resets on drag-off/right-click, and reveals both overlays on root focus-visible", async () => {
+  it("dismisses open settings popover on mouse and touch video taps without toggling playback, resets on drag-off/right-click, and keeps the overlays on one visibility states-visible", async () => {
     const flushMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
     const { container } = render(() => (
@@ -967,12 +1053,6 @@ describe("VideoPlayer", () => {
     await fireEvent.pointerUp(video, { button: 0, pointerType: "mouse" });
     await fireEvent.click(video);
     expect(playSpy).toHaveBeenCalledTimes(1);
-
-    // While playing, both top title overlay and bottom controls overlay reveal on root :focus-visible.
-    const overlays = Array.from(
-      container.querySelectorAll(".group-focus-visible\\/player\\:opacity-100"),
-    );
-    expect(overlays.length).toBe(2);
 
     // 4. Right-click: pointerDown with button 2 (+ contextmenu) does not latch skipNextVideoClick.
     await fireEvent.click(settingsBtn);
@@ -1302,7 +1382,6 @@ describe("eval primitives edge cases", () => {
         subtitle="Clip subtitle"
         downloadName="clip.mp4"
         durationSec={12}
-        fps={0}
       />
     ));
     const v1 = wrongDataPoster.querySelector("video") as HTMLVideoElement;
@@ -1468,10 +1547,10 @@ describe("eval primitives edge cases", () => {
     expect(zeroRect?.getAttribute("class")).toContain("focus-visible:stroke-ring");
   });
 
-  it("syncs VideoPlayer reactive muted prop, pauses playback on stepFrame, uses theater frame border, and guards zero-duration scrubber", async () => {
+  it("syncs VideoPlayer reactive muted prop, uses theater frame border, and guards zero-duration scrubber", async () => {
     const [muted, setMuted] = createSignal(false);
     const { container } = render(() => (
-      <VideoPlayer src="/clips/reactive.mp4" title="Reactive Clip" fps={25} muted={muted()} />
+      <VideoPlayer src="/clips/reactive.mp4" title="Reactive Clip" muted={muted()} />
     ));
 
     expect(container.innerHTML).toContain("border-border");
@@ -1479,7 +1558,7 @@ describe("eval primitives edge cases", () => {
     const video = container.querySelector("video") as HTMLVideoElement;
     const scrubber = container.querySelector('input[type="range"][aria-label^="Seek"]') as HTMLInputElement;
     expect(scrubber.disabled).toBe(true);
-    expect(scrubber.getAttribute("step")).toBe(String(1 / 25));
+    expect(scrubber.getAttribute("step")).toBe("0.1");
     expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:00");
 
     expect(video.muted).toBe(false);
@@ -1492,17 +1571,6 @@ describe("eval primitives edge cases", () => {
     await fireEvent(video, new Event("loadedmetadata"));
     expect(scrubber.disabled).toBe(false);
     expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:10");
-
-    const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
-    const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
-
-    await fireEvent.click(screen.getByRole("button", { name: "Play video" }));
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
-    await fireEvent.click(screen.getByRole("button", { name: /\+1 frame/i }));
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
   });
 
   it("renders screen-reader Added/Removed labels in DiffView unified and split modes", () => {

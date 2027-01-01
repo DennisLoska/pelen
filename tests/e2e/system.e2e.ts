@@ -147,7 +147,7 @@ async function measureRamBreakdown(page: Page): Promise<{
     const memHeading = headings.find((h) => h.textContent?.trim() === "Memory");
     const card = memHeading?.closest("section");
     const paragraph = card?.querySelector("p");
-    if (!paragraph) throw new Error("RamCard breakdown paragraph not found");
+    if (!paragraph) throw new Error("Memory card breakdown paragraph not found");
     const pRect = paragraph.getBoundingClientRect();
     const groups = Array.from(paragraph.children).map((el) => {
       const r = el.getBoundingClientRect();
@@ -230,7 +230,7 @@ test("keeps SystemStatusStrip bounding boxes stable between single-digit and 3-d
     expect(desktopCompactHigh.metrics).toEqual(desktopCompactLow.metrics);
     expect(desktopRamHigh).toEqual(desktopRamLow);
 
-    // Mobile (390px): verify bar strip, RamCard breakdown, and compact strip inside navigation drawer
+    // Mobile (390px): verify bar strip, memory card breakdown, and compact strip inside navigation drawer
     await page.setViewportSize({ width: 390, height: 844 });
     current = LOW_SNAPSHOT;
     await open("system");

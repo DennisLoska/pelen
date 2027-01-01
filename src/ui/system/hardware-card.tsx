@@ -1,6 +1,5 @@
-import { createMemo, Show, splitProps, type JSX } from "solid-js";
+import { createMemo, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
-import { Badge } from "../primitives/badge.js";
 
 /** Semantic threshold tone for hardware telemetry components. */
 export type HardwareTone = "normal" | "warning" | "critical";
@@ -136,107 +135,5 @@ export function Sparkline(props: SparklineProps): JSX.Element {
         vector-effect="non-scaling-stroke"
       />
     </svg>
-  );
-}
-
-/** Props for {@link HardwareCard}. */
-export interface HardwareCardProps extends JSX.HTMLAttributes<HTMLElement> {
-  /** Card heading (for example `"CPU"` or `"System Overview"`). */
-  title: string;
-  /** Optional muted subtitle below the title. */
-  subtitle?: string;
-  /** Optional leading icon element. */
-  icon?: JSX.Element;
-  /** Optional status badge (rendered inside a `<Badge>` when passed as a string). */
-  badge?: JSX.Element | string;
-  /** Semantic threshold tone applied to card accent metadata. @default "normal" */
-  tone?: HardwareTone;
-  /** Optional header action slot. */
-  actions?: JSX.Element;
-  /** Additional classes merged onto the card container. */
-  class?: string;
-}
-
-/**
- * Renders the shared frame for hardware telemetry cards, with title, icon, badge, tone and actions.
- *
- * @example
- * ```tsx
- * import { HardwareCard, Sparkline } from "@pelen/kit/ui";
- *
- * const view = (
- *   <HardwareCard title="Network" subtitle="eth0" badge="82%" tone="warning">
- *     <Sparkline values={[40, 55, 82]} />
- *   </HardwareCard>
- * );
- * ```
- */
-export function HardwareCard(props: HardwareCardProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
-    "title",
-    "subtitle",
-    "icon",
-    "badge",
-    "tone",
-    "actions",
-    "class",
-    "children",
-  ]);
-  const tone = () => local.tone ?? "normal";
-
-  return (
-    <section
-      data-tone={tone()}
-      class={cn(
-        "flex flex-col gap-3 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-sm",
-        tone() === "critical" && "border-destructive/50",
-        tone() === "warning" && "border-warning/50",
-        local.class,
-      )}
-      {...rest}
-    >
-      <div class="flex items-start justify-between gap-2">
-        <div class="flex min-w-0 items-center gap-2">
-          <Show when={local.icon}>
-            {(icon) => (
-              <span
-                class="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-                aria-hidden="true"
-              >
-                {icon()}
-              </span>
-            )}
-          </Show>
-          <div class="min-w-0">
-            <h3 class="truncate text-sm font-semibold text-foreground">{local.title}</h3>
-            <Show when={local.subtitle}>
-              {(sub) => <p class="truncate text-xs text-muted-foreground">{sub()}</p>}
-            </Show>
-          </div>
-        </div>
-        <div class="flex shrink-0 items-center gap-1.5">
-          <Show when={local.badge}>
-            {(badge) => (
-              <Show when={typeof badge() === "string"} fallback={<>{badge()}</>}>
-                <Badge
-                  variant={
-                    tone() === "critical"
-                      ? "destructive"
-                      : tone() === "warning"
-                        ? "warning"
-                        : "secondary"
-                  }
-                  class="font-mono tabular-nums"
-                >
-                  {badge()}
-                </Badge>
-              </Show>
-            )}
-          </Show>
-          <Show when={local.actions}>{(actions) => <>{actions()}</>}</Show>
-        </div>
-      </div>
-      <div class="flex flex-col gap-3">{local.children}</div>
-    </section>
   );
 }

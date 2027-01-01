@@ -19,7 +19,7 @@ test("launches a run and keeps it", async ({ page, open, restart, checkA11y }) =
     })),
   );
   expect(overviewBars.length).toBeGreaterThan(0);
-  expect(overviewBars.every((bar) => bar.height === 14 && bar.rx === 3)).toBe(true);
+  expect(overviewBars.every((bar) => bar.height === 8 && bar.rx === 3)).toBe(true);
 
   await page.getByRole("tab", { name: "Runs" }).click();
   await page.getByRole("button", { name: "New Run" }).click();
@@ -50,7 +50,7 @@ test("launches a run and keeps it", async ({ page, open, restart, checkA11y }) =
     })),
   );
   expect(compareBars.length).toBeGreaterThan(0);
-  expect(compareBars.every((bar) => bar.height === 10 && bar.rx === 3)).toBe(true);
+  expect(compareBars.every((bar) => bar.height === 8 && bar.rx === 3)).toBe(true);
   await checkA11y("eval");
 });
 
