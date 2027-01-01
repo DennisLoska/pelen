@@ -733,7 +733,7 @@
     "name": "SystemStatusStrip",
     "export": "SystemStatusStrip",
     "category": "system",
-    "description": "Compact or full-bar live hardware telemetry strip displaying CPU, RAM, optional GPU, and Disk I/O with threshold-aware semantic tones, in any order and subset (`metrics`).",
+    "description": "Compact or full-bar live hardware telemetry strip displaying CPU, RAM, optional GPU, and Disk I/O with threshold-aware semantic tones, in any order and subset (the metrics prop).",
     "usage": "import { SystemStatusStrip, createSystemTelemetry } from \"@pelen/kit/ui\";\nimport { sseSystemTelemetryClient } from \"@pelen/kit/system\";\n\nexport function TelemetryBar() {\n  const telemetry = createSystemTelemetry({\n    client: sseSystemTelemetryClient(\"/api/system/stream\"),\n  });\n  return <SystemStatusStrip telemetry={telemetry} variant=\"bar\" />;\n}",
     "propsInterface": "SystemStatusStripProps"
   },
