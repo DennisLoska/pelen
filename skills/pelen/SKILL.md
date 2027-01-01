@@ -15,12 +15,12 @@ Use this skill when adding `@pelen/kit` to a project, choosing which of the 19 E
 - Host API references (Node, Bun, Deno): `https://pelen.dev/docs/api/ai-fs.md`, `https://pelen.dev/docs/api/chat-fs.md`, `https://pelen.dev/docs/api/eval-fs.md`, `https://pelen.dev/docs/api/system-native.md`.
 
 Load specialized skills for details:
-- `pelen-themes` — 20 themes (3 core + 10 Omarchy + 7 editorial), Semantic/`--syn-*`/elevation/motion tokens, FOUC-free script
-- `pelen-ai` — quota-aware router, providers, cooldowns, `UsageLedger`, `BudgetPolicy`, `defineTool`, `defineAgent`, prompts, guardrails
-- `pelen-chat` — Chat Protocol SSE events (`media`, `custom`), `tokenizeCode`, `safeMediaUrl`, transports, reducer, `createChatEngine`, `createUsageService`, `@pelen/kit/rpc`
-- `pelen-ui` — SolidJS primitives, 70 icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, data/diff/chart components, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<UsageCostPanel>`
-- `pelen-eval` — multimodal eval workbench (`EvalStore`, `EvalTarget`, `EvalIngestionAdapter`, 15 scorers + `judge_panel`, Hard-Fail Invariant, Eval Copilot, `<EvalLab>`)
-- `pelen-testing` — framework-free Testing Kit (`createTestRouter`, Scripted Providers, Test Clock, `expectRoutes`, seam fakes, `runChatTurn`)
+- `pelen-themes`: 20 themes (3 core + 10 Omarchy + 7 editorial), Semantic/`--syn-*`/elevation/motion tokens, FOUC-free script
+- `pelen-ai`: quota-aware router, providers, cooldowns, `UsageLedger`, `BudgetPolicy`, `defineTool`, `defineAgent`, prompts, guardrails
+- `pelen-chat`: Chat Protocol SSE events (`media`, `custom`), `tokenizeCode`, `safeMediaUrl`, transports, reducer, `createChatEngine`, `createUsageService`, `@pelen/kit/rpc`
+- `pelen-ui`: SolidJS primitives, 70 icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, data/diff/chart components, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<UsageCostPanel>`
+- `pelen-eval`: multimodal eval workbench (`EvalStore`, `EvalTarget`, `EvalIngestionAdapter`, 15 scorers + `judge_panel`, Hard-Fail Invariant, Eval Copilot, `<EvalLab>`)
+- `pelen-testing`: framework-free Testing Kit (`createTestRouter`, Scripted Providers, Test Clock, `expectRoutes`, seam fakes, `runChatTurn`)
 
 ## Install
 
