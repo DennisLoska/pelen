@@ -1,343 +1,273 @@
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
-import type { AiCapabilityModel, AiModelSettings, AiProviderStatus } from "../../chat/index.js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
+import type { AiCapabilityModel, AiRoute } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
+import { IconRefresh } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
-import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
-import {
-  getModelsControllerErrorKind,
-  type AiModelsController,
-} from "./create-models-controller.js";
-import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
-import { keepOrder, managedModels, routeKey } from "./merge-models.js";
-import {
-  matchesProviderModelQuery,
-  ProviderModelTabs,
-  type ProviderModelTabItem,
-} from "./provider-model-tabs.js";
-import { formatCooldownTime } from "./provider-status-list.js";
+import { SettingsBlock } from "./capability-block.js";
+import type { AiModelEnabledResult, AiSettingsController } from "./create-ai-settings.js";
+import { discoveryIssueMessage } from "./discovery-labels.js";
+import { formatCooldownTime } from "./format-time.js";
+import { keepOrder, managedModels, matchesQuery, routeKey } from "./merge-models.js";
+import { ProviderModelTabs } from "./provider-model-tabs.js";
+import { useBlockSettings } from "./settings-context.js";
 
 /** Props for {@link ModelManager}. */
-export interface ModelManagerProps extends SettingsCardConfig {
-  /** Registered providers, in display order. */
-  providers: readonly AiProviderStatus[];
-  /** Chat models from the AI Settings Snapshot. */
-  catalog: readonly AiCapabilityModel[];
-  /** Disabled Models, in-use Routes and whether changes can be saved. */
-  modelSettings: AiModelSettings;
-  /** Shared model discovery and change controller. */
-  models: AiModelsController;
-  /** Shows the search input above the provider tabs. @default true */
+export interface ModelManagerProps {
+  /** Shows a search field above the provider tabs. @default true */
   searchable?: boolean;
-  /** Shows the "Refresh models" button in the card header. @default true */
-  showRefreshButton?: boolean;
+  /**
+   * Settings to use instead of those of the nearest {@link AiSettingsProvider}. Read once.
+   * @default undefined
+   */
+  settings?: AiSettingsController;
+  /** Additional classes merged onto the root element. */
+  class?: string;
 }
 
-interface ProviderSectionProps {
-  provider: string;
-  name: string;
-  query: string;
-  catalog: readonly AiCapabilityModel[];
-  modelSettings: AiModelSettings;
-  models: AiModelsController;
-  announce(message: string): void;
-}
-
-function ProviderSection(props: ProviderSectionProps): JSX.Element {
+/** One model with the switch that enables it. */
+function ModelRow(props: {
+  settings: AiSettingsController;
+  row: AiCapabilityModel;
+  providerName: string;
+  pending: boolean;
+  onToggle: (route: AiRoute, enabled: boolean) => void;
+}): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
-  const entry = () => props.models.entry(props.provider);
-  const rows = createMemo<AiCapabilityModel[]>(
-    (previous) => keepOrder(
-      previous.map(routeKey),
-      managedModels(props.provider, props.catalog, props.modelSettings, entry().result),
-    ),
-    [],
-  );
-  const byKey = createMemo(() => new Map(rows().map((row) => [routeKey(row), row])));
-  const disabled = createMemo(() => new Set(props.modelSettings.disabled.map(routeKey)));
-  const shown = createMemo(() => {
-    const needle = props.query.trim().toLowerCase();
-    return rows()
-      .filter((row) =>
-        matchesProviderModelQuery([props.name, row.provider, row.model, row.label], needle),
-      )
-      .map(routeKey);
-  });
-  const enabledCount = () => rows().filter((row) => !disabled().has(routeKey(row))).length;
-  const localizedError = () => {
-    const kind = getModelsControllerErrorKind(props.models, props.provider);
-    if (kind === "in_use") return t().modelInUseError;
-    if (kind === "update_failed") return t().modelUpdateError;
-    return props.models.error(props.provider);
-  };
+  const reasonId = createUniqueId();
+  const models = () => props.settings.snapshot()?.models;
+  const includes = (routes: readonly AiRoute[] | undefined): boolean =>
+    routes?.some((route) => routeKey(route) === routeKey(props.row)) ?? false;
+  const enabled = () => !includes(models()?.disabled);
+  const inUse = () => includes(models()?.inUse);
+  // A model that is in use stays focusable, so that the reason can be read.
+  const locked = () => enabled() && inUse();
+  const name = () => props.row.label ?? props.row.model;
 
   return (
-    <section aria-label={t().providerModelsSection(props.name)} class="grid min-w-0 gap-2">
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span>{t().enabledCount(enabledCount(), rows().length)}</span>
-        <Show when={entry().result?.checkedAt}>
-          {(checkedAt) => (
-            <span>
-              {t().lastChecked}{" "}
-              <time datetime={checkedAt()}>
-                {formatCooldownTime(checkedAt(), ui.formatLocale())}
-              </time>
-            </span>
-          )}
+    <li class="flex items-center justify-between gap-3 py-1.5 pl-3 pr-1">
+      <div class="grid min-w-0 gap-0.5">
+        <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class={cn("break-words text-sm", enabled() ? "text-foreground" : "text-muted-foreground")}>{name()}</span>
+          <Show when={inUse()}>
+            <Badge variant="outline">{t().inUseBadge}</Badge>
+          </Show>
+        </span>
+        <Show when={name() !== props.row.model}>
+          {" "}
+          <span class="break-all font-mono text-xs text-muted-foreground">{props.row.model}</span>
+        </Show>
+        <Show when={locked()}>
+          <span id={reasonId} class="sr-only">{t().usedByLadder}</span>
         </Show>
       </div>
-      <Show when={entry().loading}>
-        <p class="text-xs text-muted-foreground">{t().loadingModels}</p>
-      </Show>
-      <Show when={entry().failed}>
-        <p class="text-xs text-muted-foreground">{discoveryIssueMessage("unavailable", t())}</p>
-      </Show>
-      <For each={entry().result?.issues}>
-        {(issue) => <p class="text-xs text-muted-foreground">{discoveryIssueMessage(issue, t())}</p>}
-      </For>
-      <Show when={localizedError()}>
-        {(message) => (
-          <p role="alert" class="rounded-md border border-destructive/50 px-3 py-2 text-sm text-destructive">
-            {message()}
-          </p>
-        )}
-      </Show>
-      <Show
-        when={shown().length > 0}
-        fallback={<p class="text-sm text-muted-foreground">{t().noModelsMatch}</p>}
-      >
-        <ul
-          role="list"
-          aria-label={t().providerModelsList(props.name)}
-          tabIndex={props.modelSettings.editable ? undefined : 0}
-          class="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring"
+      <Show when={models()?.editable}>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled()}
+          aria-disabled={locked() ? "true" : undefined}
+          aria-busy={props.pending ? "true" : undefined}
+          aria-describedby={locked() ? reasonId : undefined}
+          aria-label={t().enableModelAria(props.row.model, props.providerName)}
+          title={locked() ? t().usedByLadder : undefined}
+          onClick={() => { if (!locked()) props.onToggle(props.row, !enabled()); }}
+          class={cn(
+            "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-ring",
+            locked() && "cursor-not-allowed opacity-50",
+          )}
         >
-          <For each={shown()}>
-            {(key) => (
-              <Show when={byKey().get(key)}>
-                {(row) => {
-                  const reasonId = createUniqueId();
-                  const enabled = () => !disabled().has(key);
-                  const inUse = () => props.modelSettings.inUse.some((route) => routeKey(route) === key);
-                  const locked = () => enabled() && inUse();
-                  const toggle = async (): Promise<void> => {
-                    if (locked()) return;
-                    const { provider, model } = row();
-                    const next = !enabled();
-                    if (await props.models.setEnabled({ provider, model, enabled: next })) {
-                      props.announce(t().modelEnabledAnnouncement(model, next));
-                    }
-                  };
-                  return (
-                    <li class="flex items-center justify-between gap-3 px-3 py-2">
-                      <div class="grid min-w-0 gap-1">
-                        <Show when={row().label}>
-                          {(label) => <span class="text-sm font-medium text-foreground">{label()}</span>}
-                        </Show>
-                        <span class="break-all font-mono text-xs text-foreground">{row().model}</span>
-                        <div class="flex flex-wrap gap-1 empty:hidden">
-                          <Show when={row().source}>
-                            {(source) => (
-                              <Badge variant="outline">
-                                {discoverySourceLabel(source(), t())}
-                              </Badge>
-                            )}
-                          </Show>
-                          <Show when={inUse()}>
-                            <Badge variant="secondary">{t().inUseBadge}</Badge>
-                          </Show>
-                          <Show when={!enabled()}>
-                            <Badge variant="outline">{t().disabledBadge}</Badge>
-                          </Show>
-                        </div>
-                        <Show when={inUse()}>
-                          <span id={reasonId} class="text-xs text-muted-foreground">{t().usedByLadder}</span>
-                        </Show>
-                      </div>
-                      <Show when={props.modelSettings.editable}>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={enabled() ? "true" : "false"}
-                          aria-disabled={locked() ? "true" : undefined}
-                          aria-busy={props.models.pending(row()) ? "true" : undefined}
-                          aria-describedby={inUse() ? reasonId : undefined}
-                          aria-label={t().enableModelAria(row().model, props.name)}
-                          onClick={() => void toggle()}
-                          class={cn(
-                            "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md",
-                            "focus-visible:outline-2 focus-visible:outline-ring",
-                            locked() && "cursor-not-allowed opacity-60",
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            class={cn(
-                              "inline-flex h-5 w-9 items-center rounded-full border-2 border-transparent transition-colors motion-reduce:transition-none",
-                              enabled() ? "bg-primary" : "bg-input",
-                            )}
-                          >
-                            <span
-                              class={cn(
-                                "size-4 rounded-full bg-background shadow-sm transition-transform motion-reduce:transition-none",
-                                enabled() && "translate-x-4",
-                              )}
-                            />
-                          </span>
-                        </button>
-                      </Show>
-                    </li>
-                  );
-                }}
-              </Show>
+          <span
+            aria-hidden="true"
+            class={cn(
+              "inline-flex h-5 w-9 items-center rounded-full border-2 border-transparent transition-colors motion-reduce:transition-none",
+              enabled() ? "bg-primary" : "bg-input",
             )}
-          </For>
-        </ul>
+          >
+            <span
+              class={cn(
+                "size-4 rounded-full bg-background shadow-sm transition-transform motion-reduce:transition-none",
+                enabled() && "translate-x-4",
+              )}
+            />
+          </span>
+        </button>
       </Show>
-    </section>
+    </li>
   );
 }
 
 /**
- * Model Manager: organizes each provider's Eligible Models under provider tabs with a single
- * height-limited scrollable list so users can enable or disable models without stacking lists.
+ * Lets users enable and disable the text models of every registered provider. Disabled models disappear
+ * from every {@link ModelPicker} and {@link FallbackLadderEditor}.
  *
- * @remarks Models in use cannot be disabled until the ladder changes. Switches are hidden
- * when `modelSettings.editable` is `false`.
+ * @remarks A model that a ladder uses cannot be disabled until the ladder changes. The switches are
+ * hidden when the server does not let users change models. The models of a provider are discovered when
+ * its tab is shown.
  * @example
  * ```tsx
- * import { createAiSettings, ModelManager } from "@pelen/kit/ui";
- * import { Show } from "solid-js";
+ * import { AiSettingsProvider, ModelManager } from "@pelen/kit/ui";
  *
- * export function Models() {
- *   const settings = createAiSettings({ apiBase: "/api" });
- *   const chat = () => settings.snapshot()?.capabilities.chat;
- *   void settings.refresh().then(() => {
- *     settings.models.ensure(chat()?.providers.map((provider) => provider.id) ?? []);
- *   });
- *   return (
- *     <Show when={settings.snapshot()}>
- *       {(snapshot) => (
- *         <ModelManager
- *           providers={chat()?.providers ?? []}
- *           catalog={chat()?.catalog ?? []}
- *           modelSettings={snapshot().models}
- *           models={settings.models}
- *         />
- *       )}
- *     </Show>
- *   );
- * }
+ * const view = (
+ *   <AiSettingsProvider>
+ *     <ModelManager />
+ *   </AiSettingsProvider>
+ * );
  * ```
  */
 export function ModelManager(props: ModelManagerProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
+  const settings = useBlockSettings(props);
+  const text = settings.capability("chat");
   const [query, setQuery] = createSignal("");
-  const [selectedProvider, setSelectedProvider] = createSignal<string | undefined>(undefined);
+  const [chosen, setChosen] = createSignal<string>();
   const [refreshing, setRefreshing] = createSignal(false);
   const [announcement, setAnnouncement] = createSignal("");
+  const [pending, setPending] = createSignal<readonly string[]>([]);
+  const [failure, setFailure] = createSignal<{ provider: string; result: AiModelEnabledResult }>();
   let disposed = false;
   onCleanup(() => { disposed = true; });
-
-  const effectiveQuery = (): string => (props.searchable === false ? "" : query());
-  const providerIds = createMemo(() => props.providers.map((provider) => provider.id));
-  const activeProvider = createMemo(() => {
-    const current = selectedProvider();
-    const ids = providerIds();
-    if (current !== undefined && ids.includes(current)) {
-      return current;
-    }
-    return ids[0] ?? "";
-  });
-  const disabled = createMemo(() => new Set(props.modelSettings.disabled.map(routeKey)));
-  const nameOf = (id: string) => props.providers.find((provider) => provider.id === id)?.label ?? id;
-
-  const providerTabs = createMemo<ProviderModelTabItem[]>(() => {
-    const needle = effectiveQuery().trim().toLowerCase();
-    const disabledSet = disabled();
-    return props.providers.map((provider) => {
-      const name = provider.label ?? provider.id;
-      const rows = managedModels(
-        provider.id,
-        props.catalog,
-        props.modelSettings,
-        props.models.entry(provider.id).result,
-      );
-      const enabled = rows.filter((row) => !disabledSet.has(routeKey(row))).length;
-      const matchedCount = needle === ""
-        ? rows.length
-        : rows.filter((row) =>
-            matchesProviderModelQuery([name, row.provider, row.model, row.label], needle),
-          ).length;
-      return {
-        id: provider.id,
-        label: name,
-        countText: `${enabled}/${rows.length}`,
-        matchedCount,
-      };
-    });
+  // Another server: its settings have to load first.
+  createEffect(() => {
+    if (settings.snapshot() === undefined) setFailure(undefined);
   });
 
+  // Every registered provider stays listed, so enabling its last model never removes the tab.
+  const providers = createMemo(() => settings.snapshot()?.providers ?? []);
+  const active = (): string =>
+    providers().find(({ id }) => id === chosen())?.id ?? providers()[0]?.id ?? "";
+  createEffect(() => {
+    const provider = active();
+    if (provider !== "") text.loadModels(provider);
+  });
+
+  const rowsByProvider = createMemo<ReadonlyMap<string, readonly AiCapabilityModel[]>>((previous) => {
+    const snapshot = settings.snapshot();
+    return new Map(providers().map(({ id }) => [id, snapshot === undefined ? [] : keepOrder(
+      (previous.get(id) ?? []).map(routeKey),
+      managedModels(id, snapshot.capabilities.chat?.catalog ?? [], snapshot.models, text.models(id).result),
+    )]));
+  }, new Map());
+  const matching = (provider: string): readonly AiCapabilityModel[] =>
+    (rowsByProvider().get(provider) ?? []).filter((row) =>
+      matchesQuery([settings.providerName(provider), row.provider, row.model, row.label], props.searchable === false ? "" : query()));
+  const disabled = createMemo(() => new Set(settings.snapshot()?.models.disabled.map(routeKey)));
+  const enabledCount = (provider: string): number =>
+    (rowsByProvider().get(provider) ?? []).filter((row) => !disabled().has(routeKey(row))).length;
+  const tabs = createMemo(() => providers().map(({ id }) => ({
+    id,
+    label: settings.providerName(id),
+    countText: `${enabledCount(id)}/${rowsByProvider().get(id)?.length ?? 0}`,
+    matchedCount: matching(id).length,
+  })));
+
+  const toggle = async ({ provider, model }: AiRoute, enabled: boolean): Promise<void> => {
+    const key = routeKey({ provider, model });
+    setFailure(undefined);
+    setPending((keys) => [...keys, key]);
+    const result = await settings.setModelEnabled({ provider, model, enabled });
+    if (disposed) return;
+    setPending((keys) => keys.filter((_, index) => index !== keys.indexOf(key)));
+    if (result === "saved") setAnnouncement(t().modelEnabledAnnouncement(model, enabled));
+    else if (result !== "aborted") setFailure({ provider, result });
+  };
   const refresh = async (): Promise<void> => {
-    const ids = providerIds();
+    const all = providers().map(({ id }) => id);
     setRefreshing(true);
     setAnnouncement("");
-    await Promise.all(ids.map((id) => props.models.refresh(id)));
+    await Promise.all(all.map((id) => text.refreshModels(id)));
     if (disposed) return;
     setRefreshing(false);
-    setAnnouncement(ids.some((id) => props.models.entry(id).failed)
+    setAnnouncement(all.some((id) => text.models(id).failed)
       ? t().modelsRefreshPartialFailureAnnouncement
       : t().modelsRefreshedAnnouncement);
   };
 
-  return (
-    <SettingsCard
-      defaultTitle={t().modelsTitle}
-      defaultDescription={t().modelsDescription}
-      defaultContentClass="@container grid gap-4"
-      collapsible={props.collapsible}
-      defaultOpen={props.defaultOpen}
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-      title={props.title}
-      description={props.description}
-      headerActions={props.headerActions}
-      class={props.class}
-      contentClass={props.contentClass}
-      builtInActions={
-        <Show when={props.showRefreshButton !== false}>
-          <Button variant="outline" size="sm" loading={refreshing()} onClick={() => void refresh()}>
-            {t().refreshModels}
-          </Button>
+  const panel = (provider: string): JSX.Element => {
+    const entry = () => text.models(provider);
+    const name = () => settings.providerName(provider);
+    const byKey = createMemo(() => new Map(matching(provider).map((row) => [routeKey(row), row])));
+    const keys = createMemo(() => [...byKey().keys()]);
+    return (
+      <div class="grid min-w-0 gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>{t().enabledCount(enabledCount(provider), rowsByProvider().get(provider)?.length ?? 0)}</span>
+          <Show when={entry().result?.checkedAt}>
+            {(checkedAt) => (
+              <span>
+                {t().lastChecked}{" "}
+                <time datetime={checkedAt()}>{formatCooldownTime(checkedAt(), ui.formatLocale())}</time>
+              </span>
+            )}
+          </Show>
+        </div>
+        <div role="status" class="grid gap-1 text-xs text-muted-foreground empty:hidden">
+          <Show when={entry().loading}><p>{t().loadingModels}</p></Show>
+          <Show when={entry().failed}><p>{discoveryIssueMessage("unavailable", t())}</p></Show>
+          <For each={entry().result?.issues}>{(issue) => <p>{discoveryIssueMessage(issue, t())}</p>}</For>
+        </div>
+        <Show when={failure()?.provider === provider ? failure() : undefined}>
+          {(failed) => (
+            <p role="alert" class="text-sm text-destructive">
+              {failed().result === "in_use" ? t().modelInUseError : t().modelUpdateError}
+            </p>
+          )}
         </Show>
-      }
-      liveRegion={<div class="sr-only" aria-live="polite">{announcement()}</div>}
-    >
+        <Show
+          when={keys().length > 0}
+          fallback={<Show when={!entry().loading}><p class="text-sm text-muted-foreground">{t().noModelsMatch}</p></Show>}
+        >
+          <ul
+            role="list"
+            aria-label={t().providerModelsList(name())}
+            tabIndex={settings.snapshot()?.models.editable ? undefined : 0}
+            class="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <For each={keys()}>
+              {(key) => (
+                <Show when={byKey().get(key)}>
+                  {(row) => (
+                    <ModelRow
+                      settings={settings}
+                      row={row()}
+                      providerName={name()}
+                      pending={pending().includes(key)}
+                      onToggle={(route, enabled) => void toggle(route, enabled)}
+                    />
+                  )}
+                </Show>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </div>
+    );
+  };
+
+  return (
+    <SettingsBlock settings={settings} label={t().modelsTitle} class={props.class}>
       <ProviderModelTabs
-        tabs={providerTabs()}
-        query={effectiveQuery()}
+        tabs={tabs()}
+        query={query()}
         onQueryChange={setQuery}
-        activeProvider={activeProvider()}
-        onActiveProviderChange={setSelectedProvider}
-        searchable={props.searchable}
+        activeProvider={active()}
+        onActiveProviderChange={setChosen}
+        searchable={props.searchable !== false}
         searchLabel={t().searchModels}
         searchPlaceholder={t().filterModelsPlaceholder}
         tabsLabel={t().providerLabel}
-        renderPanel={(id, activeQuery) => (
-          <ProviderSection
-            provider={id}
-            name={nameOf(id)}
-            query={activeQuery()}
-            catalog={props.catalog}
-            modelSettings={props.modelSettings}
-            models={props.models}
-            announce={setAnnouncement}
-          />
-        )}
+        action={
+          <Button variant="outline" size="sm" loading={refreshing()} onClick={() => void refresh()}>
+            <Show when={!refreshing()}><IconRefresh size={14} /></Show>
+            {t().refreshModels}
+          </Button>
+        }
+        renderPanel={panel}
       />
-    </SettingsCard>
+      <div class="sr-only" aria-live="polite">{announcement()}</div>
+    </SettingsBlock>
   );
 }

@@ -269,7 +269,7 @@ describe("standalone landing page at /", () => {
     await user.click(settings);
     expect(settings).toHaveAttribute("aria-selected", "true");
     expect(chat).toHaveAttribute("aria-selected", "false");
-    expect(await within(panelFor(settings)).findByText("Active chat route")).toBeInTheDocument();
+    expect(await within(panelFor(settings)).findByText("Active text model")).toBeInTheDocument();
 
     await user.click(router);
     expect(router).toHaveAttribute("aria-selected", "true");

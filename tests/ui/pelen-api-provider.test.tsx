@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiSettingsClient, ChatEvent, ChatTransport } from "../../src/chat/index.js";
 import { messageText, scriptedReply, scriptedTransport } from "../../src/chat/index.js";
 import {
-  AiSettingsPanel,
+  ActiveRoute,
+  AiSettingsProvider,
   PelenApiProvider,
   createAiSettings,
   createPelenChat,
@@ -13,6 +14,16 @@ import {
   usePelenApi,
 } from "../../src/ui/index.js";
 import { fakeSettingsClient } from "./fixtures/ai-settings.js";
+
+/** A block whose settings come from wherever the surroundings say. */
+const Settings = (props: { apiBase?: string; endpoint?: string }) => (
+  <AiSettingsProvider
+    apiBase={props.apiBase}
+    settings={props.endpoint === undefined ? undefined : createAiSettings({ endpoint: props.endpoint })}
+  >
+    <ActiveRoute capability="chat" />
+  </AiSettingsProvider>
+);
 
 const fetchSpy = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
   async () => new Response("{}", { status: 500 }),
@@ -111,22 +122,17 @@ describe("Pelen API Context", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("does not fetch AiSettingsPanel or telemetry without a target or provider (backward compat)", async () => {
+  it("does not stream telemetry without a target or provider, while settings use the default API Base", async () => {
     vi.stubGlobal("fetch", fetchSpy);
-    render(() => (
-      <>
-        <AiSettingsPanel />
-        {(() => {
-          createSystemTelemetry();
-          return null;
-        })()}
-      </>
-    ));
+    render(() => {
+      createSystemTelemetry();
+      return <Settings />;
+    });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchedUrls()).toEqual(["/api/ai/settings"]);
   });
 
-  it("feeds AiSettingsPanel and createSystemTelemetry inside a provider; explicit props win", async () => {
+  it("feeds AiSettingsProvider and createSystemTelemetry inside a provider; explicit props win", async () => {
     vi.stubGlobal("fetch", fetchSpy);
     const Telemetry = () => {
       createSystemTelemetry();
@@ -134,8 +140,8 @@ describe("Pelen API Context", () => {
     };
     render(() => (
       <PelenApiProvider apiBase="/p">
-        <AiSettingsPanel />
-        <AiSettingsPanel endpoint="/explicit" />
+        <Settings />
+        <Settings endpoint="/explicit" />
         <Telemetry />
       </PelenApiProvider>
     ));
@@ -146,9 +152,9 @@ describe("Pelen API Context", () => {
     });
   });
 
-  it("lets AiSettingsPanel apiBase fetch outside a provider", async () => {
+  it("lets AiSettingsProvider apiBase fetch outside a provider", async () => {
     vi.stubGlobal("fetch", fetchSpy);
-    render(() => <AiSettingsPanel apiBase="/a" />);
+    render(() => <Settings apiBase="/a" />);
     await waitFor(() => {
       expect(fetchedUrls()).toContain("/a/ai/settings");
     });
@@ -214,7 +220,7 @@ describe("Pelen API Context", () => {
     render(() => (
       <PelenApiProvider apiBase="/p">
         <Probe />
-        <AiSettingsPanel apiBase="/e3" />
+        <Settings apiBase="/e3" />
       </PelenApiProvider>
     ));
     await send("hi");
@@ -247,10 +253,10 @@ describe("Pelen API Context", () => {
     ).toThrow(TypeError);
   });
 
-  it("switches AiSettingsPanel's source when its apiBase prop changes", async () => {
+  it("switches the source of AiSettingsProvider when its apiBase prop changes", async () => {
     vi.stubGlobal("fetch", fetchSpy);
     const [base, setBase] = createSignal("/a");
-    render(() => <AiSettingsPanel apiBase={base()} />);
+    render(() => <Settings apiBase={base()} />);
     await waitFor(() => {
       expect(fetchedUrls()).toContain("/a/ai/settings");
     });
@@ -355,21 +361,17 @@ describe("per-request targets (nothing existing changes meaning)", () => {
     });
     await controller.refresh();
     tenant = "b";
-    await expect(
-      controller.client.saveLadder({ capability: "chat", expectedRevision: "r", routes: null }),
-    ).rejects.toThrow();
+    await controller.refresh();
     expect(fetchSpy.mock.calls.map((call) => [String(call[0]), call[1]?.method])).toEqual([
       ["/t/a/settings", "GET"],
-      ["/t/b/settings/ladders", "PUT"],
+      ["/t/b/settings", "GET"],
     ]);
   });
 
   it("reads a getter createAiSettings client on every request", async () => {
     vi.stubGlobal("fetch", fetchSpy);
-    const offline = async () => Promise.reject(new Error("offline"));
-    const fakeClient = () => fakeSettingsClient(undefined, { get: offline, saveLadder: offline });
-    const first = fakeClient();
-    const second = fakeClient();
+    const first = fakeSettingsClient();
+    const second = fakeSettingsClient();
     let current: AiSettingsClient = first;
     const controller = createAiSettings({
       get client(): AiSettingsClient {
@@ -378,9 +380,11 @@ describe("per-request targets (nothing existing changes meaning)", () => {
     });
     await controller.refresh();
     current = second;
-    await expect(
-      controller.client.saveLadder({ capability: "chat", expectedRevision: "r", routes: null }),
-    ).rejects.toThrow("offline");
+    // The ladder of the first client is not sent to the second one.
+    expect(await controller.capability("chat").reset()).toBe("aborted");
+    expect(second.saveLadder).not.toHaveBeenCalled();
+    await controller.refresh();
+    expect(await controller.capability("chat").reset()).toBe("saved");
     expect(first.get).toHaveBeenCalledTimes(1);
     expect(first.saveLadder).not.toHaveBeenCalled();
     expect(second.saveLadder).toHaveBeenCalledTimes(1);

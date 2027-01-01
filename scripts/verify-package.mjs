@@ -1664,7 +1664,7 @@ import { scriptedReply, scriptedTransport, type AiSettingsClient, type AiSetting
 import { createEvalClient, safeArtifactUrl } from "@pelen/kit/eval";
 import type { SystemSnapshot } from "@pelen/kit/system";
 import {
-  AiSettingsPanel,
+  AiSettingsProvider,
   AppShell,
   BarChart,
   ChatPanel,
@@ -1675,12 +1675,15 @@ import {
   DataTable,
   DiffView,
   EvalLab,
+  FallbackLadderEditor,
   ICON_CATALOG,
   MetricCard,
+  ModelPicker,
   ProgressBar,
   SequenceCard,
   SystemStatusStrip,
   VideoPlayer,
+  createAiSettings,
   createEvalLab,
   createPelenChat,
   createSystemTelemetry,
@@ -1770,7 +1773,10 @@ export function App(): JSX.Element {
         }}
       />
       <ChatPanel chat={chat} />
-      <AiSettingsPanel client={settingsClient} />
+      <AiSettingsProvider settings={createAiSettings({ client: settingsClient })}>
+        <ModelPicker capability="chat" />
+        <FallbackLadderEditor capability="chat" />
+      </AiSettingsProvider>
       <ChatSidebar open onClose={() => {}}>
         <ChatPanel chat={chat} variant="drawer" />
       </ChatSidebar>

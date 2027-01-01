@@ -35,7 +35,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
 | **Layout** | `AppShell`, `AppHeader`, `TopNav`, `Sidebar`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
 | **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatSettingsPanel`, `ChatSettingsProvider`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
-| **AI Settings** | `AiSettingsPanel`, `AiCapabilityCard`, `VoiceSettingsCard`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
+| **AI Settings** | `AiSettingsProvider`, `AiSettingsAlert`, `CapabilityLabel`, `ActiveRoute`, `ModelPicker`, `FallbackLadderEditor`, `ProviderStatusList`, `ModelManager`, `VoiceSettingsCard`, `UsageCostPanel`, `CostBadge`, `createAiSettings`, `useAiSettings` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
 | **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints`, `PelenUiProvider`, `usePelenUi`, `getPelenUiMessages`, `PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE` |
@@ -44,12 +44,12 @@ Shared utilities exported alongside components: `cn()` (`clsx` + `tailwind-merge
 
 ## Composition
 
-Combine the shell, a floating chat drawer, and the settings panel into a complete workspace:
+Combine the shell, a floating chat drawer, and AI settings into a complete workspace:
 
 ```tsx
 import { createSignal } from "solid-js";
 import { sseTransport } from "@pelen/kit/chat";
-import { AiSettingsPanel, AppShell, ChatLauncher, ChatPanel, ChatSidebar, Toaster, createPelenChat } from "@pelen/kit/ui";
+import { AiSettingsProvider, AppShell, ChatLauncher, ChatPanel, ChatSidebar, FallbackLadderEditor, ModelPicker, Toaster, createPelenChat } from "@pelen/kit/ui";
 
 export function WorkspaceApp() {
   const [open, setOpen] = createSignal(false);
@@ -58,7 +58,10 @@ export function WorkspaceApp() {
   return (
     <>
       <AppShell brand={<span>My app</span>} currentPath="/" nav={[{ href: "/", label: "Settings" }]}>
-        <AiSettingsPanel endpoint="/api/ai/settings" />
+        <AiSettingsProvider apiBase="/api">
+          <ModelPicker capability="chat" />
+          <FallbackLadderEditor capability="chat" />
+        </AiSettingsProvider>
       </AppShell>
       <ChatLauncher open={open()} onOpen={() => setOpen(true)} />
       <ChatSidebar open={open()} onClose={() => setOpen(false)} expandHref="/chat" onNewChat={() => chat.reset()}>
@@ -117,28 +120,70 @@ export function ReaderView() {
 }
 ```
 
-## Capability Settings
+## AI Settings Blocks
 
-`<AiCapabilityCard>` configures one AI Capability: `"chat"`, `"embedding"`, `"image"`, or `"transcription"`. `<AiSettingsPanel>` renders one card for every capability that the server exposes, or only those in `capabilities`, and then the model manager and the providers. Cards inside one panel, or cards that share a `controller`, load the settings only once.
+AI settings are small blocks that you arrange yourself. Each block shows one thing, has no card or page title of its own, and names its AI Capability: `"chat"`, `"embedding"`, `"image"`, or `"transcription"`.
+
+| Block | Shows |
+| --- | --- |
+| `<CapabilityLabel>` | Name and icon of a capability, as a badge or heading |
+| `<ActiveRoute>` | The model that answers now, and why the first choice does not |
+| `<ModelPicker>` | A searchable model list; the choice becomes the first ladder step |
+| `<FallbackLadderEditor>` | The order in which models take over |
+| `<ProviderStatusList>` | Availability, estimated cost and limits of providers |
+| `<ModelManager>` | Switches that hide text models from every list |
+| `<AiSettingsAlert>` | The one alert when the settings could not be loaded |
+
+`<AiSettingsProvider>` connects them. All blocks below it share one request, and blocks for the same capability share one ladder draft, also after a block was unmounted. This recipe has one card per capability and the fallback order as its own section:
 
 ```tsx
-import { AiSettingsPanel } from "@pelen/kit/ui";
+import { For } from "solid-js";
+import type { AiCapability } from "@pelen/kit/chat";
+import {
+  ActiveRoute, AiSettingsAlert, AiSettingsProvider, CapabilityLabel, Card, CardContent, CardHeader,
+  FallbackLadderEditor, ModelManager, ModelPicker, ProviderStatusList,
+} from "@pelen/kit/ui";
 
-export function ModelSettings() {
+const capabilities: readonly AiCapability[] = ["chat", "embedding", "image", "transcription"];
+
+export function AiSettings() {
   return (
-    <AiSettingsPanel
-      endpoint="/api/ai/settings"
-      capabilities={["chat", "embedding", "image"]}
-      capabilityCards={{ chat: { ladderDefaultOpen: true }, image: { sections: { providers: false } } }}
-    />
+    <AiSettingsProvider apiBase="/api">
+      <div class="grid gap-8">
+        <AiSettingsAlert />
+        <div class="grid gap-4 md:grid-cols-2">
+          <For each={capabilities}>{(capability) => (
+            <Card>
+              <CardHeader>
+                <CapabilityLabel capability={capability} as="h2" description />
+              </CardHeader>
+              <CardContent class="grid gap-5">
+                <ActiveRoute capability={capability} />
+                <ModelPicker capability={capability} />
+              </CardContent>
+            </Card>
+          )}</For>
+        </div>
+        <section class="grid gap-4">
+          <h2 class="font-semibold">Fallback order</h2>
+          <div class="grid gap-8 lg:grid-cols-2">
+            <For each={capabilities}>{(capability) => <FallbackLadderEditor capability={capability} />}</For>
+          </div>
+        </section>
+        <ProviderStatusList />
+        <ModelManager />
+      </div>
+    </AiSettingsProvider>
   );
 }
 ```
 
-- **Picking a model:** the picked model becomes the first step of the capability's ladder. Resetting returns to the deployment ladder.
-- **Re-indexing:** vectors from different Embedding Spaces cannot be compared. Picking an embedding model from another space opens a "Re-index required" confirmation and then replaces the whole ladder. Rebuild your index afterwards, for example from `onSaved`.
-- **Not loaded:** local models that LM Studio reports as downloaded but not in memory carry a "Not loaded" badge.
-- **Server:** `aiSettingsFeature()` exposes chat and transcription. Add embedding and image with `capabilities`. See [Chat](chat.md#embedding-image-and-transcription-ladders).
+- **Picking a model:** `<ModelPicker>` saves at once. A model that is already a ladder step moves to the front, and any other model replaces the first step, so trying models does not make the ladder longer. While the ladder has unsaved changes, the choice only joins that draft. With `value` and `onSelect`, the picker changes nothing by itself.
+- **Editing a ladder:** changes stay a draft until the user saves them. If somebody else saved the ladder in the meantime, the editor shows the new one and offers to replace it or to drop the draft.
+- **Re-indexing:** vectors from different Embedding Spaces cannot be compared. An embedding model from another space needs a "Re-index required" confirmation and replaces the whole ladder. Rebuild your index afterwards.
+- **Your own block:** `useAiSettings()` returns the shared controller. `settings.capability("image")` has the state, steps, and actions that the built-in blocks use.
+- **Custom client:** create the settings with `createAiSettings({ client })` and pass them as `settings` to the provider, or to a single block.
+- **Server:** `aiSettingsFeature()` exposes chat and transcription. Add embedding and image with `capabilities`; a block for a capability that is missing says how to enable it. See [Chat](chat.md#embedding-image-and-transcription-ladders).
 
 ## Chat Settings & Voice Controls
 
@@ -146,7 +191,7 @@ Wrap your workspace in `<ChatSettingsProvider>` (or pass a shared `createChatSet
 
 - **Floating chat button (`showFloatingButton`):** hides or shows `<ChatLauncher>` across pages.
 - **File uploads (`allowAttachments`):** enables or disables file attachment controls in `<ChatPanel>` and `<ChatComposer>`.
-- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled. Pass `collapsible`, `defaultOpen`, or per-card `SettingsCardConfig` overrides (`cards`) on `<AiSettingsPanel>`, `<ChatSettingsPanel>`, `<ModelManager>`, `<FallbackLadderEditor>`, `<AiCapabilityCard>`, or `<VoiceSettingsCard>` to make settings cards expandable and collapsible.
+- **Speech-to-text (`sttEnabled`):** enables or disables microphone dictation in `<ChatPanel>` (cancelling any active recording when turned off) and conditionally embeds `<VoiceSettingsCard>` inside `<ChatSettingsPanel>` while enabled. Pass `collapsible`, `defaultOpen`, or per-card `SettingsCardConfig` overrides (`cards`) on `<ChatSettingsPanel>` or `<VoiceSettingsCard>` to make settings cards expandable and collapsible.
 
 ```tsx
 import { ChatSettingsPanel, ChatSettingsProvider, PelenApiProvider, createVoiceController } from "@pelen/kit/ui";

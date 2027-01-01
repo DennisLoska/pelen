@@ -8,9 +8,8 @@ import { hasResolvedContent } from "../shell/nav-utils.js";
 import { syncVisibleTabPanels } from "./provider-model-tabs.js";
 
 /**
- * Shared appearance and collapsible-disclosure configuration for settings cards such as
- * {@link ModelManager}, {@link FallbackLadderEditor}, {@link VoiceSettingsCard}, and cards
- * rendered inside {@link AiSettingsPanel} and {@link ChatSettingsPanel}.
+ * Shared appearance and collapsible-disclosure configuration for {@link VoiceSettingsCard} and the
+ * cards inside {@link ChatSettingsPanel}.
  */
 export interface SettingsCardConfig {
   /**

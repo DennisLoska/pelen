@@ -1,9 +1,42 @@
-import type { AiCapabilityModel, AiLadderState, AiRoute } from "../../chat/index.js";
+import type { AiCapability, AiCapabilityModel, AiLadderState, AiRoute } from "../../chat/index.js";
 import { routeKey } from "./merge-models.js";
 
 /** Steps the server currently follows: a valid saved ladder, else the deployment ladder. */
 export function activeSteps(ladder: AiLadderState): readonly AiRoute[] {
   return ladder.invalid ? ladder.deployment : (ladder.saved ?? ladder.deployment);
+}
+
+/** Steps an editor starts from: the saved ladder, even an invalid one, so that it can be repaired. */
+export function editableSteps(ladder: AiLadderState): readonly AiRoute[] {
+  return ladder.saved?.length ? ladder.saved : ladder.deployment;
+}
+
+/** Whether both lists have the same steps in the same order. */
+export function sameRoutes(a: readonly AiRoute[], b: readonly AiRoute[]): boolean {
+  return a.length === b.length && a.every((route, index) => routeKey(route) === routeKey(b[index]!));
+}
+
+/** A step with an ID that stays the same while the step moves or changes its model. */
+export interface LadderStep extends AiRoute {
+  readonly id: string;
+}
+
+/**
+ * Gives every route an ID. Routes that `previous` already had keep theirs, so rows, focus and a
+ * running drag survive a new snapshot.
+ */
+export function toSteps(routes: readonly AiRoute[], previous: readonly LadderStep[], createId: () => string): LadderStep[] {
+  const left = [...previous];
+  const take = (matches: (step: LadderStep) => boolean): string | undefined => {
+    const index = left.findIndex(matches);
+    return index === -1 ? undefined : left.splice(index, 1)[0]!.id;
+  };
+  const exact = routes.map((route) => take((step) => routeKey(step) === routeKey(route)));
+  return routes.map(({ provider, model }, index) => ({
+    id: exact[index] ?? take((step) => step.provider === provider) ?? createId(),
+    provider,
+    model,
+  }));
 }
 
 /** Gemini accepts `models/<id>` and `<id>` for the same model. */
@@ -23,6 +56,21 @@ export function withFirstStep(
   const known = steps.some((step) => canonicalKey(step) === key);
   const rest = known ? steps.filter((step) => canonicalKey(step) !== key) : steps.slice(1);
   return [route, ...rest].map(({ provider, model }) => ({ provider, model }));
+}
+
+/**
+ * Ladder after the user picked `route`. An embedding model from another Embedding Space replaces every
+ * step, because the server rejects a ladder that mixes spaces.
+ */
+export function withPick(
+  capability: AiCapability,
+  catalog: readonly AiCapabilityModel[],
+  steps: readonly AiRoute[],
+  route: AiRoute,
+): AiRoute[] {
+  return capability === "embedding" && !sharesEveryStep(catalog, steps, route)
+    ? [{ provider: route.provider, model: route.model }]
+    : withFirstStep(steps, route);
 }
 
 interface VectorShape {

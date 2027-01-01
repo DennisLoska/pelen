@@ -237,10 +237,8 @@ const SHARED_UI_ELSEWHERE = {
   ],
   settings: [
     "src/ui/primitives/kbd.tsx",
-    "src/ui/primitives/label.tsx",
     "src/ui/primitives/language-picker.tsx",
     "src/ui/primitives/switch.tsx",
-    "src/ui/primitives/tooltip.tsx",
   ],
 };
 /** Shared UI with branches that neither the tasks nor the eval journey runs, by the journey that does. */
@@ -402,7 +400,6 @@ export const PATH_RULES = Object.freeze([
       "src/chat/highlight/code.ts",
       "src/chat/highlight/jsx.ts",
       "src/chat/highlight/markup.ts",
-      "src/ui/ai/model-picker.tsx",
       "src/ui/chat/tool-call-pill.tsx",
       "src/ui/i18n/de.ts",
       "src/ui/i18n/merge.ts",

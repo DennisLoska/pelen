@@ -562,21 +562,33 @@ The client-side interface (`AiSettingsClient`) for AI settings: `get`, `saveLadd
 
 _Considered_: AI config client, settings adapter.
 
+### AI Settings Block
+
+A small SolidJS component in `@pelen/kit/ui` that shows one aspect of the AI settings and is arranged by the host: `<CapabilityLabel>`, `<ActiveRoute>`, `<ModelPicker>`, `<FallbackLadderEditor>`, `<ProviderStatusList>`, `<ModelManager>` and `<AiSettingsAlert>`. Blocks below one `<AiSettingsProvider>` share one request (`useAiSettings`), and blocks for the same AI Capability share one Ladder Draft. A block names its capability and brings no card or page title.
+
+_Considered_: Capability card, settings panel, settings widget.
+
+### Ladder Draft
+
+The unsaved steps of one AI Capability's ladder and the revision they started from. It belongs to the settings controller, so it survives when a Fallback Ladder Editor is unmounted. A draft whose ladder was changed elsewhere is stale until the user replaces that ladder or drops the draft.
+
+_Considered_: Dirty ladder, pending ladder.
+
 ### Fallback Ladder Editor
 
-A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for the ladder of one AI Capability: adding, reordering, and removing steps (including repeated providers with distinct models), selecting an Eligible Model per step from live or catalog discovery, displaying per-step availability, and saving or resetting the Saved Ladder.
+The AI Settings Block (`<FallbackLadderEditor>`) that edits the Ladder Draft of one AI Capability: adding, replacing, reordering and removing steps (including repeated providers with distinct models), showing why a step cannot answer, and saving, discarding or resetting the Saved Ladder. A ladder from another Embedding Space needs a re-index confirmation.
 
 _Considered_: Cascade editor, fallback settings.
 
-### Capability Card
+### Model Picker
 
-A SolidJS settings component (`<AiCapabilityCard>` in `@pelen/kit/ui`) for one AI Capability (`chat`, `embedding`, `image` or `transcription`) with its active route, model picker, provider availability and a collapsible Capability Ladder. A picked model becomes the first ladder step, and an embedding pick from another Embedding Space needs a re-index confirmation. `<AiSettingsPanel>` renders one Capability Card per exposed capability.
+The AI Settings Block (`<ModelPicker>`) that lists the Eligible Models of one AI Capability by provider. A chosen model that is already a ladder step moves to the front, and any other model replaces the first step.
 
-_Considered_: Model settings card, capability settings panel.
+_Considered_: Model selector, model override.
 
 ### Model Manager
 
-A SolidJS settings component (`<ModelManager>`) in `@pelen/kit/ui` for browsing live and catalog Eligible Models per provider, refreshing provider inventories, and enabling or disabling models for selection.
+The AI Settings Block (`<ModelManager>`) for browsing live and catalog Eligible Models per provider, refreshing provider inventories, and enabling or disabling text models for selection.
 
 _Considered_: Model availability panel, model admin.
 
@@ -666,7 +678,7 @@ _Considered_: Chat preferences context, chat config provider.
 
 ### Voice Settings Card
 
-The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone; `<AiSettingsPanel>` manages AI providers, fallback ladders, and model discovery separately) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT models and the transcription Capability Ladder), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management), plus optional collapsible card disclosure via `SettingsCardConfig`.
+The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (the AI Settings Blocks for speech-to-text), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management), plus optional collapsible card disclosure via `SettingsCardConfig`.
 
 _Considered_: Speech settings panel, STT configuration card.
 

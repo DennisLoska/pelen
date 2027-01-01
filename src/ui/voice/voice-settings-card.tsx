@@ -33,10 +33,13 @@ import { Select } from "../primitives/select.js";
 import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
 import { Switch } from "../primitives/switch.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
-import { createCapabilityPickerState } from "../ai/capability-body.js";
-import { CapabilitySettings } from "../ai/capability-settings.js";
+import { ActiveRoute } from "../ai/active-route.js";
+import { AiSettingsAlert } from "../ai/ai-settings-alert.js";
 import type { AiSettingsController } from "../ai/create-ai-settings.js";
-import { createSettingsTarget } from "../ai/settings-target.js";
+import { FallbackLadderEditor } from "../ai/fallback-ladder-editor.js";
+import { ModelPicker } from "../ai/model-picker.js";
+import { ProviderStatusList } from "../ai/provider-status-list.js";
+import { findSettings } from "../ai/settings-context.js";
 import {
   checkMicrophonePermission,
   checkOnDeviceSpeechAvailability,
@@ -123,17 +126,15 @@ export interface VoiceSettingsCardProps extends SettingsCardConfig {
   /** Injectable browser environment for capability, microphone permission, and Chrome SODA checks. */
   browserEnv?: BrowserSpeechEnv;
   /**
-   * Shared {@link AiSettingsController} whose speech-to-text settings Option 2 shows. When omitted,
-   * the card loads the settings of `apiBase` or the nearest {@link PelenApiProvider} once Option 2 is
-   * selected.
+   * Shared {@link AiSettingsController} whose speech-to-text settings Option 2 shows. Read once. When
+   * omitted, the card uses the settings of `apiBase`, the nearest {@link AiSettingsProvider} or the
+   * nearest {@link PelenApiProvider}, and loads them once Option 2 is selected.
    */
   settings?: AiSettingsController;
   /** API Base whose AI Settings Option 2 uses when `settings` is omitted. */
   apiBase?: string;
   /** Custom `fetch` implementation for the AI Settings of `apiBase` and for local model downloads. */
   fetch?: typeof fetch;
-  /** Expands the speech-to-text ladder in Option 2 initially. @default false */
-  ladderDefaultOpen?: boolean;
   /** Controlled active local ONNX model ID for Option 3. */
   localModelId?: string;
   /** Called when the user selects an installed local model in Option 3. */
@@ -149,7 +150,7 @@ export interface VoiceSettingsCardProps extends SettingsCardConfig {
     model: LocalVoiceModel,
     options?: DownloadLocalModelOptions,
   ) => Promise<Record<string, Uint8Array>>;
-  /** Shows the search input above the server STT provider tabs in Option 2. @default true */
+  /** Shows a search field above the server speech-to-text models in Option 2. @default true */
   searchable?: boolean;
   /** Shows the active voice mode badge in the card header. @default true */
   showModeBadge?: boolean;
@@ -507,29 +508,8 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
 
   // --- Option 2: Provider API (Server) ----------------------------------------------------
 
-  const settings = createSettingsTarget(
-    {
-      get controller() {
-        return props.settings;
-      },
-      get apiBase() {
-        return props.apiBase;
-      },
-      get fetch() {
-        return props.fetch;
-      },
-    },
-    () => activeMode() === "provider",
-  );
-  // Lives here because switching the voice mode unmounts the picker.
-  const picker = createCapabilityPickerState();
-  const unsupportedProviders = createMemo(() => {
-    const snapshot = settings()?.snapshot();
-    const supported = new Set(
-      snapshot?.capabilities.transcription?.providers.map((provider) => provider.id),
-    );
-    return snapshot?.providers.filter((provider) => !supported.has(provider.id)) ?? [];
-  });
+  // The blocks below load the settings once this option is shown.
+  const settings = findSettings(props);
 
   // --- Option 3: Local in Browser (WebGPU / ONNX) -----------------------------------------
 
@@ -928,7 +908,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
             <p class="text-sm text-muted-foreground">{t().modeProviderDescription}</p>
 
             <Show
-              when={settings()}
+              when={settings}
               fallback={
                 <div class="rounded-lg border border-dashed border-border p-4 text-sm">
                   <p class="font-medium text-foreground">{t().providerNotConfiguredTitle}</p>
@@ -938,18 +918,15 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                 </div>
               }
             >
-              <CapabilitySettings
-                capability="transcription"
-                controller={settings()}
-                picker={picker}
-                searchable={props.searchable}
-                ladderDefaultOpen={props.ladderDefaultOpen}
-                unsupported={{
-                  providers: unsupportedProviders(),
-                  badge: t().unsupportedSttBadge,
-                  note: t().unsupportedProvidersNote,
-                }}
-              />
+              {(shared) => (
+                <div class="grid gap-6">
+                  <AiSettingsAlert settings={shared()} />
+                  <ActiveRoute capability="transcription" settings={shared()} />
+                  <ModelPicker capability="transcription" settings={shared()} searchable={props.searchable} />
+                  <FallbackLadderEditor capability="transcription" settings={shared()} />
+                  <ProviderStatusList capability="transcription" settings={shared()} fields={["state"]} />
+                </div>
+              )}
             </Show>
           </TabsContent>
 

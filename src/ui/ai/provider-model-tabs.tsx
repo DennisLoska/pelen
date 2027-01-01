@@ -1,7 +1,6 @@
-import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createMemo, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { Input } from "../primitives/input.js";
-import { Label } from "../primitives/label.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
 
 /**
@@ -19,7 +18,7 @@ export function syncVisibleTabPanels(root: HTMLElement | undefined): void {
   }
 }
 
-/** Descriptor for a single provider tab in {@link ProviderModelTabs}. */
+/** One tab of {@link ProviderModelTabs}. */
 export interface ProviderModelTabItem {
   /** Stable provider identifier used as the tab value. */
   readonly id: string;
@@ -35,53 +34,25 @@ export interface ProviderModelTabItem {
 export interface ProviderModelTabsProps {
   /** Ordered provider tabs with their summary counts and current search match counts. */
   tabs: readonly ProviderModelTabItem[];
-  /** Controlled search query string. */
-  query?: string;
-  /** Called whenever the search query changes. */
-  onQueryChange?: (query: string) => void;
-  /** Whether to show the search/filter input above the provider tabs. @default true */
-  searchable?: boolean;
-  /** Visible and accessible label for the search input. */
+  query: string;
+  onQueryChange: (query: string) => void;
+  activeProvider: string;
+  onActiveProviderChange: (providerId: string) => void;
+  /** Whether to show the search field above the provider tabs. */
+  searchable: boolean;
   searchLabel: string;
-  /** Placeholder text for the search input. */
   searchPlaceholder: string;
-  /** Accessible label for the provider tablist. */
   tabsLabel: string;
-  /** Preferred default provider tab ID when uncontrolled (falls back to the first tab). */
-  defaultProvider?: string;
-  /** Controlled active provider tab ID. */
-  activeProvider?: string;
-  /** Called when the active provider tab changes. */
-  onActiveProviderChange?: (providerId: string) => void;
-  /** Renders the tab body for a given provider ID and reactive search query accessor. */
-  renderPanel: (providerId: string, query: () => string) => JSX.Element;
-  /** Additional classes merged onto the root container. */
-  class?: string;
+  /** Control next to the search field. */
+  action?: JSX.Element;
+  renderPanel: (providerId: string) => JSX.Element;
 }
 
 /**
- * Case-insensitive substring matcher shared across provider-tabbed model lists.
- */
-export function matchesProviderModelQuery(
-  fields: readonly (string | undefined)[],
-  needle: string,
-): boolean {
-  if (needle === "") return true;
-  return fields.some((text) => (text ?? "").toLowerCase().includes(needle));
-}
-
-/**
- * Shared provider-tabbed, searchable model browser used by {@link ModelManager} and
- * {@link VoiceSettingsCard} Option 2.
- *
- * Groups models under a single horizontal tab row with per-provider count pills and
- * automatically switches to the first provider with matches when searching if the active
- * tab has zero matches, while preserving subsequent manual tab selections.
+ * Searchable model browser with one tab per provider. A search without a match in the active tab opens
+ * the first tab that has one.
  */
 export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
-  const searchId = createUniqueId();
-  const [uncontrolledQuery, setUncontrolledQuery] = createSignal("");
-  const [selectedProvider, setSelectedProvider] = createSignal<string | undefined>(undefined);
   let rootEl: HTMLDivElement | undefined;
 
   onMount(() => {
@@ -97,93 +68,40 @@ export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
     onCleanup(() => observer.disconnect());
   });
 
-  const currentQuery = (): string => props.query ?? uncontrolledQuery();
-
-  const resolvePreferredProvider = (): string => {
-    const preferred = props.defaultProvider;
-    if (preferred && props.tabs.some((tab) => tab.id === preferred)) {
-      return preferred;
-    }
-    return props.tabs[0]?.id ?? "";
-  };
-
-  const activeProvider = createMemo(() => {
-    if (props.activeProvider !== undefined) {
-      if (props.tabs.some((tab) => tab.id === props.activeProvider)) {
-        return props.activeProvider;
-      }
-      return resolvePreferredProvider();
-    }
-    const chosen = selectedProvider();
-    if (chosen !== undefined && props.tabs.some((tab) => tab.id === chosen)) {
-      return chosen;
-    }
-    return resolvePreferredProvider();
-  });
-
-  const handleTabChange = (next: string): void => {
-    if (props.activeProvider === undefined) {
-      setSelectedProvider(next);
-    }
-    props.onActiveProviderChange?.(next);
-  };
-
-  const handleSearchInput = (value: string): void => {
-    if (props.query === undefined) {
-      setUncontrolledQuery(value);
-    }
-    props.onQueryChange?.(value);
-
-    const needle = value.trim().toLowerCase();
-    if (needle === "") return;
-
-    const currentTabs = props.tabs;
-    const current = currentTabs.find((tab) => tab.id === activeProvider());
-    if (current && current.matchedCount > 0) return;
-
-    const firstMatch = currentTabs.find((tab) => tab.matchedCount > 0);
-    if (firstMatch) {
-      handleTabChange(firstMatch.id);
-    }
+  const search = (value: string): void => {
+    props.onQueryChange(value);
+    if (value.trim() === "") return;
+    const tabs = props.tabs;
+    if (tabs.some((tab) => tab.id === props.activeProvider && tab.matchedCount > 0)) return;
+    const match = tabs.find((tab) => tab.matchedCount > 0);
+    if (match) props.onActiveProviderChange(match.id);
   };
 
   const tabIds = createMemo(() => props.tabs.map((tab) => tab.id));
-  const tabById = createMemo(() => {
-    const map = new Map<string, ProviderModelTabItem>();
-    for (const tab of props.tabs) {
-      map.set(tab.id, tab);
-    }
-    return map;
-  });
-
-  const isSearching = (): boolean => currentQuery().trim() !== "";
+  const tabById = createMemo(() => new Map(props.tabs.map((tab) => [tab.id, tab])));
+  const isSearching = (): boolean => props.searchable && props.query.trim() !== "";
 
   return (
-    <div ref={(el) => { rootEl = el; }} class={cn("grid min-w-0 gap-3", props.class)}>
-      <Show when={props.searchable !== false}>
-        <div class="grid gap-1.5">
-          <Label for={searchId}>{props.searchLabel}</Label>
+    <div ref={(el) => { rootEl = el; }} class="grid min-w-0 gap-3">
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <Show when={props.searchable}>
           <Input
-            id={searchId}
             type="text"
+            class="min-w-48 flex-1"
+            aria-label={props.searchLabel}
             placeholder={props.searchPlaceholder}
-            value={currentQuery()}
-            onInput={(event) => handleSearchInput(event.currentTarget.value)}
+            value={props.query}
+            onInput={(event) => search(event.currentTarget.value)}
           />
-        </div>
-      </Show>
+        </Show>
+        {props.action}
+      </div>
       <Show when={tabIds().length > 0}>
-        <Tabs value={activeProvider()} onChange={handleTabChange} class="gap-3">
+        <Tabs value={props.activeProvider} onChange={props.onActiveProviderChange} class="gap-3">
           <TabsList aria-label={props.tabsLabel}>
             <For each={tabIds()}>
               {(id) => {
                 const tab = () => tabById().get(id);
-                const isSelected = () => activeProvider() === id;
-                const countText = () => {
-                  const item = tab();
-                  if (!item) return "0";
-                  return isSearching() ? String(item.matchedCount) : item.countText;
-                };
                 const dimmed = () => isSearching() && (tab()?.matchedCount ?? 0) === 0;
                 return (
                   <TabsTrigger value={id} class="gap-1.5">
@@ -193,13 +111,13 @@ export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
                       data-tab-count=""
                       class={cn(
                         "rounded-full px-1.5 py-0.5 text-[11px] leading-none font-normal tabular-nums",
-                        isSelected()
+                        props.activeProvider === id
                           ? "bg-muted text-foreground"
                           : "bg-background/70 text-muted-foreground",
                         dimmed() && "opacity-50",
                       )}
                     >
-                      {countText()}
+                      {isSearching() ? tab()?.matchedCount : tab()?.countText}
                     </span>
                   </TabsTrigger>
                 );
@@ -209,7 +127,7 @@ export function ProviderModelTabs(props: ProviderModelTabsProps): JSX.Element {
           <For each={tabIds()}>
             {(id) => (
               <TabsContent value={id} class="mt-0">
-                {props.renderPanel(id, currentQuery)}
+                {props.renderPanel(id)}
               </TabsContent>
             )}
           </For>

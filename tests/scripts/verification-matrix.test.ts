@@ -53,7 +53,7 @@ describe("planFor path map", () => {
     ["src/ui/primitives/dropdown-menu.tsx", "V0 V1 V2 V3 V9", "chat,insights", "chat,insights"],
     ["src/ui/primitives/empty-state.tsx", "V0 V1 V2 V3 V9", "chat,insights,eval", "chat,insights,eval"],
     ["src/ui/primitives/field.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
-    ["src/ui/primitives/label.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],
+    ["src/ui/primitives/label.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
     ["src/ui/primitives/language-picker.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
     ["src/ui/primitives/switch.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],
     ["src/ui/code/code-block.tsx", "V0 V1 V2 V3 V6 V9", "eval,settings", "eval,settings"],

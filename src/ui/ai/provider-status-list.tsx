@@ -1,57 +1,39 @@
 import { createMemo, For, Show, type JSX } from "solid-js";
-import type { AiProviderRateLimits, AiProviderStatus, AiProviderUsage } from "../../chat/index.js";
+import type {
+  AiCapability,
+  AiProviderRateLimits,
+  AiProviderStatus,
+  AiProviderUsage,
+} from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { usePelenUi, type PelenUiAiSettingsMessages } from "../i18n/index.js";
-import { IconRefresh } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
-import { Button } from "../primitives/button.js";
-import { Spinner } from "../primitives/spinner.js";
+import { CapabilityBlock, SettingsBlock } from "./capability-block.js";
+import type { AiSettingsController } from "./create-ai-settings.js";
 import { formatCostUsd, formatTokenCount } from "./format-usage.js";
+import { RouteProblem, type RouteStatus } from "./route-status.js";
+import { useBlockSettings } from "./settings-context.js";
+
+/** Detail that {@link ProviderStatusList} can show. */
+export type ProviderStatusField = "state" | "usage" | "limits";
 
 /** Props for {@link ProviderStatusList}. */
 export interface ProviderStatusListProps {
-  /** Provider readiness records reported by the AI Settings Snapshot. */
-  providers: readonly AiProviderStatus[];
-  /** Provider IDs in the order to show them; other providers follow. */
-  ladder?: readonly string[];
-  /** Optional callback for the "Refresh" button. */
-  onRefresh?: () => void | Promise<void>;
-  /** Disables the refresh button and displays a spinner while refreshing. */
-  refreshing?: boolean;
-  /** Additional classes merged onto the root container. */
+  /**
+   * Lists only the providers that can serve this AI Capability, in ladder order.
+   * @default undefined
+   * Lists every registered provider.
+   */
+  capability?: AiCapability;
+  /** Details to show, next to the name. @default ["state", "usage", "limits"] */
+  fields?: readonly ProviderStatusField[];
+  /**
+   * Settings to use instead of those of the nearest {@link AiSettingsProvider}. Read once.
+   * @default undefined
+   */
+  settings?: AiSettingsController;
+  /** Additional classes merged onto the root element. */
   class?: string;
-}
-
-/**
- * Formats an ISO Cooldown timestamp as local `HH:MM`, falling back to the raw string if invalid.
- *
- * @param iso - ISO 8601 timestamp, such as a provider's `cooldownUntil`.
- * @param locale - Optional BCP-47 locale tag passed to `Intl.DateTimeFormat`; defaults to the runtime locale.
- * @returns The local hour and minute in the requested or runtime locale, or `iso` unchanged when it does not parse.
- * @example
- * ```ts
- * import { formatCooldownTime } from "@pelen/kit/ui";
- *
- * formatCooldownTime("2026-12-10T14:30:00Z", "de"); // "14:30" (in UTC)
- * formatCooldownTime("soon"); // "soon"
- * ```
- */
-export function formatCooldownTime(iso: string, locale?: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date);
-  } catch {
-    return new Intl.DateTimeFormat(undefined, {
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date);
-  }
 }
 
 function formatCredits(
@@ -115,7 +97,6 @@ function hasConfiguredCap(usage: AiProviderUsage): boolean {
 function computeBudgetProgress(usage: AiProviderUsage): {
   showBar: boolean;
   percent: number;
-  widthPercent: number;
   exceeded: boolean;
   warning: boolean;
 } {
@@ -141,196 +122,168 @@ function computeBudgetProgress(usage: AiProviderUsage): {
   return {
     showBar,
     percent: clampedPercent,
-    widthPercent: clampedPercent,
     exceeded,
     warning,
   };
 }
 
-/** Internal refresh button shared by {@link ProviderStatusList} and the Providers card header. */
-export function ProviderRefreshButton(props: {
-  onRefresh: () => void | Promise<void>;
-  refreshing?: boolean;
-}): JSX.Element {
+/** Estimated cost of one provider against its budget. */
+function ProviderUsage(props: { name: string; usage: AiProviderUsage }): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
+  const progress = () => computeBudgetProgress(props.usage);
+  const cost = (amount: number): string => formatCostUsd(amount, { locale: ui.formatLocale() });
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      aria-label={t().refresh}
-      disabled={props.refreshing}
-      onClick={() => void props.onRefresh()}
-    >
-      <Show when={props.refreshing} fallback={<IconRefresh size={14} />}>
-        <Spinner size={14} label={t().refreshing} />
+    <div class="grid gap-1">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span
+          class={cn(
+            "font-mono",
+            progress().exceeded
+              ? "font-medium text-destructive"
+              : progress().warning
+                ? "font-medium text-warning"
+                : "text-muted-foreground",
+          )}
+        >
+          {hasConfiguredCap(props.usage)
+            ? `${cost(props.usage.estimatedCostUsd)} / ${cost(props.usage.capUsd!)}`
+            : cost(props.usage.estimatedCostUsd)}
+        </span>
+        <Show when={progress().exceeded}>
+          <Badge variant="destructive">{t().capExceeded}</Badge>
+        </Show>
+      </div>
+      <Show when={progress().showBar}>
+        <div
+          role="progressbar"
+          aria-label={t().budgetUsageAria(props.name)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress().percent}
+          class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        >
+          <div
+            class={cn(
+              "h-full rounded-full transition-all motion-reduce:transition-none",
+              progress().exceeded ? "bg-destructive" : progress().warning ? "bg-warning" : "bg-primary",
+            )}
+            style={{ width: `${progress().percent}%` }}
+          />
+        </div>
       </Show>
-      {t().refresh}
-    </Button>
+    </div>
   );
 }
 
+/** Availability of one provider. */
+function ProviderState(props: { status: RouteStatus }): JSX.Element {
+  const ui = usePelenUi();
+  return (
+    <Show when={props.status.state !== "ready" || props.status.loaded === false} fallback={
+      <span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span aria-hidden="true" class="size-2 rounded-full bg-success" />
+        {ui.messages().aiSettings.providerStateReady}
+      </span>
+    }>
+      <RouteProblem status={props.status} />
+    </Show>
+  );
+}
+
+const ALL_FIELDS: readonly ProviderStatusField[] = ["state", "usage", "limits"];
+
 /**
- * Displays AI providers in ladder order with readiness, usage, rate-limit, and Cooldown badges.
+ * Lists AI providers with their availability, estimated cost and remaining rate limits.
  *
  * @example
  * ```tsx
- * import { ProviderStatusList } from "@pelen/kit/ui";
- * import type { AiSettingsSnapshot } from "@pelen/kit/chat";
+ * import { AiSettingsProvider, ProviderStatusList } from "@pelen/kit/ui";
  *
- * declare const snapshot: AiSettingsSnapshot;
- *
- * const view = <ProviderStatusList providers={snapshot.providers} ladder={["anthropic", "openai"]} />;
+ * const view = (
+ *   <AiSettingsProvider>
+ *     <ProviderStatusList />
+ *     <ProviderStatusList capability="image" fields={["state"]} />
+ *   </AiSettingsProvider>
+ * );
  * ```
  */
 export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
-  const formatLocale = () => ui.formatLocale();
-  const sortedProviders = createMemo(() => {
-    const ladderOrder = new Map<string, number>();
-    props.ladder?.forEach((id, index) => {
-      if (!ladderOrder.has(id)) {
-        ladderOrder.set(id, index);
-      }
-    });
-    return props.providers
-      .map((provider, originalIndex) => ({
-        provider,
-        originalIndex,
-        rank: ladderOrder.get(provider.id) ?? Number.POSITIVE_INFINITY,
-      }))
-      .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.originalIndex - b.originalIndex))
-      .map((entry) => entry.provider);
+  const settings = useBlockSettings(props);
+  const fields = createMemo(() => new Set(props.fields ?? ALL_FIELDS));
+  /** Usage and limits belong to a provider, its state can differ per capability. */
+  const rows = createMemo(() => {
+    const all = settings.snapshot()?.providers ?? [];
+    if (props.capability === undefined) {
+      return all.map((provider) => ({ provider, status: provider as RouteStatus }));
+    }
+    const state = settings.capability(props.capability).state();
+    const order = state?.routes.map((route) => route.provider) ?? [];
+    const rank = (id: string): number => (order.includes(id) ? order.indexOf(id) : order.length);
+    return [...(state?.providers ?? [])]
+      .sort((a, b) => rank(a.id) - rank(b.id))
+      .map((entry) => ({
+        provider: { ...all.find(({ id }) => id === entry.id), ...entry } satisfies AiProviderStatus,
+        status: entry as RouteStatus,
+      }));
   });
+  const ids = createMemo(() => rows().map(({ provider }) => provider.id));
+  const label = (): string =>
+    props.capability === undefined ? t().providersTitle : ui.messages().aiCapabilities.providers(props.capability);
+
+  const list = (): JSX.Element => (
+    <ul role="list" aria-label={label()} class="divide-y divide-border">
+      <For each={ids()}>
+        {(id) => (
+          <Show when={rows().find(({ provider }) => provider.id === id)}>
+            {(row) => {
+              const provider = () => row().provider;
+              const name = () => provider().label ?? id;
+              const chips = () => {
+                const limits = provider().rateLimits;
+                return fields().has("limits") && limits ? buildRateLimitChips(limits, t(), ui.formatLocale()) : [];
+              };
+              return (
+                <li class="grid gap-1.5 py-2.5 text-sm first:pt-0 last:pb-0">
+                  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <span class="min-w-0 break-words font-medium text-foreground">{name()}</span>{" "}
+                    <Show when={fields().has("state")}>
+                      <ProviderState status={row().status} />
+                    </Show>
+                  </div>
+                  <Show when={fields().has("usage") ? provider().usage : undefined}>
+                    {(usage) => <ProviderUsage name={name()} usage={usage()} />}
+                  </Show>
+                  <Show when={chips().length > 0}>
+                    <p class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground">
+                      <For each={chips()}>{(chip) => <span>{chip}</span>}</For>
+                    </p>
+                  </Show>
+                </li>
+              );
+            }}
+          </Show>
+        )}
+      </For>
+    </ul>
+  );
 
   return (
-    <div class={cn("flex flex-col gap-3", props.class)}>
-      <Show when={props.onRefresh}>
-        {(onRefresh) => (
-          <div class="flex justify-end">
-            <ProviderRefreshButton
-              onRefresh={onRefresh()}
-              refreshing={props.refreshing}
-            />
-          </div>
-        )}
-      </Show>
-
-      <ul class="divide-y divide-border rounded-md border border-border">
-        <For each={sortedProviders()}>
-          {(provider) => {
-            const chips = (): string[] =>
-              provider.rateLimits ? buildRateLimitChips(provider.rateLimits, t(), formatLocale()) : [];
-            const hasDetails = (): boolean => provider.usage !== undefined || chips().length > 0;
-
-            return (
-              <li class="flex flex-col gap-2 px-3 py-2.5 text-sm">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div class="flex min-w-0 flex-col">
-                    <span class="truncate font-medium text-foreground">
-                      {provider.label ?? provider.id}
-                    </span>{" "}
-                    <Show when={provider.label && provider.label !== provider.id}>
-                      <span class="truncate font-mono text-xs text-muted-foreground">
-                        {provider.id}
-                      </span>
-                    </Show>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <Show when={provider.state === "ready"}>
-                      <Badge variant="success">{t().providerStateReady}</Badge>
-                    </Show>
-                    <Show when={provider.state === "cooldown"}>
-                      <Badge variant="warning">{t().providerStateCooldown}</Badge>
-                      <Show when={provider.cooldownUntil}>
-                        {(until) => (
-                          <span class="text-xs text-muted-foreground">
-                            {`${t().cooldownUntil} `}
-                            <time datetime={until()}>
-                              {formatCooldownTime(until(), formatLocale())}
-                            </time>
-                          </span>
-                        )}
-                      </Show>
-                    </Show>
-                    <Show when={provider.state === "unconfigured"}>
-                      <Badge variant="outline">{t().providerStateUnconfigured}</Badge>
-                    </Show>
-                  </div>
-                </div>
-
-                <Show when={hasDetails()}>
-                  <div class="flex flex-col gap-2">
-                    <Show when={provider.usage}>
-                      {(usage) => {
-                        const progress = () => computeBudgetProgress(usage());
-                        return (
-                          <div class="flex flex-col gap-1">
-                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <span
-                                class={cn(
-                                  "font-mono",
-                                  progress().exceeded
-                                    ? "font-medium text-destructive"
-                                    : progress().warning
-                                      ? "font-medium text-warning"
-                                      : "text-muted-foreground",
-                                )}
-                              >
-                                {hasConfiguredCap(usage())
-                                  ? `${formatCostUsd(usage().estimatedCostUsd, { locale: formatLocale() })} / ${formatCostUsd(usage().capUsd!, { locale: formatLocale() })}`
-                                  : formatCostUsd(usage().estimatedCostUsd, { locale: formatLocale() })}
-                              </span>
-                              <Show when={progress().exceeded}>
-                                <Badge variant="destructive">{t().capExceeded}</Badge>
-                              </Show>
-                            </div>
-                            <Show when={progress().showBar}>
-                              <div
-                                role="progressbar"
-                                aria-label={t().budgetUsageAria(provider.label ?? provider.id)}
-                                aria-valuemin={0}
-                                aria-valuemax={100}
-                                aria-valuenow={progress().percent}
-                                class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-                              >
-                                <div
-                                  class={cn(
-                                    "h-full rounded-full transition-all",
-                                    progress().exceeded
-                                      ? "bg-destructive"
-                                      : progress().warning
-                                        ? "bg-warning"
-                                        : "bg-primary",
-                                  )}
-                                  style={{ width: `${progress().widthPercent}%` }}
-                                />
-                              </div>
-                            </Show>
-                          </div>
-                        );
-                      }}
-                    </Show>
-
-                    <Show when={chips().length > 0}>
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <For each={chips()}>
-                          {(chip) => (
-                            <span class="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                              {chip}
-                            </span>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                </Show>
-              </li>
-            );
-          }}
-        </For>
-      </ul>
-    </div>
+    <Show
+      when={props.capability}
+      fallback={
+        <SettingsBlock settings={settings} label={label()} class={props.class}>
+          {list()}
+        </SettingsBlock>
+      }
+    >
+      {(capability) => (
+        <CapabilityBlock capability={capability()} settings={settings} label={label()} class={props.class}>
+          {list()}
+        </CapabilityBlock>
+      )}
+    </Show>
   );
 }

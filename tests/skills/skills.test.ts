@@ -79,7 +79,7 @@ const requiredFacts: Record<string, string[]> = {
     "ChatComposer",
     "ChatActivityIndicator",
     "createVoiceRecorder",
-    "AiSettingsPanel",
+    "AiSettingsProvider",
     "createPelenChat",
     "ICON_CATALOG",
     "CodeBlock",

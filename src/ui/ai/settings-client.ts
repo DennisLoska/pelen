@@ -1,11 +1,9 @@
 import {
   aiSettingsEndpoints,
-  type AiCapability,
   type AiProviderModels,
   type AiSettingsClient,
   type AiSettingsSnapshot,
 } from "../../chat/index.js";
-import type { ModelsTransport } from "./create-models-controller.js";
 
 /**
  * Creates an AI Settings client for an HTTP endpoint. Callers validate every response. HTTP errors
@@ -49,17 +47,5 @@ export function httpSettingsClient(endpoint: string, fetchImpl: typeof fetch): A
           ))) as AiProviderModels,
     setModelEnabled: async (input, signal) =>
       (await request(models, "PUT", signal, input)) as AiSettingsSnapshot,
-  };
-}
-
-/** Model discovery of one AI Capability, without Disabled Model changes. */
-export function capabilityModels(
-  client: Pick<AiSettingsClient, "models">,
-  capability: AiCapability,
-): ModelsTransport {
-  return {
-    capability,
-    list: (provider, signal) => client.models({ capability, provider }, signal),
-    refresh: (provider, signal) => client.models({ capability, provider, refresh: true }, signal),
   };
 }

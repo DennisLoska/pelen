@@ -221,7 +221,7 @@ export function App() {
 }
 ```
 
-Create UI controllers inside a descendant component so they read `usePelenApi()` once (explicit per-call options override the provider). `createPelenChat()` and `createAiSettings()` fall back to `/api`, while `createSystemTelemetry` and `AiSettingsPanel` stay idle unless given a provider or explicit endpoint (or `client` or `controller` for `AiSettingsPanel`).
+Create UI controllers inside a descendant component so they read `usePelenApi()` once (explicit per-call options override the provider). `createPelenChat()`, `createAiSettings()` and `AiSettingsProvider` fall back to `/api`, while `createSystemTelemetry` stays idle unless given a provider or explicit endpoint.
 
 ## Route reference
 

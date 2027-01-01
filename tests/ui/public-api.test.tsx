@@ -1,9 +1,10 @@
 import * as ui from "../../dist/ui/index.js";
 import type {
-  AiCapabilityCardProps,
-  AiCapabilityCardSections,
-  AiSettingsPanelProps,
-  AiSettingsPanelSections,
+  ActiveRouteProps,
+  AiCapabilityController,
+  AiLadderWriteResult,
+  AiSettingsController,
+  AiSettingsProviderProps,
   AppShellProps,
   AudioPlayerLayout,
   AudioPlayerProps,
@@ -19,6 +20,8 @@ import type {
   ChatSessionListProps,
   ChatSettingsController,
   ChatSettingsPanelProps,
+  CapabilityBlockProps,
+  CapabilityLabelProps,
   ChatSettingsPanelSections,
   ChatSettingsProviderProps,
   ChatSettingsState,
@@ -29,6 +32,7 @@ import type {
   DropdownMenuContentProps,
   FallbackLadderEditorProps,
   ModelManagerProps,
+  ModelPickerProps,
   PelenUiAiCapabilityMessages,
   PelenUiChatSettingsMessages,
   PelenUiMessagesOverrides,
@@ -38,6 +42,8 @@ import type {
   ProgressSize,
   ProgressValueFormat,
   ProgressValuePosition,
+  ProviderStatusField,
+  ProviderStatusListProps,
   SettingsCardConfig,
   SidebarBreakpoint,
   SidebarContextValue,
@@ -57,7 +63,7 @@ describe("UI public API", () => {
     expect(Object.keys(ui).sort()).toMatchSnapshot();
     expect(Object.keys(ui)).toEqual(expect.arrayContaining([
       "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Combobox", "ColorInput", "RadioGroup", "RadioGroupItem", "RadioInput", "Slider", "RangeInput", "FileInput", "FileDropzone", "ScrollArea", "ScrollBar", "LanguagePicker", "DEFAULT_LANGUAGES", "Switch", "Checkbox", "Collapsible", "CollapsibleTrigger", "CollapsibleContent", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Divider", "HStack", "VStack", "Grid", "Table", "Kbd",
-      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "Sidebar", "useSidebar", "clampSidebarWidth", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatSettingsPanel", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
+      "ThemeSwitcher", "AppHeader", "AppShell", "TopNav", "Sidebar", "useSidebar", "clampSidebarWidth", "SidebarNav", "MobileTopbar", "MobileBottomNav", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "createVoiceController", "createBrowserSpeechRecognizer", "detectBrowserSpeechSupport", "LOCAL_VOICE_MODELS", "createLocalWebGpuEngine", "VoiceSettingsCard", "DEFAULT_VOICE_LANGUAGES", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatSettingsProvider", "ChatSettingsPanel", "createChatSettings", "useChatSettings", "DEFAULT_CHAT_SETTINGS_STORAGE_KEY", "ChatLauncher", "ChatSidebar", "AiSettingsProvider", "useAiSettings", "AiSettingsAlert", "CapabilityLabel", "ActiveRoute", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
       "PelenUiProvider", "usePelenUi", "getPelenUiMessages", "PELEN_UI_MESSAGES_EN", "PELEN_UI_MESSAGES_DE",
@@ -75,8 +81,6 @@ describe("UI public API", () => {
     expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("voice");
     expectTypeOf<PelenUiChatSettingsMessages>().toHaveProperty("floatingButtonLabel");
     expectTypeOf<PelenUiVoiceMessages>().toHaveProperty("modeBrowserLabel");
-    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("modelManager");
-    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("providers");
     expect(typeof ui.ChatSettingsProvider).toBe("function");
     expect(typeof ui.ChatSettingsPanel).toBe("function");
     expect(typeof ui.createChatSettings).toBe("function");
@@ -93,24 +97,24 @@ describe("UI public API", () => {
     expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("settings");
   });
 
-  it("exports the capability card, its props contract and its messages", () => {
-    expect(typeof ui.AiCapabilityCard).toBe("function");
-    expectTypeOf<AiCapabilityCardProps>().toExtend<SettingsCardConfig>();
-    expectTypeOf<AiCapabilityCardProps["capability"]>().toEqualTypeOf<AiCapability>();
-    expectTypeOf<AiCapabilityCardProps>().toHaveProperty("controller");
-    expectTypeOf<AiCapabilityCardProps>().toHaveProperty("client");
-    expectTypeOf<AiCapabilityCardSections>().toHaveProperty("fallbackLadder");
-    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("capabilities");
-    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("capabilityCards");
+  it("exports the AI settings blocks and their props contract", () => {
+    for (const block of [ui.AiSettingsProvider, ui.AiSettingsAlert, ui.CapabilityLabel, ui.ActiveRoute, ui.ModelPicker, ui.FallbackLadderEditor, ui.ProviderStatusList, ui.ModelManager]) {
+      expect(typeof block).toBe("function");
+    }
+    expectTypeOf<ActiveRouteProps>().toExtend<CapabilityBlockProps>();
+    expectTypeOf<ModelPickerProps>().toExtend<CapabilityBlockProps>();
+    expectTypeOf<FallbackLadderEditorProps>().toExtend<CapabilityBlockProps>();
+    expectTypeOf<CapabilityBlockProps["capability"]>().toEqualTypeOf<AiCapability>();
+    expectTypeOf<CapabilityLabelProps>().toHaveProperty("as");
+    expectTypeOf<AiSettingsProviderProps>().toHaveProperty("apiBase");
+    expectTypeOf<NonNullable<ProviderStatusListProps["fields"]>>().toEqualTypeOf<readonly ProviderStatusField[]>();
     expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("aiCapabilities");
     expectTypeOf<PelenUiAiCapabilityMessages>().toHaveProperty("reindexTitle");
   });
 
-  it("exports the Fallback Ladder Editor and its props contract", () => {
-    expect(typeof ui.FallbackLadderEditor).toBe("function");
-    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("state");
-    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("providers");
-    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("capability");
+  it("publishes the headless settings of one capability", () => {
+    expectTypeOf<AiSettingsController["capability"]>().returns.toEqualTypeOf<AiCapabilityController>();
+    expectTypeOf<AiCapabilityController["save"]>().returns.resolves.toEqualTypeOf<AiLadderWriteResult>();
   });
 
   it("publishes the renderer contract on each chat surface", () => {
@@ -187,19 +191,10 @@ describe("UI public API", () => {
     expectTypeOf<SettingsCardConfig>().toHaveProperty("class");
     expectTypeOf<SettingsCardConfig>().toHaveProperty("contentClass");
 
-    expectTypeOf<ModelManagerProps>().toExtend<SettingsCardConfig>();
     expectTypeOf<ModelManagerProps["searchable"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<ModelManagerProps["showRefreshButton"]>().toEqualTypeOf<boolean | undefined>();
-
-    expectTypeOf<FallbackLadderEditorProps>().toExtend<SettingsCardConfig>();
-
     expectTypeOf<VoiceSettingsCardProps>().toExtend<SettingsCardConfig>();
     expectTypeOf<VoiceSettingsCardProps["searchable"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<VoiceSettingsCardProps["showModeBadge"]>().toEqualTypeOf<boolean | undefined>();
-
-    expectTypeOf<AiSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("defaultOpen");
-    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("cards");
 
     expectTypeOf<ChatSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("defaultOpen");

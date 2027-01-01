@@ -549,29 +549,47 @@
     "propsInterface": "ChatSettingsProviderProps"
   },
   {
-    "slug": "ai-settings-panel",
-    "name": "AiSettingsPanel",
-    "export": "AiSettingsPanel",
+    "slug": "ai-settings-provider",
+    "name": "AiSettingsProvider",
+    "export": "AiSettingsProvider",
     "category": "ai",
-    "description": "AI Settings surface with one AiCapabilityCard for every AI Capability that the server exposes (or only those in capabilities), then a ModelManager when models can be disabled and a ProviderStatusList; loads from an endpoint, client, controller, or the nearest PelenApiProvider, with optional collapsible cards and per-card SettingsCardConfig overrides.",
-    "usage": "import { AiSettingsPanel } from \"@pelen/kit/ui\";\n\n// Talks to createAiSettingsHandler() from \"@pelen/kit/chat/server\".\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
-    "propsInterface": "AiSettingsPanelProps"
+    "description": "Shares one set of AI settings with every AI settings block below it: the blocks load with one request, work in any order and number, and blocks for the same AI Capability share one ladder draft that survives when a block is unmounted. Pass apiBase, or settings from createAiSettings() for a custom client; read them with useAiSettings().",
+    "usage": "import { For } from \"solid-js\";\nimport type { AiCapability } from \"@pelen/kit/chat\";\nimport { ActiveRoute, AiSettingsAlert, AiSettingsProvider, CapabilityLabel, Card, CardContent, CardHeader, FallbackLadderEditor, ModelPicker } from \"@pelen/kit/ui\";\n\nconst capabilities: readonly AiCapability[] = [\"chat\", \"transcription\"];\n\nexport function AiSettings() {\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <AiSettingsAlert />\n      <div class=\"grid gap-4 md:grid-cols-2\">\n        <For each={capabilities}>{(capability) => (\n          <Card>\n            <CardHeader>\n              <CapabilityLabel capability={capability} as=\"h2\" description />\n            </CardHeader>\n            <CardContent class=\"grid gap-5\">\n              <ActiveRoute capability={capability} />\n              <ModelPicker capability={capability} />\n            </CardContent>\n          </Card>\n        )}</For>\n      </div>\n      <h2>Fallback order</h2>\n      <div class=\"grid gap-8 md:grid-cols-2\">\n        <For each={capabilities}>{(capability) => <FallbackLadderEditor capability={capability} />}</For>\n      </div>\n    </AiSettingsProvider>\n  );\n}",
+    "propsInterface": "AiSettingsProviderProps"
   },
   {
-    "slug": "ai-capability-card",
-    "name": "AiCapabilityCard",
-    "export": "AiCapabilityCard",
+    "slug": "ai-settings-alert",
+    "name": "AiSettingsAlert",
+    "export": "AiSettingsAlert",
     "category": "ai",
-    "description": "Settings card for one AI Capability (chat, embedding, image, or transcription) with its active route, provider-tabbed model picker, provider status, and own collapsible fallback ladder; a picked model becomes the first ladder step, an embedding model from another Embedding Space replaces the ladder after a re-index confirmation, local models that are not loaded carry a badge, and cards share one request through a controller.",
-    "usage": "import { AiCapabilityCard, createAiSettings } from \"@pelen/kit/ui\";\n\n// The server exposes chat and transcription; add others with aiSettingsFeature({ capabilities }).\nexport function ModelSettings() {\n  const settings = createAiSettings({ apiBase: \"/api\" });\n  return (\n    <div class=\"grid gap-6\">\n      <AiCapabilityCard capability=\"chat\" controller={settings} />\n      <AiCapabilityCard capability=\"embedding\" controller={settings} collapsible />\n    </div>\n  );\n}",
-    "propsInterface": "AiCapabilityCardProps"
+    "description": "The one alert for AI settings that could not be loaded, with a retry button. It renders nothing otherwise, and the blocks below the same AiSettingsProvider only say that their part is missing.",
+    "usage": "import { ActiveRoute, AiSettingsAlert, AiSettingsProvider } from \"@pelen/kit/ui\";\n\nexport function TextModel() {\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <AiSettingsAlert />\n      <ActiveRoute capability=\"chat\" />\n    </AiSettingsProvider>\n  );\n}",
+    "propsInterface": "AiSettingsAlertProps"
+  },
+  {
+    "slug": "capability-label",
+    "name": "CapabilityLabel",
+    "export": "CapabilityLabel",
+    "category": "ai",
+    "description": "Name and icon of an AI Capability (Text, Embedding, Image, or Speech to text) as a badge or as a heading of the level you choose, with an optional one-sentence description.",
+    "usage": "import { CapabilityLabel } from \"@pelen/kit/ui\";\n\nexport function Labels() {\n  return (\n    <>\n      <CapabilityLabel capability=\"image\" />\n      <CapabilityLabel capability=\"embedding\" as=\"h2\" description />\n    </>\n  );\n}",
+    "propsInterface": "CapabilityLabelProps"
+  },
+  {
+    "slug": "active-route",
+    "name": "ActiveRoute",
+    "export": "ActiveRoute",
+    "category": "ai",
+    "description": "Shows the model and provider that answer for one AI Capability right now, whether the Saved Ladder or the deployment defaults chose them, and why the first choice does not answer when a later step took over.",
+    "usage": "import { ActiveRoute, AiSettingsProvider } from \"@pelen/kit/ui\";\n\nexport function TextModel() {\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <ActiveRoute capability=\"chat\" />\n    </AiSettingsProvider>\n  );\n}",
+    "propsInterface": "ActiveRouteProps"
   },
   {
     "slug": "voice-settings-card",
     "name": "VoiceSettingsCard",
     "export": "VoiceSettingsCard",
     "category": "ai",
-    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT model list with the transcription fallback ladder), and Local in Browser (WebGPU/ONNX downloadable models), plus continuous Voice Activity Detection (VAD) toggles, floating button placement, keyboard shortcut configuration, and optional collapsible card disclosure via SettingsCardConfig.",
+    "description": "Unified 3-mode Voice & Speech-to-Text settings card (embedded inside ChatSettingsPanel while speech-to-text is enabled, or usable standalone) with a single top mode selector adapting across Browser (Web Speech API with Chrome on-device SODA), Provider API (the AI settings blocks for speech-to-text), and Local in Browser (WebGPU/ONNX downloadable models), plus continuous Voice Activity Detection (VAD) toggles, floating button placement, keyboard shortcut configuration, and optional collapsible card disclosure via SettingsCardConfig.",
     "usage": "import { VoiceSettingsCard, createVoiceController } from \"@pelen/kit/ui\";\n\nexport function VoiceSettings() {\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <VoiceSettingsCard controller={voice} />;\n}",
     "propsInterface": "VoiceSettingsCardProps"
   },
@@ -589,8 +607,8 @@
     "name": "FallbackLadderEditor",
     "export": "FallbackLadderEditor",
     "category": "ai",
-    "description": "Editor for the fallback ladder of one AI Capability: add, reorder, and remove steps (including repeated providers with distinct models), select an Eligible Model per step with lazy discovery and refresh (hiding Disabled Models), show per-step status from the capability's routes, and save or reset the ladder, with optional collapsible card disclosure via SettingsCardConfig.",
-    "usage": "import { FallbackLadderEditor } from \"@pelen/kit/ui\";\nimport type { AiLadderState } from \"@pelen/kit/chat\";\n\nconst ladderState: AiLadderState = {\n  revision: \"rev-1\",\n  deployment: [\n    { provider: \"anthropic\", model: \"claude-sonnet-5-5\" },\n    { provider: \"openai\", model: \"gpt-6-luna\" },\n  ],\n  saved: null,\n  invalid: false,\n};\n\nexport function LadderCard() {\n  return (\n    <FallbackLadderEditor\n      capability=\"chat\"\n      state={ladderState}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\" },\n        { id: \"openai\", label: \"OpenAI\", state: \"ready\" },\n      ]}\n    />\n  );\n}",
+    "description": "Editor for the fallback ladder of one AI Capability: add, replace, reorder, and remove steps by pointer, keyboard, or buttons, see why a step cannot answer, and save, discard, or reset. The draft is shared with the other blocks of the capability, a ladder that changed elsewhere can be taken over or replaced, and a new Embedding Space needs a re-index confirmation.",
+    "usage": "import { AiSettingsProvider, FallbackLadderEditor } from \"@pelen/kit/ui\";\n\nexport function FallbackOrder() {\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <div class=\"grid gap-8 lg:grid-cols-2\">\n        <FallbackLadderEditor capability=\"chat\" />\n        <FallbackLadderEditor capability=\"embedding\" />\n      </div>\n    </AiSettingsProvider>\n  );\n}",
     "propsInterface": "FallbackLadderEditorProps"
   },
   {
@@ -598,8 +616,8 @@
     "name": "ModelPicker",
     "export": "ModelPicker",
     "category": "ai",
-    "description": "Controlled, searchable model list that shows live-discovered models with source badges, with save and reset actions; AiCapabilityCard has its own picker, so use this one for model choices outside AI settings.",
-    "usage": "import { ModelPicker } from \"@pelen/kit/ui\";\n\nexport function Picker() {\n  return (\n    <ModelPicker\n      current={null}\n      catalog={[{ provider: \"openai\", model: \"gpt-6-luna\", capabilities: [\"tools\", \"json\"] }]}\n      onSave={(route) => console.log(\"save\", route)}\n      onReset={() => console.log(\"reset\")}\n    />\n  );\n}",
+    "description": "Button that opens a searchable list of a capability's models, grouped by provider, and asks the providers for their models when it opens. A choice becomes the first ladder step and is saved at once; pass value and onSelect to keep a choice outside the AI settings.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport type { AiRoute } from \"@pelen/kit/chat\";\nimport { AiSettingsProvider, ModelPicker } from \"@pelen/kit/ui\";\n\nexport function Models() {\n  const [judge, setJudge] = createSignal<AiRoute | null>(null);\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      {/* Changes the AI settings */}\n      <ModelPicker capability=\"chat\" />\n      {/* Controlled by you */}\n      <ModelPicker capability=\"chat\" value={judge()} onSelect={setJudge} />\n    </AiSettingsProvider>\n  );\n}",
     "propsInterface": "ModelPickerProps"
   },
   {
@@ -607,8 +625,8 @@
     "name": "ModelManager",
     "export": "ModelManager",
     "category": "ai",
-    "description": "Provider-tabbed, searchable list of Eligible Models with a single height-limited scroll container, source badges, optional search and refresh controls, collapsible card disclosure via SettingsCardConfig, and switches that enable or disable each model for selection; models in use stay locked.",
-    "usage": "import { Show } from \"solid-js\";\nimport { createAiSettings, ModelManager } from \"@pelen/kit/ui\";\n\nexport function Models() {\n  const settings = createAiSettings({ apiBase: \"/api\" });\n  const chat = () => settings.snapshot()?.capabilities.chat;\n  void settings.refresh().then(() => {\n    settings.models.ensure(chat()?.providers.map((provider) => provider.id) ?? []);\n  });\n  return (\n    <Show when={settings.snapshot()}>\n      {(snapshot) => (\n        <ModelManager\n          providers={chat()?.providers ?? []}\n          catalog={chat()?.catalog ?? []}\n          modelSettings={snapshot().models}\n          models={settings.models}\n        />\n      )}\n    </Show>\n  );\n}",
+    "description": "Text models of every registered provider with one tab per provider, search, refresh, and a switch per model that hides it from every picker and ladder editor; models that a ladder uses stay locked.",
+    "usage": "import { AiSettingsProvider, ModelManager } from \"@pelen/kit/ui\";\n\nexport function Models() {\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <ModelManager />\n    </AiSettingsProvider>\n  );\n}",
     "propsInterface": "ModelManagerProps"
   },
   {
@@ -616,8 +634,8 @@
     "name": "ProviderStatusList",
     "export": "ProviderStatusList",
     "category": "ai",
-    "description": "Provider readiness list in ladder order with ready, cooldown, and unconfigured badges, cooldown expiry times, and a Refresh button.",
-    "usage": "import { ProviderStatusList } from \"@pelen/kit/ui\";\n\nexport function Providers() {\n  return (\n    <ProviderStatusList\n      ladder={[\"anthropic\", \"openai\"]}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\" },\n        { id: \"openai\", label: \"OpenAI\", state: \"cooldown\", cooldownUntil: new Date(Date.now() + 600_000).toISOString() },\n      ]}\n      onRefresh={() => console.log(\"refresh\")}\n    />\n  );\n}",
+    "description": "Providers with their availability, estimated cost against the budget, and remaining rate limits. Lists every registered provider, or the providers of one AI Capability in ladder order; fields selects the details.",
+    "usage": "import { AiSettingsProvider, ProviderStatusList } from \"@pelen/kit/ui\";\n\nexport function Providers() {\n  return (\n    <AiSettingsProvider apiBase=\"/api\">\n      <ProviderStatusList />\n      <ProviderStatusList capability=\"image\" fields={[\"state\"]} />\n    </AiSettingsProvider>\n  );\n}",
     "propsInterface": "ProviderStatusListProps"
   },
   {

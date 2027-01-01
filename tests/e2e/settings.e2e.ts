@@ -1,30 +1,54 @@
-import { chooseOption } from "../../src/testing/ui-controls.js";
-import type { Page } from "@playwright/test";
-import { expect, test } from "./fixture.js";
+import type { Locator, Page } from "@playwright/test";
+import { expect, injectFailure, test } from "./fixture.js";
 
 test.use({ scenario: "default" });
 
-/** Opens the chat ladder, which starts collapsed. */
-const expandChatLadder = (page: Page) => page.getByRole("button", { name: "Fallback ladder", exact: true }).click();
+/** Text that names a provider and a model in the "Active ... model" block. */
+const activeRoute = (page: Page, model: string) =>
+  page.getByText(`pelenloth-local / ${model}`, { exact: true });
+const ladderOf = (page: Page, capability: string) =>
+  page.getByRole("group", { name: `${capability} fallback ladder`, exact: true });
+/** Model IDs of the ladder steps in display order. */
+const order = (ladder: Locator) =>
+  ladder.locator("li [data-model]").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-model")));
+/** Chooses a model in the list that `trigger` opens. */
+async function chooseModel(page: Page, trigger: Locator, model: string): Promise<void> {
+  await trigger.click();
+  await page.getByRole("listbox").locator(`[role=option][data-model="${model}"]`).click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+}
+/** The picker of a capability, not the pickers of its ladder steps. */
+const pickerOf = (page: Page, capability: string) =>
+  page.getByRole("group", { name: `${capability} model`, exact: true }).getByRole("button");
 
-test("makes a picked chat model the first ladder step, answers from it and resets", async ({ page, open, restart, checkA11y }) => {
-  const route = page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true });
-  const steps = page.getByRole("list", { name: "Fallback routes" }).getByRole("listitem");
-  const saved = page.getByText("Saved ladder", { exact: true });
+test("answers chat from a picked model, keeps it across a restart and resets", async ({ page, open, restart, checkA11y }) => {
+  const route = activeRoute(page, "pelenloth-fast-v1");
+  const ladder = ladderOf(page, "Text");
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/ai/settings") requests.push(request.method());
+  });
   await open("settings");
+  await expect(activeRoute(page, "pelenloth-smart-v1")).toBeVisible();
+  // Every block on the page shares one request.
+  expect(requests).toEqual(["GET"]);
 
-  await page.getByRole("radiogroup", { name: "Chat models" }).getByRole("radio", { name: /pelenloth-fast-v1/ }).click();
-  await page.getByRole("button", { name: "Save chat model" }).click();
+  // By keyboard: open, search, choose.
+  await pickerOf(page, "Text").focus();
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("combobox", { name: "Search text models" });
+  await expect(search).toBeFocused();
+  await search.fill("local fast");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await checkA11y("settings");
+  await page.keyboard.press("Enter");
   await expect(route).toBeVisible();
-  await expect(saved).toBeVisible();
-  await page.reload();
-  await expect(route).toBeVisible();
+  await expect(pickerOf(page, "Text")).toBeFocused();
+  await expect(ladder.getByText("Saved ladder", { exact: true })).toBeVisible();
   // A reload alone passes with an in-memory store. Only a restart proves persistence.
   await restart("settings");
   await expect(route).toBeVisible();
-  await expandChatLadder(page);
-  await expect(steps).toHaveCount(1);
-  await expect(steps.first().getByRole("combobox")).toHaveAttribute("data-value", "pelenloth-fast-v1");
+  expect(await order(ladder)).toEqual(["pelenloth-fast-v1"]);
   await checkA11y("settings");
 
   await open("chat");
@@ -34,10 +58,9 @@ test("makes a picked chat model the first ladder step, answers from it and reset
   await expect(page.getByText("pelenloth-fast-v1", { exact: true })).toBeVisible();
 
   await open("settings");
-  await expandChatLadder(page);
-  await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
-  await expect(route).toHaveCount(0);
-  await expect(saved).toHaveCount(0);
+  await page.getByRole("button", { name: "Reset text ladder to defaults" }).click();
+  await expect(activeRoute(page, "pelenloth-smart-v1")).toBeVisible();
+  await expect(ladder.getByText("Saved ladder", { exact: true })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Usage & Cost" }).click();
   await expect(page.getByRole("heading", { name: "Usage & cost" })).toBeVisible();
@@ -55,33 +78,37 @@ test("shows the prompts and the packaged skills", async ({ page, open, checkA11y
   await checkA11y("settings");
 });
 
-test("picks a live model, then disables and re-enables it", async ({ page, open, restart, checkA11y }) => {
-  const row = page.getByRole("radiogroup", { name: "Chat models" }).getByRole("radio", { name: /pelenloth-reasoning-v1/ });
-  const sources = page.getByRole("tablist", { name: "Chat model sources" });
+test("disables a discovered model in every list until it is enabled again", async ({ page, open, restart, checkA11y }) => {
   const control = page.getByRole("switch", { name: "Enable pelenloth-reasoning-v1 from pelenloth-local" });
-  const route = page.getByText("pelenloth-local / pelenloth-reasoning-v1", { exact: true });
+  const option = page.getByRole("listbox").locator('[data-model="pelenloth-reasoning-v1"]');
   await open("settings");
 
-  await expect(sources.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
-  await row.click();
-  await page.getByRole("button", { name: "Save chat model" }).click();
-  await expect(route).toBeVisible();
+  // A model in use stays enabled, and says why.
+  await chooseModel(page, pickerOf(page, "Text"), "pelenloth-reasoning-v1");
+  await expect(activeRoute(page, "pelenloth-reasoning-v1")).toBeVisible();
   await expect(control).toHaveAttribute("aria-disabled", "true");
-  await expect(control).toHaveAccessibleDescription("Used by the fallback ladder. Change the ladder first.");
+  await expect(control).toHaveAccessibleDescription("Used by a fallback ladder. Change the ladder first.");
   await checkA11y("settings");
 
-  await expandChatLadder(page);
-  await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
-  await expect(route).toHaveCount(0);
+  await page.getByRole("button", { name: "Reset text ladder to defaults" }).click();
+  await expect(activeRoute(page, "pelenloth-smart-v1")).toBeVisible();
   await control.click();
   await expect(page.getByText("pelenloth-reasoning-v1 disabled.")).toBeAttached();
-  await expect(row).toHaveCount(0);
 
   await restart("settings");
   await expect(control).toHaveAttribute("aria-checked", "false");
-  await expect(row).toHaveCount(0);
+  for (const trigger of [pickerOf(page, "Text"), page.getByRole("button", { name: "Add step to the text ladder" })]) {
+    await trigger.click();
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await expect(page.getByText("Loading models…")).toHaveCount(0);
+    await expect(option).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+  }
   await control.click();
-  await expect(row).toBeVisible();
+  await expect(control).toHaveAttribute("aria-checked", "true");
+  await pickerOf(page, "Text").click();
+  await expect(option).toBeVisible();
   await checkA11y("settings");
 });
 
@@ -114,166 +141,112 @@ test("changes the UI language, persists across reload, and syncs html lang", asy
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("en");
 });
 
-test("adds, reorders, keeps, removes and resets a second step of one provider", async ({ page, open, restart, checkA11y }) => {
-  const steps = page.getByRole("list", { name: "Fallback routes" }).getByRole("listitem");
-  const addToggle = page.getByRole("button", { name: "Add fallback step" });
-  const summary = page.getByText("pelenloth-local/pelenloth-fast-v1 → pelenloth-local/pelenloth-smart-v1");
-
+test("edits a ladder by button, keyboard and pointer, and keeps the draft across tabs", async ({ page, open, restart, checkA11y }) => {
+  const ladder = ladderOf(page, "Text");
+  const save = page.getByRole("button", { name: "Save text ladder" });
+  const [smart, fast, reasoning] = ["pelenloth-smart-v1", "pelenloth-fast-v1", "pelenloth-reasoning-v1"];
   await open("settings");
-  await expandChatLadder(page);
-  await expect(steps).toHaveCount(1);
+  await expect(save).toBeDisabled();
 
-  await addToggle.click();
-  const addGroup = page.getByRole("group", { name: "Add fallback step" });
-  await expect(addGroup.getByRole("combobox", { name: "Provider" })).toBeFocused();
-
-  const modelSelect = addGroup.getByRole("combobox", { name: "Model" });
-  await expect(modelSelect).toContainText("Pelenloth Local Fast");
-  await modelSelect.click();
-  await page.getByRole("option", { name: /Pelenloth Reasoning/ }).click();
-  await expect(modelSelect).toContainText("Pelenloth Reasoning");
-  await modelSelect.click();
-  await page.getByRole("option", { name: /Pelenloth Local Fast/ }).click();
-  await expect(modelSelect).toContainText("Pelenloth Local Fast");
-  await expect(modelSelect).toHaveAttribute("aria-expanded", "false");
+  await chooseModel(page, page.getByRole("button", { name: "Add step to the text ladder" }), fast);
+  await chooseModel(page, page.getByRole("button", { name: "Add step to the text ladder" }), reasoning);
+  expect(await order(ladder)).toEqual([smart, fast, reasoning]);
+  await expect(ladder.getByText("Unsaved", { exact: true })).toBeVisible();
   await checkA11y("settings");
 
-  await addGroup.getByRole("button", { name: "Add step" }).click();
-  await expect(steps).toHaveCount(2);
-  await expect(addToggle).toBeFocused();
+  // The draft belongs to the page, not to the editor.
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await expect(ladder).toHaveCount(0);
+  await page.getByRole("tab", { name: "AI Models" }).click();
+  expect(await order(ladder)).toEqual([smart, fast, reasoning]);
 
-  // Every ladder step's model dropdown must share the exact same x position and width
-  const firstSelectBox = await steps.nth(0).getByRole("combobox").boundingBox();
-  const secondSelectBox = await steps.nth(1).getByRole("combobox").boundingBox();
-  expect(firstSelectBox).not.toBeNull();
-  expect(secondSelectBox).not.toBeNull();
-  expect(Math.abs(firstSelectBox!.x - secondSelectBox!.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(firstSelectBox!.width - secondSelectBox!.width)).toBeLessThanOrEqual(1);
-
-  // Verify no horizontal overflow at narrow split/sidebar widths (~582px) and @2xl lower edge (~700px),
-  // and verify the default provider name does not truncate in the 672-767px @2xl band
-  const originalViewport = page.viewportSize();
-  for (const width of [920, 1080]) {
-    await page.setViewportSize({ width, height: originalViewport?.height ?? 800 });
-    const layoutCheck = await page.getByRole("list", { name: "Fallback routes" }).evaluate((ol) => {
-      const olRect = ol.getBoundingClientRect();
-      return {
-        olWidth: Math.round(olRect.width),
-        rows: Array.from(ol.querySelectorAll(":scope > li")).map((li) => {
-          const rect = li.getBoundingClientRect();
-          const providerSpan = li.querySelector<HTMLElement>("span.truncate");
-          return {
-            rightOverflow: Math.round(rect.right - olRect.right),
-            scrollOverflow: Math.round(li.scrollWidth - li.clientWidth),
-            nameTruncated: providerSpan ? providerSpan.scrollWidth > providerSpan.clientWidth + 1 : null,
-          };
-        }),
-      };
-    });
-    if (width === 1080) {
-      expect(layoutCheck.olWidth).toBeGreaterThanOrEqual(672);
-      expect(layoutCheck.olWidth).toBeLessThanOrEqual(767);
-    }
-    for (const row of layoutCheck.rows) {
-      expect(row.rightOverflow).toBeLessThanOrEqual(1);
-      expect(row.scrollOverflow).toBeLessThanOrEqual(1);
-      if (width === 1080) {
-        expect(row.nameTruncated).toBe(false);
-      }
-    }
-  }
-  if (originalViewport) await page.setViewportSize(originalViewport);
-
-  await page.getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 up" }).click();
-  await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(summary).toBeVisible();
-
-  await page.reload();
-  await expect(summary).toBeVisible();
+  await page.getByRole("button", { name: "Move Pelenloth Local Fast up" }).click();
+  expect(await order(ladder)).toEqual([fast, smart, reasoning]);
+  const handle = page.getByRole("button", { name: "Reorder Pelenloth Reasoning" });
+  await handle.focus();
+  await page.keyboard.press("Home");
+  await expect(handle).toBeFocused();
+  expect(await order(ladder)).toEqual([reasoning, fast, smart]);
+  await save.click();
+  await expect(ladder).toBeFocused();
+  await expect(activeRoute(page, reasoning)).toBeVisible();
 
   await restart("settings");
-  await expandChatLadder(page);
-  await expect(steps).toHaveCount(2);
-  await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 down" })).toBeVisible();
-  await checkA11y("settings");
+  expect(await order(ladder)).toEqual([reasoning, fast, smart]);
 
-  // Select a different model from an existing draggable ladder row's dropdown and persist it
-  const firstRowModelSelect = steps.first().getByRole("combobox");
-  await firstRowModelSelect.click();
-  await page.getByRole("option", { name: /Pelenloth Reasoning/ }).click();
-  await expect(firstRowModelSelect).toContainText("Pelenloth Reasoning");
-  await expect(firstRowModelSelect).toHaveAttribute("data-value", "pelenloth-reasoning-v1");
-  await expect(firstRowModelSelect).toHaveAttribute("aria-expanded", "false");
-  const reasoningSummary = page.getByText("pelenloth-local/pelenloth-reasoning-v1 → pelenloth-local/pelenloth-smart-v1");
-  await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(reasoningSummary).toBeVisible();
-  await restart("settings");
-  await expect(reasoningSummary).toBeVisible();
-  await expandChatLadder(page);
-
-  // Switch back to Pelenloth Local Fast via the same dropdown before drag-and-drop check
-  const restoredRowSelect = steps.first().getByRole("combobox");
-  await restoredRowSelect.click();
-  await page.getByRole("option", { name: /Pelenloth Local Fast/ }).click();
-  await expect(restoredRowSelect).toHaveAttribute("data-value", "pelenloth-fast-v1");
-  await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(summary).toBeVisible();
-
-  // Reorder back via pointer drag-and-drop on the drag handle and verify persistence
-  const firstHandle = steps.first().locator('[data-drag-handle="true"]');
-  // The save above can scroll the first step out of view, where the pointer cannot reach it.
-  await firstHandle.scrollIntoViewIfNeeded();
-  const firstBox = await firstHandle.boundingBox();
-  const secondBox = await steps.nth(1).boundingBox();
-  expect(firstBox).not.toBeNull();
-  expect(secondBox).not.toBeNull();
-  await page.mouse.move(firstBox!.x + firstBox!.width / 2, firstBox!.y + firstBox!.height / 2);
+  // Drag the first step to the end.
+  await handle.scrollIntoViewIfNeeded();
+  const from = (await handle.boundingBox())!;
+  const last = (await ladder.getByRole("listitem").nth(2).boundingBox())!;
+  const x = from.x + from.width / 2;
+  await page.mouse.move(x, from.y + from.height / 2);
   await page.mouse.down();
-  await page.mouse.move(
-    firstBox!.x + firstBox!.width / 2,
-    secondBox!.y + secondBox!.height * 0.75,
-    { steps: 8 },
-  );
+  await page.mouse.move(x, last.y + last.height * 0.75, { steps: 8 });
+  await expect(ladder.locator("[data-dragging=true]")).toHaveCount(1);
   await page.mouse.up();
-  await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-smart-v1 down" })).toBeVisible();
-  const postDragSummary = page.getByText("pelenloth-local/pelenloth-smart-v1 → pelenloth-local/pelenloth-fast-v1");
-  await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(postDragSummary).toBeVisible();
+  await expect.poll(() => order(ladder)).toEqual([fast, smart, reasoning]);
 
-  await page.getByRole("button", { name: "Remove pelenloth-local pelenloth-fast-v1" }).click();
-  await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(steps).toHaveCount(1);
-  await expect(postDragSummary).toHaveCount(0);
+  // No row leaves the editor at narrow widths.
+  const viewport = page.viewportSize()!;
+  for (const width of [390, 768, 1080]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    const overflow = await ladder.evaluate((root) => Array.from(root.querySelectorAll("li, li *"), (element) =>
+      Math.round(element.getBoundingClientRect().right - root.getBoundingClientRect().right)).filter((value) => value > 1));
+    expect(overflow).toEqual([]);
+  }
+  await page.setViewportSize(viewport);
 
-  await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
-  await expect(steps.first()).toContainText(/pelenloth-smart-v1|Pelenloth Local Agent/);
+  await page.getByRole("button", { name: "Remove Pelenloth Reasoning" }).click();
+  await save.click();
+  await expect(activeRoute(page, fast)).toBeVisible();
+  await page.reload();
+  await expect(activeRoute(page, fast)).toBeVisible();
+  expect(await order(ladder)).toEqual([fast, smart]);
+  await page.getByRole("button", { name: "Reset text ladder to defaults" }).click();
+  await expect.poll(() => order(ladder)).toEqual([smart]);
 });
 
-test("aligns the Providers refresh button with the card header and refreshes", async ({ page, open, checkA11y }) => {
+test("shows a ladder that another tab changed, and replaces it on request", async ({ page, context, open, checkA11y, guard }) => {
+  // The refused save is a deliberate 409.
+  guard.expectFailure("/api/ai/settings/ladders");
+  const ladder = ladderOf(page, "Text");
   await open("settings");
-  const heading = page.getByRole("heading", { name: "Providers", exact: true });
-  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
-  await expect(heading).toBeVisible();
-  await expect(refresh).toBeVisible();
+  await chooseModel(page, page.getByRole("button", { name: "Add step to the text ladder" }), "pelenloth-fast-v1");
 
-  const headingBox = await heading.boundingBox();
-  const refreshBox = await refresh.boundingBox();
-  expect(headingBox).not.toBeNull();
-  expect(refreshBox).not.toBeNull();
-  expect(refreshBox!.x).toBeGreaterThanOrEqual(headingBox!.x + headingBox!.width);
-  expect(refreshBox!.y).toBeLessThan(headingBox!.y + headingBox!.height);
-  expect(headingBox!.y).toBeLessThan(refreshBox!.y + refreshBox!.height);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await chooseModel(other, pickerOf(other, "Text"), "pelenloth-reasoning-v1");
+  await expect(activeRoute(other, "pelenloth-reasoning-v1")).toBeVisible();
+  await other.close();
 
-  const refreshed = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname.endsWith("/api/ai/settings") &&
-      response.ok(),
-  );
+  await page.getByRole("button", { name: "Save text ladder" }).click();
+  const notice = ladder.getByRole("alert");
+  await expect(notice).toContainText("1. Pelenloth Reasoning (pelenloth-local)");
+  expect(await order(ladder)).toEqual(["pelenloth-smart-v1", "pelenloth-fast-v1"]);
+  await checkA11y("settings");
+  await notice.getByRole("button", { name: "Replace with my changes" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(activeRoute(page, "pelenloth-smart-v1")).toBeVisible();
+  await expect(ladder.getByText("Saved ladder", { exact: true })).toBeVisible();
+});
+
+test("recovers from a failed load with one alert, and refreshes the providers", async ({ page, open, checkA11y, guard }) => {
+  guard.expectFailure("/api/ai/settings");
+  await injectFailure(page, "**/api/ai/settings", "http-500");
+  await open("settings");
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(page.getByText("The text settings could not be loaded.").first()).toBeVisible();
+  await checkA11y("settings");
+  await page.unroute("**/api/ai/settings");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(activeRoute(page, "pelenloth-smart-v1")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  const refresh = page.getByRole("button", { name: "Refresh providers" });
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/ai/settings" && response.ok());
   await refresh.click();
   await refreshed;
   await expect(refresh).toBeEnabled();
-  await checkA11y("settings");
 });
 
 test("configures voice settings in the Chat tab across all 3 modes and keeps the transcription model across a restart", async ({ page, open, restart, checkA11y }) => {
@@ -285,32 +258,23 @@ test("configures voice settings in the Chat tab across all 3 modes and keeps the
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toBeVisible();
 
-  // Option 2: Provider API (Server) is default in demo; verify provider tabs + search filter, then save a model
+  // Option 2: Provider API (Server) is default in demo
   const providerTab = page.getByRole("tab", { name: "Provider API (Server)" });
   await expect(providerTab).toHaveAttribute("aria-selected", "true");
-  const sttProviderTabs = page.getByRole("tablist", { name: "Transcription model sources" });
-  await expect(sttProviderTabs.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
-  const sttSearch = page.getByLabel("Search transcription models");
-  await sttSearch.fill("accurate");
-  await expect(page.getByRole("radio", { name: /Pelenloth Local STT Accurate/ })).toBeVisible();
-  await expect(page.getByRole("radio", { name: /Pelenloth Local STT Fast/ })).toHaveCount(0);
-  await sttSearch.clear();
-
-  await page.getByRole("radio", { name: /Pelenloth Local STT Accurate/ }).click();
-  await page.getByRole("button", { name: "Save transcription model" }).click();
-  await expect(page.getByText("Saved ladder", { exact: true })).toBeVisible();
-  await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
+  await pickerOf(page, "Speech-to-text").click();
+  await page.getByRole("combobox", { name: "Search speech-to-text models" }).fill("accurate");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.getByRole("option", { name: /Pelenloth Local STT Accurate/ }).click();
+  await expect(activeRoute(page, "pelenloth-stt-accurate")).toBeVisible();
 
   await restart("settings");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await expect(page.getByText("Saved ladder", { exact: true })).toBeVisible();
-  await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
+  await expect(activeRoute(page, "pelenloth-stt-accurate")).toBeVisible();
   await checkA11y("settings");
 
   // Return to the deployment ladder
-  await page.getByRole("button", { name: "Transcription fallback ladder" }).click();
-  await page.getByRole("button", { name: "Reset transcription ladder to defaults" }).click();
-  await expect(page.getByText("Saved ladder", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Reset speech-to-text ladder to defaults" }).click();
+  await expect(activeRoute(page, "pelenloth-stt-fast")).toBeVisible();
 
   // Option 1: Browser (Web Speech API)
   await page.getByRole("tab", { name: "Browser (Web Speech API)" }).click();
@@ -397,29 +361,8 @@ test("toggles Chat settings and propagates them to the floating launcher, voice 
   await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
 });
 
-test("collapses and expands settings cards across the AI Models and Chat tabs", async ({ page, open, checkA11y }) => {
+test("collapses and expands the cards of the Chat tab", async ({ page, open, checkA11y }) => {
   await open("settings");
-
-  // AI Models tab: verify cards start expanded and can collapse/expand
-  const providersTrigger = page.getByRole("button", { name: "Providers", exact: true });
-  const modelsTrigger = page.getByRole("button", { name: "Models", exact: true });
-  await expect(providersTrigger).toHaveAttribute("aria-expanded", "true");
-  await expect(modelsTrigger).toHaveAttribute("aria-expanded", "true");
-
-  // Clicking Refresh in the Providers header must not collapse the card
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(providersTrigger).toHaveAttribute("aria-expanded", "true");
-
-  await modelsTrigger.click();
-  await expect(modelsTrigger).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("tablist", { name: "Provider" })).toBeHidden();
-  await checkA11y("settings");
-
-  await modelsTrigger.click();
-  await expect(modelsTrigger).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("tablist", { name: "Provider" })).toBeVisible();
-
-  // Chat tab: collapse and re-expand Voice & Speech-to-Text and Chat cards
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   const chatTrigger = page.getByRole("button", { name: "Chat", exact: true });
   const voiceTrigger = page.getByRole("button", { name: "Voice & Speech-to-Text", exact: true });
@@ -436,106 +379,77 @@ test("collapses and expands settings cards across the AI Models and Chat tabs", 
   await expect(page.getByRole("tab", { name: "Provider API (Server)" })).toBeVisible();
 });
 
-test("confirms a new Embedding Space and keeps the embedding and image ladders across a restart", async ({ page, open, restart, checkA11y }) => {
-  const embeddingRoute = page.getByText("pelenloth-local / pelenloth-embed-large", { exact: true });
-  const imageRoute = page.getByText("pelenloth-local / pelenloth-image-detailed", { exact: true });
-  const saveEmbedding = page.getByRole("button", { name: "Save embedding model" });
+test("confirms a new Embedding Space and keeps the embedding and image models across a restart", async ({ page, open, restart, checkA11y }) => {
   const dialog = page.getByRole("dialog", { name: "Re-index required" });
   await open("settings");
 
-  await expect(page.getByRole("tablist", { name: "Embedding model sources" })).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "Image model sources" })).toBeVisible();
-
-  await page.getByRole("radio", { name: /Pelenloth Local Embed Large/ }).click();
-  await saveEmbedding.click();
+  await chooseModel(page, pickerOf(page, "Embedding"), "pelenloth-embed-large");
   await expect(dialog).toContainText("Pelenloth Local Embed Large uses a different Embedding Space");
   await checkA11y("settings");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(embeddingRoute).toHaveCount(0);
+  await expect(pickerOf(page, "Embedding")).toBeFocused();
+  await expect(activeRoute(page, "pelenloth-embed-small")).toBeVisible();
 
-  await saveEmbedding.click();
+  await chooseModel(page, pickerOf(page, "Embedding"), "pelenloth-embed-large");
   await dialog.getByRole("button", { name: "Replace ladder" }).click();
-  await expect(embeddingRoute).toBeVisible();
-  // The save button is disabled now, so the focus moves to the route that changed.
-  await expect(page.locator(":focus")).toContainText("pelenloth-embed-large");
+  await expect(activeRoute(page, "pelenloth-embed-large")).toBeVisible();
+  await expect(pickerOf(page, "Embedding")).toBeFocused();
 
-  await page.getByRole("radio", { name: /Pelenloth Local Image Detailed/ }).click();
-  await page.getByRole("button", { name: "Save image model" }).click();
-  await expect(imageRoute).toBeVisible();
+  await chooseModel(page, pickerOf(page, "Image"), "pelenloth-image-detailed");
+  await expect(activeRoute(page, "pelenloth-image-detailed")).toBeVisible();
   await expect(dialog).toHaveCount(0);
 
   await restart("settings");
-  await expect(embeddingRoute).toBeVisible();
-  await expect(imageRoute).toBeVisible();
-  await checkA11y("settings");
+  await expect(activeRoute(page, "pelenloth-embed-large")).toBeVisible();
+  await expect(activeRoute(page, "pelenloth-image-detailed")).toBeVisible();
+  // Resetting to the other Embedding Space asks as well, and returns the focus to the editor.
+  await page.getByRole("button", { name: "Reset embedding ladder to defaults" }).click();
+  await dialog.getByRole("button", { name: "Replace ladder" }).click();
+  await expect(activeRoute(page, "pelenloth-embed-small")).toBeVisible();
+  await expect(ladderOf(page, "Embedding")).toBeFocused();
 });
 
-test("edits the embedding ladder without touching the chat ladder", async ({ page, open, restart, checkA11y, guard }) => {
+test("edits the embedding ladder without touching the text ladder", async ({ page, open, restart, checkA11y, guard }) => {
   // The refused save below is a deliberate 400.
   guard.expectFailure("/api/ai/settings/ladders");
-  const chatRoute = page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true });
-  const trigger = page.getByRole("button", { name: "Embedding fallback ladder" });
-  const steps = page.getByRole("list", { name: "Embedding fallback routes" }).getByRole("listitem");
-  const summary = page.getByText("pelenloth-local/pelenloth-embed-small → pelenloth-local/pelenloth-embed-small-q8");
-  await open("settings");
-
-  await page.getByRole("radiogroup", { name: "Chat models" }).getByRole("radio", { name: /pelenloth-fast-v1/ }).click();
-  await page.getByRole("button", { name: "Save chat model" }).click();
-  await expect(chatRoute).toBeVisible();
-
-  await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await trigger.click();
-  await expect(steps).toHaveCount(1);
-  const form = page.getByRole("group", { name: "Add embedding fallback step" });
+  const ladder = ladderOf(page, "Embedding");
   const add = async (model: string) => {
-    await page.getByRole("button", { name: "Add embedding fallback step" }).click();
-    await chooseOption(form.getByRole("combobox", { name: "Model" }), model);
-    await form.getByRole("button", { name: "Add step" }).click();
+    await chooseModel(page, page.getByRole("button", { name: "Add step to the embedding ladder" }), model);
     await page.getByRole("button", { name: "Save embedding ladder" }).click();
   };
+  await open("settings");
+  await chooseModel(page, pickerOf(page, "Text"), "pelenloth-fast-v1");
+  await expect(activeRoute(page, "pelenloth-fast-v1")).toBeVisible();
 
-  // The server refuses a step from another Embedding Space, and the card says why.
+  // The server refuses a step from another Embedding Space, and the editor says why.
   await add("pelenloth-embed-large");
-  await expect(page.getByRole("alert")).toContainText("same Embedding Space");
+  await expect(ladder.getByRole("alert")).toContainText("same Embedding Space");
   await page.getByRole("button", { name: "Discard embedding ladder changes" }).click();
-  await expect(steps).toHaveCount(1);
+  expect(await order(ladder)).toEqual(["pelenloth-embed-small"]);
 
   await add("pelenloth-embed-small-q8");
-  await expect(summary).toBeVisible();
-  await expect(chatRoute).toBeVisible();
+  await expect(ladder.getByText("Saved ladder", { exact: true })).toBeVisible();
   await checkA11y("settings");
 
   await restart("settings");
-  await expect(summary).toBeVisible();
-  await trigger.click();
+  await expect.poll(() => order(ladder)).toEqual(["pelenloth-embed-small", "pelenloth-embed-small-q8"]);
   await page.getByRole("button", { name: "Reset embedding ladder to defaults" }).click();
-  await expect(steps).toHaveCount(1);
-  await expect(steps.first()).toContainText("pelenloth-local");
-  await expect(chatRoute).toBeVisible();
+  await expect.poll(() => order(ladder)).toEqual(["pelenloth-embed-small"]);
+  await expect(activeRoute(page, "pelenloth-fast-v1")).toBeVisible();
 });
 
-test("saves a speech-to-text ladder in the voice card", async ({ page, open, restart, checkA11y }) => {
-  const trigger = page.getByRole("button", { name: "Transcription fallback ladder" });
-  const steps = page.getByRole("list", { name: "Transcription fallback routes" }).getByRole("listitem");
+test("shares the speech-to-text draft between the models tab and the voice card", async ({ page, open, restart }) => {
+  const ladder = ladderOf(page, "Speech-to-text");
   await open("settings");
+  await chooseModel(page, page.getByRole("button", { name: "Add step to the speech-to-text ladder" }), "pelenloth-stt-accurate");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await trigger.click();
-  await expect(steps).toHaveCount(1);
-
-  await page.getByRole("button", { name: "Add transcription fallback step" }).click();
-  const form = page.getByRole("group", { name: "Add transcription fallback step" });
-  await expect(form.getByRole("combobox", { name: "Model" })).toContainText("Pelenloth Local STT");
-  await form.getByRole("button", { name: "Add step" }).click();
-  await page.getByRole("button", { name: "Save transcription ladder" }).click();
-  await expect(page.getByText("Saved ladder", { exact: true })).toBeVisible();
-  await checkA11y("settings");
+  expect(await order(ladder)).toEqual(["pelenloth-stt-fast", "pelenloth-stt-accurate"]);
+  await page.getByRole("button", { name: "Save speech-to-text ladder" }).click();
+  await expect(ladder.getByText("Saved ladder", { exact: true })).toBeVisible();
 
   await restart("settings");
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await trigger.click();
-  await expect(steps).toHaveCount(2);
-  await page.getByRole("button", { name: "Reset transcription ladder to defaults" }).click();
-  await expect(steps).toHaveCount(1);
-  await expect(page.getByText("Saved ladder", { exact: true })).toHaveCount(0);
+  await expect.poll(() => order(ladder)).toEqual(["pelenloth-stt-fast", "pelenloth-stt-accurate"]);
+  await page.getByRole("button", { name: "Reset speech-to-text ladder to defaults" }).click();
+  await expect.poll(() => order(ladder)).toEqual(["pelenloth-stt-fast"]);
 });

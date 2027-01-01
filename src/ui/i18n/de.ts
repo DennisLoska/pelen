@@ -8,11 +8,19 @@ function freezeMessages(messages: PelenUiMessages): PelenUiMessages {
   return Object.freeze(messages);
 }
 
-const PREFIXES: Readonly<Record<AiCapability, string>> = {
-  chat: "Chat",
+const NAMES: Readonly<Record<AiCapability, string>> = {
+  chat: "Text",
   embedding: "Embedding",
   image: "Bild",
-  transcription: "Transkriptions",
+  transcription: "Sprache zu Text",
+};
+
+/** Name of a capability as the first part of a compound, as in "Sprache-zu-Text-Modell". */
+const PREFIXES: Readonly<Record<AiCapability, string>> = {
+  chat: "Text",
+  embedding: "Embedding",
+  image: "Bild",
+  transcription: "Sprache-zu-Text",
 };
 
 const DESCRIPTIONS: Readonly<Record<AiCapability, string>> = {
@@ -23,13 +31,13 @@ const DESCRIPTIONS: Readonly<Record<AiCapability, string>> = {
 };
 
 const UNAVAILABLE: Readonly<Record<AiCapability, string>> = {
-  chat: "Aktivieren Sie aiSettingsFeature() auf dem Pelen-Server, um ein Chat-Modell auszuwählen.",
+  chat: "Aktivieren Sie aiSettingsFeature() auf dem Pelen-Server, um ein Text-Modell auszuwählen.",
   embedding:
     "Aktivieren Sie aiSettingsFeature({ capabilities: ['chat', 'transcription', 'embedding'] }) auf dem Pelen-Server, um ein Embedding-Modell auszuwählen.",
   image:
     "Aktivieren Sie aiSettingsFeature({ capabilities: ['chat', 'transcription', 'image'] }) auf dem Pelen-Server, um ein Bild-Modell auszuwählen.",
   transcription:
-    "Aktivieren Sie chatFeature({ voice: true }) und aiSettingsFeature() auf dem Pelen-Server, um ein Transkriptions-Modell auszuwählen.",
+    "Aktivieren Sie chatFeature({ voice: true }) und aiSettingsFeature() auf dem Pelen-Server, um ein Sprache-zu-Text-Modell auszuwählen.",
 };
 
 /** Built-in German (`de`) message dictionary for `@pelen/kit/ui`. */
@@ -178,66 +186,44 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
       "Mikrofon-Diktat im Chat-Eingabefeld und Spracherkennungs-Einstellungen aktivieren.",
   },
   aiSettings: {
-    updateErrorTitle: "KI-Einstellungen konnten nicht aktualisiert werden.",
     loadErrorTitle: "KI-Einstellungen konnten nicht geladen werden.",
     loadErrorDescription: "Verbindung prüfen und erneut versuchen.",
     tryAgain: "Erneut versuchen",
     sourceDefaults: "Standardkonfiguration",
     providersTitle: "Anbieter",
-    providersDescription: "Verfügbarkeit der Anbieter in der Reihenfolge der Fallback-Kette.",
     searchModels: "Modelle suchen",
     searchModelsPlaceholder: "Nach Anbieter, Modell oder Bezeichnung filtern…",
     noModelsMatch: "Keine passenden Modelle",
-    checkingNewModels: "Anbieter werden nach neuen Modellen durchsucht…",
-    saveModel: "Modell speichern",
-    resetToDefaults: "Auf Standard zurücksetzen",
     capabilityVision: "Bilderkennung",
     capabilityTools: "Werkzeuge",
     capabilityJson: "JSON",
-    sourceLive: "Live",
-    sourceStale: "Zwischengespeichert",
-    sourceCatalog: "Katalog",
-    sourceSaved: "Gespeichert",
     issueUnconfigured: "Dieser Anbieter ist nicht für die Modellerkennung konfiguriert.",
     issueUnsupported: "Dieser Anbieter unterstützt keine Live-Modellerkennung.",
     issueUnauthorized: "Modellerkennung nicht autorisiert. Zugangsdaten des Anbieters prüfen.",
     issueRateLimited: "Das Ratenlimit des Anbieters hat die Modellerkennung verhindert.",
     issueTimeout: "Zeitüberschreitung bei der Modellerkennung.",
     issueUnavailable: "Die Modellerkennung ist vorübergehend nicht verfügbar.",
-    modelsTitle: "Modelle",
-    modelsDescription:
-      "Auswählen, welche Modelle verfügbar sein sollen. Neue Modelle werden automatisch aktiviert.",
+    modelsTitle: "Text-Modelle",
     refreshModels: "Modelle aktualisieren",
     filterModelsPlaceholder: "Nach Modell oder Bezeichnung filtern…",
     providerLabel: "Anbieter",
-    allProviders: "Alle Anbieter",
-    providerModelsSection: (provider) => `Modelle von ${provider}`,
     providerModelsList: (provider) => `Modellliste von ${provider}`,
     enabledCount: (enabled, total) => `${enabled} von ${total} aktiviert`,
     lastChecked: "Zuletzt geprüft",
     loadingModels: "Modelle werden geladen…",
     inUseBadge: "In Verwendung",
-    disabledBadge: "Deaktiviert",
-    usedByLadder: "Wird in der Fallback-Kette verwendet. Zuerst die Kette ändern.",
+    usedByLadder: "Wird in einer Fallback-Kette verwendet. Zuerst die Kette ändern.",
     enableModelAria: (model, provider) => `${model} von ${provider} aktivieren`,
     modelEnabledAnnouncement: (model, enabled) => `${model} ${enabled ? "aktiviert" : "deaktiviert"}.`,
     modelsRefreshedAnnouncement: "Modelle aktualisiert.",
     modelsRefreshPartialFailureAnnouncement: "Einige Anbieter konnten nicht aktualisiert werden.",
-    modelInUseError: "Dieses Modell wird verwendet. Zuerst die aktive Route ändern.",
+    modelInUseError: "Eine Fallback-Kette verwendet dieses Modell. Zuerst die Kette ändern.",
     modelUpdateError: "Dieses Modell konnte nicht aktualisiert werden. Erneut versuchen.",
-    fallbackLadderTitle: "Fallback-Kette",
-    fallbackRoutesList: "Fallback-Routen",
     invalidLadderBase: "Die gespeicherte Kette entspricht nicht mehr den Bereitstellungsrichtlinien.",
     invalidLadderEditable:
       "Aktualisierte Kette speichern oder auf Standardkonfiguration zurücksetzen.",
     invalidLadderReadOnly: "Das Routing verwendet die Standardkonfiguration.",
-    defaultStepBadge: "Standard",
-    statusUnavailable: "Status nicht verfügbar",
-    statusAdvisoryUnsaved: "Der Anbieterstatus ist für diese ungespeicherte Route unverbindlich.",
-    statusReflectsDeployment: "Der Anbieterstatus spiegelt die Standardroute wider.",
     dragToReorder: "Zum Sortieren ziehen",
-    modelForStep: (step) => `Modell für ${step}`,
-    refreshModelsForStep: (step) => `Modelle für ${step} aktualisieren`,
     moveStepUp: (step) => `${step} nach oben verschieben`,
     moveStepDown: (step) => `${step} nach unten verschieben`,
     moveUp: "Nach oben",
@@ -249,33 +235,16 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     removedStepAnnouncement: (step) => `${step} entfernt`,
     addedStepAnnouncement: (provider, model, position, total) =>
       `${provider} ${model} an Position ${position} von ${total} hinzugefügt`,
-    sharedCooldownNote:
-      "Schritte desselben Anbieters teilen sich je nach Konfiguration möglicherweise eine Abkühlzeit.",
-    addFallbackStep: "Fallback-Schritt hinzufügen",
     addStep: "Schritt hinzufügen",
     cancel: "Abbrechen",
-    modelLabel: "Modell",
-    noAvailableModels: "Keine verfügbaren Modelle",
-    allProviderModelsOnLadder: (provider) =>
-      `Alle aktivierten Modelle von ${provider} sind bereits in der Kette. Zuerst ein weiteres unter Modelle aktivieren.`,
     ladderAtLimit: (limit) => `Die Kette hat das Limit von ${limit} Schritten erreicht.`,
-    addBackToLadder: "Wieder zur Kette hinzufügen",
-    addProvider: (provider) => `${provider} hinzufügen`,
-    noEnabledModelsForProvider: (provider) =>
-      `${provider} hat keine aktivierten Modelle. Zuerst eines unter Modelle aktivieren.`,
     ladderWriteConflict:
       "Die gespeicherte Kette wurde geändert. Vor dem erneuten Speichern die neueste Version prüfen.",
     ladderWriteInvalid:
       "Die Kette konnte nicht gespeichert werden. Prüfen, ob alle Anbieter und Modelle zulässig sind.",
     ladderWriteUnavailable:
       "Die Fallback-Kette konnte nicht aktualisiert werden. Erneut versuchen.",
-    useLatestRevision: "Neueste Version übernehmen",
-    reloadAndReview: "Neu laden und prüfen",
-    saveLadder: "Kette speichern",
-    discardChanges: "Änderungen verwerfen",
-    resetLadderToDefaults: "Auf Standard zurücksetzen",
     refresh: "Aktualisieren",
-    refreshing: "Wird aktualisiert",
     providerStateReady: "bereit",
     providerStateCooldown: "Abkühlzeit",
     providerStateUnconfigured: "nicht konfiguriert",
@@ -288,26 +257,35 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
       limit !== undefined ? `${remaining}/${limit} Tok.` : `${remaining} Tok. übrig`,
     credits: (formatted, count) => `${formatted} ${count === 1 ? "Credit" : "Credits"}`,
     balance: (amount) => `Guthaben ${amount}`,
+    save: "Speichern",
+    discard: "Verwerfen",
+    reset: "Zurücksetzen",
+    reorderStep: (step) => `${step} verschieben`,
+    ladderSavedAnnouncement: "Kette gespeichert.",
+    ladderStale: "Diese Kette wurde seit Beginn der Bearbeitung geändert. Sie lautet jetzt:",
+    overwriteLadder: "Durch meine Änderungen ersetzen",
+    useLatestLadder: "Meine Änderungen verwerfen",
   },
   aiCapabilities: {
-    title: (capability) => `${PREFIXES[capability]}-Modell`,
+    name: (capability) => NAMES[capability],
     description: (capability) => DESCRIPTIONS[capability],
-    activeRoute: (capability) => `Aktive ${PREFIXES[capability]}-Route`,
-    noActiveRoute: (capability) => `Keine bereite ${PREFIXES[capability]}-Route`,
+    activeModel: (capability) => `Aktives ${PREFIXES[capability]}-Modell`,
+    noActiveModel: (capability) => `Kein ${PREFIXES[capability]}-Modell ist bereit.`,
+    firstChoice: (model) => `Erste Wahl: ${model}`,
     sourceSavedLadder: "Gespeicherte Kette",
-    providerStatus: (capability) => `Status der ${PREFIXES[capability]}-Anbieter`,
-    providerTabs: (capability) => `${PREFIXES[capability]}-Modellquellen`,
-    models: (capability) => `${PREFIXES[capability]}-Modelle`,
+    unsaved: "Nicht gespeichert",
+    providers: (capability) => `${PREFIXES[capability]}-Anbieter`,
+    model: (capability) => `${PREFIXES[capability]}-Modell`,
+    chooseModel: (capability) => `${PREFIXES[capability]}-Modell auswählen`,
     searchModels: (capability) => `${PREFIXES[capability]}-Modelle suchen`,
-    noModels: (capability) =>
-      `Für konfigurierte Anbieter sind keine ${PREFIXES[capability]}-Modelle verfügbar.`,
+    noModels: (capability) => `Keine ${PREFIXES[capability]}-Modelle verfügbar.`,
     noModelsMatch: (capability) => `Keine passenden ${PREFIXES[capability]}-Modelle`,
-    modelsCount: (count) => `${count} ${count === 1 ? "Modell" : "Modelle"}`,
-    refreshModels: (capability, provider) =>
-      `${PREFIXES[capability]}-Modelle von ${provider} aktualisieren`,
-    saveModel: (capability) => `${PREFIXES[capability]}-Modell speichern`,
-    resetModel: (capability) => `${PREFIXES[capability]}-Modell auf Standard zurücksetzen`,
-    readOnly: (capability) => `Das ${PREFIXES[capability]}-Modell ist hier schreibgeschützt.`,
+    refreshModels: (capability) => `${PREFIXES[capability]}-Modelle aktualisieren`,
+    pickDrafted: (capability) =>
+      `Zur nicht gespeicherten ${PREFIXES[capability]}-Kette hinzugefügt. Kette speichern, um das Modell zu verwenden.`,
+    pickConflict:
+      "Die Kette wurde zwischenzeitlich geändert, daher wurde nichts gespeichert. Modell erneut auswählen.",
+    readOnly: (capability) => `Das ${PREFIXES[capability]}-Modell kann hier nicht geändert werden.`,
     notLoaded: "Nicht geladen",
     dimensions: (count) => `${count} ${count === 1 ? "Dimension" : "Dimensionen"}`,
     reindexTitle: "Neuindizierung erforderlich",
@@ -316,12 +294,14 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     reindexConfirm: "Kette ersetzen",
     mixedSpaces:
       "Die Kette konnte nicht gespeichert werden. Jeder Schritt muss ein zulässiges Modell im selben Embedding-Raum sein.",
-    unavailableTitle: (capability) => `Einstellungen für ${PREFIXES[capability]}-Modelle nicht verfügbar`,
+    unavailableTitle: (capability) => `${NAMES[capability]} ist nicht verfügbar.`,
     unavailableDescription: (capability) => UNAVAILABLE[capability],
-    ladderTitle: (capability) => `${PREFIXES[capability]}-Fallback-Kette`,
-    ladderRoutes: (capability) => `${PREFIXES[capability]}-Fallback-Routen`,
-    ladderEmpty: "Keine aktiven Schritte",
-    addStep: (capability) => `${PREFIXES[capability]}-Fallback-Schritt hinzufügen`,
+    loadFailed: (capability) =>
+      `Die Einstellungen für ${PREFIXES[capability]}-Modelle konnten nicht geladen werden.`,
+    ladder: (capability) => `${PREFIXES[capability]}-Fallback-Kette`,
+    ladderSteps: (capability) => `${PREFIXES[capability]}-Fallback-Schritte`,
+    modelForStep: (capability, position) => `${PREFIXES[capability]}-Modell für Schritt ${position}`,
+    addStep: (capability) => `Schritt hinzufügen: ${PREFIXES[capability]}-Kette`,
     saveLadder: (capability) => `${PREFIXES[capability]}-Kette speichern`,
     discardLadder: (capability) => `Änderungen der ${PREFIXES[capability]}-Kette verwerfen`,
     resetLadder: (capability) => `${PREFIXES[capability]}-Kette auf Standard zurücksetzen`,
@@ -363,10 +343,6 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     onDeviceUnsupportedNote: "On-Device-Verarbeitung (SODA) ist in unterstützten Chrome-Versionen verfügbar.",
     providerNotConfiguredTitle: "Server-Transkription nicht verfügbar",
     providerNotConfiguredDescription: "Aktivieren Sie chatFeature({ voice: true }) und aiSettingsFeature() auf dem Pelen-Server, um serverseitige Spracherkennung zu konfigurieren.",
-    configuredBadge: "Konfiguriert",
-    notConfiguredBadge: "Nicht konfiguriert",
-    unsupportedProvidersNote: "Anbieter ohne Spracherkennungs-API (wie Anthropic) sind ausgeschlossen.",
-    unsupportedSttBadge: "Keine STT-API",
     defaultModelBadge: "Standard",
     runtimeStatusLabel: "Browser-Laufzeit",
     runtimeChecking: "WebGPU-Unterstützung wird geprüft…",

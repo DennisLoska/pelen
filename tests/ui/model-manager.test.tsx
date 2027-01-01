@@ -1,373 +1,186 @@
-import { render, screen, within } from "@solidjs/testing-library";
+import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
-import type { AiModelSettings, AiProviderModels } from "../../src/chat/index.js";
-import type { AiModelsController, AiProviderDiscoveryState } from "../../src/ui/ai/create-models-controller.js";
-import { ModelManager } from "../../src/ui/ai/model-manager.js";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../src/ui/primitives/tabs.js";
+import type { AiModelSettings, AiProviderModels, AiSettingsSnapshot } from "../../src/chat/index.js";
+import { createAiSettings, ModelManager } from "../../src/ui/index.js";
+import { deferred } from "../helpers/async.js";
+import { defaultsSnapshot, fakeSettingsClient, withCapability } from "./fixtures/ai-settings.js";
 
 const CHECKED_AT = "2026-12-23T10:00:00.000Z";
-const providers = [
-  { id: "openai", label: "OpenAI", state: "ready" as const },
-  { id: "anthropic", label: "Anthropic", state: "ready" as const },
-];
-const inventory = (provider: string, models: string[]): AiProviderModels => ({
+const inventory = (provider: string, models: string[], patch: Partial<AiProviderModels> = {}): AiProviderModels => ({
   capability: "chat", provider, issues: [], checkedAt: CHECKED_AT,
   models: models.map((model) => ({ provider, model, capabilities: [], source: "live" })),
+  ...patch,
 });
-const settings: AiModelSettings = {
-  editable: true,
-  disabled: [{ provider: "openai", model: "gpt-retired" }],
-  inUse: [{ provider: "openai", model: "gpt-6-luna", capability: "chat" }],
-};
+const LIVE: Record<string, string[]> = { openai: ["gpt-x", "gpt-mini"], anthropic: ["claude-x", "claude-sonnet"] };
 
-function setup(modelSettings = settings, patch: Partial<AiModelsController> = {}) {
-  const [entries, setEntries] = createSignal<Record<string, Partial<AiProviderDiscoveryState>>>({
-    openai: { result: inventory("openai", ["gpt-6-luna", "gpt-6.2-sol"]) },
-    anthropic: { result: inventory("anthropic", ["claude-sonnet-5-5"]) },
-  });
-  const models: AiModelsController = {
-    entry: (id) => ({ loading: false, refreshing: false, failed: false, ...entries()[id] }),
-    ensure: vi.fn(),
-    refresh: vi.fn(async () => {}),
-    setEnabled: vi.fn(async () => true),
-    pending: () => false,
-    error: () => undefined,
-    ...patch,
+function snapshotWith(models: Partial<AiModelSettings> = {}): AiSettingsSnapshot {
+  return {
+    ...defaultsSnapshot,
+    providers: [
+      { id: "openai", label: "OpenAI", state: "ready" },
+      { id: "anthropic", label: "Anthropic", state: "ready" },
+    ],
+    models: {
+      editable: true,
+      disabled: [{ provider: "openai", model: "gpt-retired" }],
+      inUse: [{ provider: "openai", model: "gpt-x", capability: "chat" }],
+      ...models,
+    },
   };
-  const view = render(() => (
-    <ModelManager providers={providers} catalog={[]} modelSettings={modelSettings} models={models} />
-  ));
-  return { ...view, models, setEntries, user: userEvent.setup() };
 }
 
+const httpError = (status: number) => Object.assign(new Error("request failed"), { status });
+
+async function setup(
+  snapshot = snapshotWith(),
+  overrides: Parameters<typeof fakeSettingsClient>[1] = {},
+  searchable?: boolean,
+) {
+  const client = fakeSettingsClient(snapshot, {
+    models: async ({ provider }) => inventory(provider, LIVE[provider] ?? []),
+    ...overrides,
+  });
+  const settings = createAiSettings({ client });
+  const view = render(() => <ModelManager settings={settings} searchable={searchable} />);
+  await waitFor(() => expect(settings.snapshot()).toBeDefined());
+  return { ...view, client, settings, user: userEvent.setup() };
+}
+const control = (model: string, provider = "OpenAI"): HTMLElement =>
+  screen.getByRole("switch", { name: `Enable ${model} from ${provider}` });
+
 describe("ModelManager", () => {
-  it("renders providers as a single tab row and shows only the active provider's scrollable list", async () => {
-    const { container, user } = setup();
-    const tablist = screen.getByRole("tablist", { name: "Provider" });
-    const tabs = within(tablist).getAllByRole("tab");
+  it("shows one tab per provider and discovers models when a tab is shown", async () => {
+    const { container, client, user } = await setup();
+    const tabs = within(screen.getByRole("tablist", { name: "Provider" })).getAllByRole("tab");
     expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["true", "false"]);
     expect(tabs[0]).toHaveAccessibleName("OpenAI");
-    expect(tabs[1]).toHaveAccessibleName("Anthropic");
+    expect(client.models.mock.calls.map(([query]) => query.provider)).toEqual(["openai"]);
+    expect(await screen.findByRole("time")).toHaveAttribute("datetime", CHECKED_AT);
     expect(tabs[0]).toHaveTextContent("2/3");
-    expect(tabs[1]).toHaveTextContent("1/1");
-
-    // Only the selected provider's list is visible at a time
-    const openai = screen.getByRole("region", { name: "OpenAI models" });
-    expect(openai).toHaveTextContent("2 of 3 enabled");
-    expect(within(openai).getByText("gpt-retired").closest("li")).toHaveTextContent("Saved");
-    expect(within(openai).getByRole("time")).toHaveAttribute("datetime", CHECKED_AT);
-    const list = within(openai).getByRole("list", { name: "OpenAI model list" });
-    expect(list).toHaveClass("max-h-80", "overflow-y-auto");
-    expect(screen.queryByRole("region", { name: "Anthropic models" })).not.toBeInTheDocument();
-    expect(screen.queryByText("claude-sonnet-5-5")).not.toBeInTheDocument();
+    expect(screen.getByText("2 of 3 enabled")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "OpenAI model list" })).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
 
-    // Switching tabs swaps the visible provider list
     await user.click(tabs[1]!);
-    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByRole("region", { name: "OpenAI models" })).not.toBeInTheDocument();
-    const anthropic = screen.getByRole("region", { name: "Anthropic models" });
-    expect(anthropic).toHaveTextContent("1 of 1 enabled");
-    expect(within(anthropic).getByText("claude-sonnet-5-5")).toBeInTheDocument();
-    expect(await axe(container)).toHaveNoViolations();
+    expect(screen.queryByRole("list", { name: "OpenAI model list" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Anthropic model list" })).toBeInTheDocument();
+    expect(client.models.mock.calls.map(([query]) => query.provider)).toEqual(["openai", "anthropic"]);
   });
 
-  it("changes a model and announces the result", async () => {
-    const { models, user } = setup();
-    await user.click(screen.getByRole("switch", { name: "Enable gpt-6.2-sol from OpenAI" }));
-    expect(models.setEnabled).toHaveBeenCalledWith({ provider: "openai", model: "gpt-6.2-sol", enabled: false });
-    expect(await screen.findByText("gpt-6.2-sol disabled.")).toBeInTheDocument();
+  it("disables and enables a model and announces it", async () => {
+    const { client, user } = await setup();
+    await user.click(control("gpt-mini"));
+    expect(client.setModelEnabled).toHaveBeenCalledWith(
+      { provider: "openai", model: "gpt-mini", enabled: false }, expect.any(AbortSignal));
+    expect(await screen.findByText("gpt-mini disabled.")).toBeInTheDocument();
+    expect(control("gpt-mini")).toHaveAttribute("aria-checked", "false");
+    await user.click(control("gpt-mini"));
+    expect(await screen.findByText("gpt-mini enabled.")).toBeInTheDocument();
   });
 
-  it("keeps an in-use switch focusable, explained and inert", async () => {
-    const { models, user } = setup();
-    const locked = screen.getByRole("switch", { name: "Enable gpt-6-luna from OpenAI" });
+  it("flips a switch at once and turns it back when the server refuses", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { user } = await setup(snapshotWith(), { setModelEnabled: () => answer.promise });
+    await user.click(control("gpt-mini"));
+    expect(control("gpt-mini")).toHaveAttribute("aria-checked", "false");
+    expect(control("gpt-mini")).toHaveAttribute("aria-busy", "true");
+    answer.reject(httpError(500));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not update this model. Try again.");
+    expect(control("gpt-mini")).toHaveAttribute("aria-checked", "true");
+    expect(control("gpt-mini")).not.toHaveAttribute("aria-busy");
+  });
+
+  it("explains a model that a ladder uses since", async () => {
+    const { user } = await setup(snapshotWith(), { setModelEnabled: async () => { throw httpError(409); } });
+    await user.click(control("gpt-mini"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A fallback ladder uses this model.");
+  });
+
+  it("keeps the switch of a model in use focusable, explained and inert", async () => {
+    const { client, user } = await setup();
+    const locked = control("gpt-x");
     expect(locked).toHaveAttribute("aria-disabled", "true");
-    expect(locked).toHaveAccessibleDescription(
-      "Used by the fallback ladder. Change the ladder first.",
-    );
+    expect(locked).toHaveAccessibleDescription("Used by a fallback ladder. Change the ladder first.");
     locked.focus();
-    expect(locked).toHaveFocus();
     await user.click(locked);
     await user.keyboard("{Enter}");
-    expect(models.setEnabled).not.toHaveBeenCalled();
+    expect(locked).toHaveFocus();
+    expect(client.setModelEnabled).not.toHaveBeenCalled();
   });
 
   it("lets a disabled model that is in use be enabled again", async () => {
-    const route = { provider: "openai", model: "gpt-6-luna" };
-    const { models, user } = setup({ editable: true, disabled: [route], inUse: [{ ...route, capability: "chat" }] });
-    const control = screen.getByRole("switch", { name: "Enable gpt-6-luna from OpenAI" });
-    expect(control).toHaveAttribute("aria-checked", "false");
-    expect(control.closest("li")).toHaveTextContent("Disabled");
-    await user.click(control);
-    expect(models.setEnabled).toHaveBeenCalledWith({ ...route, enabled: true });
+    const route = { provider: "openai", model: "gpt-x" };
+    const { client, user } = await setup(snapshotWith({ disabled: [route] }));
+    await user.click(control("gpt-x"));
+    expect(client.setModelEnabled).toHaveBeenCalledWith({ ...route, enabled: true }, expect.any(AbortSignal));
   });
 
-  it("searches across tabs, switches to a matching provider tab, and preserves manual tab selection", async () => {
-    const { user } = setup(settings, { error: (id) => (id === "openai" ? "Could not update this model. Try again." : undefined) });
-    expect(within(screen.getByRole("region", { name: "OpenAI models" })).getByRole("alert"))
-      .toHaveTextContent("Could not update this model. Try again.");
+  it("keeps the tab of a provider whose last model is enabled again", async () => {
+    const snapshot = withCapability(
+      snapshotWith({ disabled: [{ provider: "extra", model: "only" }], inUse: [] }), "chat", {});
+    const { user } = await setup(
+      { ...snapshot, providers: [...snapshot.providers, { id: "extra", label: "Extra", state: "ready" }] },
+      { models: async ({ provider }) => inventory(provider, LIVE[provider] ?? [], { issues: ["unsupported"] }) },
+    );
+    await user.click(screen.getByRole("tab", { name: "Extra" }));
+    await user.click(control("only", "Extra"));
+    expect(await screen.findByText("only enabled.")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Extra" })).toHaveAttribute("aria-selected", "true");
+  });
 
-    // Typing a query with 0 matches in OpenAI switches to Anthropic where it matches
-    await user.type(screen.getByLabelText("Search models"), "sonnet");
+  it("opens the first tab with a match and stays on a tab that the user opens", async () => {
+    const { user } = await setup();
+    await user.type(screen.getByRole("textbox", { name: "Search models" }), "sonnet");
     expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveTextContent("1");
     expect(screen.getByRole("tab", { name: "OpenAI" })).toHaveTextContent("0");
-    expect(screen.getByText("claude-sonnet-5-5")).toBeInTheDocument();
-    expect(screen.queryByText("gpt-6.2-sol")).not.toBeInTheDocument();
-
-    // Manually clicking back to OpenAI stays there and shows the empty match state
+    expect(await screen.findByText("claude-sonnet")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "OpenAI" }));
-    expect(screen.getByRole("tab", { name: "OpenAI" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("No models match")).toBeInTheDocument();
   });
 
-  it("falls back to the first available provider tab when the selected provider is removed", async () => {
-    const user = userEvent.setup();
-    const [list, setList] = createSignal(providers);
-    const models: AiModelsController = {
-      entry: (id) => ({
-        loading: false,
-        refreshing: false,
-        failed: false,
-        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
-      }),
-      ensure: vi.fn(),
-      refresh: vi.fn(async () => {}),
-      setEnabled: vi.fn(async () => true),
-      pending: () => false,
-      error: () => undefined,
-    };
-    render(() => (
-      <ModelManager providers={list()} catalog={[]} modelSettings={settings} models={models} />
-    ));
-
-    await user.click(screen.getByRole("tab", { name: "Anthropic" }));
-    expect(screen.getByRole("region", { name: "Anthropic models" })).toBeInTheDocument();
-
-    setList([providers[0]!]);
-    expect(screen.getByRole("tab", { name: "OpenAI" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("region", { name: "OpenAI models" })).toBeInTheDocument();
+  it("can leave out the search field", async () => {
+    await setup(snapshotWith(), {}, false);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("tablist")).toBeInTheDocument();
   });
 
-  it("handles an empty provider list without crashing", () => {
-    const models: AiModelsController = {
-      entry: () => ({ loading: false, refreshing: false, failed: false }),
-      ensure: vi.fn(),
-      refresh: vi.fn(async () => {}),
-      setEnabled: vi.fn(async () => true),
-      pending: () => false,
-      error: () => undefined,
-    };
-    render(() => (
-      <ModelManager providers={[]} catalog={[]} modelSettings={settings} models={models} />
-    ));
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-  });
-
-  it("refreshes every provider and announces completion once", async () => {
-    const { models, user } = setup();
+  it("refreshes every provider and announces the result once", async () => {
+    const models = vi.fn(async ({ provider }: { provider: string }) => inventory(provider, LIVE[provider] ?? []));
+    const { user, client } = await setup(snapshotWith(), { models });
+    await screen.findByRole("time");
+    client.models.mockClear();
     await user.click(screen.getByRole("button", { name: "Refresh models" }));
-    expect(models.refresh).toHaveBeenCalledTimes(2);
     expect(await screen.findByText("Models refreshed.")).toBeInTheDocument();
+    expect(client.models.mock.calls.map(([query]) => [query.provider, query.refresh]))
+      .toEqual([["openai", true], ["anthropic", true]]);
+    models.mockRejectedValueOnce(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    expect(await screen.findByText("Some providers could not be refreshed.")).toBeInTheDocument();
+    expect(screen.getByText("Model discovery is temporarily unavailable.")).toBeInTheDocument();
   });
 
-  it("hides switches but keeps the list focusable when read-only", async () => {
-    const { container } = setup({ ...settings, editable: false });
+  it("keeps the focus and the row order when discovery finishes", async () => {
+    const answer = deferred<AiProviderModels>();
+    await setup(snapshotWith(), { models: () => answer.promise });
+    const item = control("gpt-mini");
+    item.focus();
+    answer.resolve(inventory("openai", ["gpt-new", "gpt-x", "gpt-mini"]));
+    await waitFor(() => expect(control("gpt-new")).toBeInTheDocument());
+    expect(item).toHaveFocus();
+    expect(screen.getAllByRole("switch").at(-1)).toBe(control("gpt-new"));
+  });
+
+  it("has no switches but a focusable list when the server does not allow changes", async () => {
+    const { container } = await setup(snapshotWith({ editable: false }));
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByRole("list", { name: "OpenAI model list" })).toHaveAttribute("tabindex", "0");
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("keeps unselected tab count pill styling distinct when nested inside an outer selected TabsContent", async () => {
-    const user = userEvent.setup();
-    const models: AiModelsController = {
-      entry: (id) => ({
-        loading: false,
-        refreshing: false,
-        failed: false,
-        result: inventory(id, id === "openai" ? ["gpt-6-luna", "gpt-6.2-sol"] : ["claude-sonnet-5-5"]),
-      }),
-      ensure: vi.fn(),
-      refresh: vi.fn(async () => {}),
-      setEnabled: vi.fn(async () => true),
-      pending: () => false,
-      error: () => undefined,
-    };
-    render(() => (
-      <Tabs defaultValue="providers">
-        <TabsList>
-          <TabsTrigger value="providers">Providers</TabsTrigger>
-        </TabsList>
-        <TabsContent value="providers">
-          <ModelManager providers={providers} catalog={[]} modelSettings={settings} models={models} />
-        </TabsContent>
-      </Tabs>
-    ));
-
-    const openAiCount = screen.getByRole("tab", { name: "OpenAI" }).querySelector("[data-tab-count]")!;
-    const anthropicCount = screen.getByRole("tab", { name: "Anthropic" }).querySelector("[data-tab-count]")!;
-    expect(openAiCount).toHaveClass("bg-muted", "text-foreground");
-    expect(openAiCount).not.toHaveClass("bg-background/70");
-    expect(anthropicCount).toHaveClass("bg-background/70", "text-muted-foreground");
-    expect(anthropicCount).not.toHaveClass("bg-muted");
-
-    await user.click(screen.getByRole("tab", { name: "Anthropic" }));
-    expect(anthropicCount).toHaveClass("bg-muted", "text-foreground");
-    expect(openAiCount).toHaveClass("bg-background/70", "text-muted-foreground");
-  });
-
-  it("keeps focus and row order when discovery finishes", () => {
-    const { setEntries } = setup();
-    const control = screen.getByRole("switch", { name: "Enable gpt-6.2-sol from OpenAI" });
-    control.focus();
-    setEntries({ openai: { result: inventory("openai", ["gpt-new", "gpt-6-luna", "gpt-6.2-sol"]) } });
-    expect(control).toHaveFocus();
-    const names = within(screen.getByRole("list", { name: "OpenAI model list" }))
-      .getAllByRole("switch").map((item) => item.getAttribute("aria-label"));
-    expect(names.at(-1)).toBe("Enable gpt-new from OpenAI");
-  });
-
-  it("supports searchable=false, showRefreshButton=false, custom header props, and collapsible disclosure", async () => {
-    const user = userEvent.setup();
-    const onCustomAction = vi.fn();
-    const models: AiModelsController = {
-      entry: (id) => ({
-        loading: false,
-        refreshing: false,
-        failed: false,
-        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
-      }),
-      ensure: vi.fn(),
-      refresh: vi.fn(async () => {}),
-      setEnabled: vi.fn(async () => true),
-      pending: () => false,
-      error: () => undefined,
-    };
-
-    const { container } = render(() => (
-      <main>
-        <ModelManager
-          providers={providers}
-          catalog={[]}
-          modelSettings={settings}
-          models={models}
-          searchable={false}
-          showRefreshButton={false}
-          collapsible
-          defaultOpen
-          title="Eligible catalog"
-          description={null}
-          headerActions={<button type="button" onClick={onCustomAction}>Export list</button>}
-        />
-      </main>
-    ));
-
-    expect(screen.queryByLabelText("Search models")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Refresh models" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/New models are enabled automatically/)).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Eligible catalog" })).toBeInTheDocument();
-
-    const trigger = screen.getByRole("button", { name: "Eligible catalog" });
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("list", { name: "OpenAI model list" })).toBeVisible();
-
-    // Header action button must not toggle collapse
-    await user.click(screen.getByRole("button", { name: "Export list" }));
-    expect(onCustomAction).toHaveBeenCalledOnce();
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-
-    // Collapsing hides the body cleanly
-    await user.click(trigger);
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("list", { name: "OpenAI model list" })).toBeNull();
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("preserves search query and auto-switched provider tab across collapse and expand", async () => {
-    const user = userEvent.setup();
-    const models: AiModelsController = {
-      entry: (id) => ({
-        loading: false,
-        refreshing: false,
-        failed: false,
-        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
-      }),
-      ensure: vi.fn(),
-      refresh: vi.fn(async () => {}),
-      setEnabled: vi.fn(async () => true),
-      pending: () => false,
-      error: () => undefined,
-    };
-
-    render(() => (
-      <ModelManager
-        providers={providers}
-        catalog={[]}
-        modelSettings={settings}
-        models={models}
-        collapsible
-      />
-    ));
-
-    const search = screen.getByLabelText("Search models");
-    await user.type(search, "sonnet");
-    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("claude-sonnet-5-5")).toBeVisible();
-
-    const trigger = screen.getByRole("button", { name: "Models" });
-    await user.click(trigger);
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("claude-sonnet-5-5")).not.toBeVisible();
-
-    await user.click(trigger);
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByLabelText("Search models")).toHaveValue("sonnet");
-    expect(screen.getByRole("tab", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("claude-sonnet-5-5")).toBeVisible();
-    expect(screen.queryByText("No models match")).toBeNull();
-  });
-
-  it("announces Refresh models into a non-hidden live region even while collapsed", async () => {
-    const user = userEvent.setup();
-    const refresh = vi.fn(async () => {});
-    const models: AiModelsController = {
-      entry: (id) => ({
-        loading: false,
-        refreshing: false,
-        failed: false,
-        result: inventory(id, id === "openai" ? ["gpt-6-luna"] : ["claude-sonnet-5-5"]),
-      }),
-      ensure: vi.fn(),
-      refresh,
-      setEnabled: vi.fn(async () => true),
-      pending: () => false,
-      error: () => undefined,
-    };
-
-    render(() => (
-      <ModelManager
-        providers={providers}
-        catalog={[]}
-        modelSettings={settings}
-        models={models}
-        collapsible
-        defaultOpen={false}
-      />
-    ));
-
-    const trigger = screen.getByRole("button", { name: "Models" });
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
-    expect(refresh).toHaveBeenCalledTimes(2);
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-
-    const liveStatus = await screen.findByText("Models refreshed.");
-    expect(liveStatus).toHaveAttribute("aria-live", "polite");
-    expect(liveStatus.closest("[hidden]")).toBeNull();
+  it("renders without providers", async () => {
+    await setup({ ...snapshotWith(), providers: [] });
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,11 @@
 import {
-  AiCapabilityCard,
-  AiSettingsPanel,
+  ActiveRoute,
+  AiSettingsAlert,
+  AiSettingsProvider,
+  CapabilityLabel,
+  Card,
+  CardContent,
+  CardHeader,
   CostBadge,
   FallbackLadderEditor,
   ModelManager,
@@ -8,65 +13,84 @@ import {
   ProviderStatusList,
   UsageCostPanel,
   VoiceSettingsCard,
+  createAiSettings,
   createMemoryModelStore,
 } from "@pelen/kit/ui";
-import type { AiRoute, UsageClient, UsageSnapshot } from "@pelen/kit/chat";
-import { Show, createSignal, type Component } from "solid-js";
-import { createDemoSettingsClient, demoModels, demoProviders } from "../demo-data.js";
-import { createDemoSettings, usePreviewToast } from "./shared.js";
+import type { AiCapability, UsageClient, UsageSnapshot } from "@pelen/kit/chat";
+import { For, type Component, type JSX } from "solid-js";
+import { createDemoSettingsClient } from "../demo-data.js";
+import { createDemoSettings } from "./shared.js";
 
-export function DemoAiSettings() {
-  return <AiSettingsPanel class="w-full" client={createDemoSettingsClient(["chat"])} />;
-}
+const CAPABILITIES: readonly AiCapability[] = ["chat", "embedding", "image", "transcription"];
 
-function AiCapabilityCardPreview() {
-  return <AiCapabilityCard class="w-full" capability="embedding" client={createDemoSettingsClient(["embedding"])} />;
-}
+const withSettings = (capabilities: readonly AiCapability[], blocks: () => JSX.Element): Component => () => (
+  <AiSettingsProvider settings={createDemoSettings(capabilities)}>
+    <div class="grid w-full gap-6">{blocks()}</div>
+  </AiSettingsProvider>
+);
 
-function Picker() {
-  const [current, setCurrent] = createSignal<AiRoute | null>(null);
-  return <ModelPicker current={current()} catalog={demoModels.chat} onSave={(route) => { setCurrent(route); }} onReset={() => { setCurrent(null); }} />;
-}
-
-function ModelManagerPreview() {
-  const settings = createDemoSettings(["chat"]);
+/** The recipe of the docs: a card per capability, and the fallback order as its own section. */
+function AiSettingsRecipe(props: { capabilities: readonly AiCapability[] }) {
   return (
-    <Show when={settings.snapshot()}>
-      {(snapshot) => (
-        <ModelManager
-          class="w-full"
-          providers={snapshot().providers}
-          catalog={demoModels.chat}
-          modelSettings={snapshot().models}
-          models={settings.models}
-        />
-      )}
-    </Show>
+    <AiSettingsProvider settings={createDemoSettings(props.capabilities)}>
+      <div class="grid w-full gap-8">
+        <div class="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
+          <For each={props.capabilities}>{(capability) => (
+            <Card>
+              <CardHeader>
+                <CapabilityLabel capability={capability} as="h3" description />
+              </CardHeader>
+              <CardContent class="grid gap-5">
+                <ActiveRoute capability={capability} />
+                <ModelPicker capability={capability} />
+              </CardContent>
+            </Card>
+          )}</For>
+        </div>
+        <div class="grid gap-8 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
+          <For each={props.capabilities}>{(capability) => <FallbackLadderEditor capability={capability} />}</For>
+        </div>
+      </div>
+    </AiSettingsProvider>
   );
 }
 
-function Providers() {
-  const showToast = usePreviewToast();
-  return <ProviderStatusList ladder={["anthropic", "openai", "opencode-go"]} providers={demoProviders} onRefresh={() => { showToast({ title: "Status refreshed" }); }} />;
+export function DemoAiSettings() {
+  return <AiSettingsRecipe capabilities={["chat", "image"]} />;
 }
 
-function LadderEditorPreview() {
-  const settings = createDemoSettings(["chat"]);
-  const chat = () => settings.snapshot()?.capabilities.chat;
+function AiSettingsAlertPreview() {
+  const client = createDemoSettingsClient(["chat"]);
+  let online = false;
+  const settings = createAiSettings({
+    client: {
+      ...client,
+      // Fails until the retry button is pressed.
+      get: async () => {
+        if (online) return client.get();
+        online = true;
+        throw new Error("offline");
+      },
+    },
+  });
   return (
-    <Show when={chat()?.ladder}>
-      {(ladder) => (
-        <FallbackLadderEditor
-          class="w-full"
-          capability="chat"
-          state={ladder()}
-          routes={chat()?.routes}
-          providers={chat()?.providers ?? []}
-          client={settings.client}
-          models={settings.models}
-        />
-      )}
-    </Show>
+    <AiSettingsProvider settings={settings}>
+      <div class="grid w-full gap-4">
+        <AiSettingsAlert />
+        <ActiveRoute capability="chat" />
+      </div>
+    </AiSettingsProvider>
+  );
+}
+
+function CapabilityLabelPreview() {
+  return (
+    <div class="grid w-full gap-6">
+      <div class="flex flex-wrap gap-2">
+        <For each={CAPABILITIES}>{(capability) => <CapabilityLabel capability={capability} />}</For>
+      </div>
+      <CapabilityLabel capability="embedding" as="h3" description />
+    </div>
   );
 }
 
@@ -237,13 +261,20 @@ function VoiceSettingsCardPreview() {
 }
 
 export const aiPreviews: Record<string, Component> = {
-  "ai-settings-panel": DemoAiSettings,
-  "ai-capability-card": AiCapabilityCardPreview,
+  "ai-settings-provider": DemoAiSettings,
+  "ai-settings-alert": AiSettingsAlertPreview,
+  "capability-label": CapabilityLabelPreview,
+  "active-route": withSettings(["chat"], () => <ActiveRoute capability="chat" />),
   "voice-settings-card": VoiceSettingsCardPreview,
   "cost-badge": CostBadgePreview,
-  "fallback-ladder-editor": LadderEditorPreview,
-  "model-picker": Picker,
-  "model-manager": ModelManagerPreview,
-  "provider-status-list": Providers,
+  "fallback-ladder-editor": withSettings(["chat", "embedding"], () => (
+    <div class="grid gap-8 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
+      <FallbackLadderEditor capability="chat" />
+      <FallbackLadderEditor capability="embedding" />
+    </div>
+  )),
+  "model-picker": withSettings(["chat"], () => <ModelPicker capability="chat" />),
+  "model-manager": withSettings(["chat"], () => <ModelManager />),
+  "provider-status-list": withSettings(["chat"], () => <ProviderStatusList />),
   "usage-cost-panel": UsageCostPanelPreview,
 };
