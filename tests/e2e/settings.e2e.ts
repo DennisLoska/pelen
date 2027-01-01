@@ -13,7 +13,12 @@ const order = (ladder: Locator) =>
   ladder.locator("li [data-model]").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-model")));
 /** Chooses a model in the list that `trigger` opens. */
 async function chooseModel(page: Page, trigger: Locator, model: string): Promise<void> {
+  await trigger.scrollIntoViewIfNeeded();
+  const scrollY = await page.evaluate(() => window.scrollY);
   await trigger.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  // Opening the list leaves the page where it is.
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
   await page.getByRole("listbox").locator(`[role=option][data-model="${model}"]`).click();
   await expect(page.getByRole("listbox")).toHaveCount(0);
 }
