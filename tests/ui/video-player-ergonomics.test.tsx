@@ -345,6 +345,17 @@ describe("VideoPlayer idle controls", () => {
     expect(media.pause).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a bar that only keyboard focus holds up pressable by touch", async () => {
+    await start();
+    playButton().focus();
+    await fireEvent.keyDown(playButton(), { key: "Tab" });
+    vi.advanceTimersByTime(10_000);
+    expect(state()).toBe("visible");
+
+    await fireEvent.pointerDown(playButton(), { button: 0, pointerType: "touch" });
+    expect(playButton().closest('[class*="pointer-events-"]')).toHaveClass("pointer-events-auto");
+  });
+
   it("leaves the hidden bar inert until the revealing touch tap is over", async () => {
     const bar = () => playButton().closest('[class*="pointer-events-"]');
     await start();

@@ -320,11 +320,13 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     if (typeof window === "undefined") return;
     const onCapturePointerDown = (event: PointerEvent): void => {
       const target = event.target as Node | null;
+      // Read before the focus reset below: keyboard focus alone may be what keeps the bar on screen.
+      const shown = untrack(controlsVisible);
       if (target && rootEl?.contains(target)) {
         pointerFocus = true;
         setBarFocused(false);
       }
-      const revealing = event.pointerType === "touch" && !untrack(controlsVisible);
+      const revealing = event.pointerType === "touch" && !shown;
       // Tapping the picture only closes an open menu, or reveals hidden controls on touch.
       skipNextVideoClick =
         event.button === 0 &&
@@ -333,7 +335,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
           stageEl &&
             target &&
             stageEl.contains(target) &&
-            !(controlsEl && controlsEl.contains(target) && untrack(controlsVisible)),
+            !(controlsEl && controlsEl.contains(target) && shown),
         );
       // The browser hit-tests a tap's click after this event has revealed the bar, so the bar stays inert until then.
       setTapRevealing(revealing && Boolean(target && rootEl?.contains(target)));
