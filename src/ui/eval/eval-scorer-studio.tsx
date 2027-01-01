@@ -228,7 +228,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   const sourceKey = createMemo(() =>
     scorerSourceKey(
       { id: draftId(), kind: kind(), config: configObject() },
-      props.controller.customScorers() ?? [],
+      props.controller.customScorers(),
     ),
   );
   const hasParameters = (): boolean => (descriptor()?.parameters.length ?? 0) > 0;

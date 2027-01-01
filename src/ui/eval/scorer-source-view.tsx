@@ -11,13 +11,16 @@ import { Skeleton } from "../primitives/skeleton.js";
 export function ScorerSourceView(props: {
   /** Names the scorer in the trigger's accessible label. */
   scorerName: string;
-  /** Resolves to `undefined` when the source cannot be loaded. */
+  /** Resolves to `undefined` or rejects when the source cannot be loaded. */
   load: () => Promise<EvalScorerSource | undefined>;
 }): JSX.Element {
   const ui = usePelenUi();
   const messages = () => ui.messages().eval;
   const [opened, setOpened] = createSignal(false);
-  const [source, { refetch }] = createResource(opened, () => props.load());
+  const [source, { refetch }] = createResource(opened, () =>
+    // Reading a failed resource throws, which would take down the whole inspector.
+    props.load().catch(() => undefined),
+  );
 
   return (
     <Collapsible onOpenChange={(open) => open && setOpened(true)}>

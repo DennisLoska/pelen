@@ -481,7 +481,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
   async function scorerVersions(
     specs: readonly EvalScorerSpec[],
   ): Promise<Record<string, string>> {
-    const descriptors = scorerRegistry.listCustom?.() ?? [];
+    const descriptors = scorerRegistry.listCustom?.();
     const versions = await Promise.all(
       specs.map(async (spec): Promise<[string, string][]> => {
         const key = scorerSourceKey(spec, descriptors);
@@ -507,12 +507,8 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
     request: EvalStartRunRequest,
     dataset: EvalDataset,
   ): Promise<EvalScorerSpec[]> {
-    const ids = request.scorerIds ?? dataset.scorerIds;
-    if (ids === undefined) {
-      return (await store.listScorers()).filter((spec) => spec.enabled);
-    }
     const specs: EvalScorerSpec[] = [];
-    for (const id of ids) {
+    for (const id of request.scorerIds ?? dataset.scorerIds ?? []) {
       const spec = await store.getScorer(id);
       if (spec === null) {
         throw new EvalEngineError({
@@ -526,7 +522,10 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
         specs.push(spec);
       }
     }
-    return specs;
+    // Without any scorer every case would pass, so a dataset whose scorers are all disabled falls back too.
+    return request.scorerIds !== undefined || specs.length > 0
+      ? specs
+      : (await store.listScorers()).filter((spec) => spec.enabled);
   }
 
   async function abortActiveRun(active: ActiveRunState, reason: string): Promise<void> {

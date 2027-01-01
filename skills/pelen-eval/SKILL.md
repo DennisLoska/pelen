@@ -97,7 +97,7 @@ export const seeds = await loadDatasetDir({ dir: "server/eval/datasets" }); // p
 
 - `exposeSource: true` lets every lab user read the code. It is read-only: `getScorerSource(key)`, `GET /scorer-sources/:key`.
 - Node before 22.18 needs `--experimental-strip-types`. Edge hosts pass `sources` built earlier.
-- Runs use the request's `scorerIds`, then the dataset's, then all enabled scorers.
+- Runs use the request's `scorerIds`, then the dataset's enabled ones, then all enabled scorers.
 
 ### Server Wiring
 

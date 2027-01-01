@@ -95,6 +95,10 @@ describe("scorerSourceKey", () => {
   ])("returns %s", (_label, item, expected) => {
     expect(scorerSourceKey(item, descriptors)).toBe(expected);
   });
+
+  it("returns nothing while the Custom Scorers are unknown", () => {
+    expect(scorerSourceKey(spec("s", { kind: "contains" }), undefined)).toBeUndefined();
+  });
 });
 
 describe("GET /scorer-sources/:key", () => {
@@ -171,6 +175,9 @@ describe("dataset scorers", () => {
     expect(await applied()).toEqual(["b"]);
 
     expect((await engine.updateDataset(id, { name: "E" })).scorerIds).toEqual(["b", "off"]);
+    // A run that grades nothing passes every case, so a list without enabled scorers counts as no list.
+    await engine.updateDataset(id, { scorerIds: ["off"] });
+    expect(await applied()).toEqual(["a", "b"]);
     await engine.updateDataset(id, { scorerIds: ["gone"] });
     await expect(engine.startRun({ datasetId: id, targetId: "pass" })).rejects.toMatchObject({ code: "not_found", message: 'Scorer "gone" not found.' });
     expect(await engine.updateDataset(id, { scorerIds: [] })).not.toHaveProperty("scorerIds");

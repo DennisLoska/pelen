@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import type { EvalCaseResult, EvalCustomScorerDescriptor, EvalDataset, EvalScorerSource, EvalScorerSpec } from "../../src/eval/index.js";
 import { createEvalLab } from "../../src/ui/eval/create-eval-lab.js";
+import { EvalCaseInspector } from "../../src/ui/eval/eval-case-inspector.js";
 import { EvalRunLaunchDialog } from "../../src/ui/eval/eval-run-launch-dialog.js";
 import { EvalRunWorkspace } from "../../src/ui/eval/eval-run-workspace.js";
 import { EvalScorerStudio } from "../../src/ui/eval/eval-scorer-studio.js";
@@ -33,17 +34,18 @@ const run = {
 };
 
 async function setup(getScorerSource = vi.fn(async (key: string) => source(key))) {
+  const listCustomScorers = vi.fn(async () => [QUALITY, PLAIN]);
   const client = mockEvalClient(
     { datasets: [dataset("d")], cases: { d: [] }, scorers: SCORERS, runs: [run], comparison: {} as never, resultsOf: () => [result] },
     {
-      listCustomScorers: vi.fn(async () => [QUALITY, PLAIN]),
+      listCustomScorers,
       getRun: vi.fn(async () => ({ run, results: [result], changedScorerIds: ["linked"] })),
       getScorerSource,
     },
   );
   const lab = createRoot(() => createEvalLab({ client }));
   await lab.refresh();
-  return { lab, getScorerSource, user: userEvent.setup() };
+  return { lab, client: { ...client, listCustomScorers }, getScorerSource, user: userEvent.setup() };
 }
 
 describe("scorer source in the studio", () => {
@@ -88,7 +90,33 @@ describe("scorer source in the studio", () => {
   });
 });
 
+describe("without the list of Custom Scorers", () => {
+  it("offers no source, because the server may run an override of the built-in kind", async () => {
+    const { lab, client } = await setup();
+    client.listCustomScorers.mockRejectedValue(new Error("offline"));
+    const unknown = createRoot(() => createEvalLab({ client }));
+    await unknown.refresh();
+    await unknown.selectRun("r");
+    expect(lab.customScorers()).toHaveLength(2);
+    expect(unknown.customScorers()).toBeUndefined();
+    render(() => <EvalScorerStudio controller={unknown} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Fast/ }));
+    render(() => <EvalRunWorkspace controller={unknown} />);
+    expect(screen.queryByRole("button", { name: /^Source/ })).toBeNull();
+  });
+});
+
 describe("scorer source in run results", () => {
+  it("offers another try when the host's own loader rejects", async () => {
+    const load = vi.fn(async () => source("quality"));
+    load.mockRejectedValueOnce(new Error("404"));
+    const user = userEvent.setup();
+    render(() => <EvalCaseInspector result={{ ...result, scorerResults: result.scorerResults.slice(0, 1) }} scorerSource={() => load} />);
+    await user.click(screen.getByRole("button", { name: "Source: Linked" }));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("quality.ts")).toBeInTheDocument();
+  });
+
   it("opens the code of a result and flags a scorer that changed since the run", async () => {
     const { lab, user } = await setup();
     await lab.selectRun("r");

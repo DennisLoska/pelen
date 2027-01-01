@@ -72,7 +72,7 @@ function defaultSelectedScorerIds(
   dataset: EvalDataset | undefined,
 ): string[] {
   const enabled = scorers.filter((s) => s.enabled);
-  // Same order as the engine: the dataset's own scorers, then every enabled one.
+  // Same rule as the engine: the dataset's enabled scorers, or every enabled one when it has none.
   const own = enabled.filter((s) => dataset?.scorerIds?.includes(s.id));
   const selected = own.length > 0 ? own : enabled.length > 0 ? enabled : scorers;
   return selected.map((s) => s.id);

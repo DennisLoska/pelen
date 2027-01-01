@@ -158,7 +158,7 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
     const config = props.controller.scorers().find((spec) => spec.id === result.scorerId)?.config;
     const key = scorerSourceKey(
       { id: result.scorerId, kind: result.kind, ...(config !== undefined ? { config } : {}) },
-      props.controller.customScorers() ?? [],
+      props.controller.customScorers(),
     );
     return key === undefined ? undefined : () => props.controller.getScorerSource(key);
   };

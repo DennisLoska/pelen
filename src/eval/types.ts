@@ -285,7 +285,7 @@ export interface EvalDataset {
   caseCount?: number;
   /** Tags for filtering datasets. */
   tags?: readonly string[];
-  /** Eval Scorers that runs of this dataset apply when the request names none; every enabled scorer applies when absent. */
+  /** Eval Scorers that runs of this dataset apply when the request names none; every enabled scorer applies when absent or all are disabled. */
   scorerIds?: readonly string[];
   /** Free-form host metadata. */
   metadata?: Record<string, unknown>;

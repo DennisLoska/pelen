@@ -27,9 +27,10 @@ export type EvalScorerSourceInfo = Omit<EvalScorerSource, "code">;
  * Returns the key to read a scorer's source with, following the server registry's precedence.
  *
  * @param spec - Scorer specification fields (`id`, `kind`, and `config`) to resolve.
- * @param descriptors - Registered Custom Scorer Descriptors.
+ * @param descriptors - Registered Custom Scorer Descriptors, or `undefined` when they are unknown.
  * @returns The key of the matching Custom Scorer or the built-in kind, or `undefined` when the
- *   matching Custom Scorer exposes no source or a `custom` spec matches nothing.
+ *   matching Custom Scorer exposes no source, a `custom` spec matches nothing or `descriptors` is
+ *   `undefined`, since a Custom Scorer may then override the built-in kind.
  * @example
  * ```ts
  * import { scorerSourceKey } from "@pelen/kit/eval";
@@ -39,8 +40,11 @@ export type EvalScorerSourceInfo = Omit<EvalScorerSource, "code">;
  */
 export function scorerSourceKey(
   spec: Parameters<typeof findCustomScorer>[0],
-  descriptors: readonly EvalCustomScorerDescriptor[],
+  descriptors: readonly EvalCustomScorerDescriptor[] | undefined,
 ): string | undefined {
+  if (descriptors === undefined) {
+    return undefined;
+  }
   const descriptor = findCustomScorer(spec, descriptors)?.descriptor;
   if (descriptor !== undefined) {
     return descriptor.source?.key;
