@@ -43,7 +43,7 @@ describe("Starter App template", () => {
     for (const f of TEMPLATE_FILES) expect(f.content).toBe(readFileSync(resolve(root, "templates/app", f.path), "utf8"));
   });
 
-  it("wires Basho-style pages, chat attachments, collapsible history, and ladder-only AI settings", () => {
+  it("wires Basho-style pages, chat attachments, collapsible history, and the AI settings recipe", () => {
     const file = (path: string) => TEMPLATE_FILES.find((f) => f.path === path)?.content ?? "";
     const serverApp = file("server/app.ts");
     const app = file("src/app.tsx");
@@ -71,10 +71,9 @@ describe("Starter App template", () => {
     expect(chatView).not.toMatch(/<ChatPanel[^>]*\b(?:title|header)=/);
 
     expect(settingsView).toContain("AiSettingsSection");
-    expect(aiSettings).toContain("FallbackLadderEditor");
-    expect(aiSettings).toContain("ProviderStatusList");
-    expect(aiSettings).not.toContain("ModelPicker");
-    expect(aiSettings).not.toContain("ModelManager");
+    for (const block of ["AiSettingsProvider", "AiSettingsAlert", "CapabilityLabel", "ActiveRoute", "ModelPicker", "FallbackLadderEditor", "ProviderStatusList", "ModelManager"]) {
+      expect(aiSettings).toContain(`<${block}`);
+    }
   });
 
   it("disables CORS in the source and embedded Vite server configuration", () => {

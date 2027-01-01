@@ -2,8 +2,9 @@
 
 exports[`UI public API > exports the documented component and helper surface 1`] = `
 [
-  "AiCapabilityCard",
-  "AiSettingsPanel",
+  "ActiveRoute",
+  "AiSettingsAlert",
+  "AiSettingsProvider",
   "Alert",
   "AlertDescription",
   "AlertTitle",
@@ -15,6 +16,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "Badge",
   "BarChart",
   "Button",
+  "CapabilityLabel",
   "Card",
   "CardContent",
   "CardDescription",
@@ -304,6 +306,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "runWhisperGreedyDecode",
   "safeHref",
   "toast",
+  "useAiSettings",
   "useChatSettings",
   "usePelenApi",
   "usePelenUi",

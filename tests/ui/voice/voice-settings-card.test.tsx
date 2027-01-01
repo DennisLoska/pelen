@@ -2,8 +2,7 @@ import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AiCapabilityModel, AiSettingsClient, AiSettingsSnapshot } from "../../../src/chat/index.js";
-import { AiSettingsPanel } from "../../../src/ui/ai/ai-settings-panel.js";
+import type { AiSettingsClient, AiSettingsSnapshot } from "../../../src/chat/index.js";
 import { createAiSettings, type AiSettingsController } from "../../../src/ui/ai/create-ai-settings.js";
 import { PelenApiProvider } from "../../../src/ui/api/pelen-api.js";
 import { ChatSettingsPanel } from "../../../src/ui/chat/chat-settings-panel.js";
@@ -52,14 +51,13 @@ function modelCard(label: string): HTMLElement {
   return screen.getByText(label).closest("[data-local-model-id]") as HTMLElement;
 }
 
-/** Loaded settings of a server that answers with `snapshot`. */
+/** Settings of a server that answers with `snapshot`. */
 function loaded(
   snapshot: AiSettingsSnapshot = voiceSnapshot,
   overrides: Partial<AiSettingsClient> = {},
 ): AiSettingsController & { spies: ReturnType<typeof fakeSettingsClient> } {
   const spies = fakeSettingsClient(snapshot, overrides);
   const settings = createAiSettings({ client: spies });
-  settings.applySnapshot(snapshot);
   return Object.assign(settings, { spies });
 }
 
@@ -180,7 +178,7 @@ describe("VoiceSettingsCard", () => {
     expect(await screen.findByText("Denied")).toBeInTheDocument();
   });
 
-  it("renders Option 2 (Provider API) with availability badges, unsupported providers, and save/reset", async () => {
+  it("composes the speech-to-text blocks in Option 2 (Provider API)", async () => {
     const user = userEvent.setup();
     const settings = loaded();
     const { container } = render(() => (
@@ -189,7 +187,6 @@ describe("VoiceSettingsCard", () => {
           defaultMode="provider"
           persistMode={false}
           settings={settings}
-          ladderDefaultOpen
           modelStore={createMemoryModelStore()}
           detectLocalRuntime={wasmRuntime()}
         />
@@ -197,17 +194,18 @@ describe("VoiceSettingsCard", () => {
     ));
 
     expect(screen.getByRole("tab", { name: /Provider API \(Server\)/i })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Deployment Defaults")).toBeInTheDocument();
-    const providers = within(screen.getByRole("list", { name: "Transcription provider status" }));
+    const providers = within(await screen.findByRole("list", { name: "Speech-to-text providers" }));
+    // Providers without speech-to-text are not listed.
     expect(providers.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/OpenAI.*Configured/),
-      expect.stringMatching(/Google Gemini.*Not configured/),
-      expect.stringMatching(/Anthropic.*No STT API/),
-      expect.stringMatching(/OpenCode Go.*No STT API/),
+      expect.stringMatching(/OpenAI.*ready/),
+      expect.stringMatching(/Google Gemini.*unconfigured/),
     ]);
+    expect(screen.getByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
 
-    await user.click(screen.getByRole("radio", { name: /GPT-4o Transcribe/i }));
-    await user.click(screen.getByRole("button", { name: "Save transcription model" }));
+    await user.click(screen.getByRole("button", { name: /^Speech-to-text model GPT-4o mini/ }));
+    await user.click(await screen.findByRole("option", { name: /GPT-4o Transcribe/ }));
+    expect(await screen.findByText("openai / gpt-4o-transcribe")).toBeInTheDocument();
     expect(settings.spies.saveLadder).toHaveBeenCalledWith(
       {
         capability: "transcription",
@@ -219,11 +217,8 @@ describe("VoiceSettingsCard", () => {
       },
       expect.any(AbortSignal),
     );
-    expect(await screen.findByText("Saved ladder")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Reset transcription ladder to defaults" }));
-    expect(await screen.findByText("Deployment Defaults")).toBeInTheDocument();
-    expect(await axe(container)).toHaveNoViolations();
+    await user.click(screen.getByRole("button", { name: "Reset speech-to-text ladder to defaults" }));
+    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
   });
 
   it("renders Option 3 (Local WebGPU) with Recommended Parakeet, license/size badges, download progress/cancel, use, and delete cache", async () => {
@@ -314,7 +309,7 @@ describe("VoiceSettingsCard", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("loads its settings through PelenApiProvider inside ChatSettingsPanel and is not part of AiSettingsPanel", async () => {
+  it("loads its settings through PelenApiProvider inside ChatSettingsPanel", async () => {
     const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
     const { unmount } = render(() => (
       <PelenApiProvider apiBase="/api">
@@ -326,17 +321,12 @@ describe("VoiceSettingsCard", () => {
       </PelenApiProvider>
     ));
     expect(screen.getByText("Voice & Speech-to-Text")).toBeInTheDocument();
-    expect(await screen.findByRole("radio", { name: /GPT-4o Transcribe/i })).toBeInTheDocument();
+    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/ai/settings", expect.objectContaining({ method: "GET" }));
     unmount();
 
     // sections.stt = false hides the STT toggle and the embedded card.
-    const hidden = render(() => <ChatSettingsPanel persist={false} sections={{ stt: false }} />);
-    expect(screen.queryByText("Voice & Speech-to-Text")).toBeNull();
-    hidden.unmount();
-
-    render(() => <AiSettingsPanel controller={loaded()} />);
-    expect(screen.getByRole("heading", { name: "Transcription model" })).toBeInTheDocument();
+    render(() => <ChatSettingsPanel persist={false} sections={{ stt: false }} />);
     expect(screen.queryByText("Voice & Speech-to-Text")).toBeNull();
   });
 
@@ -395,10 +385,10 @@ describe("VoiceSettingsCard", () => {
       />
     ));
 
-    await user.click(screen.getByRole("radio", { name: /GPT-4o Transcribe/i }));
-    await user.click(screen.getByRole("button", { name: "Save transcription model" }));
+    await user.click(await screen.findByRole("button", { name: /^Speech-to-text model GPT-4o mini/ }));
+    await user.click(await screen.findByRole("option", { name: /GPT-4o Transcribe/ }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Could not update AI settings.");
+    expect(alert).toHaveTextContent("Could not update the fallback ladder. Try again.");
     expect(alert).not.toHaveTextContent("SECRET_INTERNAL_STACK");
 
     await user.click(screen.getByRole("tab", { name: /Local in Browser \(WebGPU\)/i }));
@@ -407,9 +397,9 @@ describe("VoiceSettingsCard", () => {
 
     const readOnly = withCapability(voiceSnapshot, "transcription", { editable: false, ladder: undefined });
     render(() => <VoiceSettingsCard defaultMode="provider" persistMode={false} settings={loaded(readOnly)} />);
-    expect(screen.getByText("The transcription model is read-only here.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save transcription model" })).toBeNull();
-    expect(screen.getByRole("radio", { name: /GPT-4o Transcribe/i })).toBeDisabled();
+    expect(await screen.findByText("The speech-to-text model cannot be changed here.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save speech-to-text ladder" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Speech-to-text model GPT-4o mini/ })).toBeDisabled();
   });
 
   it("preserves restarted download progress when a canceled download rejects later and surfaces partial cache delete (F3, F4)", async () => {
@@ -618,135 +608,8 @@ describe("VoiceSettingsCard", () => {
     expect(installedCard.className).toContain("border-primary/60");
   });
 
-  it("groups 30+ Option 2 STT models under provider tabs with search, auto-switch, scrollable radiogroup, keyboard nav, and cross-tab save", async () => {
+  it("supports searchable=false, showModeBadge=false, and German Option 2 labels", async () => {
     const user = userEvent.setup();
-    const largeCatalog: AiCapabilityModel[] = [
-      ...Array.from({ length: 12 }, (_, idx) => ({
-        provider: "openai",
-        model: `openai-stt-${idx + 1}`,
-        label: `OpenAI Transcribe ${idx + 1}`,
-        description: idx === 0 ? "Fast default OpenAI STT." : `OpenAI variant ${idx + 1}.`,
-        capabilities: [],
-        ...(idx === 0 ? { default: true } : {}),
-      })),
-      ...Array.from({ length: 12 }, (_, idx) => ({
-        provider: "gemini",
-        model: `gemini-audio-${idx + 1}`,
-        label: `Gemini Audio ${idx + 1}`,
-        description: idx === 2 ? "Ultra-accurate multilingual speech." : `Gemini variant ${idx + 1}.`,
-        capabilities: [],
-        ...(idx === 0 ? { default: true } : {}),
-      })),
-      ...Array.from({ length: 10 }, (_, idx) => ({
-        provider: "groq",
-        model: `groq-whisper-${idx + 1}`,
-        label: `Groq Whisper ${idx + 1}`,
-        description: `Low-latency Groq model ${idx + 1}.`,
-        capabilities: [],
-        ...(idx === 0 ? { default: true } : {}),
-      })),
-    ];
-
-    const large: AiSettingsSnapshot = {
-      ...withCapability(voiceSnapshot, "transcription", {
-        effective: { provider: "gemini", model: "gemini-audio-1" },
-        providers: [
-          { id: "openai", kind: "openai", state: "ready", defaultModel: "openai-stt-1" },
-          { id: "gemini", kind: "gemini", state: "ready", defaultModel: "gemini-audio-1" },
-          { id: "groq", kind: "openai-compatible", state: "unconfigured", defaultModel: "groq-whisper-1" },
-        ],
-        catalog: largeCatalog,
-        routes: [{ provider: "gemini", model: "gemini-audio-1", state: "ready" }],
-        ladder: {
-          revision: "t1",
-          deployment: [{ provider: "gemini", model: "gemini-audio-1" }],
-          saved: null,
-          invalid: false,
-        },
-      }),
-      providers: [
-        { id: "openai", label: "OpenAI", state: "ready" },
-        { id: "gemini", label: "Google Gemini", state: "ready" },
-        { id: "groq", label: "Groq Cloud", state: "unconfigured" },
-      ],
-    };
-    const settings = loaded(large);
-
-    const { container } = render(() => (
-      <main>
-        <VoiceSettingsCard
-          defaultMode="provider"
-          persistMode={false}
-          settings={settings}
-          modelStore={createMemoryModelStore()}
-          detectLocalRuntime={wasmRuntime()}
-        />
-      </main>
-    ));
-
-    // Defaults to the effective route's provider tab (Google Gemini), showing only its 12 models in a scrollable radiogroup.
-    const providerTabs = screen.getByRole("tablist", { name: "Transcription model sources" });
-    const tabs = within(providerTabs).getAllByRole("tab");
-    expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
-    expect(tabs[0]).toHaveAccessibleName("OpenAI");
-    expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveTextContent("12");
-    expect(tabs[1]).toHaveAccessibleName("Google Gemini");
-    expect(tabs[1]!.querySelector("[data-tab-count]")).toHaveTextContent("12");
-    expect(tabs[2]).toHaveAccessibleName("Groq Cloud");
-    expect(tabs[2]!.querySelector("[data-tab-count]")).toHaveTextContent("10");
-
-    const radiogroup = screen.getByRole("radiogroup", { name: "Transcription models" });
-    expect(radiogroup).toHaveClass("max-h-80", "overflow-y-auto");
-    expect(within(radiogroup).getAllByRole("radio")).toHaveLength(12);
-    expect(within(radiogroup).getByRole("radio", { name: /gemini-audio-1\b/ })).toHaveAttribute("aria-checked", "true");
-    expect(screen.queryByRole("radio", { name: /openai-stt-1\b/ })).toBeNull();
-    expect(await axe(container)).toHaveNoViolations();
-
-    // Keyboard navigation within the visible list (ArrowDown, ArrowUp, End, Home)
-    const firstRadio = within(radiogroup).getByRole("radio", { name: /gemini-audio-1\b/ });
-    firstRadio.focus();
-    await user.keyboard("{ArrowDown}");
-    const secondRadio = within(radiogroup).getByRole("radio", { name: /gemini-audio-2\b/ });
-    expect(secondRadio).toHaveAttribute("aria-checked", "true");
-    expect(secondRadio).toHaveFocus();
-    await user.keyboard("{End}");
-    const lastRadio = within(radiogroup).getByRole("radio", { name: /gemini-audio-12\b/ });
-    expect(lastRadio).toHaveAttribute("aria-checked", "true");
-    expect(lastRadio).toHaveFocus();
-    await user.keyboard("{Home}");
-    expect(firstRadio).toHaveAttribute("aria-checked", "true");
-
-    // Search matching a Groq model auto-switches to Groq Cloud tab and updates count pills.
-    const searchInput = screen.getByLabelText("Search transcription models");
-    await user.type(searchInput, "groq-whisper-7");
-    expect(tabs[2]).toHaveAttribute("aria-selected", "true");
-    expect(tabs[2]!.querySelector("[data-tab-count]")).toHaveTextContent("1");
-    expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveTextContent("0");
-    expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveClass("opacity-50");
-    const groqRadio = screen.getByRole("radio", { name: /Groq Whisper 7/ });
-    expect(groqRadio).toHaveAttribute("data-capability-model", "groq\0groq-whisper-7");
-
-    // Manual tab click back to a 0-match tab stays there and shows the empty match message.
-    await user.click(tabs[0]!);
-    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("No transcription models match")).toBeInTheDocument();
-
-    // Clear search, select a Groq model, switch back to OpenAI tab, and verify Save still persists the Groq route.
-    await user.clear(searchInput);
-    await user.click(tabs[2]!);
-    await user.click(screen.getByRole("radio", { name: /Groq Whisper 5/ }));
-    await user.click(tabs[0]!);
-    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    const saveBtn = screen.getByRole("button", { name: "Save transcription model" });
-    expect(saveBtn).toBeEnabled();
-    await user.click(saveBtn);
-    await waitFor(() => expect(settings.spies.saveLadder.mock.calls[0]?.[0].routes).toEqual([
-      { provider: "groq", model: "groq-whisper-5" },
-    ]));
-    expect(await screen.findByText("Saved ladder")).toBeInTheDocument();
-  });
-
-  it("supports searchable=false, showModeBadge=false, and German Option 2 search labels", () => {
     const { unmount } = render(() => (
       <VoiceSettingsCard
         defaultMode="provider"
@@ -757,26 +620,22 @@ describe("VoiceSettingsCard", () => {
       />
     ));
 
-    expect(screen.queryByLabelText("Search transcription models")).toBeNull();
     expect(screen.queryByText("Provider", { exact: true })).toBeNull();
-    expect(screen.getByRole("radiogroup", { name: "Transcription models" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /^Speech-to-text model GPT-4o mini/ }));
+    expect(await screen.findByRole("listbox", { name: "Speech-to-text model" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Search speech-to-text models" })).toBeNull();
     unmount();
 
     render(() => (
       <PelenUiProvider locale="de">
-        <VoiceSettingsCard
-          defaultMode="provider"
-          persistMode={false}
-          settings={loaded()}
-        />
+        <VoiceSettingsCard defaultMode="provider" persistMode={false} settings={loaded()} />
       </PelenUiProvider>
     ));
-
-    expect(screen.getByLabelText("Transkriptions-Modelle suchen")).toBeInTheDocument();
-    expect(screen.getByRole("tablist", { name: "Transkriptions-Modellquellen" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /^Sprache-zu-Text-Modell GPT/ }));
+    expect(await screen.findByRole("combobox", { name: "Sprache-zu-Text-Modelle suchen" })).toBeInTheDocument();
   });
 
-  it("preserves both search query and auto-switched provider tab across Voice mode switches", async () => {
+  it("keeps a ladder draft across voice mode switches", async () => {
     const user = userEvent.setup();
     render(() => (
       <VoiceSettingsCard
@@ -788,24 +647,11 @@ describe("VoiceSettingsCard", () => {
         detectLocalRuntime={wasmRuntime()}
       />
     ));
-
-    // Search a term matching only the second provider (Google Gemini)
-    const searchInput = screen.getByLabelText("Search transcription models");
-    await user.type(searchInput, "gemini-2.5");
-    expect(screen.getByRole("tab", { name: "Google Gemini" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("radio", { name: /gemini-2\.5-flash/i })).toBeVisible();
-    expect(screen.queryByText("No transcription models match")).toBeNull();
-
-    // Switch Voice mode Browser -> Provider -> Browser -> Provider
+    await user.click(await screen.findByRole("button", { name: "Move Gemini 2.5 Flash up" }));
     await user.click(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i }));
+    expect(screen.queryByText("Unsaved")).toBeNull();
     await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
-    await user.click(screen.getByRole("tab", { name: /Browser \(Web Speech API\)/i }));
-    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
-
-    // Both the query and Google Gemini tab stay active with the matching radio visible
-    expect(screen.getByLabelText("Search transcription models")).toHaveValue("gemini-2.5");
-    expect(screen.getByRole("tab", { name: "Google Gemini" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("radio", { name: /gemini-2\.5-flash/i })).toBeVisible();
-    expect(screen.queryByText("No transcription models match")).toBeNull();
+    expect(screen.getByText("Unsaved")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move Gemini 2.5 Flash up" })).toBeDisabled();
   });
 });

@@ -1,12 +1,30 @@
-import { createEffect, createSignal, getOwner, onCleanup, untrack, type Accessor } from "solid-js";
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  untrack,
+  type Accessor,
+} from "solid-js";
 import {
   chatEndpoints,
+  type AiCapability,
+  type AiModelEnabledWrite,
   type AiSettingsClient,
   type AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
-import { createModelsController, type AiModelsController } from "./create-models-controller.js";
-import { capabilityModels, httpSettingsClient } from "./settings-client.js";
+import {
+  createCapabilitySettings,
+  ladderFailure,
+  type AiCapabilityController,
+  type InternalCapabilityController,
+} from "./create-capability-settings.js";
+import { applyModelToggles, routeKey } from "./merge-models.js";
+import { httpSettingsClient } from "./settings-client.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Options for {@link createAiSettings}. */
@@ -46,7 +64,10 @@ export type CreateAiSettingsOptions =
       fetch?: undefined;
     };
 
-/** Reactive AI Settings controller returned by {@link createAiSettings}. */
+/** Result of {@link AiSettingsController.setModelEnabled}: `"in_use"` means that an active ladder contains the model. */
+export type AiModelEnabledResult = "saved" | "in_use" | "unavailable";
+
+/** Reactive AI Settings returned by {@link createAiSettings}, shared by every block that shows them. */
 export interface AiSettingsController {
   /** Latest sanitized AI Settings Snapshot, or `undefined` before the first load. */
   snapshot: Accessor<AiSettingsSnapshot | undefined>;
@@ -56,15 +77,12 @@ export interface AiSettingsController {
   error: Accessor<boolean>;
   /** Fetches the latest AI Settings Snapshot; a failure sets `error`. */
   refresh(): Promise<void>;
-  /** Applies a valid AI Settings Snapshot and supersedes older pending refreshes. */
-  applySnapshot(snapshot: AiSettingsSnapshot): void;
-  /**
-   * Ladder writes and model discovery for every AI Capability. An accepted write updates `snapshot`.
-   * Failures reject, with a numeric `status` on HTTP errors.
-   */
-  readonly client: Pick<AiSettingsClient, "saveLadder" | "models">;
-  /** Shared chat model discovery and Disabled Model changes. */
-  readonly models: AiModelsController;
+  /** Display name of a provider, or its ID when the server sent no label. */
+  providerName(id: string): string;
+  /** Settings and ladder draft of one AI Capability. Every call returns the same object. */
+  capability(capability: AiCapability): AiCapabilityController;
+  /** Enables or disables one model. `snapshot` shows the change before the server confirms it. */
+  setModelEnabled(input: AiModelEnabledWrite): Promise<AiModelEnabledResult>;
 }
 
 /** Everything that belongs to one client or endpoint; a new target starts with a new session. */
@@ -83,14 +101,14 @@ interface Session {
  * `apiBase`, the nearest `PelenApiProvider` (Pelen API Context) or `"/api"`. When a getter-backed
  * target changes, the controller aborts its requests and drops its snapshot.
  *
- * Ladder saves and Disabled Model changes are sent one at a time, in call order, and each response
- * becomes the snapshot. A refresh that began before such a response is dropped.
+ * Writes are sent one at a time, in call order, and each response becomes the snapshot. A refresh that
+ * began before such a response is dropped.
  *
  * @param opts - {@link CreateAiSettingsOptions}; omit to use the Pelen API Context or `"/api"`.
  * @returns The reactive {@link AiSettingsController}.
  * @remarks Throws a `TypeError` when the resolved API Base contains `?` or `#`. The controller
- * requests nothing until one of its operations is called, and it aborts on reactive disposal. Errors
- * never contain response text. After a failed Disabled Model change, it reads the snapshot once more.
+ * requests nothing until one of its operations is called or a block shows it, and it aborts on
+ * reactive disposal. Errors never contain response text.
  * @example
  * ```ts
  * import { createAiSettings } from "@pelen/kit/ui";
@@ -102,21 +120,14 @@ interface Session {
  * ```tsx
  * import { createAiSettings } from "@pelen/kit/ui";
  *
- * function ActiveModel() {
- *   const settings = createAiSettings({ endpoint: "https://example.com/api/ai-settings" });
+ * function TextModel() {
+ *   const settings = createAiSettings();
  *   void settings.refresh();
- *   const chat = () => settings.snapshot()?.capabilities.chat;
- *   const reset = () => {
- *     const ladder = chat()?.ladder;
- *     if (!ladder) return;
- *     void settings.client
- *       .saveLadder({ capability: "chat", expectedRevision: ladder.revision, routes: null })
- *       .catch(() => settings.refresh());
- *   };
+ *   const text = settings.capability("chat");
  *   return (
  *     <p>
- *       {chat()?.effective?.model ?? "No active model"}
- *       <button onClick={reset}>Reset to defaults</button>
+ *       {text.state()?.effective?.model ?? "No active model"}
+ *       <button disabled={text.saving()} onClick={() => void text.reset()}>Reset to defaults</button>
  *     </p>
  *   );
  * }
@@ -128,6 +139,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   const [snapshot, setSnapshot] = createSignal<AiSettingsSnapshot>();
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
+  const reactiveOwner = getOwner();
   let disposed = false;
   let activeGet: AbortController | undefined;
 
@@ -141,16 +153,28 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   });
   let session = open(readTarget());
 
+  const capabilities = new Map<AiCapability, InternalCapabilityController>();
+  const disposals: (() => void)[] = [];
+  const [toggles, setToggles] = createSignal<ReadonlyMap<string, AiModelEnabledWrite>>(new Map());
+  let pendingToggles = 0;
+  let toggleFailed = false;
+
   const dropGet = (): void => {
     const request = activeGet;
     activeGet = undefined;
     setLoading(false);
     request?.abort();
   };
-  const close = (): void => {
-    dropGet();
-    session.abort.abort();
-    models.reset();
+  /** Stops and forgets everything that belongs to `previous`. */
+  const close = (previous: Session): void => {
+    batch(() => {
+      dropGet();
+      setToggles(new Map());
+      for (const entry of capabilities.values()) entry.clear();
+    });
+    pendingToggles = 0;
+    toggleFailed = false;
+    previous.abort.abort();
   };
   /** Returns the current session, after a reset if the target changed. */
   const current = (): Session => {
@@ -159,56 +183,45 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     if (target !== session.target) {
       const previous = session;
       session = open(target);
-      dropGet();
-      models.reset();
-      setError(false);
-      setSnapshot(undefined);
-      previous.abort.abort();
+      batch(() => {
+        setError(false);
+        setSnapshot(undefined);
+        close(previous);
+      });
     }
     return session;
   };
   const ensureActive = (owner: Session): void => {
-    if (disposed || current() !== owner) {
+    if (disposed || untrack(current) !== owner) {
       throw new DOMException("The AI settings target changed.", "AbortError");
     }
   };
 
-  const commit = (data: unknown): AiSettingsSnapshot => {
+  const commit = (data: unknown, onCommit?: (snapshot: AiSettingsSnapshot) => void): AiSettingsSnapshot => {
     if (!isAiSettingsSnapshot(data)) throw new Error("Invalid AI settings response.");
-    dropGet();
-    setError(false);
-    setSnapshot(data);
+    batch(() => {
+      dropGet();
+      setError(false);
+      setSnapshot(data);
+      onCommit?.(data);
+      for (const entry of capabilities.values()) entry.reconcile(data);
+    });
     return data;
   };
 
   const write = (
     send: (client: AiSettingsClient, signal: AbortSignal) => Promise<AiSettingsSnapshot>,
+    onCommit?: (snapshot: AiSettingsSnapshot) => void,
   ): Promise<AiSettingsSnapshot> => {
     const owner = untrack(current);
     const result = owner.writes.then(async () => {
       ensureActive(owner);
       const data = await send(owner.client, owner.abort.signal);
       ensureActive(owner);
-      return commit(data);
+      return commit(data, onCommit);
     });
     owner.writes = result.catch(() => undefined);
     return result;
-  };
-
-  const client: AiSettingsController["client"] = {
-    // Ignores the caller's signal: the server may have applied the write already when an editor goes
-    // away, and the other users of this controller need the result.
-    saveLadder: (input) => write((target, signal) => target.saveLadder(input, signal)),
-    async models(query, signal) {
-      const owner = untrack(current);
-      const { signal: closed } = owner.abort;
-      const data = await owner.client.models(query, signal ? AbortSignal.any([closed, signal]) : closed);
-      ensureActive(owner);
-      if (!isAiProviderModels(data, query.capability, query.provider)) {
-        throw new Error("Invalid provider models response.");
-      }
-      return data;
-    },
   };
 
   const refresh = async (): Promise<void> => {
@@ -231,42 +244,82 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     }
   };
 
-  const discovery = capabilityModels(client, "chat");
-  const models = createModelsController({
-    transport: () => {
-      if (disposed) return undefined;
-      current();
-      return {
-        ...discovery,
-        setEnabled: (input) => write((target, signal) => target.setModelEnabled(input, signal)),
-      };
-    },
-    snapshot,
-    settled: (failed) => {
-      if (failed) void refresh();
-    },
-  });
+  const view = createRoot((dispose) => {
+    disposals.push(dispose);
+    return createMemo(() => {
+      const raw = snapshot();
+      return raw && applyModelToggles(raw, toggles());
+    });
+  }, reactiveOwner);
+  const providerName = (id: string): string =>
+    view()?.providers.find((provider) => provider.id === id)?.label ?? id;
 
-  if (getOwner()) {
+  const setModelEnabled: AiSettingsController["setModelEnabled"] = async ({ provider, model, enabled }) => {
+    const owner = untrack(current);
+    if (disposed || untrack(snapshot)?.models.editable !== true) return "unavailable";
+    const input = { provider, model, enabled };
+    const key = routeKey(input);
+    setToggles((map) => new Map(map).set(key, input));
+    pendingToggles += 1;
+    let result: AiModelEnabledResult = "saved";
+    try {
+      await write((client, signal) => client.setModelEnabled({ ...input }, signal));
+    } catch (cause) {
+      result = ladderFailure(cause) === "conflict" ? "in_use" : "unavailable";
+    }
+    if (disposed || owner !== session) return result;
+    // A newer click on the same model keeps its own optimistic state.
+    setToggles((map) => {
+      if (map.get(key) !== input) return map;
+      const next = new Map(map);
+      next.delete(key);
+      return next;
+    });
+    toggleFailed ||= result !== "saved";
+    pendingToggles -= 1;
+    if (pendingToggles === 0 && toggleFailed) {
+      toggleFailed = false;
+      void refresh();
+    }
+    return result;
+  };
+
+  const capability = (id: AiCapability): AiCapabilityController => {
+    const known = capabilities.get(id);
+    if (known !== undefined) return known;
+    // Belongs to this controller, not to the block that asks first, so the draft outlives the block.
+    const created = createRoot((dispose) => {
+      disposals.push(dispose);
+      return createCapabilitySettings(id, {
+        sync: () => void current(),
+        snapshot: view,
+        providerName,
+        refresh,
+        write,
+        async models(query, signal) {
+          const owner = untrack(current);
+          ensureActive(owner);
+          const data = await owner.client.models(query, signal);
+          ensureActive(owner);
+          if (!isAiProviderModels(data, query.capability, query.provider)) {
+            throw new Error("Invalid provider models response.");
+          }
+          return data;
+        },
+      });
+    }, reactiveOwner);
+    capabilities.set(id, created);
+    return created;
+  };
+
+  if (reactiveOwner) {
     onCleanup(() => {
       disposed = true;
-      close();
+      close(session);
+      for (const dispose of disposals) dispose();
     });
     createEffect(() => void current());
   }
 
-  return {
-    snapshot: () => {
-      const raw = snapshot();
-      return raw && models.view(raw);
-    },
-    loading,
-    error,
-    refresh,
-    applySnapshot: (data) => {
-      if (!disposed) commit(data);
-    },
-    client,
-    models,
-  };
+  return { snapshot: view, loading, error, refresh, providerName, capability, setModelEnabled };
 }

@@ -428,7 +428,7 @@ describe("Button, IconButton & Tabs polish", () => {
       .flatMap((file) => readFileSync(resolve(root, file), "utf8").match(/<Badge\b[^<]*?>/g) ?? [])
       .filter((tag) => tag.includes('variant="outline"') && /\btext-(warning|destructive)\b/.test(tag));
 
-    expect(coloured).toHaveLength(6);
+    expect(coloured).toHaveLength(2);
     for (const tag of coloured) expect(tag).toContain("bg-transparent");
 
     render(() => <Badge variant="outline" class="bg-transparent text-warning">Not loaded</Badge>);

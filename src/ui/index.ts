@@ -522,14 +522,28 @@ export {
 } from "./chat/chat-sidebar.js";
 export {
   createAiSettings,
+  type AiModelEnabledResult,
   type AiSettingsController,
   type CreateAiSettingsOptions,
 } from "./ai/create-ai-settings.js";
+export type {
+  AiCapabilityController,
+  AiLadderFailure,
+  AiLadderSaveOptions,
+  AiLadderStep,
+  AiLadderWriteOptions,
+  AiLadderWriteResult,
+} from "./ai/create-capability-settings.js";
+export type { AiProviderDiscoveryState } from "./ai/create-model-discovery.js";
 export {
-  type AiModelsController,
-  type AiProviderDiscoveryState,
-} from "./ai/create-models-controller.js";
-export { ModelManager, type ModelManagerProps } from "./ai/model-manager.js";
+  AiSettingsProvider,
+  useAiSettings,
+  type AiSettingsProviderProps,
+} from "./ai/settings-context.js";
+export { AiSettingsAlert, type AiSettingsAlertProps } from "./ai/ai-settings-alert.js";
+export { CapabilityLabel, type CapabilityLabelProps } from "./ai/capability-label.js";
+export type { CapabilityBlockProps } from "./ai/capability-block.js";
+export { ActiveRoute, type ActiveRouteProps } from "./ai/active-route.js";
 export { ModelPicker, type ModelPickerProps } from "./ai/model-picker.js";
 export {
   FallbackLadderEditor,
@@ -537,19 +551,11 @@ export {
 } from "./ai/fallback-ladder-editor.js";
 export {
   ProviderStatusList,
-  formatCooldownTime,
+  type ProviderStatusField,
   type ProviderStatusListProps,
 } from "./ai/provider-status-list.js";
-export {
-  AiCapabilityCard,
-  type AiCapabilityCardProps,
-  type AiCapabilityCardSections,
-} from "./ai/ai-capability-card.js";
-export {
-  AiSettingsPanel,
-  type AiSettingsPanelProps,
-  type AiSettingsPanelSections,
-} from "./ai/ai-settings-panel.js";
+export { ModelManager, type ModelManagerProps } from "./ai/model-manager.js";
+export { formatCooldownTime } from "./ai/format-time.js";
 export { formatCostUsd, formatTokenCount } from "./ai/format-usage.js";
 export { CostBadge, type CostBadgeProps } from "./ai/cost-badge.js";
 export {

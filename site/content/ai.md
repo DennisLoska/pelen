@@ -455,7 +455,7 @@ const models = await router.listModels(); // allowed models per provider
 const status = await router.status(); // readiness and active cooldowns
 ```
 
-`createAiSettingsHandler` (`@pelen/kit/chat/server`) turns these into the snapshot consumed by `<AiSettingsPanel>`.
+`createAiSettingsHandler` (`@pelen/kit/chat/server`) turns these into the snapshot consumed by the [AI settings blocks](components.md#ai-settings-blocks).
 
 ## Declarative config
 

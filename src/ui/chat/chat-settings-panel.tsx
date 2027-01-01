@@ -7,7 +7,7 @@ import {
   untrack,
   type JSX,
 } from "solid-js";
-import { createSettingsTarget } from "../ai/settings-target.js";
+import { findSettings } from "../ai/settings-context.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
@@ -200,23 +200,20 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
   const voiceCard = createMemo(() => cards()?.voice);
   const voiceCardExtra = createMemo(() => props.voiceCardProps);
   // Lives here, so switching speech-to-text off and on keeps the loaded settings. The card loads them.
-  const voiceSettings = createSettingsTarget(
-    {
-      get controller() {
-        return voiceCardExtra()?.settings;
-      },
-      get endpoint() {
-        return props.endpoint;
-      },
-      get apiBase() {
-        return props.apiBase ?? voiceCardExtra()?.apiBase;
-      },
-      get fetch() {
-        return props.fetch ?? voiceCardExtra()?.fetch;
-      },
+  const voiceSettings = findSettings({
+    get settings() {
+      return voiceCardExtra()?.settings;
     },
-    () => false,
-  );
+    get endpoint() {
+      return props.endpoint;
+    },
+    get apiBase() {
+      return props.apiBase ?? voiceCardExtra()?.apiBase;
+    },
+    get fetch() {
+      return props.fetch ?? voiceCardExtra()?.fetch;
+    },
+  });
 
   const chatCardDefaultOpen = (): boolean | undefined =>
     chatCard()?.defaultOpen ??
@@ -376,7 +373,7 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
           {...(isFullVoiceController(props.voiceController)
             ? { controller: props.voiceController }
             : {})}
-          settings={voiceSettings()}
+          settings={voiceSettings}
         />
       </Show>
     </div>

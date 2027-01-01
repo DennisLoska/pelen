@@ -49,14 +49,16 @@ export const pelen = createPelenServer({
 Wrap your app in `PelenApiProvider` matching your server's Base Path, and create controllers inside a child component so they read the context:
 
 ```tsx
-import { AiSettingsPanel, ChatPanel, PelenApiProvider, createPelenChat } from "@pelen/kit/ui";
+import { AiSettingsProvider, ChatPanel, ModelPicker, PelenApiProvider, createPelenChat } from "@pelen/kit/ui";
 
 function Assistant() {
   const chat = createPelenChat();
   return (
     <>
       <ChatPanel chat={chat} />
-      <AiSettingsPanel />
+      <AiSettingsProvider>
+        <ModelPicker capability="chat" />
+      </AiSettingsProvider>
     </>
   );
 }
@@ -70,7 +72,7 @@ export function Workspace() {
 }
 ```
 
-Chat streams from `/api/chat` and settings load from `/api/ai/settings`. `AiSettingsPanel` manages its own state under `PelenApiProvider` unless you pass a `controller` or `client`.
+Chat streams from `/api/chat` and settings load from `/api/ai/settings`. Add more [AI settings blocks](components.md#ai-settings-blocks) below `AiSettingsProvider`; they share that request.
 
 ### 3. Import Tailwind v4 styles
 

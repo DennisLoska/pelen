@@ -30,7 +30,7 @@ export interface PelenApiProviderProps {
 
 /**
  * Supplies the API Base (the Pelen API Context) to {@link createPelenChat},
- * {@link createAiSettings}, {@link AiSettingsPanel}, {@link createUsageCost},
+ * {@link createAiSettings}, {@link AiSettingsProvider}, {@link createUsageCost},
  * {@link UsageCostPanel} and {@link createSystemTelemetry} below it.
  * Controllers read the context once at creation; the value is not reactive.
  * Explicit controller options (`transport`, `client`, `endpoint`, `apiBase`, ...)
@@ -39,11 +39,13 @@ export interface PelenApiProviderProps {
  * @remarks Throws a `TypeError` during render when `apiBase` contains `?` or `#`.
  * @example
  * ```tsx
- * import { AiSettingsPanel, PelenApiProvider } from "@pelen/kit/ui";
+ * import { AiSettingsProvider, ModelPicker, PelenApiProvider } from "@pelen/kit/ui";
  *
  * const App = () => (
  *   <PelenApiProvider apiBase="/api">
- *     <AiSettingsPanel />
+ *     <AiSettingsProvider>
+ *       <ModelPicker capability="chat" />
+ *     </AiSettingsProvider>
  *   </PelenApiProvider>
  * );
  * ```

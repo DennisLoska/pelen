@@ -18,7 +18,7 @@ Load specialized skills for details:
 - `pelen-themes`: 20 themes (3 core + 10 Omarchy + 7 editorial), Semantic/`--syn-*`/elevation/motion tokens, FOUC-free script
 - `pelen-ai`: quota-aware router, providers, cooldowns, `UsageLedger`, `BudgetPolicy`, `defineTool`, `defineAgent`, prompts, guardrails
 - `pelen-chat`: Chat Protocol SSE events (`media`, `custom`), `tokenizeCode`, `safeMediaUrl`, transports, reducer, `createChatEngine`, `createUsageService`, `@pelen/kit/rpc`
-- `pelen-ui`: SolidJS primitives, 70 icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, data/diff/chart components, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<UsageCostPanel>`
+- `pelen-ui`: SolidJS primitives, 70 icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, data/diff/chart components, `<EvalLab>`, telemetry cards, AI settings blocks (`<AiSettingsProvider>`), `<UsageCostPanel>`
 - `pelen-eval`: multimodal eval workbench (`EvalStore`, `EvalTarget`, `EvalIngestionAdapter`, 15 scorers + `judge_panel`, Hard-Fail Invariant, Eval Copilot, `<EvalLab>`)
 - `pelen-testing`: framework-free Testing Kit (`createTestRouter`, Scripted Providers, Test Clock, `expectRoutes`, seam fakes, `runChatTurn`)
 
@@ -65,7 +65,7 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit/eval/fs` | Host (Node / Bun / Deno) | `fileEvalStore`, `loadScorerDir` |
 | `@pelen/kit/rpc` | Isomorphic (optional `zod` + `@trpc/client`) | Zod v4 schemas (`ChatRequestSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`, `EvalRunSchema`), `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema` |
 | `@pelen/kit/rpc/server` | Server (Node, Bun, Deno; optional `zod` + `@trpc/server`) | `createPelenTrpc`, `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createUsageTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool` |
-| `@pelen/kit/ui` | SolidJS Browser | 65+ UI components, 70 icons (`ICON_CATALOG`), `<AppShell>`, rich chat with a Chat Renderer Registry, media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<AiCapabilityCard>`, `<ModelManager>`, `<UsageCostPanel>`, `<CostBadge>` |
+| `@pelen/kit/ui` | SolidJS Browser | 65+ UI components, 70 icons (`ICON_CATALOG`), `<AppShell>`, rich chat with a Chat Renderer Registry, media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, telemetry cards, AI settings blocks (`<AiSettingsProvider>`, `<ModelPicker>`, `<FallbackLadderEditor>`, `<ModelManager>`), `<UsageCostPanel>`, `<CostBadge>` |
 | `@pelen/kit/skills` | Tooling (Node, Bun, Deno) | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills`, `getSkill`) |
 | `@pelen/kit/testing` | Tests (Node, Bun, Deno) | Testing Kit: `createTestRouter`, `scriptedProvider`, `reply`, `fail`, `testClock`, `expectRoutes`, `collectStream`, seam fakes, `runChatTurn` |
 

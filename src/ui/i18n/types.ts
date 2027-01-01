@@ -270,8 +270,6 @@ export interface PelenUiChatMessages {
 
 /** Localized copy for AI Settings panels, fallback ladder editor, model picker/manager, and provider status list. */
 export interface PelenUiAiSettingsMessages {
-  /** Alert title when saving AI settings fails. */
-  readonly updateErrorTitle: string;
   /** Alert title when loading AI settings fails. */
   readonly loadErrorTitle: string;
   /** Alert description when loading AI settings fails. */
@@ -280,36 +278,20 @@ export interface PelenUiAiSettingsMessages {
   readonly tryAgain: string;
   /** Badge label when Deployment Defaults are active. */
   readonly sourceDefaults: string;
-  /** Card title for the provider status section in {@link AiSettingsPanel}. */
+  /** Accessible label of {@link ProviderStatusList}. */
   readonly providersTitle: string;
-  /** Card description for the provider status section in {@link AiSettingsPanel}. */
-  readonly providersDescription: string;
-  /** Search field label in {@link ModelPicker} and {@link ModelManager}. */
+  /** Search field label in {@link ModelManager}. */
   readonly searchModels: string;
   /** Search placeholder in {@link ModelPicker}. */
   readonly searchModelsPlaceholder: string;
   /** Empty-state text when no models match the filter. */
   readonly noModelsMatch: string;
-  /** Progress text shown while discovering new models in {@link ModelPicker}. */
-  readonly checkingNewModels: string;
-  /** Save button label in {@link ModelPicker}. */
-  readonly saveModel: string;
-  /** Reset button label in {@link ModelPicker}. */
-  readonly resetToDefaults: string;
   /** Capability badge label for `"vision"`. */
   readonly capabilityVision: string;
   /** Capability badge label for `"tools"`. */
   readonly capabilityTools: string;
   /** Capability badge label for `"json"`. */
   readonly capabilityJson: string;
-  /** Discovery source badge for `"live"`. */
-  readonly sourceLive: string;
-  /** Discovery source badge for `"stale"` (cached). */
-  readonly sourceStale: string;
-  /** Discovery source badge for `"catalog"`. */
-  readonly sourceCatalog: string;
-  /** Discovery source badge for `"saved"`. */
-  readonly sourceSaved: string;
   /** Discovery issue message for `"unconfigured"`. */
   readonly issueUnconfigured: string;
   /** Discovery issue message for `"unsupported"`. */
@@ -322,20 +304,14 @@ export interface PelenUiAiSettingsMessages {
   readonly issueTimeout: string;
   /** Discovery issue message for `"unavailable"`. */
   readonly issueUnavailable: string;
-  /** Card title in {@link ModelManager}. */
+  /** Accessible label of {@link ModelManager}. */
   readonly modelsTitle: string;
-  /** Card description in {@link ModelManager}. */
-  readonly modelsDescription: string;
-  /** Refresh button label in {@link ModelManager} and ladder controls. */
+  /** Refresh button label in {@link ModelManager}. */
   readonly refreshModels: string;
   /** Search input placeholder in {@link ModelManager}. */
   readonly filterModelsPlaceholder: string;
-  /** Provider select label in {@link ModelManager} and {@link FallbackLadderEditor}. */
+  /** Accessible label of the provider tabs in {@link ModelManager}. */
   readonly providerLabel: string;
-  /** Filter option label for showing all providers in {@link ModelManager}. */
-  readonly allProviders: string;
-  /** Formats the section `aria-label` for a provider inside {@link ModelManager}. */
-  readonly providerModelsSection: (provider: string) => string;
   /** Formats the list `aria-label` for a provider's models inside {@link ModelManager}. */
   readonly providerModelsList: (provider: string) => string;
   /** Formats the enabled/total model summary for a provider in {@link ModelManager}. */
@@ -346,8 +322,6 @@ export interface PelenUiAiSettingsMessages {
   readonly loadingModels: string;
   /** Badge shown on models that are steps of a ladder. */
   readonly inUseBadge: string;
-  /** Badge shown on disabled models in {@link ModelManager}. */
-  readonly disabledBadge: string;
   /** Reason shown when a model cannot be disabled because a ladder uses it. */
   readonly usedByLadder: string;
   /** Formats the switch `aria-label` for enabling or disabling a model. */
@@ -362,30 +336,14 @@ export interface PelenUiAiSettingsMessages {
   readonly modelInUseError: string;
   /** Generic error message when toggling a model fails. */
   readonly modelUpdateError: string;
-  /** Card title in {@link FallbackLadderEditor}. */
-  readonly fallbackLadderTitle: string;
-  /** Accessible label for the ordered route list in {@link FallbackLadderEditor}. */
-  readonly fallbackRoutesList: string;
   /** Base notice shown when the saved ladder is no longer valid under policy. */
   readonly invalidLadderBase: string;
   /** Action suffix for the invalid-ladder notice in editable mode. */
   readonly invalidLadderEditable: string;
   /** Action suffix for the invalid-ladder notice in read-only mode. */
   readonly invalidLadderReadOnly: string;
-  /** Badge label on the first step of the fallback ladder. */
-  readonly defaultStepBadge: string;
-  /** Fallback badge when a provider's readiness status is missing. */
-  readonly statusUnavailable: string;
-  /** Tooltip explaining advisory status on an unsaved ladder step. */
-  readonly statusAdvisoryUnsaved: string;
-  /** Tooltip explaining advisory status on an invalid saved ladder step. */
-  readonly statusReflectsDeployment: string;
   /** Tooltip on the drag handle in {@link FallbackLadderEditor}. */
   readonly dragToReorder: string;
-  /** Formats the model select `aria-label` for a ladder step. */
-  readonly modelForStep: (step: string) => string;
-  /** Formats the refresh button `aria-label` for a ladder step. */
-  readonly refreshModelsForStep: (step: string) => string;
   /** Formats the move-up button `aria-label` for a ladder step. */
   readonly moveStepUp: (step: string) => string;
   /** Formats the move-down button `aria-label` for a ladder step. */
@@ -409,48 +367,20 @@ export interface PelenUiAiSettingsMessages {
     position: number,
     total: number,
   ) => string;
-  /** Footnote shown when the same provider appears multiple times in the ladder. */
-  readonly sharedCooldownNote: string;
-  /** Button label and group `aria-label` for adding a fallback step. */
-  readonly addFallbackStep: string;
-  /** Submit button label inside the inline add-step form. */
+  /** Label of the button that adds a ladder step. */
   readonly addStep: string;
-  /** Cancel button label inside the inline add-step form. */
+  /** Cancel button label in confirmations. */
   readonly cancel: string;
-  /** Model select label inside the inline add-step form. */
-  readonly modelLabel: string;
-  /** Placeholder when no models are available to add for the chosen provider. */
-  readonly noAvailableModels: string;
-  /** Formats the note when every enabled model of a provider is already on the ladder. */
-  readonly allProviderModelsOnLadder: (provider: string) => string;
   /** Formats the note when the ladder reaches its maximum step count. */
   readonly ladderAtLimit: (limit: number) => string;
-  /** Label preceding quick re-add buttons for removed deployment providers. */
-  readonly addBackToLadder: string;
-  /** Formats the button label for re-adding a removed provider. */
-  readonly addProvider: (provider: string) => string;
-  /** Formats the note when a removed provider has zero enabled models. */
-  readonly noEnabledModelsForProvider: (provider: string) => string;
   /** Conflict error message when saving the fallback ladder. */
   readonly ladderWriteConflict: string;
   /** Validation error message when saving the fallback ladder. */
   readonly ladderWriteInvalid: string;
   /** Unavailable error message when saving the fallback ladder. */
   readonly ladderWriteUnavailable: string;
-  /** Button label to rebase onto a newer revision already loaded. */
-  readonly useLatestRevision: string;
-  /** Button label to reload the latest revision after a conflict. */
-  readonly reloadAndReview: string;
-  /** Primary save button label in {@link FallbackLadderEditor}. */
-  readonly saveLadder: string;
-  /** Discard button label in {@link FallbackLadderEditor}. */
-  readonly discardChanges: string;
-  /** Reset button label in {@link FallbackLadderEditor}. */
-  readonly resetLadderToDefaults: string;
-  /** Refresh button label in {@link ProviderStatusList}. */
+  /** Label of the button that asks the providers for their current models. */
   readonly refresh: string;
-  /** Screen-reader spinner label while refreshing providers. */
-  readonly refreshing: string;
   /** Provider readiness badge text for `"ready"`. */
   readonly providerStateReady: string;
   /** Provider readiness badge text for `"cooldown"`. */
@@ -471,6 +401,22 @@ export interface PelenUiAiSettingsMessages {
   readonly credits: (formatted: string, count: number) => string;
   /** Formats the provider balance chip in {@link ProviderStatusList}. */
   readonly balance: (amount: string) => string;
+  /** Label of the primary button in {@link FallbackLadderEditor}. */
+  readonly save: string;
+  /** Label of the button that drops unsaved ladder changes. */
+  readonly discard: string;
+  /** Label of the button that returns to the deployment ladder. */
+  readonly reset: string;
+  /** Formats the `aria-label` of the handle that moves a ladder step with the pointer or arrow keys. */
+  readonly reorderStep: (step: string) => string;
+  /** Polite live announcement after a ladder was saved or reset. */
+  readonly ladderSavedAnnouncement: string;
+  /** Notice shown while somebody else has changed the ladder since the draft was started. */
+  readonly ladderStale: string;
+  /** Button label that saves a stale draft over the newer ladder. */
+  readonly overwriteLadder: string;
+  /** Button label that drops a stale draft. */
+  readonly useLatestLadder: string;
 }
 
 /** Localized copy for {@link UsageCostPanel} and {@link CostBadge}. */
@@ -929,14 +875,6 @@ export interface PelenUiVoiceMessages {
   readonly providerNotConfiguredTitle: string;
   /** Empty-state description when server-side voice settings are absent. */
   readonly providerNotConfiguredDescription: string;
-  /** Status badge when a server STT provider has credentials configured. */
-  readonly configuredBadge: string;
-  /** Status badge when a server STT provider lacks credentials. */
-  readonly notConfiguredBadge: string;
-  /** Helper note explaining why non-STT providers such as Anthropic are excluded. */
-  readonly unsupportedProvidersNote: string;
-  /** Badge shown on chat providers without a speech-to-text API. */
-  readonly unsupportedSttBadge: string;
   /** Badge marking a provider's default STT model. */
   readonly defaultModelBadge: string;
   /** Section heading for WebGPU/WASM runtime readiness in Option 3. */
@@ -1025,46 +963,45 @@ export interface PelenUiChatSettingsMessages {
   readonly sttDescription: string;
 }
 
-/**
- * Localized copy for {@link AiCapabilityCard}; most entries are formatted per AI Capability. The chat
- * ladder and the chat model picker keep their {@link PelenUiAiSettingsMessages} copy.
- */
+/** Localized copy for the blocks of one AI Capability, such as {@link ActiveRoute} and {@link ModelPicker}. */
 export interface PelenUiAiCapabilityMessages {
-  /** Formats the default card title. */
-  readonly title: (capability: AiCapability) => string;
-  /** Formats the default card description. */
+  /** Name of the capability in {@link CapabilityLabel}. */
+  readonly name: (capability: AiCapability) => string;
+  /** One sentence about what the capability does. */
   readonly description: (capability: AiCapability) => string;
-  /** Formats the label of the route that currently serves the capability. */
-  readonly activeRoute: (capability: AiCapability) => string;
-  /** Formats the text shown when no route is ready. */
-  readonly noActiveRoute: (capability: AiCapability) => string;
+  /** Label of {@link ActiveRoute}. */
+  readonly activeModel: (capability: AiCapability) => string;
+  /** Text shown when no step of the ladder is ready. */
+  readonly noActiveModel: (capability: AiCapability) => string;
+  /** Formats the note about the preferred model while another one answers. */
+  readonly firstChoice: (model: string) => string;
   /** Badge label when a saved ladder is active. */
   readonly sourceSavedLadder: string;
-  /** Formats the heading of the provider availability list. */
-  readonly providerStatus: (capability: AiCapability) => string;
-  /** Formats the accessible label of the provider tab list. */
-  readonly providerTabs: (capability: AiCapability) => string;
-  /** Formats the heading and accessible label of the model choices. */
-  readonly models: (capability: AiCapability) => string;
-  /** Formats the label of the model search field. */
+  /** Badge label while a ladder has unsaved changes. */
+  readonly unsaved: string;
+  /** Label of the providers that can serve the capability. */
+  readonly providers: (capability: AiCapability) => string;
+  /** Label of {@link ModelPicker}. */
+  readonly model: (capability: AiCapability) => string;
+  /** Placeholder of {@link ModelPicker} while no model is chosen. */
+  readonly chooseModel: (capability: AiCapability) => string;
+  /** Label of the model search field. */
   readonly searchModels: (capability: AiCapability) => string;
-  /** Formats the text shown when no provider has a model for the capability. */
+  /** Text shown when no provider has a model for the capability. */
   readonly noModels: (capability: AiCapability) => string;
-  /** Formats the text shown when no model matches the search. */
+  /** Text shown when no model matches the search. */
   readonly noModelsMatch: (capability: AiCapability) => string;
-  /** Formats the number of models shown for a provider. */
-  readonly modelsCount: (count: number) => string;
-  /** Formats the accessible label of the button that checks a provider for new models. */
-  readonly refreshModels: (capability: AiCapability, provider: string) => string;
-  /** Formats the label of the button that saves the picked model. */
-  readonly saveModel: (capability: AiCapability) => string;
-  /** Formats the label of the button that returns to the deployment ladder. */
-  readonly resetModel: (capability: AiCapability) => string;
-  /** Formats the notice shown when the model cannot be changed. */
+  /** Accessible label of the button that asks the providers for their current models. */
+  readonly refreshModels: (capability: AiCapability) => string;
+  /** Note shown when a choice changed the unsaved ladder instead of being saved. */
+  readonly pickDrafted: (capability: AiCapability) => string;
+  /** Error shown when the ladder changed elsewhere while a choice was saved. */
+  readonly pickConflict: string;
+  /** Note shown when the model cannot be changed. */
   readonly readOnly: (capability: AiCapability) => string;
-  /** Badge label for a local model that its server has not loaded into memory. */
+  /** Note on a local model that its server has not loaded into memory. */
   readonly notLoaded: string;
-  /** Formats the badge with the vector length of an embedding model. */
+  /** Formats the vector length of an embedding model. */
   readonly dimensions: (count: number) => string;
   /** Title of the confirmation shown before the Embedding Space changes. */
   readonly reindexTitle: string;
@@ -1074,23 +1011,25 @@ export interface PelenUiAiCapabilityMessages {
   readonly reindexConfirm: string;
   /** Error shown when the steps of an embedding ladder do not share one Embedding Space. */
   readonly mixedSpaces: string;
-  /** Formats the title shown when the server does not expose the capability. */
+  /** Title shown when the server does not expose the capability. */
   readonly unavailableTitle: (capability: AiCapability) => string;
-  /** Formats the explanation shown when the server does not expose the capability. */
+  /** Explanation shown when the server does not expose the capability. */
   readonly unavailableDescription: (capability: AiCapability) => string;
-  /** Formats the heading of the embedded ladder section. */
-  readonly ladderTitle: (capability: AiCapability) => string;
-  /** Formats the accessible label of the route list. */
-  readonly ladderRoutes: (capability: AiCapability) => string;
-  /** Ladder summary shown when the ladder has no active steps. */
-  readonly ladderEmpty: string;
-  /** Formats the label of the button that opens the add-step form. */
+  /** Text shown in a block when the settings could not be loaded. */
+  readonly loadFailed: (capability: AiCapability) => string;
+  /** Label of {@link FallbackLadderEditor}. */
+  readonly ladder: (capability: AiCapability) => string;
+  /** Accessible label of the ladder steps. */
+  readonly ladderSteps: (capability: AiCapability) => string;
+  /** Formats the accessible label of the model button of one step. */
+  readonly modelForStep: (capability: AiCapability, position: number) => string;
+  /** Accessible label of the button that adds a step. */
   readonly addStep: (capability: AiCapability) => string;
-  /** Formats the label of the button that saves the ladder. */
+  /** Accessible label of the button that saves the ladder. */
   readonly saveLadder: (capability: AiCapability) => string;
-  /** Formats the label of the button that discards ladder changes. */
+  /** Accessible label of the button that discards ladder changes. */
   readonly discardLadder: (capability: AiCapability) => string;
-  /** Formats the label of the button that resets the ladder. */
+  /** Accessible label of the button that returns to the deployment ladder. */
   readonly resetLadder: (capability: AiCapability) => string;
 }
 
@@ -1108,7 +1047,7 @@ export interface PelenUiMessages {
   readonly chatSettings: PelenUiChatSettingsMessages;
   /** Copy for AI Settings components. */
   readonly aiSettings: PelenUiAiSettingsMessages;
-  /** Copy for {@link AiCapabilityCard}. */
+  /** Copy for the blocks of one AI Capability. */
   readonly aiCapabilities: PelenUiAiCapabilityMessages;
   /** Copy for {@link VoiceSettingsCard}. */
   readonly voice: PelenUiVoiceMessages;

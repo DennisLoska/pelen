@@ -9,7 +9,7 @@ description: Use when building SolidJS interfaces, AppShell layouts, 70 built-in
 
 ## When to use
 
-For SolidJS pages, `createPelenChat`, `<ChatSidebar>` voice/media, code/data/telemetry cards, `<AiSettingsPanel>`, `<VoiceSettingsCard>`, or `<EvalLab>`. API: `https://pelen.dev/docs/api/ui.md`.
+For SolidJS pages, `createPelenChat`, `<ChatSidebar>` voice/media, code/data/telemetry cards, AI settings blocks, `<VoiceSettingsCard>`, or `<EvalLab>`. API: `https://pelen.dev/docs/api/ui.md`.
 
 ## Install
 
@@ -42,12 +42,13 @@ Import Tailwind v4 bridges in your app CSS:
 - Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`layout="default" | "minimal"`, waveform, `onError`), `VideoPlayer` (`safeArtifactUrl` + `blob:`, `maxHeight`, `autoplay`, `ref`, `onLoadedMetadata`, floating controls, settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, fallback), `MediaCard` (inline playback, `MediaCardSection`, `footer`, `onImageError`), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart` (`barWidth`), `DiffView`, `CompareBar`.
 - Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip`, `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
-- AI Settings & Usage: `AiSettingsPanel` (`controller`, `client`, `endpoint`, or `apiBase`; one card per exposed capability or `capabilities`, `capabilityCards`, `sections`, `collapsible`, `defaultOpen`, `cards` via `SettingsCardConfig`, `onSaved`), `AiCapabilityCard` (`capability`, `controller`, `ladderDefaultOpen`, `onSaved`; a picked model becomes the first ladder step; re-index confirmation), `FallbackLadderEditor`, `ModelPicker`, `ModelManager` (`searchable`, `showRefreshButton`), `ProviderStatusList`, `createAiSettings` (`snapshot`, `refresh`, `client`, `models`), `UsageCostPanel` (`24h`/`7d`/`30d`/`all`, budgets, breakdowns), `CostBadge`, `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target order: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
+- AI settings blocks: wrap them in one `AiSettingsProvider` (`apiBase`, or `settings` from `createAiSettings({ client })`), in any order and number; they share one request and one draft per `capability`, and bring no card. `CapabilityLabel` (`variant="heading"`, `description`), `ActiveRoute`, `ModelPicker` (saves the first ladder step; `value` + `onSelect` for own state), `FallbackLadderEditor` (`readOnly`), `ProviderStatusList` (`capability`, `fields`), `ModelManager`, `AiSettingsAlert`. Own blocks: `useAiSettings().capability("chat")`. Recipe: a `Card` per capability with label, route and picker; then the ladder editors side by side; then providers and models.
+- Usage: `UsageCostPanel` (`24h`/`7d`/`30d`/`all`, budgets, breakdowns), `CostBadge`, `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target order: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
 - Eval Lab (`@pelen/kit/eval`): `createEvalLab`, `EvalLab` (Overview, Datasets, Scorers, Runs, Compare, `copilotTransport`, target/scorer/combined spend).
 
 ### Pelen API & UI Context
 
-Wrap in `<PelenApiProvider apiBase="/api">` before creating controllers (`usePelenApi()`, `pelenEndpoints(apiBase)`). Explicit options win; without a target, `createPelenChat()`, `createAiSettings()`, and `createUsageCost()` default to `/api`, while `createSystemTelemetry`, `createVoiceController`, and `AiSettingsPanel` stay idle.
+Wrap in `<PelenApiProvider apiBase="/api">` before creating controllers (`usePelenApi()`, `pelenEndpoints(apiBase)`). Explicit options win; without a target, `createPelenChat()`, `createAiSettings()`, `AiSettingsProvider`, and `createUsageCost()` default to `/api`, while `createSystemTelemetry` and `createVoiceController` stay idle.
 
 Wrap in `<PelenUiProvider locale={locale()} messages={overrides}>` for live localization (`"en"`/`"de"` via `PELEN_UI_MESSAGES_EN`/`PELEN_UI_MESSAGES_DE`, `usePelenUi()`, `getPelenUiMessages(locale)`).
 
@@ -56,7 +57,7 @@ Wrap in `<PelenUiProvider locale={locale()} messages={overrides}>` for live loca
 ```tsx
 import { createSignal } from "solid-js";
 import {
-  AiSettingsPanel,
+  AiSettingsProvider,
   AppShell,
   ChatLauncher,
   ChatPanel,
@@ -65,6 +66,7 @@ import {
   CpuCard,
   DataTable,
   ICON_CATALOG,
+  ModelPicker,
   PelenApiProvider,
   SequenceCard,
   SystemStatusStrip,
@@ -91,7 +93,9 @@ function Workspace() {
         <CodeBlock code="const ok = true;" language="ts" filename="app.ts" />
         <DataTable rows={[{ id: "1", name: "gallery" }]} getRowId={(r) => r.id} columns={[{ key: "name", header: "Theme", accessor: (r) => r.name, sortable: true }]} />
         <SequenceCard snapshot={{ title: "Pipeline", status: "running", steps: [{ id: "build", label: "Build", tone: "running" }] }} />
-        <AiSettingsPanel />
+        <AiSettingsProvider>
+          <ModelPicker capability="chat" />
+        </AiSettingsProvider>
       </AppShell>
       <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
       <ChatSidebar open={chatOpen()} onClose={() => setChatOpen(false)} title="Assistant" expandHref="/chat">

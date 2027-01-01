@@ -254,7 +254,7 @@ Render cards with the Chat Renderer Registry ([SolidJS renderer example](compone
 
 ## AI Settings endpoint
 
-`createAiSettingsService` backs the HTTP handler, `@pelen/kit/rpc/server` and `<AiSettingsPanel endpoint="/api/ai/settings" />`. Each AI Capability (chat, embedding, image, transcription) has one fallback ladder. Saving a ladder is the only way to choose a model: its first step answers, and the next steps take over when it fails.
+`createAiSettingsService` backs the HTTP handler, `@pelen/kit/rpc/server` and the [AI settings blocks](components.md#ai-settings-blocks). Each AI Capability (chat, embedding, image, transcription) has one fallback ladder. Saving a ladder is the only way to choose a model: its first step answers, and the next steps take over when it fails.
 
 `createAiSettingsHandler({ service })` serves every route. Mount it for `/api/ai/settings` and everything below it:
 

@@ -1,235 +1,143 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  For,
-  on,
-  Show,
-  type JSX,
-} from "solid-js";
-import type { AiCapabilityModel, AiRoute } from "../../chat/index.js";
-import { cn } from "../cn.js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, Show, type JSX } from "solid-js";
+import type { AiRoute } from "../../chat/index.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconCheck, IconSearch } from "../icons.js";
-import { Badge } from "../primitives/badge.js";
-import { Button } from "../primitives/button.js";
-import { Input } from "../primitives/input.js";
-import { Label } from "../primitives/label.js";
-import { discoverySourceLabel, tagLabel } from "./discovery-labels.js";
-import { routeKey } from "./merge-models.js";
+import { CapabilityBlock, type CapabilityBlockProps } from "./capability-block.js";
+import type { AiLadderWriteResult } from "./create-capability-settings.js";
+import { ModelSelect } from "./model-select.js";
+import { createReindexPrompt, ReindexDialog } from "./reindex-dialog.js";
+import { useBlockSettings } from "./settings-context.js";
 
 /** Props for {@link ModelPicker}. */
-export interface ModelPickerProps {
-  /** Models to choose from. */
-  catalog: readonly AiCapabilityModel[];
-  /** Saved choice, or `null` while Deployment Defaults apply. */
-  current: AiRoute | null;
-  /** Called with the selected `{ provider, model }` when "Save model" is clicked. */
-  onSave: (route: AiRoute) => void | Promise<void>;
-  /** Called when "Reset to Defaults" is clicked. */
-  onReset: () => void | Promise<void>;
-  /** Disables save/reset actions while a mutation is in flight. */
-  saving?: boolean;
-  /** Shows that providers are being checked for new models. */
-  discovering?: boolean;
-  /** Additional classes merged onto the root container. */
-  class?: string;
-}
-
-function isSameModel(
-  a: AiRoute | null,
-  b: { provider: string; model: string } | null,
-): boolean {
-  return a !== null && b !== null && a.provider === b.provider && a.model === b.model;
+export interface ModelPickerProps extends CapabilityBlockProps {
+  /**
+   * Model to show as chosen.
+   * @default undefined
+   * Shows the first step of the capability's ladder.
+   */
+  value?: AiRoute | null;
+  /**
+   * Called with the chosen model.
+   * @default undefined
+   * Makes the model the first step of the ladder: see {@link AiCapabilityController.use}.
+   */
+  onSelect?: (route: AiRoute) => void;
+  /** Shows a search field above the list. @default true */
+  searchable?: boolean;
+  /** Shows the capability as a label above the button. The button is always named after it. @default true */
+  showLabel?: boolean;
 }
 
 /**
- * Controlled model selector with a searchable list.
+ * Lets users choose a model of one AI Capability from a searchable list that is grouped by provider.
  *
+ * @remarks Without `onSelect`, a choice becomes the first ladder step and is saved at once. While the
+ * capability has unsaved ladder changes, the choice only changes that draft. An embedding model from
+ * another Embedding Space asks for confirmation first. The list shows the models of the snapshot and
+ * asks the providers for more when it opens.
  * @example
  * ```tsx
- * import { ModelPicker } from "@pelen/kit/ui";
- * import type { AiCapabilityState, AiRoute } from "@pelen/kit/chat";
- *
- * declare const chat: AiCapabilityState;
- * declare function save(route: AiRoute | null): Promise<void>;
+ * import { AiSettingsProvider, ModelPicker } from "@pelen/kit/ui";
  *
  * const view = (
- *   <ModelPicker
- *     catalog={chat.catalog}
- *     current={chat.ladder?.saved?.[0] ?? null}
- *     onSave={save}
- *     onReset={() => save(null)}
- *   />
+ *   <AiSettingsProvider>
+ *     <ModelPicker capability="transcription" />
+ *   </AiSettingsProvider>
  * );
+ * ```
+ * @example
+ * ```tsx
+ * import { AiSettingsProvider, ModelPicker } from "@pelen/kit/ui";
+ * import type { AiRoute } from "@pelen/kit/chat";
+ * import { createSignal } from "solid-js";
+ *
+ * export function JudgeModel() {
+ *   const [judge, setJudge] = createSignal<AiRoute | null>(null);
+ *   return (
+ *     <AiSettingsProvider>
+ *       <ModelPicker capability="chat" value={judge()} onSelect={setJudge} />
+ *     </AiSettingsProvider>
+ *   );
+ * }
  * ```
  */
 export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const ui = usePelenUi();
-  const t = () => ui.messages().aiSettings;
-  const [selected, setSelected] = createSignal<AiRoute | null>(
-    props.current ? { provider: props.current.provider, model: props.current.model } : null,
-  );
-  const [query, setQuery] = createSignal("");
-  const searchId = createUniqueId();
-
-  const currentKey = createMemo(() =>
-    props.current ? `${props.current.provider}\0${props.current.model}` : null,
-  );
-
-  createEffect(
-    on(
-      currentKey,
-      () => {
-        const current = props.current;
-        setSelected(current ? { provider: current.provider, model: current.model } : null);
-      },
-      { defer: true },
-    ),
-  );
-
-  const available = createMemo(() => new Set(props.catalog.map(routeKey)));
-  createEffect(on(available, (now, before) => {
-    const pending = selected();
-    if (pending === null || before === undefined || isSameModel(pending, props.current)) return;
-    const key = routeKey(pending);
-    if (!before.has(key) || now.has(key)) return;
-    const current = props.current;
-    setSelected(current ? { provider: current.provider, model: current.model } : null);
-  }));
-
-  const filteredCatalog = createMemo(() => {
-    const needle = query().trim().toLowerCase();
-    if (needle.length === 0) {
-      return props.catalog;
-    }
-    return props.catalog.filter(
-      (item) =>
-        item.provider.toLowerCase().includes(needle) ||
-        item.model.toLowerCase().includes(needle) ||
-        (item.label?.toLowerCase().includes(needle) ?? false),
-    );
+  const t = () => ui.messages().aiCapabilities;
+  const settings = useBlockSettings(props);
+  const current = createMemo(() => settings.capability(props.capability));
+  const labelId = createUniqueId();
+  const prompt = createReindexPrompt(current);
+  const [result, setResult] = createSignal<AiLadderWriteResult>();
+  createEffect(on(current, () => {
+    prompt.cancel();
+    setResult(undefined);
+  }, { defer: true }));
+  // The draft was saved or dropped since.
+  createEffect(() => {
+    if (!current().dirty()) setResult((last) => (last === "drafted" ? undefined : last));
   });
 
-  const byKey = createMemo(() => new Map(props.catalog.map((item) => [routeKey(item), item])));
-  const filteredKeys = createMemo(() => [...new Set(filteredCatalog().map(routeKey))]);
-
-  const canSave = (): boolean => {
-    const currentSelection = selected();
-    return !props.saving && currentSelection !== null && !isSameModel(currentSelection, props.current);
-  };
-
-  const canReset = (): boolean => !props.saving && props.current !== null;
-
-  const handleSave = (): void => {
-    const currentSelection = selected();
-    if (!currentSelection || !canSave()) {
+  const controlled = (): boolean => props.onSelect !== undefined;
+  const value = (): AiRoute | null => (props.value !== undefined ? props.value : current().steps()[0]) ?? null;
+  const pick = (route: AiRoute): void => {
+    if (props.onSelect) {
+      props.onSelect(route);
       return;
     }
-    void props.onSave({ provider: currentSelection.provider, model: currentSelection.model });
+    const target = current();
+    setResult(undefined);
+    void prompt.run((options) => target.use(route, options), route, setResult);
   };
-
-  const handleReset = (): void => {
-    if (!canReset()) {
-      return;
+  const message = (): string | undefined => {
+    switch (result()) {
+      case "drafted":
+        return t().pickDrafted(props.capability);
+      case "conflict":
+        return t().pickConflict;
+      case "invalid":
+        return ui.messages().aiSettings.ladderWriteInvalid;
+      case "unavailable":
+        return ui.messages().aiSettings.ladderWriteUnavailable;
+      default:
+        return undefined;
     }
-    void props.onReset();
   };
 
   return (
-    <div class={cn("flex flex-col gap-5", props.class)}>
-      <div class="flex flex-col gap-2">
-        <Label for={searchId}>{t().searchModels}</Label>
-        <div class="relative">
-          <IconSearch
-            size={15}
-            class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            id={searchId}
-            type="text"
-            class="pl-9"
-            placeholder={t().searchModelsPlaceholder}
-            value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-          />
-        </div>
-
-        <Show
-          when={filteredKeys().length > 0}
-          fallback={
-            <p class="rounded-md border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
-              {t().noModelsMatch}
-            </p>
-          }
-        >
-          <ul class="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
-            <For each={filteredKeys()}>
-              {(key) => (
-                <Show when={byKey().get(key)}>
-                  {(item) => {
-                    const isSelected = (): boolean => isSameModel(selected(), item());
-                    return (
-                      <li>
-                        <button
-                          type="button"
-                          aria-pressed={isSelected() ? "true" : "false"}
-                          onClick={() => {
-                            setSelected({ provider: item().provider, model: item().model });
-                          }}
-                          class={cn(
-                            "flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors",
-                            "hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                            isSelected() && "bg-accent/70",
-                          )}
-                        >
-                          <div class="flex min-w-0 flex-col gap-0.5">
-                            <div class="flex flex-wrap items-center gap-2">
-                              <Show when={item().label}>
-                                {(label) => <span class="font-medium text-foreground">{label()}</span>}
-                              </Show>
-                              <span class="break-all font-mono text-xs text-foreground">{item().model}</span>
-                            </div>
-                            <span class="font-mono text-xs text-muted-foreground">{item().provider}</span>
-                          </div>
-                          <div class="flex items-center gap-1.5">
-                            <Show when={item().source}>
-                              {(source) => (
-                                <Badge variant="outline">
-                                  {discoverySourceLabel(source(), t())}
-                                </Badge>
-                              )}
-                            </Show>
-                            <For each={item().capabilities}>
-                              {(cap) => <Badge variant="secondary">{tagLabel(cap, t())}</Badge>}
-                            </For>
-                            <Show when={isSelected()}>
-                              <IconCheck size={14} class="text-primary" />
-                            </Show>
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  }}
-                </Show>
-              )}
-            </For>
-          </ul>
-        </Show>
-        <Show when={props.discovering}>
-          <p class="text-xs text-muted-foreground">{t().checkingNewModels}</p>
-        </Show>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <Button disabled={!canSave()} loading={props.saving} onClick={handleSave}>
-          {t().saveModel}
-        </Button>
-        <Button variant="outline" disabled={!canReset()} onClick={handleReset}>
-          {t().resetToDefaults}
-        </Button>
-      </div>
-    </div>
+    <CapabilityBlock
+      capability={props.capability}
+      settings={settings}
+      label={t().model(props.capability)}
+      class={props.class}
+    >
+      <Show when={props.showLabel !== false}>
+        <span id={labelId} class="text-sm font-medium text-foreground">{t().model(props.capability)}</span>
+      </Show>
+      <ModelSelect
+        settings={settings}
+        current={current()}
+        label={t().model(props.capability)}
+        labelledBy={props.showLabel !== false ? labelId : undefined}
+        value={value()}
+        placeholder={t().chooseModel(props.capability)}
+        searchable={props.searchable}
+        disabled={!controlled() && !current().editable()}
+        onSelect={pick}
+      />
+      <Show when={!controlled() && !current().editable()}>
+        <p class="text-xs text-muted-foreground">{t().readOnly(props.capability)}</p>
+      </Show>
+      <Show when={message()}>
+        {(text) => (
+          <Show
+            when={result() === "drafted"}
+            fallback={<p role="alert" class="text-sm text-destructive">{text()}</p>}
+          >
+            <p role="status" class="text-xs text-muted-foreground">{text()}</p>
+          </Show>
+        )}
+      </Show>
+      <ReindexDialog prompt={prompt} />
+    </CapabilityBlock>
   );
 }

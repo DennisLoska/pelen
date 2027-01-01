@@ -1,1552 +1,360 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
-import { mockMatchMedia, REDUCED_MOTION_QUERY } from "./helpers/match-media.js";
-import type {
-  AiLadderState,
-  AiLadderWrite,
-  AiProviderModelOption,
-  AiProviderModels,
-  AiProviderModelSource,
-  AiProviderStatus,
-  AiRoute,
-  AiSettingsSnapshot,
-} from "../../src/chat/index.js";
+import type { AiCapability, AiRoute, AiSettingsSnapshot } from "../../src/chat/index.js";
 import { MAX_LADDER_ROUTES as SERVER_LIMIT } from "../../src/chat/ladder-routes.js";
-import {
-  FallbackLadderEditor,
-  type FallbackLadderEditorProps,
-} from "../../src/ui/ai/fallback-ladder-editor.js";
 import { MAX_LADDER_ROUTES } from "../../src/ui/ai/merge-models.js";
-import type { AiModelsController } from "../../src/ui/ai/create-models-controller.js";
-import { defaultsSnapshot, withCapability } from "./fixtures/ai-settings.js";
+import { createAiSettings, FallbackLadderEditor } from "../../src/ui/index.js";
+import { deferred } from "../helpers/async.js";
+import {
+  defaultsSnapshot,
+  embeddingState,
+  fakeSettingsClient,
+  savedSnapshot,
+  withCapability,
+  withSavedLadder,
+} from "./fixtures/ai-settings.js";
+import { mockRowRects, pointerEvent } from "./helpers/drag.js";
+import { mockMatchMedia, REDUCED_MOTION_QUERY } from "./helpers/match-media.js";
 
-const CHECKED_AT = "2026-12-13T10:00:00.000Z";
+const CLAUDE: AiRoute = { provider: "anthropic", model: "claude-x" };
+const SONNET: AiRoute = { provider: "anthropic", model: "claude-sonnet" };
+const GPT: AiRoute = { provider: "openai", model: "gpt-x" };
+const DEEPSEEK: AiRoute = { provider: "opencode-go", model: "deepseek-v4" };
+const embeddingSnapshot = withCapability(defaultsSnapshot, "embedding", embeddingState);
 
-const ladderProviders: AiProviderStatus[] = [
-  { id: "anthropic", label: "Anthropic", state: "ready" },
-  {
-    id: "openai",
-    label: "OpenAI",
-    state: "cooldown",
-    cooldownUntil: "2026-12-13T12:00:00.000Z",
-  },
-  { id: "opencode-go", label: "OpenCode Go", state: "unconfigured" },
-];
-
-const ladderState: AiLadderState = {
-  revision: "rev-1",
-  deployment: [
-    { provider: "anthropic", model: "claude-sonnet-5-5" },
-    { provider: "openai", model: "gpt-6.2-sol" },
-    { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-  ],
-  saved: null,
-  invalid: false,
-};
-
-function modelOption(
-  provider: string,
-  model: string,
-  source: AiProviderModelSource,
-): AiProviderModelOption {
-  return { provider, model, label: model, capabilities: [], source };
-}
-
-const providerModels: Record<string, AiProviderModels> = {
-  anthropic: {
-    capability: "chat",
-    provider: "anthropic",
-    models: [
-      modelOption("anthropic", "claude-sonnet-5-5", "live"),
-      modelOption("anthropic", "claude-opus-5-5", "live"),
-    ],
-    issues: [],
-    checkedAt: CHECKED_AT,
-  },
-  openai: {
-    capability: "chat",
-    provider: "openai",
-    models: [
-      modelOption("openai", "gpt-6.2-sol", "live"),
-      modelOption("openai", "gpt-6-luna", "catalog"),
-    ],
-    issues: [],
-    checkedAt: CHECKED_AT,
-  },
-  "opencode-go": {
-    capability: "chat",
-    provider: "opencode-go",
-    models: [modelOption("opencode-go", "deepseek-v4.1-flash", "live")],
-    issues: [],
-    checkedAt: CHECKED_AT,
-  },
-};
-
-function modelsFor(provider: string): AiProviderModels {
-  const found = providerModels[provider];
-  return {
-    capability: "chat",
-    provider,
-    models: found ? [...found.models] : [],
-    issues: [],
-    checkedAt: CHECKED_AT,
-  };
-}
-
-function snapshotFor(routes: readonly AiRoute[] | null, revision = "rev-2"): AiSettingsSnapshot {
-  return withCapability(defaultsSnapshot, "chat", {
-    ladder: { ...ladderState, revision, saved: routes },
-  });
-}
-
-type Discovery = (provider: string, signal?: AbortSignal) => Promise<AiProviderModels>;
-
-/** Client whose lookups and refreshes are separate spies. */
-function createClient(overrides: {
-  save?: (input: AiLadderWrite, signal?: AbortSignal) => Promise<AiSettingsSnapshot>;
-  models?: Discovery;
-  refreshModels?: Discovery;
-} = {}) {
-  const save = vi.fn(overrides.save ?? (async (input: AiLadderWrite) => snapshotFor(input.routes)));
-  const models = vi.fn<Discovery>(overrides.models ?? (async (provider) => modelsFor(provider)));
-  const refreshModels = vi.fn<Discovery>(overrides.refreshModels ?? (async (provider) => modelsFor(provider)));
-  const client: NonNullable<FallbackLadderEditorProps["client"]> = {
-    saveLadder: save,
-    models: ({ provider, refresh }, signal) => (refresh ? refreshModels : models)(provider, signal),
-  };
-  return { client, save, models, refreshModels };
-}
-
-function renderEditor(props: Partial<FallbackLadderEditorProps> = {}) {
-  return render(() => (
-    <FallbackLadderEditor
-      capability="chat"
-      state={ladderState}
-      providers={ladderProviders}
-      {...props}
-    />
+async function setup(
+  snapshot: AiSettingsSnapshot = defaultsSnapshot,
+  options: { capability?: AiCapability; readOnly?: boolean; client?: Parameters<typeof fakeSettingsClient>[1] } = {},
+) {
+  const client = fakeSettingsClient(snapshot, options.client);
+  const settings = createAiSettings({ client });
+  const view = render(() => (
+    <FallbackLadderEditor capability={options.capability ?? "chat"} readOnly={options.readOnly} settings={settings} />
   ));
+  await screen.findByRole("list", { name: / fallback steps$/ });
+  return { ...view, client, settings, user: userEvent.setup() };
 }
 
-function rows(): HTMLElement[] {
-  return screen.getAllByRole("listitem") as HTMLElement[];
-}
+const rows = (): HTMLElement[] =>
+  within(screen.getByRole("list", { name: / fallback steps$/ })).getAllByRole("listitem");
+/** Model IDs of the steps in display order. */
+const order = (): (string | null | undefined)[] =>
+  rows().map((row) => row.querySelector("[data-model]")?.getAttribute("data-model"));
+const button = (name: string | RegExp): HTMLElement => screen.getByRole("button", { name });
+const handleOf = (row: HTMLElement): HTMLElement => row.querySelector("[data-drag-handle]")!;
+const drag = (handle: HTMLElement, from: number, to: number): void => {
+  handle.dispatchEvent(pointerEvent("pointerdown", { clientY: from }));
+  window.dispatchEvent(pointerEvent("pointermove", { clientY: to }));
+};
+const drop = (clientY: number): void => void window.dispatchEvent(pointerEvent("pointerup", { clientY }));
+const httpError = (status: number) => Object.assign(new Error("request failed"), { status });
 
-function normalizeProviderKey(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
+describe("FallbackLadderEditor", () => {
+  it("lists the steps with their provider and what keeps them from answering", async () => {
+    const { container } = await setup();
+    expect(order()).toEqual(["claude-x", "gpt-x", "deepseek-v4"]);
+    expect(rows()[0]).toHaveTextContent("Claude X Anthropic");
+    expect(rows()[1]).toHaveTextContent("cooldown until");
+    expect(rows()[1]!.querySelector("time")).toHaveAttribute("datetime", "2026-12-06T21:00:00.000Z");
+    expect(rows()[2]).toHaveTextContent("unconfigured");
+    expect(button("Text model for step 2: GPT X, OpenAI")).toHaveAccessibleDescription(/cooldown until/);
+    expect(screen.getByText("Deployment Defaults")).toBeInTheDocument();
+    for (const name of ["Save text ladder", "Discard text ladder changes", "Reset text ladder to defaults"]) {
+      expect(button(name)).toBeDisabled();
+    }
+    expect(button("Move Claude X up")).toBeDisabled();
+    expect(button("Move DeepSeek V4 down")).toBeDisabled();
+    expect(await axe(container)).toHaveNoViolations();
+  });
 
-function rowFor(provider: string): HTMLElement {
-  const needle = normalizeProviderKey(provider);
-  const row = rows().find((item) =>
-    normalizeProviderKey(item.textContent ?? "").includes(needle),
+  it("shows a draft until it is saved, and announces the result", async () => {
+    const { client, user } = await setup();
+    await user.click(button("Move GPT X up"));
+    expect(screen.getByText("Unsaved")).toBeInTheDocument();
+    expect(client.saveLadder).not.toHaveBeenCalled();
+    await user.click(button("Save text ladder"));
+    expect(await screen.findByText("Ladder saved.")).toBeInTheDocument();
+    expect(client.saveLadder).toHaveBeenCalledWith(
+      { capability: "chat", expectedRevision: "r1", routes: [GPT, CLAUDE, DEEPSEEK] },
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByText("Saved ladder")).toBeInTheDocument();
+    // The pressed button is disabled now, so the block takes the focus.
+    expect(screen.getByRole("group", { name: "Text fallback ladder" })).toHaveFocus();
+  });
+
+  it("discards a draft and resets a saved ladder", async () => {
+    const { client, user } = await setup(savedSnapshot);
+    await user.click(button("Move Claude X up"));
+    await user.click(button("Discard text ladder changes"));
+    expect(order()).toEqual(["gpt-x", "claude-x"]);
+    await user.click(button("Reset text ladder to defaults"));
+    await waitFor(() => expect(order()).toEqual(["claude-x", "gpt-x", "deepseek-v4"]));
+    expect(client.saveLadder).toHaveBeenCalledWith(
+      { capability: "chat", expectedRevision: "r1+", routes: null },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("asks for models only when a list opens, and replaces a step in place", async () => {
+    const { client, user } = await setup();
+    const row = rows()[0]!;
+    expect(client.models).not.toHaveBeenCalled();
+    await user.click(button(/^Text model for step 1/));
+    const list = await screen.findByRole("listbox", { name: "Text model for step 1" });
+    expect(client.models).toHaveBeenCalledTimes(3);
+    // Models of other steps are not offered twice.
+    expect(within(list).getAllByRole("option").map((option) => option.dataset["model"]))
+      .toEqual(["claude-x", "claude-sonnet", "gpt-mini"]);
+    await user.click(within(list).getByRole("option", { name: /Claude Sonnet/ }));
+    expect(order()).toEqual(["claude-sonnet", "gpt-x", "deepseek-v4"]);
+    expect(rows()[0]).toBe(row);
+    expect(row).toHaveAttribute("data-unsaved", "true");
+    expect(rows()[1]).not.toHaveAttribute("data-unsaved");
+    await waitFor(() => expect(button(/^Text model for step 1/)).toHaveFocus());
+  });
+
+  it("adds and removes steps, and keeps the last one", async () => {
+    const { user } = await setup(withSavedLadder(defaultsSnapshot, "chat", [CLAUDE]));
+    expect(button("Remove Claude X")).toBeDisabled();
+    expect(button("Reorder Claude X")).toBeDisabled();
+    await user.click(button("Add step to the text ladder"));
+    await user.click(await screen.findByRole("option", { name: /Claude Sonnet/ }));
+    expect(order()).toEqual(["claude-x", "claude-sonnet"]);
+    expect(screen.getByText("Added Anthropic Claude Sonnet at position 2 of 2")).toBeInTheDocument();
+    await user.click(button("Remove Claude X"));
+    expect(order()).toEqual(["claude-sonnet"]);
+    expect(screen.getByText("Removed Claude X")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Text fallback ladder" })).toHaveFocus();
+  });
+
+  it("stops at the step limit of the server", async () => {
+    expect(MAX_LADDER_ROUTES).toBe(SERVER_LIMIT);
+    const routes = Array.from({ length: SERVER_LIMIT }, (_, index) => ({ provider: "openai", model: `gpt-${index}` }));
+    await setup(withSavedLadder(defaultsSnapshot, "chat", routes));
+    expect(screen.getByText(`The ladder is at its limit of ${SERVER_LIMIT} steps.`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add step/ })).not.toBeInTheDocument();
+  });
+
+  it.each([["readOnly", true, true], ["the server", undefined, false]] as const)(
+    "has no controls when %s does not allow changes",
+    async (_name, readOnly, editable) => {
+      const { container, client } = await setup(editable ? defaultsSnapshot : withCapability(defaultsSnapshot, "chat", { editable, ladder: undefined }), { readOnly });
+      expect(rows().map((row) => row.textContent)).toEqual([
+        expect.stringContaining("Claude X"), expect.stringContaining("GPT X"), expect.stringContaining("DeepSeek V4"),
+      ]);
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(client.models).not.toHaveBeenCalled();
+      expect(await axe(container)).toHaveNoViolations();
+    },
   );
-  if (!row) {
-    throw new Error(`No ladder row rendered for provider ${provider}`);
-  }
-  return row;
-}
 
-async function openModelSelect(user: ReturnType<typeof userEvent.setup>, provider: string) {
-  await user.click(within(rowFor(provider)).getByRole("combobox", { name: /model for/i }));
-  return screen.findByRole("listbox");
-}
-
-async function editModel(
-  user: ReturnType<typeof userEvent.setup>,
-  provider: string,
-  model: string,
-): Promise<void> {
-  await openModelSelect(user, provider);
-  const option = await screen.findByRole("option", { name: new RegExp(model, "i") });
-  await user.click(option);
-}
-
-describe("FallbackLadderEditor rendering", () => {
-  it("seeds the draft from the saved routes, marks row one as Default, and reports provider statuses", () => {
-    const { unmount } = renderEditor({
-      state: {
-        ...ladderState,
-        saved: [
-          { provider: "openai", model: "gpt-6-luna" },
-          { provider: "anthropic", model: "claude-opus-5-5" },
-        ],
-      },
+  it("offers to repair a saved ladder that is no longer valid", async () => {
+    const snapshot = withCapability(defaultsSnapshot, "chat", {
+      ladder: { revision: "r1", deployment: [CLAUDE], saved: [{ provider: "gone", model: "old" }, CLAUDE], invalid: true },
     });
-
-    expect(rows()).toHaveLength(2);
-    expect(rows()[0]).toHaveTextContent(/openai/i);
-    expect(rows()[0]).toHaveTextContent(/gpt-6-luna/);
-    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
-    expect(rows()[1]).toHaveTextContent(/anthropic/i);
-    expect(rows()[1]).toHaveTextContent(/claude-opus-5-5/);
-    expect(within(rows()[1]!).queryByText("Default")).not.toBeInTheDocument();
-
-    expect(within(rowFor("OpenAI")).getByText(/cooldown/i)).toBeInTheDocument();
-    expect(screen.queryByText("OpenCode Go")).not.toBeInTheDocument();
-    unmount();
-    renderEditor();
-    expect(within(rowFor("OpenCode Go")).getByText(/unconfigured|not configured/i)).toBeInTheDocument();
-  });
-
-  it("falls back to the deployment routes when no ladder is saved", () => {
-    renderEditor();
-    expect(rows()).toHaveLength(3);
-    expect(rows().map((row) => row.textContent ?? "")).toEqual([
-      expect.stringMatching(/anthropic/i),
-      expect.stringMatching(/openai/i),
-      expect.stringMatching(/opencode/i),
-    ]);
-    expect(rows()[0]).toHaveTextContent(/claude-sonnet-5-5/);
-  });
-
-  it("warns when the saved ladder no longer fits the deployment", () => {
-    renderEditor({
-      state: {
-        ...ladderState,
-        invalid: true,
-        saved: [{ provider: "legacy-vendor", model: "gpt-6-luna" }],
-      },
-    });
-    expect(screen.getByText(/no longer valid|deployment policy|drift/i)).toBeInTheDocument();
-    expect(rows()).toHaveLength(1);
-    expect(rows()[0]).toHaveTextContent(/legacy-vendor/);
+    const { user, client } = await setup(snapshot);
+    expect(screen.getByText(/Save an updated ladder or reset/)).toBeInTheDocument();
+    await user.click(button("Remove old"));
+    await user.click(button("Save text ladder"));
+    await waitFor(() => expect(screen.queryByText(/no longer valid/)).not.toBeInTheDocument());
+    expect(client.saveLadder.mock.calls[0]![0].routes).toEqual([CLAUDE]);
   });
 });
 
-describe("FallbackLadderEditor discovery", () => {
-  it("never calls the models client on mount, discovers lazily once per provider, and refreshes per provider", async () => {
-    const user = userEvent.setup();
-    const { client, models, refreshModels } = createClient();
-    renderEditor({ client });
-
-    expect(models).not.toHaveBeenCalled();
-    expect(refreshModels).not.toHaveBeenCalled();
-
-    within(rowFor("anthropic")).getByRole("combobox", { name: "Model for Anthropic" }).focus();
-    expect(models).toHaveBeenCalledTimes(1);
-    await openModelSelect(user, "anthropic");
-    await screen.findByRole("option", { name: /claude-opus-5-5/i });
-    expect(models).toHaveBeenCalledTimes(1);
-    expect(models.mock.calls[0]![0]).toBe("anthropic");
-
-    await user.keyboard("{Escape}");
-    await openModelSelect(user, "anthropic");
-    await waitFor(() => expect(screen.getByRole("listbox")).toBeInTheDocument());
-    expect(models).toHaveBeenCalledTimes(1);
-
-    const openAiRow = rowFor("openai");
-    await user.click(within(openAiRow).getByRole("button", { name: /refresh models/i }));
-    await waitFor(() => expect(refreshModels).toHaveBeenCalledTimes(1));
-    expect(refreshModels.mock.calls[0]![0]).toBe("openai");
-    expect(models).toHaveBeenCalledTimes(1);
-  });
-
-  it("exposes a separate accessible refresh action for each provider", () => {
-    const { client } = createClient();
-    renderEditor({ client });
-
-    expect(
-      screen.getByRole("button", { name: "Refresh models for Anthropic" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh models for OpenAI" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Refresh models" })).not.toBeInTheDocument();
-  });
-
-  it("keeps the refreshed options when an older discovery request completes late", async () => {
-    const user = userEvent.setup();
-    let finish!: (models: AiProviderModels) => void;
-    const models = vi.fn<Discovery>(() =>
-      new Promise<AiProviderModels>((resolve) => { finish = resolve; }),
-    );
-    const { client, refreshModels } = createClient({ models });
-    renderEditor({ client });
-
-    const row = rowFor("anthropic");
-    const select = within(row).getByRole("combobox", { name: "Model for Anthropic" });
-    select.focus();
-    await user.click(within(row).getByRole("button", { name: "Refresh models for Anthropic" }));
-    expect(refreshModels).toHaveBeenCalledTimes(1);
-    expect(models.mock.calls[0]?.[1]?.aborted).toBe(true);
-    finish({ ...modelsFor("anthropic"), models: [] });
-
-    await openModelSelect(user, "anthropic");
-    expect(await screen.findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
-    expect(rowFor("anthropic")).toBe(row);
-    expect(select).toHaveTextContent("claude-sonnet-5-5");
-  });
-
-  it("shows source badges for Live, Cached, Catalog, and Saved models", async () => {
-    const user = userEvent.setup();
-    const { client } = createClient({
-      models: vi.fn<Discovery>(async () => ({
-        capability: "chat",
-        provider: "anthropic",
-        models: [
-          modelOption("anthropic", "claude-opus-5-5", "live"),
-          modelOption("anthropic", "claude-sonnet-5-5", "stale"),
-          modelOption("anthropic", "claude-haiku-5-5", "catalog"),
-        ],
-        issues: [],
-        checkedAt: CHECKED_AT,
-      })),
-    });
-    const savedState: AiLadderState = {
-      ...ladderState,
-      saved: [{ provider: "anthropic", model: "claude-saved-5" }],
-    };
-    renderEditor({ client, state: savedState });
-
-    expect(within(rowFor("anthropic")).getByText("Saved")).toBeInTheDocument();
-    await openModelSelect(user, "anthropic");
-    await screen.findByRole("option", { name: /claude-opus-5-5/i });
-    expect(screen.getAllByText("Live").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Cached").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Catalog").length).toBeGreaterThan(0);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-saved-5/);
-  });
-
+describe("FallbackLadderEditor failures", () => {
   it.each([
-    ["unconfigured", /not configured|unconfigured|credential|api key/i],
-    ["unauthorized", /unauthori[sz]ed|credential|sign in/i],
-    ["unsupported", /does not support|not supported|unsupported/i],
-    ["rate_limited", /rate.?limit/i],
-    ["timeout", /tim(e|ed)? ?out/i],
-    ["unavailable", /unavailable|temporarily/i],
-  ] as const)("surfaces the sanitized %s discovery issue and keeps the selected model", async (issue, message) => {
-    const user = userEvent.setup();
-    const { client } = createClient({
-      models: vi.fn<Discovery>(async () => ({
-        capability: "chat",
-        provider: "anthropic",
-        models: [modelOption("anthropic", "claude-opus-5-5", "catalog")],
-        issues: [issue],
-        checkedAt: CHECKED_AT,
-      })),
+    [400, "chat", "Check that each provider and model is eligible."],
+    [400, "embedding", "Every step must be an eligible model in the same Embedding Space."],
+    [503, "chat", "Could not update the fallback ladder. Try again."],
+  ] as const)("keeps the draft after a %i for %s", async (status, capability, message) => {
+    const snapshot = withSavedLadder(embeddingSnapshot, "embedding", [
+      { provider: "lmstudio", model: "qwen-embed" }, { provider: "openai", model: "qwen-embed" },
+    ]);
+    const { user } = await setup(snapshot, {
+      capability,
+      client: { saveLadder: async () => { throw httpError(status); } },
     });
-    renderEditor({
-      client,
-      state: {
-        ...ladderState,
-        saved: [{ provider: "anthropic", model: "claude-saved-5" }],
-      },
-    });
+    const before = order();
+    await user.click(screen.getAllByRole("button", { name: /^Move .* down$/ })[0]!);
+    await user.click(button(/^Save /));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(order().slice(0, 2)).toEqual([before[1], before[0]]);
+    expect(button(/^Save /)).toBeEnabled();
+    // The next change starts over.
+    await user.click(screen.getAllByRole("button", { name: /^Move .* down$/ })[0]!);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
-    await openModelSelect(user, "anthropic");
-    await waitFor(() => expect(screen.getByText(message)).toBeInTheDocument());
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-saved-5/);
-    expect(screen.queryByText(/SECRET|stack|https?:\/\//i)).not.toBeInTheDocument();
+  it("shows the newer ladder after a conflict and drops the draft on request", async () => {
+    const latest = withSavedLadder(defaultsSnapshot, "chat", [SONNET]);
+    const get = vi.fn(async () => defaultsSnapshot);
+    const { user, container } = await setup(defaultsSnapshot, {
+      client: { get, saveLadder: async () => { throw httpError(409); } },
+    });
+    get.mockResolvedValue(latest);
+    await user.click(button("Remove GPT X"));
+    await user.click(button("Save text ladder"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This ladder changed since you started editing. It is now:1. Claude Sonnet (Anthropic)");
+    expect(order()).toEqual(["claude-x", "deepseek-v4"]);
+    expect(button("Save text ladder")).toBeDisabled();
+    expect(await axe(container)).toHaveNoViolations();
+    await user.click(button("Drop my changes"));
+    expect(order()).toEqual(["claude-sonnet"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("lets the user load the newer ladder again when that failed after a conflict", async () => {
+    const get = vi.fn(async () => defaultsSnapshot);
+    const { user } = await setup(defaultsSnapshot, {
+      client: { get, saveLadder: async () => { throw httpError(409); } },
+    });
+    get.mockRejectedValueOnce(httpError(500));
+    await user.click(button("Remove GPT X"));
+    await user.click(button("Save text ladder"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The saved ladder changed.");
+    get.mockResolvedValue(withSavedLadder(defaultsSnapshot, "chat", [SONNET]));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/1\. Claude Sonnet/)).toBeInTheDocument();
+  });
+
+  it("confirms an embedding ladder of another Embedding Space", async () => {
+    const { user, client } = await setup(embeddingSnapshot, { capability: "embedding" });
+    await user.click(button(/^Embedding model for step 1/));
+    await user.click(await screen.findByRole("option", { name: /Nomic Embed/ }));
+    await user.click(button("Save embedding ladder"));
+    const dialog = await screen.findByRole("dialog", { name: "Re-index required" });
+    expect(dialog).toHaveTextContent("Nomic Embed uses a different Embedding Space.");
+    expect(client.saveLadder).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(order()).toEqual(["nomic-embed"]));
+
+    await user.click(button("Save embedding ladder"));
+    await user.click(await screen.findByRole("button", { name: "Replace ladder" }));
+    await waitFor(() => expect(screen.getByText("Saved ladder")).toBeInTheDocument());
+    expect(client.saveLadder).toHaveBeenCalledOnce();
+  });
+
+  it("stays usable while a save is running", async () => {
+    const answer = deferred<AiSettingsSnapshot>();
+    const { user } = await setup(defaultsSnapshot, { client: { saveLadder: () => answer.promise } });
+    await user.click(button("Move GPT X up"));
+    await user.click(button("Save text ladder"));
+    expect(button("Save text ladder")).toHaveAttribute("aria-busy", "true");
+    await user.click(button("Remove DeepSeek V4"));
+    answer.resolve(withSavedLadder(defaultsSnapshot, "chat", [GPT, CLAUDE, DEEPSEEK]));
+    await waitFor(() => expect(button("Save text ladder")).toBeEnabled());
+    expect(order()).toEqual(["gpt-x", "claude-x"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
 describe("FallbackLadderEditor reordering", () => {
-  it("moves the Default badge with row one and disables move buttons at the boundaries", async () => {
-    const user = userEvent.setup();
-    renderEditor({ client: createClient().client });
-
-    expect(within(rowFor("anthropic")).getByRole("button", { name: /move .* up/i })).toBeDisabled();
-    expect(within(rowFor("opencode-go")).getByRole("button", { name: /move .* down/i })).toBeDisabled();
-
-    const row = rowFor("anthropic");
-    await user.click(within(row).getByRole("button", { name: /move .* down/i }));
-
-    expect(rows()[0]).toHaveTextContent(/openai/i);
+  it("moves a step with the keyboard, keeps the focus on its handle and announces the position", async () => {
+    const { user } = await setup();
+    const handle = button("Reorder Claude X");
+    const row = rows()[0]!;
+    handle.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(order()).toEqual(["gpt-x", "claude-x", "deepseek-v4"]);
     expect(rows()[1]).toBe(row);
-    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
-    expect(within(rows()[1]!).queryByText("Default")).not.toBeInTheDocument();
-    expect(screen.getByText(/moved anthropic to position 2 of 3/i)).toBeInTheDocument();
+    expect(handle).toHaveFocus();
+    expect(screen.getByText("Moved Claude X to position 2 of 3")).toBeInTheDocument();
+    await user.keyboard("{End}{ArrowDown}");
+    expect(order()).toEqual(["gpt-x", "deepseek-v4", "claude-x"]);
+    await user.keyboard("{Home}{ArrowUp}");
+    expect(order()).toEqual(["claude-x", "gpt-x", "deepseek-v4"]);
+    expect(handle).toHaveFocus();
+    // Back at the saved order there is nothing to save.
+    expect(button("Save text ladder")).toBeDisabled();
   });
 
-  it("reorders by keyboard, announces the new position, and keeps focus on the moved row", async () => {
-    const user = userEvent.setup();
-    renderEditor({ client: createClient().client });
-
-    const moveUp = within(rowFor("openai")).getByRole("button", { name: /move .* up/i });
-    moveUp.focus();
-    expect(moveUp).toHaveFocus();
+  it("keeps the focus on a move button, or on its counterpart at the end of the list", async () => {
+    const { user } = await setup();
+    await user.click(button("Move Claude X down"));
+    expect(button("Move Claude X down")).toHaveFocus();
     await user.keyboard("{Enter}");
-
-    expect(rows()[0]).toHaveTextContent(/openai/i);
-    const announcement = screen.getByText(/moved openai to position 1 of 3/i);
-    expect(announcement.closest('[aria-live="polite"]')).not.toBeNull();
-    const moveDown = within(rowFor("openai")).getByRole("button", { name: /move .* down/i });
-    expect(moveDown).toBeEnabled();
-    expect(document.activeElement).toBe(moveDown);
-  });
-});
-
-describe("FallbackLadderEditor remove and restore", () => {
-  it("removes a provider row, disables removal of the final row, and restores deployment providers", async () => {
-    const user = userEvent.setup();
-    const { client } = createClient();
-    renderEditor({ client });
-
-    await user.click(within(rowFor("openai")).getByRole("button", { name: /remove/i }));
-    expect(rows()).toHaveLength(2);
-    expect(screen.getByText(/add back to ladder/i)).toBeInTheDocument();
-
-    const stripLabel = screen.getByText(/add back to ladder/i);
-    const strip = (stripLabel.closest("section,div,aside") ??
-      stripLabel.parentElement) as HTMLElement | null;
-    if (strip === null) {
-      throw new Error("No add-back-to-ladder strip rendered");
-    }
-    await user.click(within(strip).getByRole("button", { name: /openai/i }));
-
-    expect(rows()).toHaveLength(3);
-    expect(rowFor("openai")).toHaveTextContent(/gpt-6\.2-sol/);
+    expect(order()).toEqual(["gpt-x", "deepseek-v4", "claude-x"]);
+    expect(button("Move Claude X up")).toHaveFocus();
   });
 
-  it("disables removal when only one route remains", () => {
-    renderEditor({
-      client: createClient().client,
-      state: {
-        ...ladderState,
-        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
-      },
-    });
-
-    expect(rows()).toHaveLength(1);
-    expect(within(rows()[0]!).getByRole("button", { name: /remove/i })).toBeDisabled();
-  });
-
-  it("marks an unsaved non-deployment route visually with a dashed unsaved state and tooltip instead of an extra text row", async () => {
-    const user = userEvent.setup();
-    const { client } = createClient();
-    renderEditor({
-      client,
-      state: {
-        revision: "rev-1",
-        deployment: [
-          { provider: "anthropic", model: "claude-sonnet-5-5" },
-          { provider: "openai", model: "gpt-6.2-sol" },
-        ],
-        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
-        invalid: false,
-      },
-    });
-
-    await user.click(screen.getByRole("button", { name: "Add OpenAI" }));
-
-    const openAiRow = rowFor("openai");
-    expect(openAiRow).toHaveTextContent(/gpt-6\.2-sol/);
-    expect(openAiRow.dataset.unsaved).toBeUndefined();
-    expect(
-      within(openAiRow).queryByText("Provider status is advisory for this unsaved route."),
-    ).not.toBeInTheDocument();
-
-    await editModel(user, "openai", "gpt-6-luna");
-    const editedRow = rowFor("openai");
-    expect(editedRow.dataset.unsaved).toBe("true");
-    expect(editedRow.className).toMatch(/\bborder-dashed\b/);
-    expect(
-      within(editedRow).queryByText("Provider status is advisory for this unsaved route."),
-    ).not.toBeInTheDocument();
-    expect(
-      within(editedRow).getByTitle("Provider status is advisory for this unsaved route."),
-    ).toBeInTheDocument();
-  });
-});
-
-describe("FallbackLadderEditor saving", () => {
-  it("saves the edited routes with the expected revision and reports the new snapshot", async () => {
-    const user = userEvent.setup();
-    const { client, save } = createClient();
-    const onSaved = vi.fn();
-    renderEditor({ client, onSaved });
-
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
-
-    await editModel(user, "anthropic", "claude-opus-5-5");
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeEnabled();
-
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    const expectedRoutes: AiRoute[] = [
-      { provider: "anthropic", model: "claude-opus-5-5" },
-      { provider: "openai", model: "gpt-6.2-sol" },
-      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-    ];
-    expect(save.mock.calls[0]![0]).toEqual({ capability: "chat", expectedRevision: "rev-1", routes: expectedRoutes });
-    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(snapshotFor(expectedRoutes)));
-  });
-
-  it("discards a dirty draft back to the latest server state", async () => {
-    const user = userEvent.setup();
-    const { client } = createClient();
-    renderEditor({ client });
-
-    await editModel(user, "anthropic", "claude-opus-5-5");
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
-
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-sonnet-5-5/);
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
-  });
-
-  it("resets to deployment defaults with a null routes payload", async () => {
-    const user = userEvent.setup();
-    const { client, save } = createClient();
-    renderEditor({
-      client,
-      state: {
-        ...ladderState,
-        saved: [{ provider: "openai", model: "gpt-6-luna" }],
-      },
-    });
-
-    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]![0]).toEqual({ capability: "chat", expectedRevision: "rev-1", routes: null });
-  });
-
-  it("retains the dirty draft on a 409 conflict, focuses the alert, and rebases the revision on review", async () => {
-    const user = userEvent.setup();
-    const [state, setState] = createSignal<AiLadderState>(ladderState);
-    const save = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("Ladder revision conflict."), { status: 409 }))
-      .mockResolvedValueOnce(snapshotFor([{ provider: "anthropic", model: "claude-opus-5-5" }]));
-    const client = createClient({ save }).client;
-    const onReload = vi.fn();
-    renderEditor({ get state() { return state(); }, client, onReload });
-
-    await editModel(user, "anthropic", "claude-opus-5-5");
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/conflict|changed|reload|review/i);
-    expect(alert === document.activeElement || alert.contains(document.activeElement)).toBe(true);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-
-    setState({ ...ladderState, revision: "rev-2" });
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-
-    const reviewButtons = screen.getAllByRole("button", {
-      name: /review|rebase|use latest|reload/i,
-    });
-    expect(reviewButtons.length).toBeGreaterThan(0);
-    await user.click(reviewButtons[0]!);
-    expect(onReload).toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    expect(save.mock.calls[1]![0]).toEqual({
-      capability: "chat",
-      expectedRevision: "rev-2",
-      routes: [
-        { provider: "anthropic", model: "claude-opus-5-5" },
-        { provider: "openai", model: "gpt-6.2-sol" },
-        { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-      ],
-    });
-  });
-
-  it("adopts the latest server routes cleanly when a clean draft hits a 409 conflict on Reset to defaults", async () => {
-    const user = userEvent.setup();
-    const initialState: AiLadderState = {
-      ...ladderState,
-      revision: "rev-1",
-      saved: [{ provider: "openai", model: "gpt-6-luna" }],
-    };
-    const latestRoutes: AiRoute[] = [
-      { provider: "anthropic", model: "claude-opus-5-5" },
-      { provider: "openai", model: "gpt-6.2-sol" },
-    ];
-    const [state, setState] = createSignal<AiLadderState>(initialState);
-    const save = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("Ladder revision conflict."), { status: 409 }))
-      .mockResolvedValueOnce(snapshotFor(null, "rev-3"));
-    const client = createClient({ save }).client;
-    const onReload = vi.fn();
-    renderEditor({ get state() { return state(); }, client, onReload });
-
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
-    expect(rows()).toHaveLength(1);
-    expect(rows()[0]).toHaveTextContent(/gpt-6-luna/);
-
-    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/conflict|changed|reload|review/i);
-    expect(onReload).toHaveBeenCalledTimes(1);
-
-    setState({ ...ladderState, revision: "rev-2", saved: latestRoutes });
-    const useLatestButton = screen.getByRole("button", { name: "Use latest revision" });
-    await user.click(useLatestButton);
-
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(rows()).toHaveLength(2);
-    expect(rows()[0]).toHaveTextContent(/anthropic/i);
-    expect(rows()[0]).toHaveTextContent(/claude-opus-5-5/);
-    expect(rows()[1]).toHaveTextContent(/openai/i);
-    expect(rows()[1]).toHaveTextContent(/gpt-6\.2-sol/);
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Discard changes" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    expect(save.mock.calls[1]![0]).toEqual({ capability: "chat", expectedRevision: "rev-2", routes: null });
-  });
-
-  it("retains the dirty draft and focuses the alert on a 400 validation error", async () => {
-    const user = userEvent.setup();
-    const save = vi.fn().mockRejectedValue(Object.assign(new Error("Invalid ladder."), { status: 400 }));
-    const client = createClient({ save }).client;
-    renderEditor({ client });
-
-    await editModel(user, "anthropic", "claude-opus-5-5");
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert === document.activeElement || alert.contains(document.activeElement)).toBe(true);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-  });
-
-  it("shows the reload/review action on a same-revision 400 validation error, invokes onReload, and preserves the dirty draft", async () => {
-    const user = userEvent.setup();
-    const [state, setState] = createSignal<AiLadderState>(ladderState);
-    const save = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("Invalid ladder."), { status: 400 }))
-      .mockResolvedValueOnce(snapshotFor([{ provider: "anthropic", model: "claude-opus-5-5" }], "rev-3"));
-    const client = createClient({ save }).client;
-    let reloadCount = 0;
-    const onReload = vi.fn(async () => {
-      reloadCount += 1;
-      if (reloadCount === 2) {
-        setState({ ...ladderState, revision: "rev-2" });
-      }
-    });
-
-    renderEditor({ get state() { return state(); }, client, onReload });
-
-    await editModel(user, "anthropic", "claude-opus-5-5");
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/could not be saved|eligible/i);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-
-    // Same revision (rev-1): recovery button must still be visible and enabled
-    const reloadButton = screen.getByRole("button", { name: /reload and review latest/i });
-    expect(reloadButton).toBeEnabled();
-
-    // First reload stays on rev-1: invokes onReload and preserves the dirty draft
-    await user.click(reloadButton);
-    expect(onReload).toHaveBeenCalledTimes(1);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-
-    // Second reload delivers rev-2: rebases baseRevision while preserving dirty draft and clearing alert
-    await user.click(screen.getByRole("button", { name: /reload and review latest/i }));
-    expect(onReload).toHaveBeenCalledTimes(2);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-
-    // Saving again uses the rebased rev-2 revision with the preserved dirty draft
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    expect(save.mock.calls[1]![0]).toEqual({
-      capability: "chat",
-      expectedRevision: "rev-2",
-      routes: [
-        { provider: "anthropic", model: "claude-opus-5-5" },
-        { provider: "openai", model: "gpt-6.2-sol" },
-        { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-      ],
-    });
-  });
-});
-
-describe("FallbackLadderEditor read-only mode", () => {
-  it("renders ordered routes and statuses without mutation controls or discovery calls", () => {
-    renderEditor({
-      state: {
-        ...ladderState,
-        saved: [
-          { provider: "openai", model: "gpt-6.2-sol" },
-          { provider: "anthropic", model: "claude-sonnet-5-5" },
-        ],
-      },
-    });
-
-    expect(rows()).toHaveLength(2);
-    expect(rows()[0]).toHaveTextContent(/openai/i);
-    expect(rows()[1]).toHaveTextContent(/anthropic/i);
-    expect(screen.queryByRole("button", { name: "Save ladder" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Reset to defaults" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /move .* (up|down)/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /remove/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /refresh models/i })).not.toBeInTheDocument();
-  });
-});
-
-describe("FallbackLadderEditor accessibility", () => {
-  it("passes axe in editable mode", async () => {
-    const { container } = renderEditor({ client: createClient().client });
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("passes axe in read-only mode", async () => {
-    const { container } = renderEditor({
-      state: {
-        ...ladderState,
-        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
-      },
-    });
-    expect(await axe(container)).toHaveNoViolations();
-  });
-});
-
-describe("FallbackLadderEditor shared models", () => {
-  const shared = (): AiModelsController => ({
-    entry: (provider) => ({ result: modelsFor(provider), loading: false, refreshing: false, failed: false }),
-    ensure: vi.fn(), refresh: vi.fn(async () => {}), setEnabled: vi.fn(async () => true),
-    pending: () => false, error: () => undefined,
-  });
-  const setup = (disabled: AiRoute[], state: AiLadderState = ladderState) => {
-    const client = createClient();
-    const models = shared();
-    renderEditor({ state, client: client.client, models, disabled });
-    return { client, models, user: userEvent.setup() };
-  };
-
-  it("reads and refreshes through the shared cache and hides Disabled Models", async () => {
-    const { client, models, user } = setup([{ provider: "anthropic", model: "claude-opus-5-5" }]);
-    await user.click(screen.getByRole("button", { name: "Refresh models for Anthropic" }));
-    expect(models.refresh).toHaveBeenCalledWith("anthropic");
-    await user.click(screen.getByRole("combobox", { name: /Model for Anthropic/ }));
-    expect(await screen.findByRole("option", { name: /claude-sonnet-5-5/ })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: /claude-opus-5-5/ })).not.toBeInTheDocument();
-    expect(client.models).not.toHaveBeenCalled();
-    expect(client.refreshModels).not.toHaveBeenCalled();
-  });
-
-  it("adds a provider back with its first enabled model", async () => {
-    const { client, user } = setup([{ provider: "openai", model: "gpt-6.2-sol" }]);
-    await user.click(screen.getByRole("button", { name: "Remove OpenAI" }));
-    await user.click(screen.getByRole("button", { name: "Add OpenAI" }));
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    expect(client.save.mock.calls[0]?.[0].routes).toContainEqual({ provider: "openai", model: "gpt-6-luna" });
-  });
-
-  it("explains why a provider without enabled models cannot be added", async () => {
-    const { user } = setup([{ provider: "opencode-go", model: "deepseek-v4.1-flash" }]);
-    await user.click(screen.getByRole("button", { name: "Remove OpenCode Go" }));
-    const add = screen.getByRole("button", { name: "Add OpenCode Go" });
-    expect(add).toBeDisabled();
-    expect(add).toHaveAccessibleDescription("OpenCode Go has no enabled models. Enable one in Models first.");
-  });
-
-  it("preserves a valid saved model not returned by shared discovery with its Saved badge across draft edits", async () => {
-    const { user } = setup([], {
-      ...ladderState,
-      invalid: false,
-      saved: [
-        { provider: "anthropic", model: "claude-legacy" },
-        { provider: "openai", model: "gpt-6.2-sol" },
-      ],
-    });
-
-    await openModelSelect(user, "anthropic");
-    const savedOption = await screen.findByRole("option", { name: /claude-legacy/ });
-    expect(within(savedOption).getByText("Saved")).toBeInTheDocument();
-
-    await user.click(await screen.findByRole("option", { name: /claude-opus-5-5/ }));
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
-
-    await openModelSelect(user, "anthropic");
-    const retainedOption = await screen.findByRole("option", { name: /claude-legacy/ });
-    expect(within(retainedOption).getByText("Saved")).toBeInTheDocument();
-
-    await user.click(retainedOption);
-    expect(rowFor("anthropic")).toHaveTextContent(/claude-legacy/);
-  });
-
-  it("does not synthesize a Saved option in shared discovery when the saved ladder is invalid", async () => {
-    const { user } = setup([], {
-      ...ladderState,
-      invalid: true,
-      saved: [
-        { provider: "anthropic", model: "claude-legacy" },
-        { provider: "openai", model: "gpt-6.2-sol" },
-      ],
-    });
-
-    await openModelSelect(user, "anthropic");
-    const currentOption = await screen.findByRole("option", { name: /claude-legacy/ });
-    expect(within(currentOption).queryByText("Saved")).not.toBeInTheDocument();
-
-    await user.click(await screen.findByRole("option", { name: /claude-opus-5-5/ }));
-    await openModelSelect(user, "anthropic");
-    expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: /claude-legacy/ })).not.toBeInTheDocument();
-  });
-});
-
-describe("FallbackLadderEditor repeated providers", () => {
-  const repeatedRoutes: AiRoute[] = [
-    { provider: "openai", model: "gpt-6.2-sol" },
-    { provider: "anthropic", model: "claude-sonnet-5-5" },
-    { provider: "openai", model: "gpt-6-luna" },
-  ];
-
-  const repeatedState: AiLadderState = {
-    ...ladderState,
-    deployment: repeatedRoutes,
-    saved: repeatedRoutes,
-  };
-
-  const stepStatuses = [
-    {
-      provider: "openai",
-      model: "gpt-6.2-sol",
-      state: "cooldown" as const,
-      cooldownUntil: "2026-12-13T12:00:00.000Z",
-    },
-    { provider: "anthropic", model: "claude-sonnet-5-5", state: "ready" as const },
-    { provider: "openai", model: "gpt-6-luna", state: "ready" as const },
-  ];
-
-  const repeatedOpenAiModels = (): AiProviderModels => ({
-    capability: "chat",
-    provider: "openai",
-    models: [
-      modelOption("openai", "gpt-6.2-sol", "live"),
-      modelOption("openai", "gpt-6-luna", "catalog"),
-      modelOption("openai", "gpt-6-astra", "live"),
-    ],
-    issues: [],
-    checkedAt: CHECKED_AT,
-  });
-
-  const repeatedClient = (overrides: Parameters<typeof createClient>[0] = {}) =>
-    createClient({
-      models: vi.fn<Discovery>(async (provider) =>
-        provider === "openai" ? repeatedOpenAiModels() : modelsFor(provider),
-      ),
-      refreshModels: vi.fn(async (provider: string) =>
-        provider === "openai" ? repeatedOpenAiModels() : modelsFor(provider),
-      ),
-      ...overrides,
-    });
-
-  it("shows per-step status, unique labels for repeated steps, and the cooldown hint", () => {
-    const { client } = repeatedClient();
-    renderEditor({
-      state: repeatedState,
-      client,
-      routes: stepStatuses,
-    });
-
+  it("drags a step and makes room for it", async () => {
+    await setup();
     const items = rows();
-    expect(items).toHaveLength(3);
-    expect(items[0]).toHaveTextContent(/cooldown/i);
-    expect(items[2]).toHaveTextContent(/ready/i);
-
-    expect(screen.getByRole("button", { name: "Move OpenAI gpt-6.2-sol down" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Move OpenAI gpt-6-luna up" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove OpenAI gpt-6-luna" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Move Anthropic up" })).toBeInTheDocument();
-
-    expect(
-      screen.getByText("Steps on the same provider may share a cooldown, depending on the deployment."),
-    ).toBeInTheDocument();
+    mockRowRects(items, [48, 80, 60]);
+    drag(handleOf(items[0]!), 24, 184);
+    expect(items[0]).toHaveAttribute("data-dragging", "true");
+    expect(items[0]!.style.transform).toBe("translate3d(0px, 160px, 0px)");
+    expect(items[1]!.style.transform).toBe("translate3d(0px, -56px, 0px)");
+    // The numbers show where every step would end up.
+    expect(items.map((item) => item.querySelector("[aria-hidden]:not(svg)")?.textContent)).toEqual(["3", "1", "2"]);
+    drop(184);
+    // The row moves to its final slot before the order changes.
+    expect(items[0]!.style.transform).toBe("translate3d(0px, 156px, 0px)");
+    await waitFor(() => expect(order()).toEqual(["gpt-x", "deepseek-v4", "claude-x"]));
+    expect(rows()[2]).toBe(items[0]);
+    expect(items[0]!.style.transform).toBe("");
+    expect(screen.getByText("Moved Claude X to position 3 of 3")).toBeInTheDocument();
   });
 
-  it("hides the cooldown hint when no provider repeats", () => {
-    const { client } = createClient();
-    renderEditor({ client });
-
-    expect(
-      screen.queryByText("Steps on the same provider may share a cooldown, depending on the deployment."),
-    ).not.toBeInTheDocument();
-  });
-
-  it("moves and removes one step, announces changes, focuses Add fallback step after removal, saves plain routes, and preserves DOM row identity", async () => {
-    const user = userEvent.setup();
-    const { client, save } = repeatedClient();
-    const [state, setState] = createSignal<AiLadderState>(repeatedState);
-    const onSaved = (snap: AiSettingsSnapshot) => {
-      setState(snap.capabilities.chat!.ladder!);
-    };
-
-    renderEditor({ get state() { return state(); }, client, onSaved });
-
-    const initialThirdRow = rows()[2]!;
-    await user.click(screen.getByRole("button", { name: "Move OpenAI gpt-6-luna up" }));
-
-    expect(rows()[1]).toBe(initialThirdRow);
-    expect(screen.getByText(/moved openai gpt-6-luna to position 2 of 3/i)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Remove OpenAI gpt-6.2-sol" }));
-
-    expect(rows()).toHaveLength(2);
-    expect(screen.getByText(/removed openai gpt-6\.2-sol/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add fallback step" })).toHaveFocus();
-
-    const survivingRow = rows()[0]!;
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-
-    const savedRoutes = save.mock.calls[0]![0].routes;
-    expect(savedRoutes).toEqual([
-      { provider: "openai", model: "gpt-6-luna" },
-      { provider: "anthropic", model: "claude-sonnet-5-5" },
-    ]);
-    for (const route of savedRoutes ?? []) {
-      expect(Object.keys(route).sort()).toEqual(["model", "provider"]);
-    }
-
-    await waitFor(() => expect(rows()[0]).toBe(survivingRow));
-  });
-
-  it("offers only unused models for a repeated provider and keeps the DOM row element when its model changes", async () => {
-    const user = userEvent.setup();
-    const { client } = repeatedClient();
-    renderEditor({ state: repeatedState, client });
-
-    const lunaRow = rows()[2]!;
-    await user.click(within(lunaRow).getByRole("combobox", { name: /model for/i }));
-    const listbox = await screen.findByRole("listbox");
-
-    expect(within(listbox).queryByRole("option", { name: /gpt-6\.2-sol/i })).not.toBeInTheDocument();
-    const astraOption = await within(listbox).findByRole("option", { name: /gpt-6-astra/i });
-    await user.click(astraOption);
-
-    expect(rows()[2]).toBe(lunaRow);
-    expect(lunaRow).toHaveTextContent(/gpt-6-astra/);
-  });
-});
-
-describe("FallbackLadderEditor add step form", () => {
-  it("adds a second step for a provider with accessible focus management and saves it", async () => {
-    const user = userEvent.setup();
-    const { client, models, save } = createClient();
-    const { container } = renderEditor({ client });
-
-    const toggle = screen.getByRole("button", { name: "Add fallback step" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-
-    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
-    expect(providerSelect).toHaveFocus();
-
-    await waitFor(() => expect(models).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)));
-    expect(models).toHaveBeenCalledTimes(1);
-
-    const modelSelect = screen.getByRole("combobox", { name: "Model" });
-    await waitFor(() => expect(modelSelect).toHaveTextContent("claude-opus-5-5"));
-
-    expect(await axe(container)).toHaveNoViolations();
-
-    await user.click(screen.getByRole("button", { name: "Add step" }));
-
-    expect(screen.getByText("Added Anthropic claude-opus-5-5 at position 4 of 4")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Provider" })).not.toBeInTheDocument();
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveFocus();
-
-    expect(rows()).toHaveLength(4);
-    expect(rows()[3]).toHaveTextContent(/anthropic/i);
-    expect(rows()[3]).toHaveTextContent(/claude-opus-5-5/);
-
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]![0].routes).toEqual([
-      { provider: "anthropic", model: "claude-sonnet-5-5" },
-      { provider: "openai", model: "gpt-6.2-sol" },
-      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-      { provider: "anthropic", model: "claude-opus-5-5" },
-    ]);
-  });
-
-  it("explains an exhausted provider and cancels without changing rows", async () => {
-    const user = userEvent.setup();
-    const { client } = createClient();
-    renderEditor({ client });
-
-    const toggle = screen.getByRole("button", { name: "Add fallback step" });
-    await user.click(toggle);
-
-    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
-    await user.click(providerSelect);
-    await user.click(await screen.findByRole("option", { name: /OpenCode Go/i }));
-
-    expect(
-      await screen.findByText("Every enabled OpenCode Go model is already on the ladder. Enable another in Models first."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(rows()).toHaveLength(3);
-    expect(toggle).toHaveFocus();
-  });
-
-  it("recovers from failed discovery with Refresh models", async () => {
-    const user = userEvent.setup();
-    const models = vi.fn<Discovery>(async () => {
-      throw new Error("discovery failed");
-    });
-    const refreshModels = vi.fn<Discovery>(async (provider) =>
-      modelsFor(provider),
-    );
-    const { client } = createClient({ models, refreshModels });
-    renderEditor({ client });
-
-    await user.click(screen.getByRole("button", { name: "Add fallback step" }));
-    await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
-
-    const refreshButton = await screen.findByRole("button", { name: "Refresh models" });
-    await user.click(refreshButton);
-
-    await waitFor(() => expect(refreshModels).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)));
-    const modelSelect = screen.getByRole("combobox", { name: "Model" });
-    await waitFor(() => expect(modelSelect).toHaveTextContent("claude-opus-5-5"));
-  });
-
-  it("stops at the server's step limit", () => {
-    expect(MAX_LADDER_ROUTES).toBe(SERVER_LIMIT);
-
-    const maxRoutes: AiRoute[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
-      provider: "openai",
-      model: `gpt-model-${index}`,
-    }));
-    const { client } = createClient();
-    renderEditor({
-      client,
-      state: {
-        ...ladderState,
-        deployment: maxRoutes,
-        saved: maxRoutes,
-      },
-    });
-
-    const toggle = screen.getByRole("button", { name: "Add fallback step" });
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAccessibleDescription(`The ladder is at its limit of ${SERVER_LIMIT} steps.`);
-  });
-
-  it("blocks Add back to ladder at the 64-step limit when adding a removed provider would exceed the cap", async () => {
-    const user = userEvent.setup();
-    const sixtyFourOpenAi: AiRoute[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
-      provider: "openai",
-      model: `gpt-model-${index}`,
-    }));
-    const { client } = createClient();
-    renderEditor({
-      client,
-      state: {
-        revision: "rev-1",
-        deployment: [
-          { provider: "anthropic", model: "claude-sonnet-5-5" },
-          { provider: "openai", model: "gpt-model-0" },
-        ],
-        saved: sixtyFourOpenAi,
-        invalid: false,
-      },
-    });
-
-    const addBack = screen.getByRole("button", { name: "Add Anthropic" });
-    expect(addBack).toBeDisabled();
-    expect(addBack).toHaveAccessibleDescription(
-      `The ladder is at its limit of ${SERVER_LIMIT} steps.`,
-    );
-    await user.click(addBack);
-    expect(rows()).toHaveLength(SERVER_LIMIT);
-  });
-
-  it("only offers unused providers at 64 steps across 64 unique providers with 65 deployment providers, then disables additions at 65/65", async () => {
-    const user = userEvent.setup();
-    const totalProviders = SERVER_LIMIT + 1;
-    const manyProviders: AiProviderStatus[] = Array.from({ length: totalProviders }, (_, index) => ({
-      id: `provider-${index + 1}`,
-      label: `Provider ${index + 1}`,
-      state: "ready",
-    }));
-    const deployment: AiRoute[] = manyProviders.map((provider) => ({
-      provider: provider.id,
-      model: `${provider.id}-model-a`,
-    }));
-    const saved = deployment.slice(0, SERVER_LIMIT);
-    const unusedProvider = manyProviders[SERVER_LIMIT]!;
-    const unusedLabel = `Provider ${totalProviders}`;
-    const { client } = createClient({
-      models: vi.fn<Discovery>(async (provider) => ({
-        capability: "chat",
-        provider,
-        models: [
-          modelOption(provider, `${provider}-model-a`, "live"),
-          modelOption(provider, `${provider}-model-b`, "live"),
-        ],
-        issues: [],
-        checkedAt: CHECKED_AT,
-      })),
-    });
-
-    renderEditor({
-      client,
-      providers: manyProviders,
-      state: {
-        revision: "rev-1",
-        deployment,
-        saved,
-        invalid: false,
-      },
-    });
-
-    expect(rows()).toHaveLength(SERVER_LIMIT);
-    const toggle = screen.getByRole("button", { name: "Add fallback step" });
-    expect(toggle).toBeEnabled();
-    const addBack = screen.getByRole("button", { name: `Add ${unusedLabel}` });
-    expect(addBack).toBeEnabled();
-
-    await user.click(toggle);
-    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
-    await user.click(providerSelect);
-    const listbox = await screen.findByRole("listbox");
-    const providerOptions = within(listbox).getAllByRole("option");
-    expect(providerOptions).toHaveLength(1);
-    expect(providerOptions[0]).toHaveTextContent(unusedLabel);
-    expect(within(listbox).queryByRole("option", { name: "Provider 1" })).not.toBeInTheDocument();
-
-    await user.click(providerOptions[0]!);
-    await waitFor(() =>
-      expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
-        `${unusedProvider.id}-model-a`,
-      ),
-    );
-    await user.click(screen.getByRole("button", { name: "Add step" }));
-
-    expect(rows()).toHaveLength(totalProviders);
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAccessibleDescription(
-      `The ladder is at its limit of ${totalProviders} steps.`,
-    );
-    expect(
-      screen.queryByRole("button", { name: `Add ${unusedLabel}` }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("hides Add fallback step in read-only mode", () => {
-    renderEditor();
-    expect(screen.queryByRole("button", { name: "Add fallback step" })).not.toBeInTheDocument();
-  });
-});
-
-function mockRowRects(items: HTMLElement[], heights: number | number[] = 52, gap = 8) {
-  let cursor = 0;
-  items.forEach((item, index) => {
-    const rowHeight = Array.isArray(heights) ? (heights[index] ?? 52) : heights;
-    const top = cursor;
-    cursor += rowHeight + gap;
-    vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => ({
-      x: 0,
-      y: top,
-      top,
-      left: 0,
-      bottom: top + rowHeight,
-      right: 640,
-      width: 640,
-      height: rowHeight,
-      toJSON: () => ({}),
-    }));
-  });
-}
-
-function pointerEvent(
-  type: string,
-  init: {
-    clientY: number;
-    clientX?: number;
-    pointerId?: number;
-    button?: number;
-    buttons?: number;
-    pointerType?: string;
-  },
-) {
-  const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
-  const event = new EventCtor(type, {
-    bubbles: true,
-    cancelable: true,
-    clientX: init.clientX ?? 20,
-    clientY: init.clientY,
-    button: init.button ?? 0,
-    buttons: init.buttons ?? (type === "pointerup" ? 0 : 1),
-    ...(typeof PointerEvent !== "undefined"
-      ? { pointerId: init.pointerId ?? 1, isPrimary: true, pointerType: init.pointerType ?? "mouse" }
-      : {}),
-  });
-  if (!("pointerType" in event)) {
-    Object.defineProperty(event, "pointerType", { value: init.pointerType ?? "mouse" });
-  }
-  if (!("pointerId" in event)) {
-    Object.defineProperty(event, "pointerId", { value: init.pointerId ?? 1 });
-  }
-  return event;
-}
-
-describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
-  it("renders ghost icon buttons for up, down, refresh, and remove plus a drag handle in editable mode", () => {
-    const { unmount } = renderEditor({ client: createClient().client });
-    const anthropicRow = rowFor("anthropic");
-
-    const up = within(anthropicRow).getByRole("button", { name: "Move Anthropic up" });
-    const down = within(anthropicRow).getByRole("button", { name: "Move Anthropic down" });
-    const refresh = within(anthropicRow).getByRole("button", { name: "Refresh models for Anthropic" });
-    const remove = within(anthropicRow).getByRole("button", { name: "Remove Anthropic" });
-
-    for (const btn of [up, down, refresh, remove]) {
-      expect(btn.textContent?.trim()).toBe("");
-      expect(btn.querySelector("svg")).not.toBeNull();
-      expect(btn.className).not.toMatch(/\bborder-input\b/);
-    }
-
-    expect(anthropicRow.querySelector('[data-drag-handle="true"]')).not.toBeNull();
-    unmount();
-
-    renderEditor();
-    expect(rowFor("anthropic").querySelector('[data-drag-handle="true"]')).toBeNull();
-  });
-
-  it("reorders steps by dragging down via pointer events, updates Default, announces, and preserves DOM row identity", async () => {
-    const { client, save } = createClient();
-    renderEditor({ client });
-
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const draggedRow = initialRows[0]!;
-    const handle = draggedRow.querySelector<HTMLElement>('[data-drag-handle="true"]');
-    expect(handle).not.toBeNull();
-
-    // Drag row 0 (center y=26) down to row 2 (center y=146)
-    handle!.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(draggedRow.dataset.dragging).toBe("true");
-
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
-
-    await waitFor(() => {
-      expect(rows()[2]).toBe(draggedRow);
-    });
-    expect(rows()[0]).toHaveTextContent(/openai/i);
-    expect(rows()[1]).toHaveTextContent(/opencode/i);
-    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
-    expect(within(rows()[2]!).queryByText("Default")).not.toBeInTheDocument();
-    expect(screen.getByText(/moved anthropic to position 3 of 3/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeEnabled();
-
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]![0].routes).toEqual([
-      { provider: "openai", model: "gpt-6.2-sol" },
-      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-      { provider: "anthropic", model: "claude-sonnet-5-5" },
-    ]);
-  });
-
-  it("reorders steps by dragging up to position 1", async () => {
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const thirdRow = initialRows[2]!;
-    const handle = thirdRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-
-    // Row 2 center is y=146; drag up to y=10 (above row 0 midpoint y=26)
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 146 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 10 }));
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 10 }));
-
-    await waitFor(() => {
-      expect(rows()[0]).toBe(thirdRow);
-    });
-    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
-    expect(screen.getByText(/moved opencode go to position 1 of 3/i)).toBeInTheDocument();
-  });
-
-  it("cancels an active drag on Escape without changing order or dirtying the draft", () => {
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const firstRow = initialRows[0]!;
-    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBe("true");
-
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-    expect(rows()[0]).toBe(firstRow);
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
-  });
-
-  it("does not start dragging from interactive controls inside a row", () => {
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const firstRow = initialRows[0]!;
-    const select = within(firstRow).getByRole("combobox", { name: "Model for Anthropic" });
-
-    select.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
-    expect(rows()[0]).toBe(firstRow);
-  });
-
-  it("disables dragging when only one route remains", () => {
-    renderEditor({
-      client: createClient().client,
-      state: {
-        ...ladderState,
-        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
-      },
-    });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const row = initialRows[0]!;
-    const handle = row.querySelector<HTMLElement>('[data-drag-handle="true"]');
-    expect(handle).not.toBeNull();
-    handle!.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 100 }));
-    expect(row.dataset.dragging).toBeUndefined();
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 100 }));
-  });
-
-  it("commits immediately without settle delay under prefers-reduced-motion", () => {
+  it("drops at once with reduced motion", async () => {
     const media = mockMatchMedia(REDUCED_MOTION_QUERY, true);
     try {
-      renderEditor({ client: createClient().client });
-      const initialRows = rows();
-      mockRowRects(initialRows);
-
-      const draggedRow = initialRows[0]!;
-      const handle = draggedRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-      handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-      window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-      window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
-
-      // Synchronous immediate commit with no settle delay
-      expect(rows()[2]).toBe(draggedRow);
-      expect(draggedRow.style.transform).toBe("");
+      await setup();
+      const items = rows();
+      mockRowRects(items);
+      drag(handleOf(items[2]!), 146, 10);
+      expect(items[0]!.style.transition).toBe("none");
+      drop(10);
+      expect(order()).toEqual(["deepseek-v4", "claude-x", "gpt-x"]);
     } finally {
       media.restore();
     }
   });
 
-  it("displaces variable-height sibling rows accurately during drag and settles to the exact slot", () => {
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    // Row 0 = 48px (top 0..48), gap 8, Row 1 = 80px (top 56..136, mid 96), Row 2 = 60px (top 144..204, mid 174)
-    mockRowRects(initialRows, [48, 80, 60], 8);
-
-    const handle = initialRows[0]!.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 24 }));
-    // Move deltaY = +160 => dragCenterY = 24 + 160 = 184 > row 2 midpoint (174) => targetIndex = 2
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 184 }));
-
-    expect(initialRows[0]!.style.transform).toMatch(/^translate3d\(0(px)?, 160px, 0(px)?\)$/);
-    // Displaced siblings shift up by -(row0Height + gap) = -(48 + 8) = -56px
-    expect(initialRows[1]!.style.transform).toMatch(/^translate3d\(0(px)?, -56px, 0(px)?\)$/);
-    expect(initialRows[2]!.style.transform).toMatch(/^translate3d\(0(px)?, -56px, 0(px)?\)$/);
-
-    // On pointerup, dragged row settles to +(80+8) + (60+8) = +156px
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 184 }));
-    expect(initialRows[0]!.style.transform).toMatch(/^translate3d\(0(px)?, 156px, 0(px)?\)$/);
+  it("saves a step that is still moving to its slot", async () => {
+    const { user, client } = await setup();
+    await user.click(button("Remove GPT X"));
+    const items = rows();
+    mockRowRects(items);
+    drag(handleOf(items[0]!), 26, 100);
+    drop(100);
+    button("Save text ladder").click();
+    await screen.findByText("Ladder saved.");
+    expect(client.saveLadder.mock.calls[0]![0].routes).toEqual([DEEPSEEK, CLAUDE]);
   });
 
-  it("flushes a settling drag before saving or removing a step", async () => {
-    const user = userEvent.setup();
-    const { client, save } = createClient();
-    const { unmount } = renderEditor({ client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const firstRow = initialRows[0]!;
-    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
-
-    // Still in settle window: clicking Save ladder immediately flushes the drop and saves the post-drag order
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]![0].routes).toEqual([
-      { provider: "openai", model: "gpt-6.2-sol" },
-      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
-      { provider: "anthropic", model: "claude-sonnet-5-5" },
-    ]);
-    unmount();
-
-    renderEditor({ client: createClient().client });
-    const secondRunRows = rows();
-    mockRowRects(secondRunRows);
-    const dragHandle = secondRunRows[0]!.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-    dragHandle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
-
-    // Removing a step during the settle window flushes the drop first and removes the requested step cleanly
-    await user.click(screen.getByRole("button", { name: "Remove OpenAI" }));
-    expect(rows()).toHaveLength(2);
-    expect(rows()[0]).toHaveTextContent(/opencode/i);
-    expect(rows()[1]).toHaveTextContent(/anthropic/i);
+  it.each([
+    ["Escape", () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))],
+    ["pointercancel", () => window.dispatchEvent(pointerEvent("pointercancel", { clientY: 150 }))],
+    ["a window blur", () => window.dispatchEvent(new Event("blur"))],
+    ["a button released elsewhere", () => window.dispatchEvent(pointerEvent("pointermove", { clientY: 160, buttons: 0 }))],
+  ])("cancels a drag on %s", async (_name, stop) => {
+    await setup();
+    const items = rows();
+    mockRowRects(items);
+    drag(handleOf(items[0]!), 26, 150);
+    expect(items[0]).toHaveAttribute("data-dragging", "true");
+    stop();
+    expect(items[0]).not.toHaveAttribute("data-dragging");
+    drop(150);
+    expect(order()).toEqual(["claude-x", "gpt-x", "deepseek-v4"]);
+    expect(screen.queryByText("Unsaved")).not.toBeInTheDocument();
   });
 
-  it("cancels active drag on pointercancel, window blur, or mouse button release outside viewport", () => {
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const firstRow = initialRows[0]!;
-    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-
-    // pointercancel
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBe("true");
-    window.dispatchEvent(pointerEvent("pointercancel", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-
-    // window blur
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBe("true");
-    window.dispatchEvent(new Event("blur"));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-
-    // mouse moved with primary button no longer held (buttons === 0)
-    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBe("true");
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 160, buttons: 0, pointerType: "mouse" }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-    expect(rows()[0]).toBe(firstRow);
-  });
-
-  it("ignores non-handle touch pointerdowns and clicks on the action button container", () => {
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const firstRow = initialRows[0]!;
-    // Touch on row body (outside drag handle) must not start drag so mobile scroll works
-    firstRow.dispatchEvent(pointerEvent("pointerdown", { clientY: 26, pointerType: "touch" }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150, pointerType: "touch" }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150, pointerType: "touch" }));
-
-    // Pointerdown on action buttons wrapper (e.g. falling through a disabled button) must not start drag
-    const upButton = within(firstRow).getByRole("button", { name: "Move Anthropic up" });
-    const actionsWrapper = upButton.parentElement!;
-    actionsWrapper.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
-  });
-
-  it("uses a compact two-row subgrid on narrow viewports with equal-width model selects and shared tracks on wide containers", () => {
-    renderEditor({ client: createClient().client });
-    const list = screen.getByRole("list", { name: "Fallback routes" });
-    const firstRow = rowFor("anthropic");
-
-    const select = within(firstRow).getByRole("combobox", { name: "Model for Anthropic" });
-    const refresh = within(firstRow).getByRole("button", { name: "Refresh models for Anthropic" });
-    const up = within(firstRow).getByRole("button", { name: "Move Anthropic up" });
-    const down = within(firstRow).getByRole("button", { name: "Move Anthropic down" });
-    const remove = within(firstRow).getByRole("button", { name: "Remove Anthropic" });
-    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
-    const statusRegion = within(firstRow).getByRole("status");
-
-    // Parent <ol> owns the shared column tracks so every row's dropdown has identical width
-    expect(list.parentElement).toHaveClass("@container");
-    expect(list).toHaveClass(
-      "grid",
-      "grid-cols-[minmax(0,1fr)_auto]",
-      "@2xl:grid-cols-[minmax(10.5rem,17.5rem)_minmax(10.5rem,1fr)_auto_auto]",
-      "@3xl:grid-cols-[minmax(13.5rem,17.5rem)_minmax(12rem,1fr)_auto_auto]",
-    );
-    expect(firstRow).toHaveClass("col-span-full", "grid", "grid-cols-subgrid");
-    expect(handle.parentElement).not.toHaveClass("overflow-hidden");
-    const nameBadgeGroup = within(firstRow).getByText("Anthropic").parentElement as HTMLElement;
-    expect(nameBadgeGroup).toHaveClass("overflow-x-clip", "pr-0.5");
-
-    // Step index indicator reflects row position (1, 2, 3)
-    const stepBadges = rows().map((row) => row.querySelector('[data-step-index]')?.textContent);
-    expect(stepBadges).toEqual(["1", "2", "3"]);
-
-    // Model select sits in its own full-width subgrid column (col 1 row 2 on mobile, col 2 row 1 on @2xl)
-    const selectCell = select.closest('[data-no-drag]') as HTMLElement;
-    expect(selectCell).not.toBeNull();
-    expect(selectCell).toHaveClass("col-start-1", "row-start-2", "@2xl:col-start-2", "@2xl:row-start-1");
-    expect(selectCell).not.toContainElement(refresh);
-
-    // Source badge and refresh sit in their own right-aligned subgrid column (col 2 row 2 on mobile, col 3 row 1 on @2xl)
-    const sourceCell = refresh.closest('[data-no-drag]') as HTMLElement;
-    expect(sourceCell).not.toBeNull();
-    expect(sourceCell).toContainElement(refresh);
-    expect(sourceCell).toHaveClass("col-start-2", "row-start-2", "@2xl:col-start-3", "@2xl:row-start-1");
-
-    // Reorder and remove actions sit in col 2 row 1 on mobile and col 4 row 1 on @2xl
-    const headerActions = up.parentElement as HTMLElement;
-    expect(headerActions).toContainElement(down);
-    expect(headerActions).toContainElement(remove);
-    expect(headerActions).not.toContainElement(refresh);
-    expect(headerActions).toHaveClass("col-start-2", "row-start-1", "@2xl:col-start-4", "@2xl:row-start-1");
-
-    // Dense ladder controls avoid 44px mobile min-height bloat
-    for (const control of [select, refresh, up, down, remove, handle]) {
-      expect(control).not.toHaveClass("max-md:min-h-11");
+  it("starts a drag only from the handle", async () => {
+    await setup();
+    const items = rows();
+    mockRowRects(items);
+    for (const target of [items[0]!, within(items[0]!).getByRole("button", { name: /^Text model for step 1/ })]) {
+      drag(target, 26, 150);
+      expect(items[0]).not.toHaveAttribute("data-dragging");
+      drop(150);
     }
-
-    // Status message spans full width and aligns under provider name on @2xl
-    expect(statusRegion).toHaveClass("col-span-full", "@2xl:pl-7");
-    expect(statusRegion).not.toHaveClass("pl-6");
-  });
-
-  it("does not capture pointer or start a row drag when pressing a portaled Select option", async () => {
-    const user = userEvent.setup();
-    renderEditor({ client: createClient().client });
-    const initialRows = rows();
-    mockRowRects(initialRows);
-
-    const firstRow = initialRows[0]!;
-    const setPointerCapture = vi.fn();
-    Object.defineProperty(firstRow, "setPointerCapture", {
-      value: setPointerCapture,
-      configurable: true,
-    });
-
-    await openModelSelect(user, "anthropic");
-    const option = await screen.findByRole("option", { name: /claude-opus-5-5/i });
-
-    option.dispatchEvent(pointerEvent("pointerdown", { clientY: 26, pointerId: 7 }));
-    expect(setPointerCapture).not.toHaveBeenCalled();
-
-    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150, pointerId: 7 }));
-    expect(firstRow.dataset.dragging).toBeUndefined();
-    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150, pointerId: 7 }));
-
-    await user.click(option);
-    await waitFor(() =>
-      expect(within(firstRow).getByRole("combobox", { name: /model for/i })).toHaveAttribute(
-        "data-value",
-        "claude-opus-5-5",
-      ),
-    );
+    expect(order()).toEqual(["claude-x", "gpt-x", "deepseek-v4"]);
   });
 });

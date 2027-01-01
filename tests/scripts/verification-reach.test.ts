@@ -398,12 +398,12 @@ describe("Demo Surfaces that can show a file", () => {
     expect(mounts.sidebarSurfaces).toEqual(["tasks", "insights", "settings", "system"]);
     expect(mounts.sidebarSurfaces).toContain(SIDEBAR_SURFACE);
     expect(requiredFor("src/ui/data/bar-chart.tsx")).toEqual(["insights", "eval"]);
-    expect(requiredFor("src/ui/primitives/label.tsx")).toEqual(["eval", "settings"]);
+    expect(requiredFor("src/ui/primitives/label.tsx")).toEqual(["eval"]);
     expect(requiredFor("src/ui/chat/chat-panel.tsx")).toEqual(["tasks", "chat", "eval"]);
     expect(requiredFor("src/ui/chat/chat-session-list.tsx")).toEqual(["chat"]);
     expect(requiredFor("demo/src/components/ChatRenderers.tsx")).toEqual(["tasks", "chat"]);
     expect(requiredFor("src/ui/shell/app-shell.tsx")).toEqual(["any"]);
-    expect(requiredFor("src/ui/primitives/tooltip.tsx")).toEqual(["settings"]);
+    expect(requiredFor("src/ui/primitives/tooltip.tsx")).toEqual(["any"]);
     expect(requiredFor("src/ui/primitives/slider.tsx")).toEqual([]);
   });
 

@@ -629,7 +629,7 @@ describe("ChatSettingsPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(fetchMock).not.toHaveBeenCalled();
     await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
-    expect(await screen.findByRole("radio", { name: /GPT-4o Transcribe/i })).toBeInTheDocument();
+    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -674,7 +674,7 @@ describe("ChatSettingsPanel", () => {
 
     // Clicking Try again retries the fetch and loads server voice settings once resolved.
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
+    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
     expect(screen.queryByText("Could not load AI settings.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -692,15 +692,15 @@ describe("ChatSettingsPanel", () => {
       />
     ));
 
-    expect(await screen.findByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
+    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const sttSwitch = screen.getByRole("switch", { name: "Speech-to-text" });
     await user.click(sttSwitch);
-    expect(screen.queryByRole("radio", { name: /GPT-4o mini Transcribe/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("openai / gpt-4o-mini-transcribe")).not.toBeInTheDocument();
 
     await user.click(sttSwitch);
-    expect(screen.getByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
+    expect(screen.getByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -723,15 +723,15 @@ describe("ChatSettingsPanel", () => {
         voiceCardProps={{ defaultMode: "provider", persistMode: false }}
       />
     ));
-    await user.click(await screen.findByRole("radio", { name: /A gpt-4o-transcribe/ }));
-    await user.click(screen.getByRole("button", { name: "Save transcription model" }));
+    await user.click(await screen.findByRole("button", { name: /^Speech-to-text model A gpt-4o-mini/ }));
+    await user.click(await screen.findByRole("option", { name: /A gpt-4o-transcribe/ }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/a/ladders", expect.objectContaining({ method: "PUT" })));
 
     setEndpoint("/b");
-    expect(await screen.findByRole("radio", { name: /B gpt-4o-transcribe/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Speech-to-text model B gpt-4o-mini/ })).toBeInTheDocument();
     resolveSave(Response.json(withSavedLadder(labeled("A"), "transcription", [{ provider: "openai", model: "gpt-4o-transcribe" }])));
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(screen.getByRole("radio", { name: /B gpt-4o-transcribe/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Speech-to-text model B gpt-4o-mini/ })).toBeInTheDocument();
     expect(screen.queryByText("Saved ladder")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -748,7 +748,7 @@ describe("ChatSettingsPanel", () => {
       </PelenApiProvider>
     ));
 
-    expect(await screen.findByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
+    expect(await screen.findByText("openai / gpt-4o-mini-transcribe")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/ai/settings",
       expect.objectContaining({ headers: expect.objectContaining({ accept: "application/json" }) }),

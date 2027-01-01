@@ -19,6 +19,18 @@ export function routeKey({ provider, model }: AiRoute): string {
   return `${provider}\0${model}`;
 }
 
+/** Display name of a route's model: its catalog label, or its ID. */
+export function modelName(catalog: readonly AiCapabilityModel[], route: AiRoute): string {
+  const key = routeKey(route);
+  return catalog.find((row) => routeKey(row) === key)?.label ?? route.model;
+}
+
+/** Whether every word of `query` occurs in one of the texts, so "openai mini" finds a model by both. */
+export function matchesQuery(texts: readonly (string | undefined)[], query: string): boolean {
+  const all = texts.map((text) => text?.toLowerCase() ?? "");
+  return query.toLowerCase().split(/\s+/).every((word) => all.some((text) => text.includes(word)));
+}
+
 /** Keeps rows that were already shown in place and appends new ones. */
 export function keepOrder<T extends AiRoute>(previous: readonly string[], rows: readonly T[]): T[] {
   const rank = new Map(previous.map((key, index) => [key, index]));
@@ -76,11 +88,6 @@ export function managedModels(
     add({ provider: route.provider, model: route.model, capabilities: [], source: "saved" });
   }
   return [...rows.values()];
-}
-
-/** Formats every step with its provider and model. */
-export function routesSummary(routes: readonly AiRoute[]): string {
-  return routes.map((route) => `${route.provider}/${route.model}`).join(" → ");
 }
 
 /**
