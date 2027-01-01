@@ -260,7 +260,7 @@ describe("aiSettings errors", () => {
   it("never discover models for another site", async () => {
     const service = spyService();
     const router = createPelenRouter({ aiSettings: createAiSettingsTrpcRouter({ service }) });
-    const handler = createPelenFetchHandler({ router, createContext: () => alice, csrf: {} });
+    const handler = createPelenFetchHandler({ router, createContext: () => ({ ...alice }), csrf: {} });
     const headers = { origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "application/json" };
     const input = JSON.stringify({ ...query, refresh: true });
     const url = "http://app.local/api/trpc/aiSettings.models";
