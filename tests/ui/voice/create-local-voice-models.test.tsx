@@ -59,6 +59,8 @@ describe("voice.localModels", () => {
     const engine = fakeEngine();
     const voice = voiceWith({ store }, engine);
     expect(engine.detectRuntime).not.toHaveBeenCalled();
+    // Not "unsupported": nobody knows yet.
+    expect(voice.localModels.checkingRuntime()).toBe(true);
     expect(voice.localModels.status(parakeet.id)).toBeUndefined();
 
     const first = voice.localModels.refresh();

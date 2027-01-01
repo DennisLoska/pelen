@@ -48,7 +48,7 @@ export interface LocalVoiceModelsOptions {
 export interface LocalVoiceModelsController {
   /** Models that users can download. */
   readonly models: readonly LocalVoiceModel[];
-  /** `true` while the browser is checked for WebGPU and WASM. {@link VoiceController.localRuntime} has the result. */
+  /** `true` until the browser was checked for WebGPU and WASM. {@link VoiceController.localRuntime} has the result. */
   checkingRuntime: Accessor<boolean>;
   /** Cached files of one model, or `undefined` before the first {@link LocalVoiceModelsController.refresh}. */
   status(modelId: string): LocalModelStatus | undefined;
@@ -90,20 +90,23 @@ export function createLocalVoiceModels(
   // Created on first use, because servers have no cache.
   const store = (): LocalModelStore => options.store ?? (defaultStore ??= createDefaultModelStore());
 
-  const [checkingRuntime, setCheckingRuntime] = createSignal(false);
+  const [runtimeFailed, setRuntimeFailed] = createSignal(false);
   const [statuses, setStatuses] = createSignal<Readonly<Record<string, LocalModelStatus>>>({});
   const [downloads, setDownloads] = createSignal<Readonly<Record<string, LocalModelDownloadProgress>>>({});
   const [error, setError] = createSignal<string | null>(null);
   const aborts = new Map<string, AbortController>();
   let disposed = false;
+  let runtimeRunning = false;
   let statusRun = 0;
 
   const checkRuntime = async (): Promise<void> => {
-    if (host.runtimeKnown() || checkingRuntime()) return;
-    setCheckingRuntime(true);
+    if (host.runtimeKnown() || runtimeRunning) return;
+    runtimeRunning = true;
+    setRuntimeFailed(false);
     // Without a result, the runtime counts as unsupported.
-    await host.checkRuntime().catch(() => undefined);
-    if (!disposed) setCheckingRuntime(false);
+    const failed = await host.checkRuntime().then(() => false, () => true);
+    runtimeRunning = false;
+    if (!disposed) setRuntimeFailed(failed);
   };
 
   const checkCaches = async (): Promise<void> => {
@@ -194,7 +197,7 @@ export function createLocalVoiceModels(
 
   return {
     models,
-    checkingRuntime,
+    checkingRuntime: () => !host.runtimeKnown() && !runtimeFailed(),
     status: (modelId) => statuses()[modelId],
     progress: (modelId) => downloads()[modelId],
     error,
