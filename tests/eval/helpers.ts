@@ -15,7 +15,16 @@ import {
   type EvalStartRunRequest,
   type EvalTargetOutput,
 } from "../../src/eval/index.js";
-import type { EvalEngine, EvalJudgeRouter } from "../../src/eval/server/index.js";
+import {
+  createEvalWorkspaces,
+  createFunctionTarget,
+  memoryEvalStore,
+  type CreateEvalWorkspacesOptions,
+  type EvalEngine,
+  type EvalJudgeRouter,
+  type EvalStore,
+  type EvalWorkspaces,
+} from "../../src/eval/server/index.js";
 import type { EvalScorerContext } from "../../src/eval/server/scorers/types.js";
 
 const NOW = "2026-12-07T12:00:00.000Z";
@@ -274,4 +283,48 @@ export function requestTo(handler: (req: Request) => Promise<Response>) {
     }
     return handler(new Request(`http://local/api/eval${path}`, rest));
   };
+}
+
+/** Principal used by the Eval Workspace tests. */
+export interface TestUser {
+  userId: string;
+}
+
+export const ALICE: TestUser = { userId: "alice" };
+export const BOB: TestUser = { userId: "bob" };
+
+/**
+ * Eval Workspaces per `userId` over in-memory stores. The `held` target runs until its run is aborted,
+ * the `echo` target answers at once.
+ */
+export function makeWorkspaces(
+  overrides: Partial<CreateEvalWorkspacesOptions<TestUser>> = {},
+): { workspaces: EvalWorkspaces<TestUser>; opened: string[] } {
+  const stores = new Map<string, EvalStore>();
+  const opened: string[] = [];
+  const workspaces = createEvalWorkspaces<TestUser>({
+    scopeOf: (user) => user.userId,
+    store: (scope) => {
+      opened.push(scope);
+      const store = stores.get(scope) ?? memoryEvalStore();
+      stores.set(scope, store);
+      return store;
+    },
+    targets: [
+      createFunctionTarget({ id: "echo", name: "Echo", execute: ({ input }) => ({ text: input.prompt ?? "" }) }),
+      createFunctionTarget({ id: "held", name: "Held", execute: (_case, ctx) => hangUntilAborted(ctx.signal) }),
+    ],
+    ...overrides,
+  });
+  return { workspaces, opened };
+}
+
+/** A dataset with one case, a finished run and a run that stays active until it is aborted. */
+export async function seedRuns(engine: EvalEngine) {
+  const dataset = await engine.createDataset({ name: "Private" });
+  const [item] = await engine.upsertCases(dataset.id, [{ input: { prompt: "secret prompt" } }]);
+  const scorer = await engine.saveScorer(makeSpec("latency_budget", { id: "mine", config: { maxLatencyMs: 9_000 } }));
+  const done = await runToCompletion(engine, { datasetId: dataset.id, targetId: "echo" });
+  const active = await engine.startRun({ datasetId: dataset.id, targetId: "held" });
+  return { datasetId: dataset.id, caseId: item!.id, scorerId: scorer.id, doneId: done.run.id, activeId: active.id };
 }

@@ -128,9 +128,18 @@ export {
 } from "./engine.js";
 
 export {
+  createEvalWorkspaces,
+  type CreateEvalWorkspacesOptions,
+  type EvalWorkspaces,
+} from "./workspaces.js";
+
+export type { EvalEngineSource } from "./engine-source.js";
+
+export {
   createEvalSSEHandler,
   type CreateEvalSSEHandlerOptions,
   type EvalAuthorizeFn,
+  type EvalEngineForRequest,
   type EvalSSEHandler,
 } from "./sse.js";
 

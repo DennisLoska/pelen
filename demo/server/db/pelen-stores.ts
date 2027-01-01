@@ -381,11 +381,12 @@ function matchesCase(item: EvalCase, filter: EvalCaseListFilter, search: string 
 
 // Keep complete SDK records as JSON, with relational keys for indexed lookups, upserts and cascades.
 // The Eval Engine manages dataset revisions, case counts and baseline selection via saveDataset.
+/** Eval data of one scope: every statement filters by it, and every key starts with it. */
 export function createSqliteEvalStore(
   db: SqliteDatabase,
-  options: { redactor?: Redactor } = {},
+  options: { scope: string; redactor?: Redactor },
 ): EvalStore {
-  const redactor = options.redactor;
+  const { scope, redactor } = options;
   type JsonRow = { data: string };
   function get<T>(sql: string, ...args: SqlValue[]): T | null {
     const row = db.prepare<JsonRow>(sql).get(...args);
@@ -401,25 +402,26 @@ export function createSqliteEvalStore(
     return JSON.parse(data) as T;
   }
   const getCase = (datasetId: string, id: string) =>
-    get<EvalCase>("SELECT data FROM eval_cases WHERE datasetId=? AND id=?", datasetId, id);
+    get<EvalCase>("SELECT data FROM eval_cases WHERE scope=? AND datasetId=? AND id=?", scope, datasetId, id);
 
   return {
     async listDatasets() {
-      return list<EvalDataset>("SELECT data FROM eval_datasets ORDER BY rowid");
+      return list<EvalDataset>("SELECT data FROM eval_datasets WHERE scope=? ORDER BY rowid", scope);
     },
     async getDataset(id) {
-      return get<EvalDataset>("SELECT data FROM eval_datasets WHERE id=?", id);
+      return get<EvalDataset>("SELECT data FROM eval_datasets WHERE scope=? AND id=?", scope, id);
     },
     async saveDataset(dataset) {
       return save(
-        `INSERT INTO eval_datasets (id,data) VALUES (?,?)
-        ON CONFLICT(id) DO UPDATE SET data=excluded.data`,
+        `INSERT INTO eval_datasets (scope,id,data) VALUES (?,?,?)
+        ON CONFLICT(scope,id) DO UPDATE SET data=excluded.data`,
         dataset,
+        scope,
         dataset.id,
       );
     },
     async deleteDataset(id) {
-      db.prepare("DELETE FROM eval_datasets WHERE id=?").run(id);
+      db.prepare("DELETE FROM eval_datasets WHERE scope=? AND id=?").run(scope, id);
     },
 
     async listCases(datasetId, filter = {}) {
@@ -429,8 +431,9 @@ export function createSqliteEvalStore(
       if (limit <= 0 || filter.caseIds?.length === 0) return result;
       const search = filter.search?.trim().toLowerCase();
       const byId = filter.caseIds ? "AND id IN (SELECT value FROM json_each(?))" : "";
-      const args: SqlValue[] = filter.caseIds ? [datasetId, JSON.stringify(filter.caseIds)] : [datasetId];
-      const stmt = db.prepare<JsonRow>(`SELECT data FROM eval_cases WHERE datasetId=? ${byId} ORDER BY rowid`);
+      const args: SqlValue[] = [scope, datasetId];
+      if (filter.caseIds) args.push(JSON.stringify(filter.caseIds));
+      const stmt = db.prepare<JsonRow>(`SELECT data FROM eval_cases WHERE scope=? AND datasetId=? ${byId} ORDER BY rowid`);
       for (const row of stmt.iterate(...args)) {
         const item = JSON.parse(row.data) as EvalCase;
         if (matchesCase(item, filter, search)) result.push(item);
@@ -451,7 +454,8 @@ export function createSqliteEvalStore(
           let prior: EvalCase | null = null;
           if (safeDraftExternalId !== undefined) {
             prior = get<EvalCase>(
-              "SELECT data FROM eval_cases WHERE datasetId=? AND externalId=?",
+              "SELECT data FROM eval_cases WHERE scope=? AND datasetId=? AND externalId=?",
+              scope,
               datasetId,
               safeDraftExternalId,
             );
@@ -466,9 +470,10 @@ export function createSqliteEvalStore(
             updatedAt: now,
           };
           const saved = save(
-            `INSERT INTO eval_cases (datasetId,id,externalId,data) VALUES (?,?,?,?)
-            ON CONFLICT(datasetId,id) DO UPDATE SET externalId=excluded.externalId, data=excluded.data`,
+            `INSERT INTO eval_cases (scope,datasetId,id,externalId,data) VALUES (?,?,?,?,?)
+            ON CONFLICT(scope,datasetId,id) DO UPDATE SET externalId=excluded.externalId, data=excluded.data`,
             item,
+            scope,
             datasetId,
             item.id,
             item.externalId ?? null,
@@ -479,40 +484,42 @@ export function createSqliteEvalStore(
       });
     },
     async deleteCase(datasetId, id) {
-      db.prepare("DELETE FROM eval_cases WHERE datasetId=? AND id=?").run(datasetId, id);
+      db.prepare("DELETE FROM eval_cases WHERE scope=? AND datasetId=? AND id=?").run(scope, datasetId, id);
     },
 
     async listScorers() {
-      return list<EvalScorerSpec>("SELECT data FROM eval_scorers ORDER BY rowid");
+      return list<EvalScorerSpec>("SELECT data FROM eval_scorers WHERE scope=? ORDER BY rowid", scope);
     },
     async getScorer(id) {
-      return get<EvalScorerSpec>("SELECT data FROM eval_scorers WHERE id=?", id);
+      return get<EvalScorerSpec>("SELECT data FROM eval_scorers WHERE scope=? AND id=?", scope, id);
     },
     async saveScorer(scorer) {
       return save(
-        `INSERT INTO eval_scorers (id,data) VALUES (?,?)
-        ON CONFLICT(id) DO UPDATE SET data=excluded.data`,
+        `INSERT INTO eval_scorers (scope,id,data) VALUES (?,?,?)
+        ON CONFLICT(scope,id) DO UPDATE SET data=excluded.data`,
         scorer,
+        scope,
         scorer.id,
       );
     },
     async deleteScorer(id) {
-      db.prepare("DELETE FROM eval_scorers WHERE id=?").run(id);
+      db.prepare("DELETE FROM eval_scorers WHERE scope=? AND id=?").run(scope, id);
     },
 
     async listRuns(datasetId) {
       return datasetId === undefined
-        ? list<EvalRun>("SELECT data FROM eval_runs ORDER BY rowid")
-        : list<EvalRun>("SELECT data FROM eval_runs WHERE datasetId=? ORDER BY rowid", datasetId);
+        ? list<EvalRun>("SELECT data FROM eval_runs WHERE scope=? ORDER BY rowid", scope)
+        : list<EvalRun>("SELECT data FROM eval_runs WHERE scope=? AND datasetId=? ORDER BY rowid", scope, datasetId);
     },
     async getRun(id) {
-      return get<EvalRun>("SELECT data FROM eval_runs WHERE id=?", id);
+      return get<EvalRun>("SELECT data FROM eval_runs WHERE scope=? AND id=?", scope, id);
     },
     async saveRun(run) {
       return save(
-        `INSERT INTO eval_runs (id,datasetId,data) VALUES (?,?,?)
-        ON CONFLICT(id) DO UPDATE SET datasetId=excluded.datasetId, data=excluded.data`,
+        `INSERT INTO eval_runs (scope,id,datasetId,data) VALUES (?,?,?,?)
+        ON CONFLICT(scope,id) DO UPDATE SET datasetId=excluded.datasetId, data=excluded.data`,
         run,
+        scope,
         run.id,
         run.datasetId,
       );
@@ -520,30 +527,33 @@ export function createSqliteEvalStore(
     async deleteRun(id) {
       db.transaction(() => {
         db.prepare(`UPDATE eval_datasets SET data=json_set(data,'$.baselineRunId',NULL)
-          WHERE id=(SELECT datasetId FROM eval_runs WHERE id=?) AND data ->> 'baselineRunId'=?`).run(id, id);
-        db.prepare("DELETE FROM eval_runs WHERE id=?").run(id);
+          WHERE scope=? AND id=(SELECT datasetId FROM eval_runs WHERE scope=? AND id=?)
+          AND data ->> 'baselineRunId'=?`).run(scope, scope, id, id);
+        db.prepare("DELETE FROM eval_runs WHERE scope=? AND id=?").run(scope, id);
       });
     },
     async listCaseResults(runId) {
-      return list<EvalCaseResult>("SELECT data FROM eval_case_results WHERE runId=? ORDER BY rowid", runId);
+      return list<EvalCaseResult>("SELECT data FROM eval_case_results WHERE scope=? AND runId=? ORDER BY rowid", scope, runId);
     },
     async saveCaseResult(result) {
       return save(
-        `INSERT INTO eval_case_results (runId,caseId,data) VALUES (?,?,?)
-        ON CONFLICT(runId,caseId) DO UPDATE SET data=excluded.data`,
+        `INSERT INTO eval_case_results (scope,runId,caseId,data) VALUES (?,?,?,?)
+        ON CONFLICT(scope,runId,caseId) DO UPDATE SET data=excluded.data`,
         result,
+        scope,
         result.runId,
         result.caseId,
       );
     },
     async listHumanReviews(runId) {
-      return list<EvalHumanReview>("SELECT data FROM eval_human_reviews WHERE runId=? ORDER BY rowid", runId);
+      return list<EvalHumanReview>("SELECT data FROM eval_human_reviews WHERE scope=? AND runId=? ORDER BY rowid", scope, runId);
     },
     async saveHumanReview(review) {
       return save(
-        `INSERT INTO eval_human_reviews (runId,caseId,reviewerId,data) VALUES (?,?,?,?)
-        ON CONFLICT(runId,caseId,reviewerId) DO UPDATE SET data=excluded.data`,
+        `INSERT INTO eval_human_reviews (scope,runId,caseId,reviewerId,data) VALUES (?,?,?,?,?)
+        ON CONFLICT(scope,runId,caseId,reviewerId) DO UPDATE SET data=excluded.data`,
         review,
+        scope,
         review.runId,
         review.caseId,
         review.reviewerId,

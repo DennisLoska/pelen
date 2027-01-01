@@ -784,7 +784,10 @@ export interface EvalHumanReview {
 export interface EvalHumanReviewInput {
   /** Identifier of the reviewed Eval Case. */
   caseId: string;
-  /** Identifier of the reviewer; the Eval Engine records `"anonymous"` when it is absent or blank. */
+  /**
+   * Identifier of the reviewer; the Eval Engine records `"anonymous"` when it is absent or blank. A server with Eval
+   * Workspaces ignores it and records the principal.
+   */
   reviewerId?: string;
   /** Review verdict. */
   verdict: EvalHumanVerdict;

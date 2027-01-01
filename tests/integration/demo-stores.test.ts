@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { EvalStore } from "@pelen/kit/eval/server";
 import { createAiSettingsService } from "@pelen/kit/chat/server";
 import { createLocalDemoProvider } from "../../demo/server/ai/local-provider.ts";
 import { buildRouter } from "../../demo/server/ai/router.ts";
@@ -10,6 +11,7 @@ import { openDatabase } from "../../demo/server/db/database.ts";
 import {
   createSqliteAiSettingsStore, createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteEvalStore, createSqliteUsageLedger,
 } from "../../demo/server/db/pelen-stores.ts";
+import type { SqliteDatabase } from "../../demo/server/db/sqlite.ts";
 import { createTodoRepo } from "../../demo/server/db/todo-repo.ts";
 import { createRedactor } from "../../demo/server/security/redact.ts";
 
@@ -99,13 +101,65 @@ describe("kit store seams", () => {
   it("upserts eval cases by external id", async () => {
     const at = new Date(0).toISOString();
     await session(async (db) => {
-      const store = createSqliteEvalStore(db);
+      const store = createSqliteEvalStore(db, { scope: "local" });
       await store.saveDataset({ id: "d", name: "Set", revision: 1, createdAt: at, updatedAt: at });
       await store.upsertCases("d", [{ externalId: "e", input: { prompt: "one" } }]);
       await store.upsertCases("d", [{ externalId: "e", input: { prompt: "two" } }]);
     });
-    const cases = await session((db) => createSqliteEvalStore(db).listCases("d"));
+    const cases = await session((db) => createSqliteEvalStore(db, { scope: "local" }).listCases("d"));
     expect(cases.map((item) => item.input.prompt)).toEqual(["two"]);
+  });
+
+  it("keeps equal eval ids of two scopes apart across a reopen", async () => {
+    const at = new Date(0).toISOString();
+    const scopes = ["alice", "bob"];
+    const stores = (db: SqliteDatabase) => scopes.map((scope) => createSqliteEvalStore(db, { scope }));
+    await session(async (db) => {
+      for (const [i, store] of stores(db).entries()) {
+        const name = scopes[i]!;
+        await store.saveDataset({ id: "d", name, revision: 1, baselineRunId: "r", createdAt: at, updatedAt: at });
+        await store.upsertCases("d", [{ id: "c", externalId: "e", input: { prompt: name } }]);
+        await store.saveScorer({ id: "s", name, kind: "exact_match", weight: 1, threshold: 1, hardFail: false, enabled: true, config: {} });
+        await store.saveRun({
+          id: "r", datasetId: "d", datasetRevision: 1, targetId: "t", scorerIds: [], status: "completed", label: name,
+          config: { concurrency: 1, passThreshold: 1, caseTimeoutMs: 1_000 }, createdAt: at,
+        });
+        await store.saveCaseResult({
+          runId: "r", caseId: "c", status: "passed", score: i, hardFailed: false, scorerResults: [], latencyMs: 1, completedAt: at,
+        });
+        await store.saveHumanReview({ id: name, runId: "r", caseId: "c", reviewerId: "x", verdict: "pass", createdAt: at });
+      }
+    });
+    const read = async (store: EvalStore) => ({
+      datasets: (await store.listDatasets()).map((item) => item.name),
+      dataset: (await store.getDataset("d"))?.name,
+      baseline: (await store.getDataset("d"))?.baselineRunId,
+      cases: (await store.listCases("d", { caseIds: ["c"] })).map((item) => item.input.prompt),
+      case: (await store.getCase("d", "c"))?.input.prompt,
+      scorers: (await store.listScorers()).map((item) => item.name),
+      scorer: (await store.getScorer("s"))?.name,
+      runs: [...(await store.listRuns()), ...(await store.listRuns("d"))].map((item) => item.label),
+      run: (await store.getRun("r"))?.label,
+      results: (await store.listCaseResults("r")).map((item) => item.score),
+      reviews: (await store.listHumanReviews("r")).map((item) => item.id),
+    });
+    await session(async (db) => {
+      const [alice, bob] = stores(db) as [EvalStore, EvalStore];
+      const before = await read(bob);
+      expect(before).toEqual({
+        datasets: ["bob"], dataset: "bob", baseline: "r", cases: ["bob"], case: "bob", scorers: ["bob"], scorer: "bob",
+        runs: ["bob", "bob"], run: "bob", results: [1], reviews: ["bob"],
+      });
+      await alice.deleteRun("r");
+      await alice.deleteCase("d", "c");
+      await alice.deleteScorer("s");
+      expect(await read(alice)).toEqual({
+        datasets: ["alice"], dataset: "alice", baseline: null, cases: [], case: undefined, scorers: [], scorer: undefined,
+        runs: [], run: undefined, results: [], reviews: [],
+      });
+      await alice.deleteDataset("d");
+      expect(await read(bob)).toEqual(before);
+    });
   });
 
   it("keeps Disabled Models per principal across a reopen", async () => {

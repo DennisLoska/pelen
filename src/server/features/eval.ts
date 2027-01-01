@@ -3,7 +3,7 @@
  *
  * @module
  */
-import type { EvalEngine } from "../../eval/server/engine.js";
+import { evalEngineLookup, type EvalEngineSource } from "../../eval/server/engine-source.js";
 import { createEvalHandler } from "../../eval/server/http.js";
 import { JSON_ONLY, MOUNT, type InternalFeature } from "../internal.js";
 import type { PelenFeature } from "../types.js";
@@ -30,7 +30,10 @@ function evalContentTypes(method: string, rest: string): readonly string[] | und
 }
 
 /**
- * Options for {@link evalFeature}.
+ * Options for {@link evalFeature}: one shared `engine` (from `createEvalEngine`), or `workspaces` (from
+ * `createEvalWorkspaces`) that give each principal their own data. Both come from `@pelen/kit/eval/server`.
+ *
+ * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  *
  * @example
  * ```ts
@@ -40,16 +43,14 @@ function evalContentTypes(method: string, rest: string): readonly string[] | und
  * const options: EvalFeatureOptions = { engine: createEvalEngine(), maxBodyBytes: 4_194_304 };
  * ```
  */
-export interface EvalFeatureOptions {
-  /** The Eval Engine (from `createEvalEngine` in `@pelen/kit/eval/server`) serving every eval route. */
-  engine: EvalEngine;
+export type EvalFeatureOptions<Ctx = undefined> = EvalEngineSource<Ctx> & {
   /**
    * Declared and streamed request body cap for eval POST/PUT bodies, in bytes (a positive integer);
    * larger bodies get 413.
    * @default 2_097_152
    */
   maxBodyBytes?: number;
-}
+};
 
 /**
  * Creates the evaluation Pelen Feature for the `eval` slot of `createPelenServer`. It mounts
@@ -66,10 +67,11 @@ export interface EvalFeatureOptions {
  * `/eval/*` and answers 404. Use ids without separators (`judge-v1`).
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
- * @param options - The Eval Engine and body cap.
+ * @param options - The Eval Engine or Eval Workspaces, and the body cap.
  * @returns A Pelen Feature for `createPelenServer({ eval })`.
- * @remarks Throws a `TypeError` if `engine` is null or not an object, or if
- * `maxBodyBytes` is not a positive safe integer.
+ * @remarks With `workspaces`, the principal from `authorize` selects the workspace of each request. Throws a
+ * `TypeError` unless exactly one of `engine` and `workspaces` is given, or if `maxBodyBytes` is not a positive
+ * safe integer.
  *
  * @example
  * ```ts
@@ -79,11 +81,8 @@ export interface EvalFeatureOptions {
  * export const server = createPelenServer({ eval: evalFeature({ engine: createEvalEngine() }) });
  * ```
  */
-export function evalFeature<Ctx = undefined>(options: EvalFeatureOptions): PelenFeature<"eval", Ctx> {
-  const engine = (options as Partial<EvalFeatureOptions> | undefined)?.engine;
-  if (typeof engine !== "object" || engine === null) {
-    throw new TypeError("evalFeature({ engine }) requires an Eval Engine created by createEvalEngine().");
-  }
+export function evalFeature<Ctx = undefined>(options: EvalFeatureOptions<Ctx>): PelenFeature<"eval", Ctx> {
+  const engineFor = evalEngineLookup<Ctx>(options, "evalFeature()");
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_EVAL_MAX_BODY_BYTES;
   if (typeof maxBodyBytes !== "number" || !Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
     throw new TypeError("evalFeature: maxBodyBytes must be a positive integer.");
@@ -94,7 +93,7 @@ export function evalFeature<Ctx = undefined>(options: EvalFeatureOptions): Pelen
     [MOUNT]: (env) => {
       // No inner `authorize`: the Pelen Server has already authorized every request it dispatches.
       const handler = createEvalHandler({
-        engine,
+        engine: (req) => engineFor(env.ctxOf(req) as Ctx),
         basePath: `${env.basePath}/eval`,
         maxBodyBytes,
         heartbeatMs: env.heartbeatMs,

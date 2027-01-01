@@ -354,6 +354,20 @@ export interface EvalEngine {
   getConcordance(runId: string): Promise<EvalConcordanceMetrics>;
 }
 
+/** What {@link createEvalWorkspaces} needs to know about an engine beyond its public API. */
+export interface EvalEngineControls {
+  /** Runs that count against `maxActiveRuns`, including those still starting. */
+  activeRuns(): number;
+  /** Whether a run is starting, executing, or still writing after it was cancelled. */
+  busy(): boolean;
+}
+
+const engineControls = new WeakMap<EvalEngine, EvalEngineControls>();
+
+export function evalEngineControls(engine: EvalEngine): EvalEngineControls {
+  return engineControls.get(engine)!;
+}
+
 /**
  * Creates an Eval Engine that versions datasets, runs Eval Targets with bounded concurrency and scores every case deterministic-first.
  *
@@ -412,6 +426,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
   });
   const datasetQueues = new Map<string, Promise<unknown>>();
   let pendingStarts = 0;
+  let executing = 0;
 
   function serializeDatasetMutation<T>(datasetId: string, fn: () => Promise<T>): Promise<T> {
     const prev = datasetQueues.get(datasetId) ?? Promise.resolve();
@@ -544,7 +559,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
     await active.executionPromise?.catch(() => {});
   }
 
-  return {
+  const engine: EvalEngine = {
     async listDatasets(): Promise<EvalDataset[]> {
       return store.listDatasets();
     },
@@ -996,6 +1011,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
         });
 
         // Kick off bounded concurrent execution asynchronously.
+        executing += 1;
         active.executionPromise = executeEvalRun(
           {
             store,
@@ -1013,7 +1029,9 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
           active,
           target,
           cases,
-        );
+        ).finally(() => {
+          executing -= 1;
+        });
 
         return structuredClone(persistedRun);
       } finally {
@@ -1194,4 +1212,9 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
       return computeConcordance(results, reviews);
     },
   };
+  engineControls.set(engine, {
+    activeRuns: () => activeRuns.size + pendingStarts,
+    busy: () => pendingStarts > 0 || executing > 0,
+  });
+  return engine;
 }

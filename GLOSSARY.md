@@ -965,6 +965,12 @@ A database-agnostic persistence boundary (`EvalStore`, with `memoryEvalStore` an
 
 _Considered_: Eval repository, eval database, storage backend.
 
+### Eval Workspace
+
+The Eval Engine and Eval Store of one scope, for example one user or team. `createEvalWorkspaces` opens it on demand and selects it by the principal of each request, so records of another scope answer `not_found`.
+
+_Considered_: Eval tenant, eval namespace, per-user engine.
+
 ### Eval Copilot
 
 A reusable `@pelen/kit/ai` `AgentDefinition` (`createEvalCopilotAgent`) and `DefinedTool` set (`createEvalCopilotTools`) enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.

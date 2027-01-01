@@ -4,7 +4,7 @@ import { loadDatasetDir, loadScorerDir } from "@pelen/kit/eval/fs";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
-  createEvalEngine,
+  createEvalWorkspaces,
   createFunctionTarget,
   createRecordMapperAdapter,
   type EvalDatasetSeed,
@@ -16,6 +16,7 @@ import { zodStructuredSchema } from "@pelen/kit/rpc";
 import { MagicCaptureResponseSchema, TodoSchema, type Todo } from "../../shared/types.ts";
 import { magicCaptureTodos, type ActionDeps } from "../ai/actions.ts";
 import { inputGuardrails } from "../ai/agent.ts";
+import { LOCAL_SCOPE } from "../db/database.ts";
 import { createSqliteEvalStore } from "../db/pelen-stores.ts";
 import type { SqliteDatabase } from "../db/sqlite.ts";
 import type { TodoRepo } from "../db/todo-repo.ts";
@@ -57,7 +58,6 @@ type EvalDeps = ActionDeps & { db: SqliteDatabase; defaultJudgeRoute: Route; red
 
 export async function createPelenlothEval(deps: EvalDeps) {
   const { db, router, todoRepo, prompts, defaultJudgeRoute, redactor } = deps;
-  const store = createSqliteEvalStore(db, { redactor });
   const scorerRegistry = await createPelenlothScorerRegistry(router);
 
   const targets = [
@@ -135,21 +135,21 @@ export async function createPelenlothEval(deps: EvalDeps) {
       },
     }),
   ];
-  const engine = createEvalEngine({ store, router, scorerRegistry, targets, adapters });
-  const copilotAgent = createEvalCopilotAgent({ engine, allowPersist: true });
-  let seeding: Promise<void> | undefined;
-  return {
-    engine,
-    store,
-    copilotAgent,
+  // The demo has one user. An app with accounts returns the user id here instead.
+  const workspaces = createEvalWorkspaces({
+    scopeOf: () => LOCAL_SCOPE,
+    store: (scope) => createSqliteEvalStore(db, { scope, redactor }),
+    seed: (engine) => seedEvalWorkspace(engine, defaultJudgeRoute),
+    router,
+    scorerRegistry,
     targets,
     adapters,
-    scorerRegistry,
-    seedEvalWorkspace: () =>
-      (seeding ??= seedEvalWorkspace(engine, defaultJudgeRoute).finally(() => {
-        seeding = undefined;
-      })),
-    ingestTodosIntoDataset: (datasetId?: string) => ingestTodosIntoDataset(engine, todoRepo, datasetId),
+  });
+  return {
+    workspaces,
+    copilotAgent: createEvalCopilotAgent({ workspaces, allowPersist: true }),
+    ingestTodosIntoDataset: (datasetId?: string) =>
+      ingestTodosIntoDataset(workspaces.for(undefined), todoRepo, datasetId),
   };
 }
 

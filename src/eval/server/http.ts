@@ -8,7 +8,9 @@ import {
   createEvalRunSSEResponse,
   evalErrorResponse,
   evalJsonErrorResponse,
+  resolveEvalEngine,
   type EvalAuthorizeFn,
+  type EvalEngineForRequest,
 } from "./sse.js";
 import type { EvalCaseListFilter } from "./stores/types.js";
 import {
@@ -36,8 +38,8 @@ export type EvalHandler = (req: Request) => Promise<Response>;
  * Options for {@link createEvalHandler}.
  */
 export interface CreateEvalHandlerOptions {
-  /** Eval Engine that serves every request. */
-  engine: EvalEngine;
+  /** Eval Engine that serves every request, or a function that returns the one for a request. */
+  engine: EvalEngine | EvalEngineForRequest;
   /**
    * URL path prefix the routes are mounted under; `""` or `"/"` mounts them at the root.
    *
@@ -264,7 +266,6 @@ function parseCaseFilter(searchParams: URLSearchParams): EvalCaseListFilter | un
  * ```
  */
 export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandler {
-  const { engine } = options;
   const originGuard = createStandaloneOriginGuard(options.csrf);
   const basePath = normalizeBasePath(options.basePath).split("/").slice(1).map(decodePrefixSegment);
   const maxBodyBytes =
@@ -309,6 +310,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         .map(decodeSegment);
 
       const method = req.method.toUpperCase();
+      const engine = await resolveEvalEngine(options.engine, req);
 
       // /datasets
       if (segments.length === 1 && segments[0] === "datasets") {

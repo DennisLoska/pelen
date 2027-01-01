@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import type { EvalEvent, EvalRunDetail } from "../../../eval/index.js";
-import { EvalEngineError, type EvalEngine } from "../../../eval/server/index.js";
+import { EvalEngineError, type EvalEngine, type EvalEngineSource } from "../../../eval/server/index.js";
+import { evalEngineLookup } from "../../../eval/server/engine-source.js";
 import {
   EvalCompareRunsInputSchema,
   EvalDatasetIdInputSchema,
@@ -21,7 +22,12 @@ import {
   EvalUpdateDatasetInputSchema,
   EvalUpsertCasesInputSchema,
 } from "../../eval-schemas.js";
-import { createPelenTrpc, type PelenTrpcContext, type PelenTrpcInstance } from "../trpc.js";
+import {
+  createPelenTrpc,
+  resolveServiceContext,
+  type PelenTrpcContext,
+  type PelenTrpcInstance,
+} from "../trpc.js";
 
 /** Procedure name passed to {@link CreateEvalTrpcRouterOptions} `authorize`. */
 export type EvalTrpcAction =
@@ -56,15 +62,14 @@ export type EvalTrpcAction =
   | "getConcordance";
 
 /**
- * Options for {@link createEvalTrpcRouter}.
+ * Options for {@link createEvalTrpcRouter}: one shared `engine`, or `workspaces` that give each principal their own
+ * data.
  *
- * @typeParam Ctx - Request context type.
+ * @typeParam Ctx - Request context type, which is also the principal passed to `workspaces`.
  */
-export interface CreateEvalTrpcRouterOptions<
+export type CreateEvalTrpcRouterOptions<
   Ctx extends object | undefined = Record<string, unknown>,
-> {
-  /** Eval Engine serving the procedures. */
-  engine: EvalEngine;
+> = EvalEngineSource<Ctx> & {
   /**
    * Shared root instance from {@link createPelenTrpc}.
    * @default undefined — a new instance is created.
@@ -79,7 +84,7 @@ export interface CreateEvalTrpcRouterOptions<
     ctx: PelenTrpcContext<Ctx>,
     action: EvalTrpcAction,
   ) => void | boolean | Promise<void | boolean>;
-}
+};
 
 function mapEvalError(err: unknown): TRPCError {
   if (err instanceof TRPCError) {
@@ -170,7 +175,7 @@ function synthesizeCompletedEvents(detail: EvalRunDetail): EvalEvent[] {
 }
 
 /**
- * Creates an Eval RPC Router backed by an Eval Engine.
+ * Creates an Eval RPC Router backed by an Eval Engine or by Eval Workspaces.
  *
  * It exposes dataset, case, scorer, target, run, review and comparison procedures (see
  * {@link EvalTrpcAction}) and a streamed `stream({ runId })` query yielding the run's Eval
@@ -180,9 +185,10 @@ function synthesizeCompletedEvents(detail: EvalRunDetail): EvalEvent[] {
  * yields one `run_error` with code `stream_unavailable`.
  *
  * @typeParam Ctx - Request context type.
- * @param opts - Eval Engine, optional authorization hook and shared root instance.
+ * @param opts - Eval Engine or Eval Workspaces, optional authorization hook and shared root instance.
  * @returns The Eval RPC Router, to mount as `eval` in {@link createPelenRouter}.
- * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. An
+ * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. With `workspaces`, the request
+ * context selects the workspace after `authorize` allowed the call. An
  * {@link EvalEngineError} fails the procedure with the matching tRPC error (`bad_request` becomes
  * `BAD_REQUEST`, `not_found` `NOT_FOUND`, `rate_limited` `TOO_MANY_REQUESTS`, and so on);
  * unknown errors become `INTERNAL_SERVER_ERROR` without their message.
@@ -208,11 +214,12 @@ export function createEvalTrpcRouter<
   Ctx extends object | undefined = Record<string, unknown>,
 >(opts: CreateEvalTrpcRouterOptions<Ctx>) {
   const t = opts.trpc ?? createPelenTrpc<PelenTrpcContext<Ctx>>();
+  const engineFor = evalEngineLookup<Ctx>(opts, "createEvalTrpcRouter");
 
   async function invoke<T>(
     ctx: unknown,
     action: EvalTrpcAction,
-    fn: () => T | Promise<T>,
+    fn: (engine: EvalEngine) => T | Promise<T>,
   ): Promise<T> {
     try {
       if (opts.authorize !== undefined) {
@@ -221,7 +228,7 @@ export function createEvalTrpcRouter<
           throw new TRPCError({ code: "UNAUTHORIZED", message: "Unauthorized." });
         }
       }
-      return await fn();
+      return await fn(engineFor(resolveServiceContext<Ctx>(ctx)));
     } catch (err) {
       throw mapEvalError(err);
     }
@@ -229,45 +236,45 @@ export function createEvalTrpcRouter<
 
   return t.router({
     listDatasets: t.procedure.query(({ ctx }) =>
-      invoke(ctx, "listDatasets", () => opts.engine.listDatasets()),
+      invoke(ctx, "listDatasets", (engine) => engine.listDatasets()),
     ),
 
     getDataset: t.procedure
       .input(EvalDatasetIdInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "getDataset", () => opts.engine.getDataset(input.datasetId)),
+        invoke(ctx, "getDataset", (engine) => engine.getDataset(input.datasetId)),
       ),
 
     createDataset: t.procedure
       .input(EvalDatasetInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "createDataset", () => opts.engine.createDataset(input)),
+        invoke(ctx, "createDataset", (engine) => engine.createDataset(input)),
       ),
 
     updateDataset: t.procedure
       .input(EvalUpdateDatasetInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "updateDataset", () => opts.engine.updateDataset(input.datasetId, input.patch)),
+        invoke(ctx, "updateDataset", (engine) => engine.updateDataset(input.datasetId, input.patch)),
       ),
 
     deleteDataset: t.procedure
       .input(EvalDatasetIdInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "deleteDataset", async () => {
-          await opts.engine.deleteDataset(input.datasetId);
+        invoke(ctx, "deleteDataset", async (engine) => {
+          await engine.deleteDataset(input.datasetId);
           return { deleted: true as const };
         }),
       ),
 
     listCases: t.procedure.input(EvalListCasesInputSchema).query(({ ctx, input }) =>
-      invoke(ctx, "listCases", () => {
+      invoke(ctx, "listCases", (engine) => {
         const hasFilter =
           input.caseIds !== undefined ||
           input.tags !== undefined ||
           input.modality !== undefined ||
           input.search !== undefined ||
           input.limit !== undefined;
-        return opts.engine.listCases(
+        return engine.listCases(
           input.datasetId,
           hasFilter
             ? {
@@ -285,14 +292,14 @@ export function createEvalTrpcRouter<
     upsertCases: t.procedure
       .input(EvalUpsertCasesInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "upsertCases", () => opts.engine.upsertCases(input.datasetId, input.cases)),
+        invoke(ctx, "upsertCases", (engine) => engine.upsertCases(input.datasetId, input.cases)),
       ),
 
     deleteCase: t.procedure
       .input(EvalDeleteCaseInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "deleteCase", async () => {
-          await opts.engine.deleteCase(input.datasetId, input.caseId);
+        invoke(ctx, "deleteCase", async (engine) => {
+          await engine.deleteCase(input.datasetId, input.caseId);
           return { deleted: true as const };
         }),
       ),
@@ -300,38 +307,38 @@ export function createEvalTrpcRouter<
     importJsonl: t.procedure
       .input(EvalImportJsonlInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "importJsonl", () => opts.engine.importJsonl(input.datasetId, input.jsonl)),
+        invoke(ctx, "importJsonl", (engine) => engine.importJsonl(input.datasetId, input.jsonl)),
       ),
 
     exportJsonl: t.procedure
       .input(EvalDatasetIdInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "exportJsonl", () => opts.engine.exportJsonl(input.datasetId)),
+        invoke(ctx, "exportJsonl", (engine) => engine.exportJsonl(input.datasetId)),
       ),
 
     ingest: t.procedure
       .input(EvalIngestInputSchema)
       .mutation(({ ctx, input, signal }) =>
-        invoke(ctx, "ingest", () =>
-          opts.engine.ingest(input.datasetId, input.adapterId, input.source, signal),
+        invoke(ctx, "ingest", (engine) =>
+          engine.ingest(input.datasetId, input.adapterId, input.source, signal),
         ),
       ),
 
     listScorers: t.procedure.query(({ ctx }) =>
-      invoke(ctx, "listScorers", () => opts.engine.listScorers()),
+      invoke(ctx, "listScorers", (engine) => engine.listScorers()),
     ),
 
     saveScorer: t.procedure
       .input(EvalScorerSpecSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "saveScorer", () => opts.engine.saveScorer(input)),
+        invoke(ctx, "saveScorer", (engine) => engine.saveScorer(input)),
       ),
 
     deleteScorer: t.procedure
       .input(EvalScorerIdInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "deleteScorer", async () => {
-          await opts.engine.deleteScorer(input.scorerId);
+        invoke(ctx, "deleteScorer", async (engine) => {
+          await engine.deleteScorer(input.scorerId);
           return { deleted: true as const };
         }),
       ),
@@ -339,50 +346,50 @@ export function createEvalTrpcRouter<
     previewScorer: t.procedure
       .input(EvalScorerPreviewInputSchema)
       .mutation(({ ctx, input, signal }) =>
-        invoke(ctx, "previewScorer", () => opts.engine.previewScorer(input, signal)),
+        invoke(ctx, "previewScorer", (engine) => engine.previewScorer(input, signal)),
       ),
 
     listCustomScorers: t.procedure.query(({ ctx }) =>
-      invoke(ctx, "listCustomScorers", () => opts.engine.listCustomScorers()),
+      invoke(ctx, "listCustomScorers", (engine) => engine.listCustomScorers()),
     ),
 
     getScorerSource: t.procedure
       .input(EvalScorerSourceInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "getScorerSource", () => opts.engine.getScorerSource(input.key)),
+        invoke(ctx, "getScorerSource", (engine) => engine.getScorerSource(input.key)),
       ),
 
     listTargets: t.procedure.query(({ ctx }) =>
-      invoke(ctx, "listTargets", () => opts.engine.listTargets()),
+      invoke(ctx, "listTargets", (engine) => engine.listTargets()),
     ),
 
     listRuns: t.procedure
       .input(EvalListRunsInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "listRuns", () => opts.engine.listRuns(input?.datasetId)),
+        invoke(ctx, "listRuns", (engine) => engine.listRuns(input?.datasetId)),
       ),
 
     getRun: t.procedure
       .input(EvalRunIdInputSchema)
-      .query(({ ctx, input }) => invoke(ctx, "getRun", () => opts.engine.getRun(input.runId))),
+      .query(({ ctx, input }) => invoke(ctx, "getRun", (engine) => engine.getRun(input.runId))),
 
     startRun: t.procedure
       .input(EvalStartRunInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "startRun", () => opts.engine.startRun(input)),
+        invoke(ctx, "startRun", (engine) => engine.startRun(input)),
       ),
 
     cancelRun: t.procedure
       .input(EvalRunIdInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "cancelRun", () => opts.engine.cancelRun(input.runId)),
+        invoke(ctx, "cancelRun", (engine) => engine.cancelRun(input.runId)),
       ),
 
     deleteRun: t.procedure
       .input(EvalRunIdInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "deleteRun", async () => {
-          await opts.engine.deleteRun(input.runId);
+        invoke(ctx, "deleteRun", async (engine) => {
+          await engine.deleteRun(input.runId);
           return { deleted: true as const };
         }),
       ),
@@ -392,7 +399,10 @@ export function createEvalTrpcRouter<
       input,
       signal,
     }): AsyncGenerator<EvalEvent> {
-      const detail = await invoke(ctx, "stream", () => opts.engine.getRun(input.runId));
+      const { engine, detail } = await invoke(ctx, "stream", async (engine) => ({
+        engine,
+        detail: await engine.getRun(input.runId),
+      }));
 
       if (signal?.aborted) {
         return;
@@ -430,7 +440,7 @@ export function createEvalTrpcRouter<
 
       try {
         signal?.addEventListener("abort", onAbort, { once: true });
-        unsubscribe = opts.engine.subscribeRun(input.runId, push, signal);
+        unsubscribe = engine.subscribeRun(input.runId, push, signal);
 
         if (emittedCount === 0 && !signal?.aborted) {
           if (
@@ -485,14 +495,14 @@ export function createEvalTrpcRouter<
     pinBaseline: t.procedure
       .input(EvalPinBaselineInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "pinBaseline", () => opts.engine.pinBaseline(input.datasetId, input.runId)),
+        invoke(ctx, "pinBaseline", (engine) => engine.pinBaseline(input.datasetId, input.runId)),
       ),
 
     compareRuns: t.procedure
       .input(EvalCompareRunsInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "compareRuns", () =>
-          opts.engine.compareRuns(
+        invoke(ctx, "compareRuns", (engine) =>
+          engine.compareRuns(
             input.baselineRunId,
             input.candidateRunId,
             input.scoreDeltaThreshold !== undefined
@@ -505,19 +515,19 @@ export function createEvalTrpcRouter<
     listReviews: t.procedure
       .input(EvalRunIdInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "listReviews", () => opts.engine.listReviews(input.runId)),
+        invoke(ctx, "listReviews", (engine) => engine.listReviews(input.runId)),
       ),
 
     submitReview: t.procedure
       .input(EvalSubmitReviewInputSchema)
       .mutation(({ ctx, input }) =>
-        invoke(ctx, "submitReview", () => opts.engine.submitReview(input.runId, input.review)),
+        invoke(ctx, "submitReview", (engine) => engine.submitReview(input.runId, input.review)),
       ),
 
     getConcordance: t.procedure
       .input(EvalRunIdInputSchema)
       .query(({ ctx, input }) =>
-        invoke(ctx, "getConcordance", () => opts.engine.getConcordance(input.runId)),
+        invoke(ctx, "getConcordance", (engine) => engine.getConcordance(input.runId)),
       ),
   });
 }

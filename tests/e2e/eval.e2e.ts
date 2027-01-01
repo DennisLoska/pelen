@@ -165,3 +165,22 @@ test("shows real code for every scorer and from a run result", async ({ page, op
   await expect(row.locator("[data-scorer-source]")).toContainText("contact-privacy.ts");
   await expect(page.getByText("Source changed since this run")).toHaveCount(0);
 });
+
+test("records a human review for the local user and keeps it", async ({ page, open, restart }) => {
+  const openReview = async () => {
+    await page.getByRole("tab", { name: "Runs" }).click();
+    await expect(page.getByText("Case Results")).toBeVisible();
+  };
+  const notes = page.getByPlaceholder(/^Add qualitative review notes/);
+  await open("eval");
+  await openReview();
+  await page.getByRole("group", { name: "Human verdict" }).getByRole("button", { name: "Fail" }).click();
+  await notes.fill("Journey note");
+  const saved = page.waitForResponse((r) => r.url().endsWith("/reviews") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Save review" }).click();
+  expect(await (await saved).json()).toMatchObject({ reviewerId: "local", verdict: "fail", notes: "Journey note" });
+
+  await restart("eval");
+  await openReview();
+  await expect(notes).toHaveValue("Journey note");
+});

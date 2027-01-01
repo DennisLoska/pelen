@@ -5,11 +5,11 @@ description: Use when building, running, or integrating multimodal AI evaluation
 
 # @pelen/kit/eval
 
-`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in scorers, Custom Scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and `<EvalLab>` in `@pelen/kit/ui`.
+`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench: versioned datasets, built-in and Custom Scorers, live SSE streaming (`x-pelen-eval: 1`), baseline comparison, Human Reviews, AI Curation Copilot tools, optional tRPC v11 integration, and `<EvalLab>` in `@pelen/kit/ui`.
 
 ## When to use
 
-Use for evaluation pipelines, regression gates, multimodal scoring (text, image, audio, video, transitions, JSON, traces), dataset ingestion (DB or JSONL), human review, or embedding `<EvalLab>` in SolidJS.
+Use for evaluation pipelines, regression gates, multimodal scoring, dataset ingestion, human review, or embedding `<EvalLab>` in SolidJS.
 
 API reference: `https://pelen.dev/docs/api/eval.md`, `https://pelen.dev/docs/api/eval-server.md` and `https://pelen.dev/docs/api/eval-fs.md`.
 
@@ -27,9 +27,9 @@ Optional peers: UI (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `clas
 
 ### Three Host Integration Seams (`@pelen/kit/eval/server`)
 
-1. **`EvalStore`**: Database-agnostic persistence for datasets, cases, scorers, runs, case results, baselines, and human reviews. Ships with `memoryEvalStore()` and `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` (Node, Bun, Deno).
-2. **`EvalTarget`**: Invoked once per `EvalCase` to produce an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in helpers: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`.
-3. **`EvalIngestionAdapter`**: Maps external application records into canonical `EvalIngestionItem` cases with stable `externalId` keys for idempotent re-sync. Built-in helpers: `createJsonlIngestionAdapter`, `createRecordMapperAdapter`.
+1. **`EvalStore`**: Persistence for datasets, cases, scorers, runs, case results, baselines, and human reviews. Ships with `memoryEvalStore()` and `fileEvalStore({ dir, scope? })` from `@pelen/kit/eval/fs` (Node, Bun, Deno).
+2. **`EvalTarget`**: Runs once per `EvalCase` and returns an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in helpers: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`.
+3. **`EvalIngestionAdapter`**: Maps your records to cases with stable `externalId` keys, so a re-sync updates them. Built-in helpers: `createJsonlIngestionAdapter`, `createRecordMapperAdapter`.
 
 ### 15 Built-in Scorers & Hard-Fail Invariant
 
@@ -37,7 +37,7 @@ Optional peers: UI (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `clas
 
 - **10 Deterministic scorers:** `exact_match`, `contains`, `regex`, `json_schema`, `json_field_match`, `numeric_range`, `label_match`, `guardrail_compliance`, `latency_budget`, `cost_budget`.
 - **3 Media technical scorers:** `image_technical`, `audio_technical`, `video_transition`.
-- **2 LLM/VLM judge scorers:** `llm_judge` (single pinned route with structured rubric verdict) and `judge_panel` (multi-judge ensemble with mean/median aggregation, spread, and agreement metrics).
+- **2 LLM/VLM judge scorers:** `llm_judge` and `judge_panel` (several judges, aggregated).
 
 **Hard-Fail Invariant:** Deterministic and technical scorers run before LLM/VLM judges. Whenever any scorer with `hardFail: true` fails, the case immediately fails (`hardFailed: true`, `status: "failed"`) regardless of any weighted average or judge score. By default (`skipJudgesOnHardFail: true`), judge scorers are skipped after a hard-fail to save tokens.
 
@@ -101,7 +101,7 @@ export const seeds = await loadDatasetDir({ dir: "server/eval/datasets" }); // p
 
 ### Server Wiring
 
-Mount `evalFeature({ engine })` on the Pelen Server. The `chatRoute` Custom Route matches before `/eval/*`. Restrict both to trusted reviewers, especially when the copilot can persist changes.
+Mount `evalFeature({ engine })` on the Pelen Server. The `chatRoute` Custom Route matches before `/eval/*`. Restrict both to trusted reviewers.
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -115,9 +115,6 @@ import {
   createFunctionTarget,
   createRecordMapperAdapter,
   memoryEvalStore,
-  type EvalIngestionAdapter,
-  type EvalStore,
-  type EvalTarget,
 } from "@pelen/kit/eval/server";
 import { createEvalTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
 
@@ -127,31 +124,23 @@ const router = pelen()
   .fallback("anthropic", "openai")
   .build();
 
-const store: EvalStore = memoryEvalStore();
-
-const target: EvalTarget = createFunctionTarget({
+const target = createFunctionTarget({
   id: "support-v2",
   name: "Support Assistant v2",
   modalities: ["text"],
   async execute(evalCase) {
-    const prompt = evalCase.input.prompt ?? "";
-    return { text: `Resolved: ${prompt}`, latencyMs: 120, costUsd: 0.001 };
+    return { text: `Resolved: ${evalCase.input.prompt ?? ""}`, costUsd: 0.001 };
   },
 });
 
-const adapter: EvalIngestionAdapter<{ id: string; q: string; a: string }[]> =
-  createRecordMapperAdapter({
-    id: "tickets",
-    name: "Support Tickets",
-    mapRecord: (rec) => ({
-      externalId: rec.id,
-      input: { prompt: rec.q },
-      expected: { text: rec.a },
-    }),
-  });
+const adapter = createRecordMapperAdapter<{ id: string; q: string; a: string }>({
+  id: "tickets",
+  name: "Support Tickets",
+  mapRecord: (rec) => ({ externalId: rec.id, input: { prompt: rec.q }, expected: { text: rec.a } }),
+});
 
 const engine = createEvalEngine({
-  store,
+  store: memoryEvalStore(),
   router,
   scorerRegistry: createDefaultScorerRegistry({ router }),
   targets: [target],
@@ -181,6 +170,24 @@ export const appRouter = createPelenRouter({
   eval: createEvalTrpcRouter({ engine }),
 });
 ```
+
+### Separate Data per User
+
+An `engine` is one lab shared by every authorized caller. To separate users, pass `{ workspaces }` instead of `{ engine }` to `evalFeature`, `createEvalTrpcRouter` and `createEvalCopilotAgent`:
+
+```ts
+import { createEvalWorkspaces } from "@pelen/kit/eval/server";
+import { fileEvalStore } from "@pelen/kit/eval/fs";
+
+export const workspaces = createEvalWorkspaces<{ userId: string }>({
+  scopeOf: (user) => user.userId,
+  store: (scope) => fileEvalStore({ dir: "./data/evals", scope }),
+});
+```
+
+- Foreign ids answer `not_found`. Reviews record the principal, never the client's `reviewerId`.
+- `store(scope)` and `seed(engine, scope)` run again when an idle workspace reopens: return the same data, and seed only an empty store.
+- Targets, adapters and Custom Scorers are shared.
 
 ### Usage Attribution & Cost Accounting
 
@@ -214,11 +221,10 @@ export function EvalPage() {
 ## Composition rules
 
 - Keep `@pelen/kit/eval` on isomorphic code (client/server); keep `@pelen/kit/eval/server` strictly on the server (never imported by browser bundles or `@pelen/kit/ui`).
-- Mark objective safety, schema, budget, and technical invariants with `hardFail: true` so deterministic failures always block a case pass regardless of LLM judge scores.
 - Use `safeArtifactUrl` for every rendered media URL to block `javascript:`, `vbscript:` and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
 - Use `allowPersist: false` on `createEvalCopilotAgent` for draft-only proposals that need human approval.
-- Pass `client={client}` directly to `<EvalLab />` for mount refresh, Compare diffs, and default run hydration (selects `baselineRunId` or latest completed run and fetches `getRun`). External `controller={controller}` (`createEvalLab({ client })`) callers must call `controller.refresh()` and `controller.selectRun(...)` themselves. Swap `createEvalClient` with `trpcEvalClient(trpc.eval)` unchanged. Without initial ids it opens on the first dataset that has at least one run. Pass `headingLevel={2}` (or `3`) under an existing `<h1>`.
+- Pass `client={client}` directly to `<EvalLab />` for mount refresh, Compare diffs, and default run hydration (selects `baselineRunId` or latest completed run and fetches `getRun`). External `controller={controller}` (`createEvalLab({ client })`) callers must call `controller.refresh()` and `controller.selectRun(...)` themselves. Without initial ids it opens on the first dataset that has at least one run. Pass `headingLevel={2}` (or `3`) under an existing `<h1>`.
 
 ## Anti-patterns
 
