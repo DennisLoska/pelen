@@ -174,7 +174,6 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
   },
   chatSettings: {
     title: "Chat",
-    description: "Schwebenden Assistenten-Button, Datei-Uploads und Spracheingabe steuern.",
     floatingButtonLabel: "Schwebender Chat-Button",
     floatingButtonDescription:
       "Schwebenden Button anzeigen, um die Chat-Seitenleiste von jeder Seite zu öffnen.",
@@ -182,8 +181,7 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     attachmentsDescription:
       "Anhängen von Bildern, Audio und Dokumenten an Chat-Nachrichten erlauben.",
     sttLabel: "Spracherkennung",
-    sttDescription:
-      "Mikrofon-Diktat im Chat-Eingabefeld und Spracherkennungs-Einstellungen aktivieren.",
+    sttDescription: "Mikrofon-Diktat im Chat-Eingabefeld aktivieren.",
   },
   aiSettings: {
     loadErrorTitle: "KI-Einstellungen konnten nicht geladen werden.",
@@ -307,8 +305,6 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     resetLadder: (capability) => `${PREFIXES[capability]}-Kette auf Standard zurücksetzen`,
   },
   voice: {
-    title: "Sprache & Spracherkennung",
-    description: "Festlegen, wie Spracheingaben im Chat transkribiert werden.",
     modeSelectorLabel: "Spracherkennungsmodus",
     modeBrowserLabel: "Browser (Web Speech API)",
     modeBrowserShort: "Browser",
@@ -341,8 +337,6 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     installLanguagePack: "Sprachpaket installieren",
     installingLanguagePack: "Wird installiert…",
     onDeviceUnsupportedNote: "On-Device-Verarbeitung (SODA) ist in unterstützten Chrome-Versionen verfügbar.",
-    providerNotConfiguredTitle: "Server-Transkription nicht verfügbar",
-    providerNotConfiguredDescription: "Aktivieren Sie chatFeature({ voice: true }) und aiSettingsFeature() auf dem Pelen-Server, um serverseitige Spracherkennung zu konfigurieren.",
     defaultModelBadge: "Standard",
     runtimeStatusLabel: "Browser-Laufzeit",
     runtimeChecking: "WebGPU-Unterstützung wird geprüft…",
@@ -382,14 +376,11 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
   },
   usage: {
     title: "Nutzung & Kosten",
-    description: "Geschätzte Ausgaben, Token-Verbrauch und Budgetauslastung.",
     timeRangeLabel: "Zeitraum",
     range24h: "Letzte 24 Stunden",
     range7d: "Letzte 7 Tage",
     range30d: "Letzte 30 Tage",
     rangeAll: "Gesamter Zeitraum",
-    refresh: "Aktualisieren",
-    refreshing: "Wird aktualisiert",
     loadErrorTitle: "Nutzungsdaten konnten nicht geladen werden",
     retry: "Erneut versuchen",
     emptyTitle: "Keine Nutzung erfasst",
@@ -406,6 +397,7 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     promptCacheHits: "Prompt-Cache-Treffer",
     budgetTitle: "Budget",
     budgetDescription: "Über den gespeicherten Zeitraum",
+    budgetNone: "Kein Budget festgelegt.",
     budgetWarnOnly: "Nur Warnung",
     budgetEnforcing: "Aktiv begrenzt",
     budgetTotalSpend: "Gesamtausgaben",
@@ -413,7 +405,6 @@ export const PELEN_UI_MESSAGES_DE: PelenUiMessages = freezeMessages({
     budgetExceeded: "Überschritten",
     budgetUtilizationAria: (label) => `Budgetauslastung für ${label}`,
     breakdownTitle: "Aufschlüsselung",
-    breakdownDescription: "Ausgaben und Tokens gruppiert nach verfügbaren Dimensionen.",
     breakdownUnavailable:
       "Für dieses rein aggregierte Nutzungsprotokoll sind keine Aufschlüsselungen verfügbar.",
     breakdownEmpty: "Keine Einträge für diese Aufschlüsselung vorhanden.",

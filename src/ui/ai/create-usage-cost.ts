@@ -10,7 +10,7 @@ import { usePelenApi } from "../api/pelen-api.js";
 
 const DAY_MS = 86_400_000;
 
-/** Preset time range supported by {@link createUsageCost} and {@link UsageCostPanel}. */
+/** Preset time range supported by {@link createUsageCost} and {@link UsageRangeSelect}. */
 export type UsageCostRange = "24h" | "7d" | "30d" | "all";
 
 /** Options for {@link createUsageCost}. */
@@ -42,7 +42,7 @@ export interface CreateUsageCostOptions {
   initialRange?: UsageCostRange;
 }
 
-/** Reactive Usage Cost Panel controller returned by {@link createUsageCost}. */
+/** Usage that the usage blocks share, such as {@link UsageSummary} and {@link UsageBudget}. Returned by {@link createUsageCost}. */
 export interface UsageCostController {
   /** Latest loaded {@link UsageSnapshot} for the active range, or `undefined` when none is loaded. */
   snapshot: Accessor<UsageSnapshot | undefined>;
@@ -95,7 +95,8 @@ function toError(err: unknown): Error {
  *
  * @param options - {@link CreateUsageCostOptions}; omit to use the Pelen API Context or `"/api"`.
  * @returns The reactive {@link UsageCostController}.
- * @remarks Does not issue a network request until `refresh()` or `setRange()` is called. Throws a
+ * @remarks Does not issue a network request until `refresh()` or `setRange()` is called. The first usage
+ *   block that shows it calls `refresh()`. Throws a
  *   `TypeError` at creation when `client` and `endpoint` are omitted and the resolved API Base
  *   contains `?` or `#`.
  * @example

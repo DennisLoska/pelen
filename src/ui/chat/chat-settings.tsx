@@ -318,3 +318,12 @@ export function ChatSettingsProvider(props: ChatSettingsProviderProps): JSX.Elem
 export function useChatSettings(): ChatSettingsController | undefined {
   return useContext(ChatSettingsContext);
 }
+
+/** Settings of one block: its own `settings` prop, else the provider's. */
+export function useBlockChatSettings(props: { readonly settings?: ChatSettingsController }): ChatSettingsController {
+  const settings = props.settings ?? useChatSettings();
+  if (settings === undefined) {
+    throw new Error("Chat settings blocks need a <ChatSettingsProvider> or a `settings` prop.");
+  }
+  return settings;
+}

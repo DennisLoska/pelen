@@ -31,7 +31,7 @@ import {
   parseVadShortcut,
   vadShortcutFromEvent,
 } from "../../../src/ui/voice/vad-shortcut.js";
-import { VoiceSettingsCard } from "../../../src/ui/voice/voice-settings-card.js";
+import { VadSettings } from "../../../src/ui/voice/vad-settings.js";
 
 function makeTone(sampleRate: number, ms: number, amplitude: number): Float32Array {
   const length = Math.round((sampleRate * ms) / 1000);
@@ -316,7 +316,7 @@ describe("createVoiceController continuous VAD", () => {
   });
 });
 
-describe("FloatingVadButton, ChatComposer, ChatPanel, and VoiceSettingsCard VAD UI", () => {
+describe("FloatingVadButton, ChatComposer, ChatPanel, and VadSettings", () => {
   it("hides FloatingVadButton when VAD is disabled, shows at bottom-left or above-chat when enabled, and keeps keyboard shortcut active when visually hidden", async () => {
     const onToggle = vi.fn();
     const settings = createChatSettings({
@@ -413,7 +413,7 @@ describe("FloatingVadButton, ChatComposer, ChatPanel, and VoiceSettingsCard VAD 
     expect(btn.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("shows VAD toggles, placement selector, and keyboard shortcut capture inside VoiceSettingsCard", async () => {
+  it("shows VAD toggles, placement selector, and keyboard shortcut capture in VadSettings", async () => {
     const user = userEvent.setup();
     const settings = createChatSettings({
       persist: false,
@@ -422,7 +422,7 @@ describe("FloatingVadButton, ChatComposer, ChatPanel, and VoiceSettingsCard VAD 
 
     render(() => (
       <ChatSettingsProvider settings={settings}>
-        <VoiceSettingsCard defaultMode="browser" persistMode={false} />
+        <VadSettings />
       </ChatSettingsProvider>
     ));
 
@@ -447,5 +447,40 @@ describe("FloatingVadButton, ChatComposer, ChatPanel, and VoiceSettingsCard VAD 
     // Hide floating button via toggle.
     await user.click(floatingSwitch);
     expect(settings.showFloatingVadButton()).toBe(false);
+  });
+
+  it("shows the chosen VAD fields in order, and the details only while they matter", async () => {
+    const user = userEvent.setup();
+    const settings = createChatSettings({ persist: false });
+    const { container } = render(() => <VadSettings settings={settings} fields={["shortcut", "position", "enabled"]} />);
+    expect(screen.getByRole("group", { name: "Voice Activity Detection (VAD)" })).toBeInTheDocument();
+    expect(screen.queryByText("Keyboard shortcut")).toBeNull();
+
+    await user.click(screen.getByRole("switch", { name: "Voice activity detection" }));
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Keyboard shortcut")).toBeLessThan(text.indexOf("Floating button placement"));
+    expect(text.indexOf("Floating button placement")).toBeLessThan(text.indexOf("Voice activity detection"));
+    expect(screen.queryByRole("switch", { name: /floating vad button/i })).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.click(screen.getByRole("combobox", { name: "Floating button placement" }));
+    await user.click(await screen.findByRole("option", { name: "Above chat button" }));
+    expect(settings.floatingVadPosition()).toBe("above-chat");
+    settings.setShowFloatingVadButton(false);
+    expect(screen.queryByText("Floating button placement")).toBeNull();
+  });
+
+  it("disables and resets the shortcut, and leaves the recording with Escape", async () => {
+    const user = userEvent.setup();
+    const settings = createChatSettings({ persist: false, defaults: { vadEnabled: true } });
+    render(() => <VadSettings settings={settings} fields={["shortcut"]} />);
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByText("Alt+V")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Disable" }));
+    expect(settings.vadShortcut()).toBe("");
+    expect(screen.getByText("Disabled")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(settings.vadShortcut()).toBe(DEFAULT_VAD_SHORTCUT);
   });
 });

@@ -125,11 +125,14 @@ export {
   type FloatingVadButtonProps,
 } from "./floating-vad-button.js";
 export {
+  BrowserSpeechSettings,
   DEFAULT_VOICE_LANGUAGES,
-  VoiceSettingsCard,
+  type BrowserSpeechSettingsProps,
   type VoiceLanguageOption,
-  type VoiceSettingsCardProps,
-} from "./voice-settings-card.js";
+} from "./browser-speech-settings.js";
+export { LocalVoiceModels, type LocalVoiceModelsProps } from "./local-voice-models.js";
+export { VadSettings, type VadSettingsField, type VadSettingsProps } from "./vad-settings.js";
+export { VoiceModeSelect, type VoiceModeSelectProps } from "./voice-mode-select.js";
 export type {
   BrowserSpeechSupport,
   FloatingVadPosition,

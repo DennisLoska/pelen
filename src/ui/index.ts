@@ -82,7 +82,6 @@ export type {
   CollapsibleProps,
   CollapsibleTriggerProps,
 } from "./primitives/collapsible.js";
-export type { SettingsCardConfig } from "./ai/settings-card.js";
 export { ColorInput, type ColorInputProps } from "./primitives/color-input.js";
 export { Combobox, type ComboboxOption, type ComboboxProps } from "./primitives/combobox.js";
 export {
@@ -347,6 +346,7 @@ export {
   type VoiceRecorderState,
 } from "./chat/create-voice-recorder.js";
 export {
+  BrowserSpeechSettings,
   DEFAULT_LOCAL_MODEL_CACHE_NAME,
   DEFAULT_LOCAL_MODEL_DB_NAME,
   DEFAULT_VAD_SHORTCUT,
@@ -354,13 +354,15 @@ export {
   DEFAULT_VOICE_MODE_STORAGE_KEY,
   FloatingVadButton,
   LOCAL_VOICE_MODELS,
+  LocalVoiceModels,
   VAD_ATTACK_MS,
   VAD_FRAME_MS,
   VAD_HANGOVER_MS,
   VAD_MAX_UTTERANCE_MS,
   VAD_NOISE_WINDOW_MS,
   VAD_PRE_ROLL_MS,
-  VoiceSettingsCard,
+  VadSettings,
+  VoiceModeSelect,
   attachOnnxWorkerHandler,
   checkMicrophonePermission,
   checkOnDeviceSpeechAvailability,
@@ -407,6 +409,7 @@ export {
   type BrowserSpeechEnv,
   type BrowserSpeechRecognizer,
   type BrowserSpeechRecognizerOptions,
+  type BrowserSpeechSettingsProps,
   type BrowserSpeechSupport,
   type DownloadLocalModelOptions,
   type FloatingVadButtonProps,
@@ -420,6 +423,9 @@ export {
   type LocalVoiceModelArchitecture,
   type LocalVoiceModelFile,
   type LocalVoiceModelFileRole,
+  type LocalVoiceModelsController,
+  type LocalVoiceModelsOptions,
+  type LocalVoiceModelsProps,
   type LocalVoiceRuntimeEnv,
   type LocalVoiceRuntimeInfo,
   type LocalWebGpuEngine,
@@ -459,6 +465,8 @@ export {
   type VadMicrophone,
   type VadMicrophoneEvents,
   type VadPhase,
+  type VadSettingsField,
+  type VadSettingsProps,
   type VoiceActivityDetector,
   type VoiceActivityDetectorOptions,
   type VoiceBrowserFamily,
@@ -467,8 +475,8 @@ export {
   type VoiceLanguageOption,
   type VoiceLevelState,
   type VoiceMode,
+  type VoiceModeSelectProps,
   type VoiceModeSupport,
-  type VoiceSettingsCardProps,
   type VoiceTranscribeAudioContext,
   type VoiceTranscriptionResult,
   type VoiceVadState,
@@ -505,10 +513,10 @@ export {
   type CreateChatSettingsOptions,
 } from "./chat/chat-settings.js";
 export {
-  ChatSettingsPanel,
-  type ChatSettingsPanelProps,
-  type ChatSettingsPanelSections,
-} from "./chat/chat-settings-panel.js";
+  ChatPreferences,
+  type ChatPreferenceField,
+  type ChatPreferencesProps,
+} from "./chat/chat-preferences.js";
 export {
   ChatLauncher,
   type ChatLauncherPosition,
@@ -564,7 +572,11 @@ export {
   type UsageCostController,
   type UsageCostRange,
 } from "./ai/create-usage-cost.js";
-export { UsageCostPanel, type UsageCostPanelProps } from "./ai/usage-cost-panel.js";
+export { UsageAlert, type UsageAlertProps } from "./ai/usage-alert.js";
+export { UsageBreakdown, type UsageBreakdownProps } from "./ai/usage-breakdown.js";
+export { UsageBudget, type UsageBudgetProps } from "./ai/usage-budget.js";
+export { UsageRangeSelect, type UsageRangeSelectProps } from "./ai/usage-range-select.js";
+export { UsageSummary, type UsageSummaryProps } from "./ai/usage-summary.js";
 export { CodeBlock, type CodeBlockProps } from "./code/code-block.js";
 export {
   AudioPlayer,

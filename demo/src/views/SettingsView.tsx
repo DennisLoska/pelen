@@ -1,10 +1,11 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { AiCapability } from "@pelen/kit/chat";
 import {
   ActiveRoute,
   AiSettingsAlert,
   AiSettingsProvider,
   Badge,
+  BrowserSpeechSettings,
   Button,
   CapabilityLabel,
   Card,
@@ -12,10 +13,12 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  ChatSettingsPanel,
+  ChatPreferences,
   CodeBlock,
+  createUsageCost,
   FallbackLadderEditor,
   LanguagePicker,
+  LocalVoiceModels,
   ModelManager,
   ModelPicker,
   ProviderStatusList,
@@ -23,8 +26,15 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  UsageCostPanel,
+  UsageAlert,
+  UsageBreakdown,
+  UsageBudget,
+  UsageRangeSelect,
+  UsageSummary,
   useAiSettings,
+  useChatSettings,
+  VadSettings,
+  VoiceModeSelect,
   type VoiceController,
 } from "@pelen/kit/ui";
 import { attempt, trpc, type Workspace } from "../lib/trpc.ts";
@@ -119,7 +129,90 @@ function AiModels() {
   );
 }
 
-export function SettingsView(props: { store: Workspace; voice?: VoiceController }) {
+/** Speech-to-text on the server uses the AI settings blocks. */
+function ServerSpeechSettings() {
+  const settings = useAiSettings();
+  return (
+    <div class="grid gap-6">
+      <AiSettingsAlert />
+      <ActiveRoute capability="transcription" />
+      {/* Without speech-to-text on the server, the block above says so once. */}
+      <Show when={settings.capability("transcription").available()}>
+        <ModelPicker capability="transcription" />
+        <FallbackLadderEditor capability="transcription" />
+      </Show>
+    </div>
+  );
+}
+
+function ChatAndVoice(props: { voice: VoiceController }) {
+  const chat = useChatSettings();
+  return (
+    <div class="grid items-start gap-4 lg:grid-cols-2">
+      <div class="grid gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>Chat</CardTitle>
+            <CardDescription>What the assistant offers on every page.</CardDescription>
+          </CardHeader>
+          <CardContent><ChatPreferences /></CardContent>
+        </Card>
+        <Show when={chat?.sttEnabled()}>
+          <Card>
+            <CardHeader>
+              <CardTitle>Hands-free</CardTitle>
+              <CardDescription>Talk without pressing the microphone button.</CardDescription>
+            </CardHeader>
+            <CardContent><VadSettings /></CardContent>
+          </Card>
+        </Show>
+      </div>
+      <Show when={chat?.sttEnabled()}>
+        <Card>
+          <CardHeader>
+            <CardTitle>Voice input</CardTitle>
+            <CardDescription>Where your speech becomes text.</CardDescription>
+          </CardHeader>
+          <CardContent class="grid gap-6">
+            <VoiceModeSelect controller={props.voice} />
+            <Switch>
+              <Match when={props.voice.requestedMode() === "browser"}><BrowserSpeechSettings controller={props.voice} /></Match>
+              <Match when={props.voice.requestedMode() === "provider"}><ServerSpeechSettings /></Match>
+              <Match when={props.voice.requestedMode() === "local"}><LocalVoiceModels controller={props.voice} /></Match>
+            </Switch>
+          </CardContent>
+        </Card>
+      </Show>
+    </div>
+  );
+}
+
+function UsageAndCost() {
+  const usage = createUsageCost();
+  return (
+    <div class="grid gap-4">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div class="grid gap-1">
+          <h2 class="panel-heading">Usage & cost</h2>
+          <p class="text-sm text-muted-foreground">Requests, tokens and estimated spend of this workspace.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <UsageRangeSelect usage={usage} />
+          <Button variant="outline" class="h-9" aria-label="Refresh usage"
+            loading={usage.loading() || usage.refreshing()} onClick={() => void usage.refresh()}>Refresh</Button>
+        </div>
+      </div>
+      <UsageAlert usage={usage} />
+      <Card><CardContent class="pt-6"><UsageSummary usage={usage} /></CardContent></Card>
+      <div class="grid items-start gap-4 lg:grid-cols-2">
+        <Card><CardContent class="pt-6"><UsageBreakdown usage={usage} /></CardContent></Card>
+        <Card><CardContent class="pt-6"><UsageBudget usage={usage} /></CardContent></Card>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsView(props: { store: Workspace; voice: VoiceController }) {
   return (
     <div class="workspace">
       <header class="page-heading">
@@ -136,8 +229,8 @@ export function SettingsView(props: { store: Workspace; voice?: VoiceController 
             <TabsTrigger value="skills">Pelen Skills</TabsTrigger>
           </TabsList>
           <TabsContent value="models"><AiModels /></TabsContent>
-          <TabsContent value="chat"><ChatSettingsPanel voiceController={props.voice} collapsible /></TabsContent>
-          <TabsContent value="usage"><UsageCostPanel /></TabsContent>
+          <TabsContent value="chat"><ChatAndVoice voice={props.voice} /></TabsContent>
+          <TabsContent value="usage"><UsageAndCost /></TabsContent>
           <TabsContent value="prompts">
             <section class="grid gap-4">
               <h2 class="panel-heading">Chat guardrails</h2>

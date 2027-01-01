@@ -9,7 +9,6 @@ import {
   AiSettingsAlert,
   AiSettingsProvider,
   CapabilityLabel,
-  ChatSettingsPanel,
   createAiSettings,
   FallbackLadderEditor,
   getPelenUiMessages,
@@ -19,7 +18,6 @@ import {
   PelenUiProvider,
   ProviderStatusList,
   useAiSettings,
-  VoiceSettingsCard,
   type AiSettingsController,
 } from "../../src/ui/index.js";
 import { ALL_CAPABILITIES } from "../chat/server/capability-fixtures.js";
@@ -270,50 +268,6 @@ describe("ActiveRoute", () => {
     }));
     expect(await screen.findByText("No text model is ready.")).toBeInTheDocument();
     expect(screen.getByText("First choice: Claude X").parentElement).toHaveTextContent("unconfigured");
-  });
-});
-
-describe("speech-to-text blocks in the voice card", () => {
-  it("edit the ladder inside ChatSettingsPanel", async () => {
-    const user = userEvent.setup();
-    const server = capabilityServer();
-    const [language, setLanguage] = createSignal("en-US");
-    render(() => (
-      <ChatSettingsPanel
-        endpoint={SETTINGS} fetch={server.fetch} persist={false}
-        voiceCardProps={{ defaultMode: "provider", persistMode: false, class: language() }}
-      />
-    ));
-    await user.click(await screen.findByRole("button", { name: "Move Listen up" }));
-    // An unrelated prop keeps the draft.
-    setLanguage("de-DE");
-    await user.click(screen.getByRole("button", { name: "Save speech-to-text ladder" }));
-    expect(await screen.findByText("beta / listen-1")).toBeInTheDocument();
-    expect(server.count(`GET ${SETTINGS}`)).toBe(1);
-  });
-
-  it("load only once Option 2 is shown, from an API Base, shared settings or the provider", async () => {
-    const user = userEvent.setup();
-    const server = capabilityServer();
-    const create = () => createAiSettings({ endpoint: SETTINGS, fetch: server.fetch });
-    const card = { defaultMode: "browser", persistMode: false } as const;
-    for (const view of [
-      () => <VoiceSettingsCard {...card} apiBase="/api" fetch={server.fetch} />,
-      () => <VoiceSettingsCard {...card} settings={create()} />,
-    ]) {
-      server.calls.length = 0;
-      const { unmount } = render(view);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(server.calls).toEqual([]);
-      await user.click(screen.getByRole("tab", { name: "Provider API (Server)" }));
-      expect(await screen.findByText("alpha / hear-1")).toBeInTheDocument();
-      expect(server.calls).toEqual([`GET ${SETTINGS}`]);
-      unmount();
-    }
-    server.calls.length = 0;
-    render(() => <AiSettingsProvider settings={create()}><VoiceSettingsCard {...card} defaultMode="provider" /></AiSettingsProvider>);
-    expect(await screen.findByText("alpha / hear-1")).toBeInTheDocument();
-    expect(server.calls).toEqual([`GET ${SETTINGS}`]);
   });
 });
 
