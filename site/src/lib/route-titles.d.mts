@@ -15,6 +15,7 @@ export declare const DOC_PAGE_TITLES: Readonly<{
   "/chat": string;
   "/system": string;
   "/eval": string;
+  "/media": string;
   "/rpc": string;
   "/testing": string;
   "/components": string;
