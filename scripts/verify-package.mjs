@@ -1671,7 +1671,6 @@ import {
   ChatSidebar,
   CodeBlock,
   CompareBar,
-  CpuCard,
   DataTable,
   DiffView,
   EvalLab,
@@ -1681,6 +1680,7 @@ import {
   ModelPicker,
   ProgressBar,
   SequenceCard,
+  SystemMetricCard,
   SystemStatusStrip,
   VideoPlayer,
   createAiSettings,
@@ -1748,11 +1748,11 @@ export function App(): JSX.Element {
       currentPath="/"
     >
       <SystemStatusStrip snapshot={sysSnapshot} telemetry={telemetry} />
-      <CpuCard snapshot={sysSnapshot} />
+      <SystemMetricCard metric="cpu" snapshot={sysSnapshot} />
       <MetricCard label="Pass Rate" value="94.2%" delta="+4.1%" deltaTone="positive" trend={[88, 90, 94.2]} />
       <ProgressBar label="Progress" value={18} max={20} showValue />
       <BarChart data={[{ id: "s1", label: "Schema", value: 98 }]} maxValue={100} />
-      <VideoPlayer src={safeVideo} title="Clip" fps={24} durationSec={4} muted />
+      <VideoPlayer src={safeVideo} title="Clip" skipSeconds={5} durationSec={4} muted />
       <DiffView before="v1" after="v2" mode="split" />
       <CompareBar label="Pass Rate" delta={0.041} maxAbsDelta={0.2} />
       <EvalLab controller={evalController} />

@@ -304,7 +304,7 @@ Configure caching with the unified `PromptCacheOption` (`boolean | PromptCacheMo
 - **Opt-out:** pass `promptCache: false` or `promptCache: "off"` at any layer to suppress all provider cache directives and `prompt_cache_key`.
 - **Key safety:** never place secrets, credentials, or raw prompt text in custom cache keys.
 
-**Usage and pricing:** `ModelPricing.cacheWritePerMillionUsd` bills cache-creation tokens separately from regular and cached input tokens (defaulting to `inputPerMillionUsd` when omitted). Built-in `DEFAULT_MODEL_PRICING` ships Anthropic 5-minute 1.25x cache-write defaults and Gemini 2.5 cached input defaults; override `cacheWritePerMillionUsd` in `RouterConfig.pricing` when running 1-hour Anthropic writes. `cacheWriteInputTokens` is surfaced on `Usage`, `UsageRecord`, `UsageTotals`, `resolveUsageCostUsd`, `estimateUsageCostUsd`, and `router.usage.estimate`.
+**Usage and pricing:** `ModelPricing.cacheWritePerMillionUsd` bills cache-creation tokens separately from regular and cached input tokens (defaulting to `inputPerMillionUsd` when omitted). Built-in `DEFAULT_MODEL_PRICING` ships Anthropic 5-minute 1.25x cache-write defaults, Gemini 2.5 cached input defaults, and dated list rates for `muse-ember-1.1`, `deepseek-v4.1-flash` (peak rate) and `claude-haiku-5-5` (prompts up to 100,000 tokens); override `cacheWritePerMillionUsd` in `RouterConfig.pricing` when running 1-hour Anthropic writes. `cacheWriteInputTokens` is surfaced on `Usage`, `UsageRecord`, `UsageTotals`, `resolveUsageCostUsd`, `estimateUsageCostUsd`, and `router.usage.estimate`.
 
 ```ts
 import {

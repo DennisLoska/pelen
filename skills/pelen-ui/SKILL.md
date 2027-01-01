@@ -39,9 +39,9 @@ Import Tailwind v4 bridges in your app CSS:
 
 - Layout, shell & theme: `HStack`, `VStack`, `Grid`, `Divider`, `AppShell` (`layout`, `collapsible`, `collapsed`, `defaultCollapsed`, `onCollapsedChange`, `collapsedBrand`, `collapsedFooter`, `mobileNav`, `navVariant`, `statusStrip`, `headerActions`, `fillViewport`, `--pelen-chat-inset`), `AppHeader`, `TopNav`, `Sidebar` (`side`, `mode`, `resizable`, `collapsible`, `popOut`, `useSidebar`, `clampSidebarWidth`), `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `createTheme`, `cn`.
 - Chat & voice: `createPelenChat`, `ChatSettingsProvider`, `ChatSettingsPanel` (`collapsible`, `defaultOpen`, `cards`), `createChatSettings`, `useChatSettings`, `ChatLauncher` (`draggable`, `position`, `storageKey`, `bottomOffset`), `FloatingVadButton` (`position="bottom-left" | "above-chat"`, `shortcut`, `respectSettings`), `ChatSidebar` (`mode="overlay" | "push"`, `--pelen-chat-inset`, `onWidthChange`, `publishInset`, `popOut`), `ChatPanel`, `ChatComposer`, `ChatActivityIndicator`, `createVoiceRecorder`, `createVoiceController` (`transcribeChatAudio`, `createBrowserSpeechRecognizer`, `createLocalWebGpuEngine`, `createVoiceActivityDetector`, `LOCAL_VOICE_MODELS`), `VoiceSettingsCard` (`SettingsCardConfig`), `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown` (`safeHref`, `stripThinking`, `headingOffset`). Pass `showUsage` for `CostBadge`.
-- Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`layout="default" | "minimal"`, waveform, `onError`), `VideoPlayer` (`safeArtifactUrl` + `blob:`, `maxHeight`, `autoplay`, `ref`, `onLoadedMetadata`, floating controls, settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, fallback), `MediaCard` (inline playback, `MediaCardSection`, `footer`, `onImageError`), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`).
+- Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`layout="default" | "minimal"`, waveform, `onError`), `VideoPlayer` (`safeArtifactUrl` + `blob:`, `skipSeconds`, `maxHeight`, `autoplay`, `ref`, `onLoadedMetadata`, controls, settings popover, `onError`), `ImageViewer` (1x/2x zoom, filmstrip, fallback), `MediaCard` (inline playback, `MediaCardSection`, `footer`, `onImageError`), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`, `onImageError`; keyed by `item.id`).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart` (`barWidth`), `DiffView`, `CompareBar`.
-- Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip`, `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
+- Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip` (`metrics`), `SystemMetricCard`, `Sparkline`.
 - AI settings blocks: wrap them in one `AiSettingsProvider` (`apiBase`, or `settings` from `createAiSettings({ client })`), in any order and number; they share one request and one draft per `capability`, and bring no card. `CapabilityLabel` (badge, or heading with `as`; `description`), `ActiveRoute`, `ModelPicker` (saves the first ladder step; `value` + `onSelect` for own state), `FallbackLadderEditor` (`readOnly`), `ProviderStatusList` (`capability`, `fields`), `ModelManager`, `AiSettingsAlert`. Own blocks: `useAiSettings().capability("chat")`. Recipe: a `Card` per capability with label, route and picker; then the ladder editors side by side; then providers and models.
 - Usage: `UsageCostPanel` (`24h`/`7d`/`30d`/`all`, budgets, breakdowns), `CostBadge`, `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target order: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.
 - Eval Lab (`@pelen/kit/eval`): `createEvalLab`, `EvalLab` (Overview, Datasets, Scorers, Runs, Compare, `copilotTransport`, target/scorer/combined spend).
@@ -63,12 +63,12 @@ import {
   ChatPanel,
   ChatSidebar,
   CodeBlock,
-  CpuCard,
   DataTable,
   ICON_CATALOG,
   ModelPicker,
   PelenApiProvider,
   SequenceCard,
+  SystemMetricCard,
   SystemStatusStrip,
   Toaster,
   createPelenChat,
@@ -89,7 +89,7 @@ function Workspace() {
     <>
       <AppShell brand={<span class="font-semibold">App ({ICON_CATALOG.length})</span>} nav={[{ label: "Home", href: "/" }]} currentPath="/">
         <SystemStatusStrip telemetry={telemetry} variant="bar" />
-        <CpuCard telemetry={telemetry} />
+        <SystemMetricCard metric="cpu" telemetry={telemetry} />
         <CodeBlock code="const ok = true;" language="ts" filename="app.ts" />
         <DataTable rows={[{ id: "1", name: "gallery" }]} getRowId={(r) => r.id} columns={[{ key: "name", header: "Theme", accessor: (r) => r.name, sortable: true }]} />
         <SequenceCard snapshot={{ title: "Pipeline", status: "running", steps: [{ id: "build", label: "Build", tone: "running" }] }} />

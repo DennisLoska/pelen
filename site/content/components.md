@@ -36,7 +36,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **Layout** | `AppShell`, `AppHeader`, `TopNav`, `Sidebar`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
 | **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatSettingsPanel`, `ChatSettingsProvider`, `ChatComposer` (with inline mic/stop/spinner and compact flowing waveform pill), `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat`, `createChatSettings`, `useChatSettings`, `createVoiceController` |
 | **AI Settings** | `AiSettingsProvider`, `AiSettingsAlert`, `CapabilityLabel`, `ActiveRoute`, `ModelPicker`, `FallbackLadderEditor`, `ProviderStatusList`, `ModelManager`, `VoiceSettingsCard`, `UsageCostPanel`, `CostBadge`, `createAiSettings`, `useAiSettings` |
-| **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
+| **System Telemetry** | `SystemStatusStrip`, `SystemMetricCard`, `Sparkline`, `createSystemTelemetry` |
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
 | **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints`, `PelenUiProvider`, `usePelenUi`, `getPelenUiMessages`, `PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE` |
 

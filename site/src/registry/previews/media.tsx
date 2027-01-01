@@ -185,7 +185,6 @@ function VideoPlayerPreview() {
       class="w-full max-w-xl"
       src={assetUrl("media/demo-clip.mp4")}
       poster={assetUrl("media/demo-poster.webp")}
-      fps={24}
       durationSec={5}
       downloadName="autumn-forest.mp4"
       muted

@@ -9,7 +9,7 @@ Pelenloth (`demo/`) is a private, unpublished, zero-test full-stack SolidJS + Ho
 - **20 built-in themes** across core, Omarchy, and editorial palettes with the FOUC-free `THEME_INLINE_SCRIPT` pre-paint hook and `<ThemeSwitcher>`.
 - **7 custom chat cards** (`pelenloth.todo-card`, `pelenloth.todo-list`, `pelenloth.todo-diff`, `pelenloth.triage-plan`, `pelenloth.plan-sequence`, `pelenloth.analytics-card`, and `pelenloth.status`) plus a server-rendered PNG velocity chart artifact (`/api/artifacts/velocity.png`).
 - **Eval Lab & Eval Copilot**: `<EvalLab>` connected to seeded datasets, deterministic + LLM judge scorers, live SSE Eval Runs, an Eval Copilot chat route (`/api/eval/copilot`), and a `sqlite-todos` ingestion adapter that imports workspace tasks directly into evaluation datasets.
-- **Native system telemetry**: `@pelen/kit/system/native` coalescing sampler streaming live CPU, RAM, GPU, and disk metrics over SSE into `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`, paired with SQLite table stats and the active Entry Point catalog.
+- **Native system telemetry**: `@pelen/kit/system/native` coalescing sampler streaming live CPU, RAM, GPU, and disk metrics over SSE into `<SystemStatusStrip>` and `<SystemMetricCard>`, paired with SQLite table stats and the active Entry Point catalog.
 
 ## Quick start
 

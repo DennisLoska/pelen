@@ -102,13 +102,13 @@ describe("VideoPlayer layout and attributes", () => {
 
   it("gives player controls and settings rows 44px targets below md", async () => {
     render(() => <VideoPlayer src="/a.mp4" downloadName="a.mp4" />);
-    for (const name of ["Play video", "Mute video", "Video settings", "Fullscreen"]) {
+    for (const name of ["Play video", "Skip back 10 seconds", "Skip forward 10 seconds", "Mute video", "Video settings", "Fullscreen"]) {
       expect(screen.getByRole("button", { name })).toHaveClass(
         "shrink-0", "min-h-11", "min-w-11", "md:min-h-0", "md:min-w-0", "md:size-8",
       );
     }
     await fireEvent.click(screen.getByRole("button", { name: "Video settings" }));
-    for (const name of ["1.5x", "-1 frame", "+1 frame", "Loop video"]) {
+    for (const name of ["1.5x", "Loop video"]) {
       expect(screen.getByRole("button", { name })).toHaveClass("min-h-11", "md:min-h-0", "md:h-7");
     }
     expect(screen.getByRole("link", { name: /download clip/i })).toHaveClass("min-h-11");
@@ -245,7 +245,7 @@ describe("VideoPlayer ref and metadata", () => {
     await fire("loadedmetadata");
     expect(onLoadedMetadata).toHaveBeenCalledTimes(1);
     expect(onLoadedMetadata).toHaveBeenCalledWith(clip());
-    expect(screen.getByText("0:00 / 0:12")).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByText("0:00 / 0:12")).toHaveClass("shrink-0", "tabular-nums");
 
     await fire("emptied");
     await fire("loadedmetadata");
@@ -263,5 +263,115 @@ describe("VideoPlayer ref and metadata", () => {
     expect(onLoadedMetadata).toHaveBeenCalledTimes(1);
     await fireEvent(clip(), new Event("loadedmetadata"));
     expect(onLoadedMetadata).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("VideoPlayer idle controls", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const player = () => screen.getByRole("group", { name: "Video player" });
+  const state = () => player().getAttribute("data-controls");
+  const playButton = () => screen.getByRole("button", { name: /^(play|pause) video$/i });
+
+  async function start() {
+    render(() => <VideoPlayer src="/a.mp4" data-testid="clip" />);
+    await fireEvent.click(clip());
+  }
+
+  it("keeps controls while paused and hides them 2.5 s after the last activity while playing", async () => {
+    render(() => <VideoPlayer src="/a.mp4" data-testid="clip" />);
+    vi.advanceTimersByTime(10_000);
+    expect(state()).toBe("visible");
+
+    await fireEvent.click(clip());
+    vi.advanceTimersByTime(2499);
+    expect(state()).toBe("visible");
+    vi.advanceTimersByTime(1);
+    expect(state()).toBe("hidden");
+    expect(clip()).toHaveClass("cursor-none");
+
+    await fireEvent.pointerMove(clip(), { pointerType: "mouse" });
+    expect(state()).toBe("visible");
+    vi.advanceTimersByTime(2500);
+    expect(state()).toBe("hidden");
+
+    await fireEvent.click(clip());
+    expect(state()).toBe("visible");
+  });
+
+  it("hides after a pointer click on a bar button but not while the bar is keyboard focused", async () => {
+    await start();
+    await fireEvent.pointerDown(playButton(), { button: 0, pointerType: "mouse" });
+    playButton().focus();
+    vi.advanceTimersByTime(2500);
+    expect(state()).toBe("hidden");
+
+    await fireEvent.keyDown(playButton(), { key: "Shift" });
+    vi.advanceTimersByTime(10_000);
+    expect(state()).toBe("visible");
+
+    playButton().blur();
+    vi.advanceTimersByTime(2500);
+    expect(state()).toBe("hidden");
+
+    screen.getByRole("button", { name: "Fullscreen" }).focus();
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Fullscreen" }), { key: "Tab" });
+    vi.advanceTimersByTime(10_000);
+    expect(state()).toBe("visible");
+  });
+
+  it("keeps controls while the settings menu is open", async () => {
+    await start();
+    await fireEvent.click(screen.getByRole("button", { name: "Video settings" }));
+    vi.advanceTimersByTime(10_000);
+    expect(state()).toBe("visible");
+  });
+
+  it("only reveals hidden controls on the first touch tap", async () => {
+    await start();
+    vi.advanceTimersByTime(2500);
+    await fireEvent.pointerDown(clip(), { button: 0, pointerType: "touch" });
+    await fireEvent.click(clip());
+    expect(state()).toBe("visible");
+    expect(media.pause).not.toHaveBeenCalled();
+
+    await fireEvent.pointerDown(clip(), { button: 0, pointerType: "touch" });
+    await fireEvent.click(clip());
+    expect(media.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a bar that only keyboard focus holds up pressable by touch", async () => {
+    await start();
+    playButton().focus();
+    await fireEvent.keyDown(playButton(), { key: "Tab" });
+    vi.advanceTimersByTime(10_000);
+    expect(state()).toBe("visible");
+
+    await fireEvent.pointerDown(playButton(), { button: 0, pointerType: "touch" });
+    expect(playButton().closest('[class*="pointer-events-"]')).toHaveClass("pointer-events-auto");
+  });
+
+  it("leaves the hidden bar inert until the revealing touch tap is over", async () => {
+    const bar = () => playButton().closest('[class*="pointer-events-"]');
+    await start();
+    vi.advanceTimersByTime(2500);
+
+    // The browser hit-tests a tap's click after pointerdown, so the bar must not take it.
+    await fireEvent.pointerDown(clip(), { button: 0, pointerType: "touch" });
+    expect(state()).toBe("visible");
+    expect(bar()).toHaveClass("pointer-events-none");
+    await fireEvent.click(clip());
+    expect(bar()).toHaveClass("pointer-events-auto");
+
+    // A tap that turns into a scroll has no click.
+    vi.advanceTimersByTime(2500);
+    await fireEvent.pointerDown(clip(), { button: 0, pointerType: "touch" });
+    await fireEvent.pointerCancel(clip(), { pointerType: "touch" });
+    expect(bar()).toHaveClass("pointer-events-auto");
   });
 });

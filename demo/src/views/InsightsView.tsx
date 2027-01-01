@@ -173,7 +173,6 @@ function MediaGallery() {
         <VideoPlayer
           src="/media/demo-clip.mp4"
           poster="/media/demo-poster.webp"
-          fps={24}
           durationSec={5}
           downloadName="autumn-forest.mp4"
           muted
@@ -312,12 +311,12 @@ export function InsightsView(props: Props) {
       <Show when={props.store.analytics()}>{stats =>
         <div class="grid gap-4 xl:grid-cols-2">
           <section class="panel">
-            <BarChart title="Tasks by status" barWidth={20} data={Object.entries(stats().byStatus).map(([id, value], i) => ({
+            <BarChart title="Tasks by status" data={Object.entries(stats().byStatus).map(([id, value], i) => ({
               id, label: statusLabels[id as TodoStatus], value, color: "var(--chart-" + i + ")",
             }))} />
           </section>
           <section class="panel">
-            <BarChart title="Tasks by priority" orientation="vertical" barWidth={34} data={Object.entries(stats().byPriority).map(([id, value], i) => ({
+            <BarChart title="Tasks by priority" orientation="vertical" data={Object.entries(stats().byPriority).map(([id, value], i) => ({
               id, label: id.toUpperCase(), value, color: "var(--chart-" + (i + 2) + ")",
             }))} />
           </section>

@@ -666,3 +666,17 @@ describe("Router UsageLedger and BudgetPolicy integration", () => {
     expect((await ledger.summary({ provider: "openai" })).estimatedCostUsd).toBeCloseTo(1, 6);
   });
 });
+
+describe("built-in rates for the reference ladder Models", () => {
+  it.each([
+    ["muse-ember-1.1", 0.07, 0.35, 0.002],
+    ["deepseek-v4.1-flash", 0.3, 1.2, 0.006],
+    ["claude-haiku-5-5", 0.1, 0.5, 0.01],
+  ])("prices %s", (model, input, output, cached) => {
+    expect(DEFAULT_MODEL_PRICING[model]).toMatchObject({
+      inputPerMillionUsd: input,
+      outputPerMillionUsd: output,
+      cachedInputPerMillionUsd: cached,
+    });
+  });
+});
