@@ -54,35 +54,35 @@ The ordered Routes that serve one AI Capability. Each capability owns exactly on
 
 _Considered_: Global ladder, mini-ladder, modality chain.
 
-### Ladder Override
+### Saved Ladder
 
-A persisted, principal-scoped Route Ladder stored via `AiLadderStore` that supersedes the deployment Ladder for automatic chat routing until reset. Embedding, image and transcription each have their own, saved for one Capability Ladder at a time.
+A principal's own Capability Ladder for one AI Capability, kept in the AI Settings Store. It replaces the deployment ladder until it is reset, and its first step is the model that answers. Saving a ladder is the only way to choose a model in AI settings.
 
-_Considered_: Cascade override, default-model override.
+_Considered_: Ladder override, model override, default-model override.
 
-### Ladder Store
+### AI Route
 
-A database-agnostic persistence seam (`AiLadderStore`) that persists a principal's Route Ladder. Ladder editing is disabled by default until a store is supplied; `memoryLadderStore` is an opt-in, single-tenant in-memory implementation that shares one state across all principals, while multi-tenant apps supply a custom principal-keyed `AiLadderStore`. `read(ctx)` loads the saved ladder and revision, and `compareAndSet(ctx, input)` applies an update against the expected revision. One store instance holds one ladder per principal, so each AI Capability needs its own (`capabilityLadders`).
+A provider and model pair in AI settings (`AiRoute`), used for ladder steps, the route in use and Disabled Models.
 
-_Considered_: Ladder repository, route store, ladder persistence backend.
+_Considered_: Model reference, model pair, pinned model.
+
+### AI Settings Store
+
+The database-agnostic persistence seam (`AiSettingsStore`) for everything a principal can change in AI settings: one Saved Ladder per AI Capability (`readLadder`, `saveLadder` with an expected revision) and the Disabled Models (`listDisabledModels`, `setModelDisabled`). `memoryAiSettingsStore` is the default; it shares one in-memory state across all principals, so multi-tenant apps supply a store keyed by the principal.
+
+_Considered_: Ladder store, disabled model store, settings repository.
 
 ### Eligible Model
 
-A model for a configured provider that passes its deployment Allowlist and protocol rules and is backed by live provider discovery, the deployment Catalog, a saved Model Override, or the principal's saved Route Ladder. Eligible Models are enabled by default unless recorded as a Disabled Model.
+A model for a configured provider that passes its deployment Allowlist and protocol rules and is backed by live provider discovery, the deployment Catalog, or the principal's Saved Ladder. Eligible Models are enabled by default unless recorded as a Disabled Model.
 
 _Considered_: Available model, supported model.
 
 ### Disabled Model
 
-An Eligible Model that a principal has excluded from selection in AI Settings. It cannot be newly chosen for a Model Override or Ladder Override while disabled; Eligible Models are enabled unless disabled.
+An Eligible Model that a principal has excluded from selection in AI Settings. It cannot be added to a Saved Ladder while disabled, and a model on an active ladder cannot be disabled; Eligible Models are enabled unless disabled.
 
 _Considered_: Hidden model, blocked model, model availability.
-
-### Disabled Model Store
-
-A database-agnostic persistence seam (`AiDisabledModelStore`) that records a principal's Disabled Models. `memoryDisabledModelStore` provides a single-tenant in-memory implementation, while multi-tenant apps supply a custom principal-keyed store.
-
-_Considered_: Model availability store, model preferences repository.
 
 ### Attempt
 
@@ -156,7 +156,7 @@ _Considered_: Modality, task type, service.
 
 ### Capability State
 
-The settings of one AI Capability in a shape shared by all four (`AiCapabilityState`): effective route, override, providers, models, active steps and editable ladder. `capabilityState(snapshot, capability)` projects it from an AI Settings Snapshot; chat and transcription are derived from existing fields, embedding and image are sent as `capabilities`.
+The settings of one AI Capability in the same shape for all four (`AiCapabilityState`): route in use and its status, providers, models, active steps, and the saved and deployment ladder. The AI Settings Snapshot holds one per exposed capability in `capabilities`.
 
 _Considered_: Capability card data, capability snapshot, modality settings.
 
@@ -546,37 +546,31 @@ _Considered_: Agent loop.
 
 ### AI Settings Snapshot
 
-A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder (unique provider IDs in first-appearance order), optional per-step availability on the active Route Ladder (`ladderRoutes`: `AiLadderRouteStatus[]`), optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), optional speech-to-text voice transcription state (`voiceSettings`: `AiVoiceSettingsSnapshot`), optional embedding and image Capability State (`capabilities`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route's own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider's default model.
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) with the Capability State of every exposed AI Capability (`capabilities`), the status, usage and rate limits of every provider (`providers`), and the Disabled Models plus the models that active ladders use (`models`). It never contains credentials.
 
 _Considered_: AI config payload, router status snapshot.
 
 ### AI Settings Service
 
-The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, discovering Eligible Models and managing Disabled Models (`models`), optionally managing Ladder Overrides (`ladder`), optionally managing Voice Overrides (`voice`), and optionally managing the embedding, image and transcription Capability Ladders (`capabilities`).
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading AI Settings Snapshots (`get`), saving or resetting the ladder of one AI Capability (`saveLadder`), listing and refreshing models (`models`), managing Disabled Models (`setModelEnabled`), and resolving the Saved Ladder for a call (`routes`).
 
 _Considered_: AI config service, override manager.
 
 ### AI Settings Client
 
-The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Eligible Model discovery and enable/disable methods (`models`), optional Route Ladder methods (`ladder`), optional Voice Override methods (`voice`), and optional Capability Ladder methods (`capabilities`).
+The client-side interface (`AiSettingsClient`) for AI settings: `get`, `saveLadder`, `models` and `setModelEnabled`. Every write resolves to a fresh AI Settings Snapshot.
 
 _Considered_: AI config client, settings adapter.
 
-### Voice Override
-
-An explicit speech-to-text provider and model pair (`AiVoiceOverride`) persisted outside the default transcription Ladder via `PUT`/`DELETE {basePath}/ai/settings/voice` to pin audio transcription routing until cleared back to defaults.
-
-_Considered_: STT override, transcription pin.
-
 ### Fallback Ladder Editor
 
-A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for adding, reordering, and removing steps on a Route Ladder (including repeated providers with distinct models), selecting an Eligible Model per step from live or catalog discovery, displaying per-step availability when `ladderRoutes` is passed as `routes`, and saving or resetting a Ladder Override.
+A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for the ladder of one AI Capability: adding, reordering, and removing steps (including repeated providers with distinct models), selecting an Eligible Model per step from live or catalog discovery, displaying per-step availability, and saving or resetting the Saved Ladder.
 
 _Considered_: Cascade editor, fallback settings.
 
 ### Capability Card
 
-A SolidJS settings component (`<AiCapabilityCard>` in `@pelen/kit/ui`) for one AI Capability (`chat`, `embedding`, `image` or `transcription`) with its active route, model picker, provider availability and a collapsible Capability Ladder. Chat and transcription picks save an override that pauses the ladder; embedding and image picks become the first ladder step, and a pick from another Embedding Space needs a re-index confirmation. `<AiSettingsPanel capabilities>` renders one Capability Card per listed capability.
+A SolidJS settings component (`<AiCapabilityCard>` in `@pelen/kit/ui`) for one AI Capability (`chat`, `embedding`, `image` or `transcription`) with its active route, model picker, provider availability and a collapsible Capability Ladder. A picked model becomes the first ladder step, and an embedding pick from another Embedding Space needs a re-index confirmation. `<AiSettingsPanel>` renders one Capability Card per exposed capability.
 
 _Considered_: Model settings card, capability settings panel.
 
@@ -585,18 +579,6 @@ _Considered_: Model settings card, capability settings panel.
 A SolidJS settings component (`<ModelManager>`) in `@pelen/kit/ui` for browsing live and catalog Eligible Models per provider, refreshing provider inventories, and enabling or disabling models for selection.
 
 _Considered_: Model availability panel, model admin.
-
-### Model Override
-
-An explicit provider and model pair (`AiModelOverride`) persisted outside the default Ladder to pin chat routing until cleared back to defaults.
-
-_Considered_: Active model pin, custom model selection.
-
-### Quick Pick
-
-A curated one-click preset (`AiQuickPick`) pairing a human-readable label and optional capability tags with a concrete provider and model pair in AI settings UIs.
-
-_Considered_: Model preset, favorite route.
 
 ### Theme Controller
 
@@ -672,7 +654,7 @@ _Considered_: Dictation manager, STT controller.
 
 ### Chat Settings Panel
 
-A dedicated SolidJS preferences panel (`<ChatSettingsPanel>` in `@pelen/kit/ui`) exposing toggles for the floating chat button (`showFloatingButton`), file attachment uploads (`allowAttachments`), and speech-to-text (`sttEnabled`), and conditionally embedding `<VoiceSettingsCard>` while speech-to-text is enabled. Connects automatically to the nearest `<ChatSettingsProvider>` or operates standalone via `createChatSettings`, and auto-loads server-side voice settings through `<PelenApiProvider>` when `voiceSettings` is omitted.
+A dedicated SolidJS preferences panel (`<ChatSettingsPanel>` in `@pelen/kit/ui`) exposing toggles for the floating chat button (`showFloatingButton`), file attachment uploads (`allowAttachments`), and speech-to-text (`sttEnabled`), and conditionally embedding `<VoiceSettingsCard>` while speech-to-text is enabled. Connects automatically to the nearest `<ChatSettingsProvider>` or operates standalone via `createChatSettings`, and loads the server transcription settings through `<PelenApiProvider>` unless `voiceCardProps.settings` is passed.
 
 _Considered_: Chat preferences card, assistant settings panel.
 
@@ -684,7 +666,7 @@ _Considered_: Chat preferences context, chat config provider.
 
 ### Voice Settings Card
 
-The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone; `<AiSettingsPanel>` manages AI providers, model overrides, fallback ladders, and model discovery separately) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT models, Voice Overrides, and the transcription Capability Ladder when it is editable), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management), plus optional collapsible card disclosure via `SettingsCardConfig`.
+The unified 3-mode SolidJS voice configuration component (`<VoiceSettingsCard>` in `@pelen/kit/ui`, embedded automatically in `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone; `<AiSettingsPanel>` manages AI providers, fallback ladders, and model discovery separately) with a single mode selector switching between Browser (Web Speech API and Chrome on-device SODA), Provider API (provider-tabbed, searchable server STT models and the transcription Capability Ladder), and Local in Browser (WebGPU/WASM runtime detection and downloadable ONNX model management), plus optional collapsible card disclosure via `SettingsCardConfig`.
 
 _Considered_: Speech settings panel, STT configuration card.
 
@@ -1105,7 +1087,7 @@ _Considered_: Base URL, API root, endpoint prefix.
 
 ### Endpoint Helpers
 
-The `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes; `aiSettingsLadderEndpoints` derives the `ladder` and `models` paths and `aiSettingsModelsEndpoint` and `aiSettingsCapabilitiesEndpoint` derive the `models` and `capabilities` paths from an AI Settings endpoint in `@pelen/kit/chat`. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints`.
+The `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes; `aiSettingsEndpoints` in `@pelen/kit/chat` derives the `ladders` and `models` paths from an AI Settings endpoint. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints`.
 
 _Considered_: Route constants, URL builders, client routes.
 
@@ -1125,7 +1107,7 @@ _Considered_: UI locale provider, i18n context, UI dictionary context.
 
 The built-in CSRF and allowed-host protection of a Pelen Server. When `csrf.allowedHosts` is configured, it validates the request URL authority and `Host` header (ignoring `X-Forwarded-Host`) on every HTTP method including `GET`, `HEAD`, and `OPTIONS`. After that check passes (or when `allowedHosts` is omitted), safe methods pass and unsafe methods first allow exact `csrf.allowedOrigins` matches, then decide by `Sec-Fetch-Site` when present, otherwise allowing requests without `Origin` and checking any supplied `Origin` against the request URL host and `Host` header when present. Rejections return 403; `csrf: false` disables both checks.
 
-Standalone handlers (`createChatHandler`, `createChatSessionsHandler`, the AI Settings handlers, `createEvalHandler` and `createPelenFetchHandler`) take the same `csrf` option as an opt-in: omitted means no guard and `csrf: {}` enables it. `createChatAttachmentsHandler` and `createChatTranscribeHandler` always guard `POST` and `DELETE` and take a flat `allowedOrigins`.
+Standalone handlers (`createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createEvalHandler` and `createPelenFetchHandler`) take the same `csrf` option as an opt-in: omitted means no guard and `csrf: {}` enables it. `createChatAttachmentsHandler` and `createChatTranscribeHandler` always guard `POST` and `DELETE` and take a flat `allowedOrigins`.
 
 _Considered_: CSRF middleware, same-origin check, CORS (CORS is a different, host-owned concern).
 

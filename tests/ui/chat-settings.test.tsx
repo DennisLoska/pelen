@@ -3,12 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  scriptedReply,
-  scriptedTransport,
-  type AiSettingsSnapshot,
-  type AiVoiceSettingsSnapshot,
-} from "../../src/chat/index.js";
+import { scriptedReply, scriptedTransport } from "../../src/chat/index.js";
 import { PelenApiProvider } from "../../src/ui/api/pelen-api.js";
 import { ChatPanel } from "../../src/ui/chat/chat-panel.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
@@ -23,48 +18,12 @@ import { ChatSettingsPanel } from "../../src/ui/chat/chat-settings-panel.js";
 import type { VoiceController } from "../../src/ui/voice/create-voice-controller.js";
 import { LOCAL_VOICE_MODELS, createMemoryModelStore } from "../../src/ui/voice/local-models.js";
 import type { LocalVoiceModel } from "../../src/ui/voice/types.js";
-import { defaultsSnapshot } from "./fixtures/ai-settings.js";
+import { voiceSnapshot, withCapability, withSavedLadder } from "./fixtures/ai-settings.js";
 
 const makeChat = (uploads?: true) => createPelenChat({
   transport: scriptedTransport({ speed: 0, script: (req) => scriptedReply(`Reply: ${req.message.content}`, { sessionId: "s1", messageId: "m1" }) }),
   ...(uploads ? { uploads: true } : {}),
 });
-
-const sampleVoiceSettings: AiVoiceSettingsSnapshot = {
-  source: "defaults",
-  editable: true,
-  effective: { provider: "openai", model: "gpt-4o-mini-transcribe" },
-  effectiveStatus: { state: "ready" },
-  override: null,
-  providers: [
-    {
-      id: "openai",
-      kind: "openai",
-      configured: true,
-      state: "ready",
-      defaultModel: "gpt-4o-mini-transcribe",
-    },
-  ],
-  catalog: [
-    {
-      provider: "openai",
-      model: "gpt-4o-mini-transcribe",
-      label: "GPT-4o Mini Transcribe",
-      default: true,
-    },
-    {
-      provider: "openai",
-      model: "gpt-4o-transcribe",
-      label: "GPT-4o Transcribe",
-    },
-  ],
-  routes: [{ provider: "openai", model: "gpt-4o-mini-transcribe" }],
-};
-
-const sampleSnapshot: AiSettingsSnapshot = {
-  ...defaultsSnapshot,
-  voiceSettings: sampleVoiceSettings,
-};
 
 function SettingsCapture(props: { onRead: (value: ReturnType<typeof useChatSettings>) => void }) {
   props.onRead(useChatSettings());
@@ -595,7 +554,7 @@ describe("ChatSettingsPanel", () => {
 
   it("does not forward props.fetch to VoiceSettingsCard local model downloads", async () => {
     const user = userEvent.setup();
-    const panelFetch = vi.fn(async () => Response.json(sampleSnapshot));
+    const panelFetch = vi.fn(async () => Response.json(voiceSnapshot));
     const globalFetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(
@@ -652,84 +611,26 @@ describe("ChatSettingsPanel", () => {
         expect.anything(),
       ),
     );
-    // panelFetch must only have been called for AI settings, never for the external model URL.
-    expect(panelFetch).toHaveBeenCalledTimes(1);
-    expect(panelFetch).toHaveBeenCalledWith("/api/ai/settings", expect.anything());
+    // The panel fetch is only for the AI settings, which the local mode does not need.
+    expect(panelFetch).not.toHaveBeenCalled();
   });
 
-  it("allows voiceCardProps.voiceEndpoint without shadowing by voiceClient=null", async () => {
+  it("loads speech-to-text settings only while the provider mode needs them", async () => {
     const user = userEvent.setup();
-    const updatedSnapshot: AiSettingsSnapshot = {
-      ...sampleSnapshot,
-      voiceSettings: {
-        ...sampleVoiceSettings,
-        source: "override",
-        effective: { provider: "openai", model: "gpt-4o-transcribe" },
-        override: { provider: "openai", model: "gpt-4o-transcribe" },
-      },
-    };
-    const voiceFetch = vi.fn(async () => Response.json(updatedSnapshot));
-    const onVoiceSettingsSaved = vi.fn();
-
+    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
     render(() => (
-      <PelenApiProvider apiBase="/api">
-        <ChatSettingsPanel
-          persist={false}
-          voiceSettings={sampleVoiceSettings}
-          onVoiceSettingsSaved={onVoiceSettingsSaved}
-          voiceCardProps={{
-            defaultMode: "provider",
-            persistMode: false,
-            voiceEndpoint: "/custom/voice",
-            fetch: voiceFetch,
-          }}
-        />
-      </PelenApiProvider>
-    ));
-
-    const radio = screen.getByRole("radio", { name: /GPT-4o Transcribe/i });
-    await user.click(radio);
-    const saveBtn = screen.getByRole("button", { name: /save voice override/i });
-    await user.click(saveBtn);
-
-    await waitFor(() => {
-      expect(voiceFetch).toHaveBeenCalledWith(
-        "/custom/voice",
-        expect.objectContaining({ method: "PUT" }),
-      );
-      expect(onVoiceSettingsSaved).toHaveBeenCalledWith(updatedSnapshot);
-    });
-  });
-
-  it("keeps PelenApiProvider voice fallback suppressed in controlled voiceSettings mode when no voiceEndpoint/apiBase is given", () => {
-    render(() => (
-      <PelenApiProvider apiBase="/api">
-        <ChatSettingsPanel
-          persist={false}
-          voiceSettings={sampleVoiceSettings}
-          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-        />
-      </PelenApiProvider>
-    ));
-
-    expect(screen.queryByRole("button", { name: /save voice override/i })).not.toBeInTheDocument();
-  });
-
-  it("renders the loading skeleton immediately without mounting VoiceSettingsCard before fetch starts", () => {
-    const getItem = vi.spyOn(Storage.prototype, "getItem");
-    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
-
-    const { container } = render(() => (
       <ChatSettingsPanel
         persist={false}
         endpoint="/api/ai/settings"
         fetch={fetchMock}
-        voiceCardProps={{ storageKey: "voice-mode-probe", persistMode: true }}
+        voiceCardProps={{ defaultMode: "browser", persistMode: false }}
       />
     ));
-
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-    expect(getItem).not.toHaveBeenCalledWith("voice-mode-probe");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(fetchMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: /Provider API \(Server\)/i }));
+    expect(await screen.findByRole("radio", { name: /GPT-4o Transcribe/i })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("shows loading skeletons and retryable error alert when auto-fetching server voice settings", async () => {
@@ -743,7 +644,7 @@ describe("ChatSettingsPanel", () => {
           resolveFirst = resolve;
         });
       }
-      return Promise.resolve(Response.json(sampleSnapshot));
+      return Promise.resolve(Response.json(voiceSnapshot));
     });
 
     const { container } = render(() => (
@@ -759,8 +660,9 @@ describe("ChatSettingsPanel", () => {
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
     expect(screen.queryByText(/server transcription unavailable/i)).not.toBeInTheDocument();
 
-    // Failing the initial fetch shows the destructive error alert above VoiceSettingsCard
+    // Failing the initial fetch shows the error inside Option 2,
     // so Browser and Local voice settings remain configurable while the server is offline.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     resolveFirst(new Response("error", { status: 500 }));
     const alertTitle = await screen.findByText("Could not load AI settings.");
     expect(alertTitle).toBeInTheDocument();
@@ -769,20 +671,17 @@ describe("ChatSettingsPanel", () => {
     const localTab = screen.getByRole("tab", { name: /Local in Browser/i });
     expect(browserTab).toBeInTheDocument();
     expect(localTab).toBeInTheDocument();
-    expect(
-      alertTitle.compareDocumentPosition(browserTab) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
 
     // Clicking Try again retries the fetch and loads server voice settings once resolved.
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/GPT-4o Mini Transcribe/i)).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
     expect(screen.queryByText("Could not load AI settings.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("preserves the loaded voice snapshot across STT off/on toggles without refetching", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn(async () => Response.json(sampleSnapshot));
+    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
 
     render(() => (
       <ChatSettingsPanel
@@ -793,115 +692,52 @@ describe("ChatSettingsPanel", () => {
       />
     ));
 
-    expect(await screen.findByText(/GPT-4o Mini Transcribe/i)).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const sttSwitch = screen.getByRole("switch", { name: "Speech-to-text" });
     await user.click(sttSwitch);
-    expect(screen.queryByText(/GPT-4o Mini Transcribe/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /GPT-4o mini Transcribe/i })).not.toBeInTheDocument();
 
     await user.click(sttSwitch);
-    expect(screen.getByText(/GPT-4o Mini Transcribe/i)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores stale voice saves after switching endpoints", async () => {
+  it("ignores a late save after the endpoint changed", async () => {
     const user = userEvent.setup();
-    const snapshotA: AiSettingsSnapshot = {
-      ...sampleSnapshot,
-      voiceSettings: {
-        ...sampleVoiceSettings,
-        catalog: [
-          {
-            provider: "openai",
-            model: "gpt-4o-mini-transcribe",
-            label: "Endpoint A Default",
-            default: true,
-          },
-          {
-            provider: "openai",
-            model: "gpt-4o-transcribe",
-            label: "Endpoint A Alt",
-          },
-        ],
-      },
-    };
-    const snapshotB: AiSettingsSnapshot = {
-      ...sampleSnapshot,
-      voiceSettings: {
-        ...sampleVoiceSettings,
-        effective: { provider: "openai", model: "gpt-4o-mini-transcribe" },
-        catalog: [
-          {
-            provider: "openai",
-            model: "gpt-4o-mini-transcribe",
-            label: "Endpoint B Default",
-            default: true,
-          },
-        ],
-      },
-    };
-    const staleSavedFromA: AiSettingsSnapshot = {
-      ...snapshotA,
-      voiceSettings: {
-        ...snapshotA.voiceSettings!,
-        source: "override",
-        effective: { provider: "openai", model: "gpt-4o-transcribe" },
-        override: { provider: "openai", model: "gpt-4o-transcribe" },
-      },
-    };
-
-    let resolveSave!: (snapshot: AiSettingsSnapshot) => void;
-    const customVoiceClient = {
-      save: vi.fn(
-        () =>
-          new Promise<AiSettingsSnapshot>((resolve) => {
-            resolveSave = resolve;
-          }),
-      ),
-      reset: vi.fn(async () => snapshotA),
-    };
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      return Response.json(url === "/api/b" ? snapshotB : snapshotA);
+    const labeled = (label: string) => withCapability(voiceSnapshot, "transcription", {
+      catalog: voiceSnapshot.capabilities.transcription!.catalog.map((row) => ({ ...row, label: `${label} ${row.model}` })),
     });
-
-    const onVoiceSettingsSaved = vi.fn();
-    const [endpoint, setEndpoint] = createSignal("/api/a");
+    let resolveSave!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise<Response>((resolve) => { resolveSave = resolve; })
+        : Promise.resolve(Response.json(labeled(String(input) === "/b" ? "B" : "A"))));
+    const [endpoint, setEndpoint] = createSignal("/a");
     render(() => (
       <ChatSettingsPanel
         persist={false}
         endpoint={endpoint()}
         fetch={fetchMock}
-        voiceClient={customVoiceClient}
-        onVoiceSettingsSaved={onVoiceSettingsSaved}
         voiceCardProps={{ defaultMode: "provider", persistMode: false }}
       />
     ));
+    await user.click(await screen.findByRole("radio", { name: /A gpt-4o-transcribe/ }));
+    await user.click(screen.getByRole("button", { name: "Save transcription model" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/a/ladders", expect.objectContaining({ method: "PUT" })));
 
-    expect(await screen.findByText(/Endpoint A Default/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: /Endpoint A Alt/i }));
-    await user.click(screen.getByRole("button", { name: /save voice override/i }));
-    expect(customVoiceClient.save).toHaveBeenCalledTimes(1);
-
-    // Switch endpoint before save settles.
-    setEndpoint("/api/b");
-    expect(await screen.findByText(/Endpoint B Default/i)).toBeInTheDocument();
-
-    // Now resolve the stale save from endpoint A.
-    resolveSave(staleSavedFromA);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Endpoint B's snapshot must remain intact and parent callback must not receive stale data.
-    expect(screen.getByText(/Endpoint B Default/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Endpoint A Alt/i)).not.toBeInTheDocument();
-    expect(onVoiceSettingsSaved).not.toHaveBeenCalled();
+    setEndpoint("/b");
+    expect(await screen.findByRole("radio", { name: /B gpt-4o-transcribe/ })).toBeInTheDocument();
+    resolveSave(Response.json(withSavedLadder(labeled("A"), "transcription", [{ provider: "openai", model: "gpt-4o-transcribe" }])));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(screen.getByRole("radio", { name: /B gpt-4o-transcribe/ })).toBeInTheDocument();
+    expect(screen.queryByText("Saved ladder")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("auto-loads server voice settings via PelenApiProvider and passes axe accessibility", async () => {
-    const fetchMock = vi.fn(async () => Response.json(sampleSnapshot));
+    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
     const { container } = render(() => (
       <PelenApiProvider apiBase="/api">
         <ChatSettingsPanel
@@ -912,7 +748,7 @@ describe("ChatSettingsPanel", () => {
       </PelenApiProvider>
     ));
 
-    expect(await screen.findByText(/GPT-4o Mini Transcribe/i)).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /GPT-4o mini Transcribe/i })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/ai/settings",
       expect.objectContaining({ headers: expect.objectContaining({ accept: "application/json" }) }),

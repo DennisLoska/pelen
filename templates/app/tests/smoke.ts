@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { CHAT_PROTOCOL_HEADER, CHAT_PROTOCOL_VERSION } from "@pelen/kit/chat";
+import { CHAT_PROTOCOL_HEADER, CHAT_PROTOCOL_VERSION, type AiSettingsSnapshot } from "@pelen/kit/chat";
 import { createApp } from "../server/app.ts";
 
 // Framework-free, in-process smoke test: no network, no API keys (Offline Mode).
@@ -107,20 +107,19 @@ assert.equal(deleteAtt.status, 204);
 // AI settings + fallback ladder
 const settingsRes = await app.fetch(new Request(`${base}/api/ai/settings`));
 assert.equal(settingsRes.status, 200);
-const settings = (await settingsRes.json()) as {
-  effective: { provider: string; model: string } | null;
-  ladderSettings?: { revision: string; deployment: Array<{ provider: string; model: string }> };
-};
-assert.equal(settings.effective?.provider, "offline");
-assert.ok(settings.ladderSettings?.revision, "AI settings should expose ladderSettings");
+const settings = (await settingsRes.json()) as AiSettingsSnapshot;
+const chatSettings = settings.capabilities.chat;
+assert.equal(chatSettings?.effective?.provider, "offline");
+assert.ok(chatSettings?.ladder, "AI settings should expose an editable chat ladder");
 
 const saveLadder = await app.fetch(
-  new Request(`${base}/api/ai/settings/ladder`, {
+  new Request(`${base}/api/ai/settings/ladders`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      expectedRevision: settings.ladderSettings.revision,
-      routes: settings.ladderSettings.deployment,
+      capability: "chat",
+      expectedRevision: chatSettings.ladder.revision,
+      routes: chatSettings.ladder.deployment,
     }),
   }),
 );

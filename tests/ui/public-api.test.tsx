@@ -75,8 +75,8 @@ describe("UI public API", () => {
     expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("voice");
     expectTypeOf<PelenUiChatSettingsMessages>().toHaveProperty("floatingButtonLabel");
     expectTypeOf<PelenUiVoiceMessages>().toHaveProperty("modeBrowserLabel");
-    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("activeModel");
-    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("modelOverride");
+    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("modelManager");
+    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("providers");
     expect(typeof ui.ChatSettingsProvider).toBe("function");
     expect(typeof ui.ChatSettingsPanel).toBe("function");
     expect(typeof ui.createChatSettings).toBe("function");
@@ -90,7 +90,7 @@ describe("UI public API", () => {
     expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("voiceController");
     expect(typeof ui.VoiceSettingsCard).toBe("function");
     expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("controller");
-    expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("voiceSettings");
+    expectTypeOf<VoiceSettingsCardProps>().toHaveProperty("settings");
   });
 
   it("exports the capability card, its props contract and its messages", () => {
@@ -98,7 +98,7 @@ describe("UI public API", () => {
     expectTypeOf<AiCapabilityCardProps>().toExtend<SettingsCardConfig>();
     expectTypeOf<AiCapabilityCardProps["capability"]>().toEqualTypeOf<AiCapability>();
     expectTypeOf<AiCapabilityCardProps>().toHaveProperty("controller");
-    expectTypeOf<AiCapabilityCardProps>().toHaveProperty("snapshot");
+    expectTypeOf<AiCapabilityCardProps>().toHaveProperty("client");
     expectTypeOf<AiCapabilityCardSections>().toHaveProperty("fallbackLadder");
     expectTypeOf<AiSettingsPanelProps>().toHaveProperty("capabilities");
     expectTypeOf<AiSettingsPanelProps>().toHaveProperty("capabilityCards");
@@ -110,7 +110,7 @@ describe("UI public API", () => {
     expect(typeof ui.FallbackLadderEditor).toBe("function");
     expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("state");
     expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("providers");
-    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("activeOverride");
+    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("capability");
   });
 
   it("publishes the renderer contract on each chat surface", () => {
@@ -200,8 +200,6 @@ describe("UI public API", () => {
     expectTypeOf<AiSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<AiSettingsPanelProps>().toHaveProperty("defaultOpen");
     expectTypeOf<AiSettingsPanelProps>().toHaveProperty("cards");
-    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("modelManagerProps");
-    expectTypeOf<AiSettingsPanelProps>().toHaveProperty("fallbackLadderProps");
 
     expectTypeOf<ChatSettingsPanelProps["collapsible"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<ChatSettingsPanelProps>().toHaveProperty("defaultOpen");

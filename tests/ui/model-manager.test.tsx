@@ -14,16 +14,13 @@ const providers = [
   { id: "anthropic", label: "Anthropic", state: "ready" as const },
 ];
 const inventory = (provider: string, models: string[]): AiProviderModels => ({
-  provider, issues: [], checkedAt: CHECKED_AT,
+  capability: "chat", provider, issues: [], checkedAt: CHECKED_AT,
   models: models.map((model) => ({ provider, model, capabilities: [], source: "live" })),
 });
 const settings: AiModelSettings = {
   editable: true,
   disabled: [{ provider: "openai", model: "gpt-retired" }],
-  inUse: [
-    { provider: "openai", model: "gpt-6-luna", usedBy: "override" },
-    { provider: "openai", model: "gpt-6-luna", usedBy: "ladder" },
-  ],
+  inUse: [{ provider: "openai", model: "gpt-6-luna", capability: "chat" }],
 };
 
 function setup(modelSettings = settings, patch: Partial<AiModelsController> = {}) {
@@ -90,7 +87,7 @@ describe("ModelManager", () => {
     const locked = screen.getByRole("switch", { name: "Enable gpt-6-luna from OpenAI" });
     expect(locked).toHaveAttribute("aria-disabled", "true");
     expect(locked).toHaveAccessibleDescription(
-      "Used by the active model override. Used by the fallback ladder. Change the ladder first.",
+      "Used by the fallback ladder. Change the ladder first.",
     );
     locked.focus();
     expect(locked).toHaveFocus();
@@ -101,7 +98,7 @@ describe("ModelManager", () => {
 
   it("lets a disabled model that is in use be enabled again", async () => {
     const route = { provider: "openai", model: "gpt-6-luna" };
-    const { models, user } = setup({ editable: true, disabled: [route], inUse: [{ ...route, usedBy: "ladder" }] });
+    const { models, user } = setup({ editable: true, disabled: [route], inUse: [{ ...route, capability: "chat" }] });
     const control = screen.getByRole("switch", { name: "Enable gpt-6-luna from OpenAI" });
     expect(control).toHaveAttribute("aria-checked", "false");
     expect(control.closest("li")).toHaveTextContent("Disabled");

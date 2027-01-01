@@ -57,8 +57,7 @@ export interface ChatVoiceFeatureOptions<Ctx = undefined> {
   allowedMimeTypes?: readonly string[];
   /**
    * Resolves an explicit transcription route per principal. When omitted and `aiSettingsFeature`
-   * is mounted on the same Router, follows the principal's persisted voice override (`voice`), then
-   * their saved transcription ladder (`capabilities.transcription`).
+   * is mounted on the same Router, transcription follows the principal's saved ladder.
    * @default undefined
    */
   route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
@@ -155,10 +154,9 @@ function positiveInteger(value: unknown, name: string): void {
  * - **Router mode** (default): the feature builds a Chat Engine from the options and the feature's or
  *   the server's `router`. Engine errors go to the server `onError` with `feature: "chat"`. When the
  *   AI settings feature is mounted on the **same Router instance**, and none of `route`,
- *   `resolveRouting`, or `agent.route` is set, chat follows the principal's explicit settings Model
- *   Override (or saved Ladder Override when `ladder` is enabled on settings); with no override
- *   (settings `defaults` are never pinned) the Router's fallback ladder decides. If chat and settings
- *   use different Routers there is no auto-routing: pass your own `route` or `resolveRouting`.
+ *   `resolveLadder`, or `agent.route` is set, chat follows the principal's saved ladder; with nothing
+ *   saved the Router's own ladder decides. If chat and settings use different Routers there is no
+ *   auto-routing: pass your own `route` or `resolveLadder`.
  * - **Engine mode** (`{ engine }`): reuses your Chat Engine (for example one shared with tRPC). Its
  *   own `onError` keeps engine-internal errors; the server `onError` gets handler errors.
  *
@@ -184,7 +182,7 @@ function positiveInteger(value: unknown, name: string): void {
  * export const server = createPelenServer({
  *   router: createRouter({ providers: [anthropic({ defaultModel: "claude-sonnet-5-5" })] }),
  *   chat: chatFeature({ system: "You are a concise assistant." }),
- *   settings: aiSettingsFeature(), // chat follows the Model Override picked in AI Settings
+ *   settings: aiSettingsFeature(), // chat follows the ladder saved in AI Settings
  * });
  * ```
  */
@@ -230,12 +228,12 @@ export function chatFeature<Ctx = undefined>(
 
   const buildEngine = (env: MountEnv): ChatEngine<Ctx> => {
     if (opts.engine !== undefined) return opts.engine;
-    const { router: ownRouter, route, resolveRouting, attachments, ...rest } = opts;
+    const { router: ownRouter, attachments, ...rest } = opts;
     // Strip the feature-only keys so only Chat Engine options reach createChatEngine.
     const engineOptions: Record<string, unknown> &
       Omit<
         CreateChatEngineOptions<Ctx>,
-        "router" | "onError" | "route" | "resolveRouting" | "attachments"
+        "router" | "onError" | "attachments"
       > = {
       ...rest,
     };
@@ -263,28 +261,20 @@ export function chatFeature<Ctx = undefined>(
       throw new TypeError("chatFeature() needs a router: pass createPelenServer({ router }) or chatFeature({ router }).");
     }
     const settings = env.settings;
-    // Inherit settings routing only when targeting this same Router: an override or Ladder for
-    // another Router's catalog could name a provider this Router does not have.
-    const inheritSettings =
-      route === undefined &&
-      resolveRouting === undefined &&
+    // Follow saved ladders only when targeting this same Router: a ladder for another Router could
+    // name a provider this Router does not have.
+    const inheritedLadder =
+      engineOptions.route === undefined &&
+      engineOptions.resolveLadder === undefined &&
       engineOptions.agent?.route === undefined &&
-      settings !== undefined &&
-      settings.router === router;
-    const wiredResolveRouting =
-      inheritSettings && settings.resolveRouting !== undefined
-        ? (ctx: Ctx) => settings.resolveRouting!(ctx)
-        : resolveRouting;
-    const pinned =
-      inheritSettings && settings.resolveRouting === undefined
-        ? async (ctx: Ctx) => (await settings.getOverride(ctx)) ?? undefined
-        : route;
+      settings?.router === router
+        ? (ctx: Ctx) => settings.routes(ctx, "chat")
+        : undefined;
     return createChatEngine<Ctx>({
       ...engineOptions,
       router,
       ...(resolvedAttachments !== undefined ? { attachments: resolvedAttachments } : {}),
-      ...(pinned !== undefined ? { route: pinned } : {}),
-      ...(wiredResolveRouting !== undefined ? { resolveRouting: wiredResolveRouting } : {}),
+      ...(inheritedLadder !== undefined ? { resolveLadder: inheritedLadder } : {}),
       onError: (err, ctx) => env.report(err, { feature: "chat", ctx }),
     });
   };
@@ -369,11 +359,13 @@ export function chatFeature<Ctx = undefined>(
             "chatFeature({ voice }) needs a router or voice.transcriber: pass createPelenServer({ router }), chatFeature({ router }), or chatFeature({ voice: { transcriber } }).",
           );
         }
-        // An explicit `voice.route` replaces everything the settings feature would resolve.
-        const settings =
-          voiceConfig.route === undefined && env.settings?.router === transcriber ? env.settings : undefined;
-        const voiceRoute = voiceConfig.route ?? settings?.getVoiceOverride;
-        const voiceRoutes = settings?.getTranscriptionRoutes;
+        const voiceRoute = voiceConfig.route;
+        const settings = env.settings;
+        // An explicit `voice.route` replaces the saved ladder.
+        const voiceRoutes =
+          voiceRoute === undefined && settings?.router === transcriber
+            ? (ctx: Ctx) => settings.routes(ctx, "transcription")
+            : undefined;
         const transcribeContentTypes = acceptedTranscribeContentTypes(voiceConfig.allowedMimeTypes);
         const reportTranscribeError = (err: unknown, ctx: Ctx | undefined): void =>
           env.report(err, { feature: "chat", ctx });

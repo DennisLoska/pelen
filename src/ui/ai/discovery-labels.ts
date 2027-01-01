@@ -1,4 +1,6 @@
-import type { AiProviderModelDiscoveryIssue, AiProviderModelSource } from "../../chat/index.js";
+import type {
+  AiCapabilityTag,
+  AiProviderModelDiscoveryIssue, AiProviderModelSource } from "../../chat/index.js";
 import type { PelenUiAiSettingsMessages } from "../i18n/index.js";
 
 /** Badge label for each model discovery source. */
@@ -54,5 +56,17 @@ export function discoveryIssueMessage(
       return messages.issueTimeout;
     case "unavailable":
       return messages.issueUnavailable;
+  }
+}
+
+/** Returns the localized name of a model feature. */
+export function tagLabel(tag: AiCapabilityTag, messages: PelenUiAiSettingsMessages): string {
+  switch (tag) {
+    case "vision":
+      return messages.capabilityVision;
+    case "tools":
+      return messages.capabilityTools;
+    case "json":
+      return messages.capabilityJson;
   }
 }

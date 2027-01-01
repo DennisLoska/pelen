@@ -8,11 +8,10 @@ import type {
   UsageSummary,
   UsageTotals,
 } from "@pelen/kit/ai";
-import type { AiLadderCapability, AiModelOverride, AiVoiceOverride, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
+import type { AiCapability, AiRoute, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
 import {
   ChatSessionNotFoundError,
-  type AiDisabledModelStore,
-  type AiLadderStore,
+  type AiSettingsStore,
   type ChatSessionStore,
   type StoredAiLadder,
 } from "@pelen/kit/chat/server";
@@ -25,7 +24,6 @@ import type {
   EvalScorerSpec,
 } from "@pelen/kit/eval";
 import type { EvalCaseListFilter, EvalStore } from "@pelen/kit/eval/server";
-import type { AiSettingsFeatureOptions } from "@pelen/kit/server";
 import type { Redactor } from "../security/redact.ts";
 import type { SqliteDatabase, SqlValue } from "./sqlite.ts";
 
@@ -307,48 +305,13 @@ export function createSqliteChatSessionStore<Ctx = unknown>(
   };
 }
 
-export function createSqliteLadderStore<Ctx = unknown>(
+/** Every saved ladder and Disabled Model, keyed by principal. */
+export function createSqliteAiSettingsStore<Ctx = unknown>(
   db: SqliteDatabase,
   opts: PrincipalOptions<Ctx> = {},
-): AiLadderStore<Ctx> {
+): AiSettingsStore<Ctx> {
   const principal = principalOf(opts);
-  function read(key: string): StoredAiLadder {
-    const row = db
-      .prepare<{ revision: string; routes: string | null }>("SELECT revision,routes FROM ai_ladders WHERE principal=?")
-      .get(key);
-    return {
-      revision: row?.revision ?? "0",
-      routes: row?.routes ? (JSON.parse(row.routes) as StoredAiLadder["routes"]) : null,
-    };
-  }
-  return {
-    read(ctx) {
-      return read(principal(ctx));
-    },
-    compareAndSet(ctx, { expectedRevision, routes }) {
-      const key = principal(ctx);
-      return db.transaction(() => {
-        if (read(key).revision !== expectedRevision) return { ok: false } as const;
-        db.prepare(`INSERT INTO ai_ladders (principal,revision,routes) VALUES (?,?,?)
-          ON CONFLICT(principal) DO UPDATE SET revision=excluded.revision, routes=excluded.routes`).run(
-          key,
-          crypto.randomUUID(),
-          routes ? JSON.stringify(routes) : null,
-        );
-        return { ok: true, value: read(key) } as const;
-      });
-    },
-  };
-}
-
-/** One store per capability: each instance reads and writes only its own rows. */
-export function createSqliteCapabilityLadderStore<Ctx = unknown>(
-  db: SqliteDatabase,
-  capability: AiLadderCapability,
-  opts: PrincipalOptions<Ctx> = {},
-): AiLadderStore<Ctx> {
-  const principal = principalOf(opts);
-  function read(key: string): StoredAiLadder {
+  function read(key: string, capability: AiCapability): StoredAiLadder {
     const row = db
       .prepare<{ revision: string; routes: string | null }>(
         "SELECT revision,routes FROM ai_capability_ladders WHERE principal=? AND capability=?",
@@ -360,13 +323,13 @@ export function createSqliteCapabilityLadderStore<Ctx = unknown>(
     };
   }
   return {
-    read(ctx) {
-      return read(principal(ctx));
+    readLadder(ctx, capability) {
+      return read(principal(ctx), capability);
     },
-    compareAndSet(ctx, { expectedRevision, routes }) {
+    saveLadder(ctx, { capability, expectedRevision, routes }) {
       const key = principal(ctx);
       return db.transaction(() => {
-        if (read(key).revision !== expectedRevision) return { ok: false } as const;
+        if (read(key, capability).revision !== expectedRevision) return { ok: false } as const;
         db.prepare(`INSERT INTO ai_capability_ladders (principal,capability,revision,routes) VALUES (?,?,?,?)
           ON CONFLICT(principal,capability) DO UPDATE SET revision=excluded.revision, routes=excluded.routes`).run(
           key,
@@ -374,79 +337,16 @@ export function createSqliteCapabilityLadderStore<Ctx = unknown>(
           crypto.randomUUID(),
           routes ? JSON.stringify(routes) : null,
         );
-        return { ok: true, value: read(key) } as const;
+        return { ok: true, value: read(key, capability) } as const;
       });
     },
-  };
-}
-
-export function createSqliteOverrideStore<Ctx = unknown>(
-  db: SqliteDatabase,
-  opts: PrincipalOptions<Ctx> = {},
-) {
-  const principal = principalOf(opts);
-  return {
-    getOverride(ctx: Ctx): AiModelOverride | null {
-      const row = db
-        .prepare<{ modelOverride: string }>("SELECT modelOverride FROM ai_overrides WHERE principal=?")
-        .get(principal(ctx));
-      return row ? (JSON.parse(row.modelOverride) as AiModelOverride) : null;
-    },
-    setOverride(ctx: Ctx, override: AiModelOverride | null) {
-      if (override === null) {
-        db.prepare("DELETE FROM ai_overrides WHERE principal=?").run(principal(ctx));
-      } else {
-        db.prepare(`INSERT INTO ai_overrides (principal,modelOverride) VALUES (?,?)
-          ON CONFLICT(principal) DO UPDATE SET modelOverride=excluded.modelOverride`).run(
-          principal(ctx),
-          JSON.stringify(override),
-        );
-      }
-    },
-  } satisfies AiSettingsFeatureOptions<Ctx>;
-}
-
-export function createSqliteVoiceOverrideStore<Ctx = unknown>(
-  db: SqliteDatabase,
-  opts: PrincipalOptions<Ctx> = {},
-) {
-  const principal = principalOf(opts);
-  return {
-    getOverride(ctx: Ctx): AiVoiceOverride | null {
-      const row = db
-        .prepare<{ voiceOverride: string }>("SELECT voiceOverride FROM ai_voice_overrides WHERE principal=?")
-        .get(principal(ctx));
-      return row ? (JSON.parse(row.voiceOverride) as AiVoiceOverride) : null;
-    },
-    setOverride(ctx: Ctx, override: AiVoiceOverride | null) {
-      if (override === null) {
-        db.prepare("DELETE FROM ai_voice_overrides WHERE principal=?").run(principal(ctx));
-      } else {
-        db.prepare(`INSERT INTO ai_voice_overrides (principal,voiceOverride) VALUES (?,?)
-          ON CONFLICT(principal) DO UPDATE SET voiceOverride=excluded.voiceOverride`).run(
-          principal(ctx),
-          JSON.stringify(override),
-        );
-      }
-    },
-  };
-}
-
-export function createSqliteDisabledModelStore<Ctx = unknown>(
-  db: SqliteDatabase,
-  opts: PrincipalOptions<Ctx> = {},
-): AiDisabledModelStore<Ctx> {
-  const principal = principalOf(opts);
-  return {
-    list(ctx) {
+    listDisabledModels(ctx) {
       return db
-        .prepare<AiModelOverride>(
-          "SELECT provider,model FROM ai_disabled_models WHERE principal=? ORDER BY provider,model",
-        )
+        .prepare<AiRoute>("SELECT provider,model FROM ai_disabled_models WHERE principal=? ORDER BY provider,model")
         .all(principal(ctx))
         .map(({ provider, model }) => ({ provider, model }));
     },
-    setDisabled(ctx, { provider, model }, disabled) {
+    setModelDisabled(ctx, { provider, model }, disabled) {
       db.prepare(
         disabled
           ? "INSERT OR IGNORE INTO ai_disabled_models (principal,provider,model) VALUES (?,?,?)"

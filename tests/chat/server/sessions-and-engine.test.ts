@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createRouter, custom, memoryUsageLedger } from "../../../src/ai/index.js";
 import type { Catalog, CompletionRequest, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
 import type {
-  AiModelOverride,
   AiSettingsSnapshot,
   ChatEvent,
   ChatRequest,
@@ -11,8 +10,6 @@ import type {
   UiMessage,
 } from "../../../src/chat/protocol.js";
 import {
-  AiSettingsError,
-  buildAiSettingsSnapshot,
   ChatEngineError,
   ChatSessionNotFoundError,
   createAiSettingsService,
@@ -901,7 +898,7 @@ describe("createChatEngine", () => {
   });
 });
 
-describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => {
+describe("createAiSettingsService telemetry", () => {
   const fixedNow = () => new Date("2025-02-03T04:05:06.000Z");
 
   const mockUsage = {
@@ -960,73 +957,14 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
     });
   }
 
-  it("surfaces usage and rateLimits in buildAiSettingsSnapshot without leaking secrets", async () => {
+  it("surfaces usage and rateLimits in the snapshot without leaking secrets", async () => {
     const router = makeTelemetryRouter();
-    const snapshot: AiSettingsSnapshot = await buildAiSettingsSnapshot(router, null, {
-      defaults: { provider: "openai", model: "gpt-x" },
-      now: fixedNow,
-    });
+    const snapshot: AiSettingsSnapshot = await createAiSettingsService({ router, now: fixedNow }).get(undefined);
 
     expect(snapshot.providers[0]?.usage).toEqual(mockUsage);
     expect(snapshot.providers[0]?.rateLimits).toEqual(mockRateLimits);
     expect(JSON.stringify(snapshot)).not.toContain("sk-SECRET-NEVER-LEAK");
     expect(JSON.stringify(snapshot)).not.toContain("apiKey");
-  });
-
-  it("supports get, setOverride, validation, and resetOverride per principal", async () => {
-    const router = makeTelemetryRouter();
-    const overrides = new Map<string, AiModelOverride | null>();
-
-    const service = createAiSettingsService<UserCtx>({
-      router,
-      getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
-      setOverride: (ctx, override) => {
-        overrides.set(ctx.userId, override);
-      },
-      defaults: { provider: "openai", model: "gpt-x" },
-      now: fixedNow,
-    });
-
-    const alice: UserCtx = { userId: "alice" };
-    const bob: UserCtx = { userId: "bob" };
-
-    const initial = await service.get(alice);
-    expect(initial).toMatchObject({
-      source: "defaults",
-      override: null,
-      effective: { provider: "openai", model: "gpt-x" },
-    });
-    expect(initial.providers[0]?.usage).toEqual(mockUsage);
-    expect(initial.providers[0]?.rateLimits).toEqual(mockRateLimits);
-
-    const updated = await service.setOverride(alice, { provider: "openai", model: "gpt-y" });
-    expect(updated).toMatchObject({
-      source: "override",
-      override: { provider: "openai", model: "gpt-y" },
-      effective: { provider: "openai", model: "gpt-y" },
-    });
-    expect((await service.get(alice)).override).toEqual({ provider: "openai", model: "gpt-y" });
-    expect((await service.get(bob)).override).toBeNull();
-
-    await expect(
-      service.setOverride(alice, { provider: "openai", model: "gpt-denied" }),
-    ).rejects.toThrow();
-    expect((await service.get(alice)).override).toEqual({ provider: "openai", model: "gpt-y" });
-
-    const reset = await service.resetOverride(alice);
-    expect(reset).toMatchObject({
-      source: "defaults",
-      override: null,
-      effective: { provider: "openai", model: "gpt-x" },
-    });
-    expect((await service.get(alice)).override).toBeNull();
-
-    await expect(
-      service.setOverride(alice, { provider: "  ", model: "gpt-x" }),
-    ).rejects.toMatchObject({ name: "AiSettingsError", code: "invalid_request", status: 400 });
-    await expect(
-      service.setOverride(alice, { provider: "openai", model: "gpt-denied" }),
-    ).rejects.toBeInstanceOf(AiSettingsError);
   });
 
   it("strips extra/secret fields nested on provider usage and rateLimits", async () => {
@@ -1050,7 +988,7 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
       }),
     });
 
-    const snapshot = await buildAiSettingsSnapshot(leakyRouter, null, { now: fixedNow });
+    const snapshot = await createAiSettingsService({ router: leakyRouter, now: fixedNow }).get(undefined);
     expect(snapshot.providers[0]?.usage).toEqual(mockUsage);
     expect(snapshot.providers[0]?.rateLimits).toEqual(mockRateLimits);
     const serialized = JSON.stringify(snapshot);
@@ -1058,30 +996,9 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
     expect(serialized).not.toContain("sk-HEADER-LEAK");
     expect(serialized).not.toContain("rawHeaders");
   });
-
-  it("rejects setOverride and resetOverride immediately on read-only service without invoking router", async () => {
-    const status = vi.fn<Router["status"]>(async () => ({
-      providers: [],
-      ladder: [],
-    }));
-    const listModels = vi.fn<Router["listModels"]>(async () => ({
-      models: [],
-    }));
-    const router = unusedRouterStub({ status, listModels });
-
-    const readOnly = createAiSettingsService({ router });
-    await expect(
-      readOnly.setOverride(undefined, { provider: "openai", model: "gpt-x" }),
-    ).rejects.toThrow("setOverride callback is not configured.");
-    await expect(readOnly.resetOverride(undefined)).rejects.toThrow(
-      "setOverride callback is not configured.",
-    );
-    expect(listModels).not.toHaveBeenCalled();
-    expect(status).not.toHaveBeenCalled();
-  });
 });
 
-describe("createChatEngine resolveRouting", () => {
+describe("createChatEngine resolveLadder", () => {
   const alice: UserCtx = { userId: "alice" };
   const ladder = [
     { provider: "alpha", model: "alpha-live" },
@@ -1134,46 +1051,46 @@ describe("createChatEngine resolveRouting", () => {
     return collect(engine.streamTurn(ctx, chatRequest));
   }
 
-  it("resolves routing once per turn and forwards the same ladder to both tool rounds", async () => {
+  it("resolves the ladder once per turn and forwards the same ladder to both tool rounds", async () => {
     const requests: CompletionRequest[] = [];
-    const resolveRouting = vi.fn(async () => ({ ladder }));
+    const resolveLadder = vi.fn(async () => ladder);
     const engine = createChatEngine<UserCtx>({
       router: makeRecordingRouter(requests, true),
       store: makeStore(),
       tools: [echoTool],
-      resolveRouting,
+      resolveLadder,
     });
 
     const events = await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(events.at(-1)).toMatchObject({ type: "done" });
-    expect(resolveRouting).toHaveBeenCalledTimes(1);
-    expect(resolveRouting).toHaveBeenCalledWith(alice);
+    expect(resolveLadder).toHaveBeenCalledTimes(1);
+    expect(resolveLadder).toHaveBeenCalledWith(alice);
     expect(requests).toHaveLength(2);
     expect(requests[0]?.ladder).toEqual(ladder);
     expect(requests[1]?.ladder).toEqual(ladder);
   });
 
-  it("prefers an explicit route over resolveRouting", async () => {
+  it("prefers an explicit route over resolveLadder", async () => {
     const requests: CompletionRequest[] = [];
-    const resolveRouting = vi.fn(async () => ({ ladder }));
+    const resolveLadder = vi.fn(async () => ladder);
     const engine = createChatEngine<UserCtx>({
       router: makeRecordingRouter(requests),
       store: makeStore(),
       route: () => ({ provider: "pinned", model: "pinned-1" }),
-      resolveRouting,
+      resolveLadder,
     });
 
     await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]).toMatchObject({ provider: "pinned", model: "pinned-1" });
     expect(requests[0]?.ladder).toBeUndefined();
-    expect(resolveRouting).not.toHaveBeenCalled();
+    expect(resolveLadder).not.toHaveBeenCalled();
   });
 
-  it("prefers an agent route over resolveRouting", async () => {
+  it("prefers an agent route over resolveLadder", async () => {
     const requests: CompletionRequest[] = [];
-    const resolveRouting = vi.fn(async () => ({ ladder }));
+    const resolveLadder = vi.fn(async () => ladder);
     const engine = createChatEngine<UserCtx>({
       router: makeRecordingRouter(requests),
       store: makeStore(),
@@ -1184,39 +1101,22 @@ describe("createChatEngine resolveRouting", () => {
         guardrails: { input: [], output: [], tool: [] },
         route: () => ({ provider: "agent-route", model: "agent-model" }),
       },
-      resolveRouting,
+      resolveLadder,
     });
 
     await runTurn(engine, alice, { message: { content: "hi" } });
 
     expect(requests[0]).toMatchObject({ provider: "agent-route", model: "agent-model" });
     expect(requests[0]?.ladder).toBeUndefined();
-    expect(resolveRouting).not.toHaveBeenCalled();
+    expect(resolveLadder).not.toHaveBeenCalled();
   });
 
-  it("lets a resolveRouting override win over a resolveRouting ladder", async () => {
+  it("forwards a resolveLadder ladder without pinning a route", async () => {
     const requests: CompletionRequest[] = [];
     const engine = createChatEngine<UserCtx>({
       router: makeRecordingRouter(requests),
       store: makeStore(),
-      resolveRouting: async () => ({
-        override: { provider: "pin", model: "pin-1" },
-        ladder,
-      }),
-    });
-
-    await runTurn(engine, alice, { message: { content: "hi" } });
-
-    expect(requests[0]).toMatchObject({ provider: "pin", model: "pin-1" });
-    expect(requests[0]?.ladder).toBeUndefined();
-  });
-
-  it("forwards a resolveRouting ladder without pinning a route", async () => {
-    const requests: CompletionRequest[] = [];
-    const engine = createChatEngine<UserCtx>({
-      router: makeRecordingRouter(requests),
-      store: makeStore(),
-      resolveRouting: async () => ({ ladder }),
+      resolveLadder: async () => ladder,
     });
 
     await runTurn(engine, alice, { message: { content: "hi" } });
@@ -1226,12 +1126,12 @@ describe("createChatEngine resolveRouting", () => {
     expect(requests[0]?.model).toBeUndefined();
   });
 
-  it("falls back to the deployment default when resolveRouting returns nothing", async () => {
+  it.each([null, undefined])("falls back to the deployment ladder when resolveLadder returns %s", async (result) => {
     const requests: CompletionRequest[] = [];
     const engine = createChatEngine<UserCtx>({
       router: makeRecordingRouter(requests),
       store: makeStore(),
-      resolveRouting: async () => ({}),
+      resolveLadder: async () => result,
     });
 
     await runTurn(engine, alice, { message: { content: "hi" } });
@@ -1241,17 +1141,17 @@ describe("createChatEngine resolveRouting", () => {
     expect(requests[0]?.model).toBeUndefined();
   });
 
-  it("reports resolveRouting failures as a sanitized error and releases the session lock", async () => {
+  it("reports resolveLadder failures as a sanitized error and releases the session lock", async () => {
     const requests: CompletionRequest[] = [];
     const raw = new Error("ladder read failed sk-ROUTE-SECRET");
     const onError = vi.fn();
     let fail = true;
-    const resolveRouting = vi.fn(async () => {
+    const resolveLadder = vi.fn(async () => {
       if (fail) {
         fail = false;
         throw raw;
       }
-      return {};
+      return null;
     });
     const store = memorySessionStore<UserCtx>({
       principal: (ctx) => ctx.userId,
@@ -1261,7 +1161,7 @@ describe("createChatEngine resolveRouting", () => {
       router: makeRecordingRouter(requests),
       store,
       onError,
-      resolveRouting,
+      resolveLadder,
     });
     const session = await store.create(alice);
 

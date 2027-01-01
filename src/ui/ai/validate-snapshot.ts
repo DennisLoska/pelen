@@ -1,14 +1,11 @@
 import type {
+  AiCapability,
   AiCapabilityModel,
-  AiCapabilityModels,
   AiCapabilityProviderStatus,
   AiCapabilityState,
   AiCapabilityTag,
-  AiCatalogModel,
-  AiLadderCapability,
   AiLadderRouteStatus,
   AiLadderState,
-  AiModelOverride,
   AiModelSettings,
   AiProviderModelDiscoveryIssue,
   AiProviderModels,
@@ -16,13 +13,10 @@ import type {
   AiProviderRateLimits,
   AiProviderStatus,
   AiProviderUsage,
-  AiQuickPick,
+  AiRoute,
   AiSettingsSnapshot,
-  AiVoiceCatalogModel,
-  AiVoiceProviderStatus,
-  AiVoiceSettingsSnapshot,
 } from "../../chat/index.js";
-import { routeKey } from "./merge-models.js";
+import { AI_CAPABILITIES, routeKey } from "./merge-models.js";
 
 const AI_CAPABILITY_TAGS: ReadonlySet<string> = new Set<AiCapabilityTag>([
   "vision",
@@ -102,15 +96,15 @@ function isCapabilityList(value: unknown): value is AiCapabilityTag[] {
   );
 }
 
-function isModelOverride(value: unknown): value is AiModelOverride {
+function isRoute(value: unknown): value is AiRoute {
   return isRecord(value) && isNonEmptyString(value.provider) && isNonEmptyString(value.model);
 }
 
-function isRouteList(value: unknown): value is AiModelOverride[] {
+function isRouteList(value: unknown): value is AiRoute[] {
   if (!Array.isArray(value)) return false;
   const seen = new Set<string>();
   for (const route of value) {
-    if (!isModelOverride(route)) return false;
+    if (!isRoute(route)) return false;
     const key = routeKey(route);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -118,29 +112,20 @@ function isRouteList(value: unknown): value is AiModelOverride[] {
   return true;
 }
 
+/**
+ * The server reports a stored ladder it cannot use as `invalid` with the stored steps, which may be
+ * empty or repeated, so that it can be reset.
+ */
 function isLadderState(value: unknown): value is AiLadderState {
   return (
     isRecord(value) &&
     isNonEmptyString(value.revision) &&
     typeof value.invalid === "boolean" &&
     isRouteList(value.deployment) &&
-    (value.saved === null || (isRouteList(value.saved) && value.saved.length > 0))
-  );
-}
-
-/**
- * Validates the ladder of a capability other than chat. The server reports a stored ladder it cannot
- * use as `invalid` with the stored steps, which may be empty or repeated, so that it can be reset.
- */
-function isCapabilityLadderState(value: unknown): value is AiLadderState {
-  return (
-    isLadderState(value) ||
-    (isRecord(value) &&
-      value.invalid === true &&
-      isNonEmptyString(value.revision) &&
-      isRouteList(value.deployment) &&
-      Array.isArray(value.saved) &&
-      value.saved.every(isModelOverride))
+    (value.saved === null ||
+      (value.invalid
+        ? Array.isArray(value.saved) && value.saved.every(isRoute)
+        : isRouteList(value.saved) && value.saved.length > 0))
   );
 }
 
@@ -149,13 +134,13 @@ function isModelSettings(value: unknown): value is AiModelSettings {
     isRecord(value) &&
     typeof value.editable === "boolean" &&
     Array.isArray(value.disabled) &&
-    value.disabled.every(isModelOverride) &&
+    value.disabled.every(isRoute) &&
     Array.isArray(value.inUse) &&
     value.inUse.every(
       (route: unknown) =>
         isRecord(route) &&
-        isModelOverride(route) &&
-        (route.usedBy === "override" || route.usedBy === "ladder"),
+        isRoute(route) &&
+        isNonEmptyString(route.capability),
     )
   );
 }
@@ -205,7 +190,6 @@ function isProviderStatus(value: unknown): value is AiProviderStatus {
     typeof value.state === "string" &&
     AI_PROVIDER_STATES.has(value.state) &&
     (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
-    (value.ladderIndex === undefined || isFiniteNumber(value.ladderIndex)) &&
     (value.usage === undefined || isProviderUsage(value.usage)) &&
     (value.rateLimits === undefined || isProviderRateLimits(value.rateLimits))
   );
@@ -213,7 +197,7 @@ function isProviderStatus(value: unknown): value is AiProviderStatus {
 
 function isEffectiveStatus(
   value: unknown,
-): value is NonNullable<AiSettingsSnapshot["effectiveStatus"]> {
+): value is NonNullable<AiCapabilityState["effectiveStatus"]> {
   if (!isRecord(value)) return false;
   const proto = Object.getPrototypeOf(value) as { constructor?: unknown } | null;
   const plain =
@@ -234,81 +218,9 @@ function isLadderRouteStatus(value: unknown): value is AiLadderRouteStatus {
   if (!isRecord(value)) return false;
   const loaded = value.loaded;
   return (
-    isModelOverride(value) &&
+    isRoute(value) &&
     isEffectiveStatus(value) &&
     (loaded === undefined || typeof loaded === "boolean")
-  );
-}
-
-function isCatalogModel(value: unknown): value is AiCatalogModel {
-  return (
-    isRecord(value) &&
-    typeof value.provider === "string" &&
-    typeof value.model === "string" &&
-    isOptionalString(value.label) &&
-    isCapabilityList(value.capabilities)
-  );
-}
-
-function isQuickPick(value: unknown): value is AiQuickPick {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.label === "string" &&
-    isOptionalString(value.description) &&
-    typeof value.provider === "string" &&
-    typeof value.model === "string" &&
-    (value.capabilities === undefined || isCapabilityList(value.capabilities))
-  );
-}
-
-/**
- * Validates an untrusted Eligible Model discovery response.
- *
- * @param value - Discovery response to check.
- * @param expectedProvider - Provider ID requested by the caller, when known.
- * @returns Whether the response matches the discovery contract and requested provider.
- */
-export function isAiProviderModels(value: unknown, expectedProvider?: string): value is AiProviderModels {
-  return (
-    isRecord(value) &&
-    isNonEmptyString(value.provider) &&
-    (expectedProvider === undefined || value.provider === expectedProvider) &&
-    Array.isArray(value.models) &&
-    Array.from(value.models).every(
-      (model: unknown) =>
-        isRecord(model) &&
-        MODEL_SOURCES.has(model.source) &&
-        isModelOverride(model) &&
-        isCatalogModel(model),
-    ) &&
-    Array.isArray(value.issues) &&
-    Array.from(value.issues).every((issue) => DISCOVERY_ISSUES.has(issue)) &&
-    (value.checkedAt === null || isIsoTimestamp(value.checkedAt))
-  );
-}
-
-function isVoiceProviderStatus(value: unknown): value is AiVoiceProviderStatus {
-  return (
-    isRecord(value) &&
-    isNonEmptyString(value.id) &&
-    isNonEmptyString(value.kind) &&
-    typeof value.configured === "boolean" &&
-    typeof value.state === "string" &&
-    AI_PROVIDER_STATES.has(value.state) &&
-    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
-    isNonEmptyString(value.defaultModel)
-  );
-}
-
-function isVoiceCatalogModel(value: unknown): value is AiVoiceCatalogModel {
-  return (
-    isRecord(value) &&
-    isNonEmptyString(value.provider) &&
-    isNonEmptyString(value.model) &&
-    isNonEmptyString(value.label) &&
-    isOptionalString(value.description) &&
-    (value.default === undefined || typeof value.default === "boolean")
   );
 }
 
@@ -333,8 +245,9 @@ function isCapabilityProviderStatus(value: unknown): value is AiCapabilityProvid
 function isCapabilityModel(value: unknown): value is AiCapabilityModel {
   return (
     isRecord(value) &&
-    isModelOverride(value) &&
-    isCatalogModel(value) &&
+    isRoute(value) &&
+    isOptionalString(value.label) &&
+    isCapabilityList(value.capabilities) &&
     isOptionalString(value.description) &&
     (value.default === undefined || typeof value.default === "boolean") &&
     (value.source === undefined || MODEL_SOURCES.has(value.source)) &&
@@ -345,28 +258,29 @@ function isCapabilityModel(value: unknown): value is AiCapabilityModel {
   );
 }
 
-function isCapabilityState(value: unknown): value is AiCapabilityState {
+function isCapabilityState(value: unknown, capability: AiCapability): value is AiCapabilityState {
   return (
     isRecord(value) &&
+    value.capability === capability &&
     typeof value.editable === "boolean" &&
-    (value.effective === null || isModelOverride(value.effective)) &&
+    (value.effective === null || isRoute(value.effective)) &&
     (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
-    (value.override === null || isModelOverride(value.override)) &&
     Array.isArray(value.providers) &&
     value.providers.every(isCapabilityProviderStatus) &&
     Array.isArray(value.catalog) &&
     value.catalog.every(isCapabilityModel) &&
     isRouteStatusList(value.routes) &&
-    (value.ladder === undefined || isCapabilityLadderState(value.ladder))
+    (value.ladder === undefined || isLadderState(value.ladder))
   );
 }
 
 /** Capabilities this version does not know are ignored, so a newer server keeps working. */
-function isCapabilities(value: unknown): value is NonNullable<AiSettingsSnapshot["capabilities"]> {
+function isCapabilities(value: unknown): value is AiSettingsSnapshot["capabilities"] {
   return (
     isRecord(value) &&
-    (value.embedding === undefined || isCapabilityState(value.embedding)) &&
-    (value.image === undefined || isCapabilityState(value.image))
+    AI_CAPABILITIES.every(
+      (capability) => value[capability] === undefined || isCapabilityState(value[capability], capability),
+    )
   );
 }
 
@@ -378,60 +292,33 @@ function isCapabilities(value: unknown): value is NonNullable<AiSettingsSnapshot
  * @param provider - Provider ID requested by the caller.
  * @returns Whether the response matches the contract, capability and provider.
  */
-export function isAiCapabilityModels(
+export function isAiProviderModels(
   value: unknown,
-  capability: AiLadderCapability,
+  capability: AiCapability,
   provider: string,
-): value is AiCapabilityModels {
-  return (
-    isAiProviderModels(value, provider) &&
-    (value as { capability?: unknown }).capability === capability &&
-    value.models.every(isCapabilityModel)
-  );
-}
-
-function isVoiceSettingsSnapshot(value: unknown): value is AiVoiceSettingsSnapshot {
+): value is AiProviderModels {
   return (
     isRecord(value) &&
-    (value.source === "override" || value.source === "defaults") &&
-    typeof value.editable === "boolean" &&
-    (value.effective === null || isModelOverride(value.effective)) &&
-    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
-    (value.override === null || isModelOverride(value.override)) &&
-    Array.isArray(value.providers) &&
-    value.providers.every(isVoiceProviderStatus) &&
-    Array.isArray(value.catalog) &&
-    value.catalog.every(isVoiceCatalogModel) &&
-    Array.isArray(value.routes) &&
-    value.routes.every(isModelOverride) &&
-    (value.ladderRoutes === undefined || isRouteStatusList(value.ladderRoutes)) &&
-    (value.ladderSettings === undefined || isCapabilityLadderState(value.ladderSettings))
+    value.capability === capability &&
+    value.provider === provider &&
+    Array.isArray(value.models) &&
+    Array.from(value.models).every(
+      (model: unknown) => isCapabilityModel(model) && model.source !== undefined,
+    ) &&
+    Array.isArray(value.issues) &&
+    Array.from(value.issues).every((issue) => DISCOVERY_ISSUES.has(issue)) &&
+    (value.checkedAt === null || isIsoTimestamp(value.checkedAt))
   );
 }
 
 /** Validates an untrusted payload against the {@link AiSettingsSnapshot} contract. */
 export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
-  if (!isRecord(value)) {
-    return false;
-  }
   return (
-    (value.source === "override" || value.source === "defaults") &&
-    (value.effective === null || isModelOverride(value.effective)) &&
-    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
-    (value.override === null || isModelOverride(value.override)) &&
-    Array.isArray(value.ladder) &&
-    value.ladder.every((item) => typeof item === "string") &&
-    (value.ladderRoutes === undefined || isRouteStatusList(value.ladderRoutes)) &&
+    isRecord(value) &&
+    isCapabilities(value.capabilities) &&
     Array.isArray(value.providers) &&
     value.providers.every(isProviderStatus) &&
-    Array.isArray(value.catalog) &&
-    value.catalog.every(isCatalogModel) &&
-    Array.isArray(value.quickPicks) &&
-    value.quickPicks.every(isQuickPick) &&
-    (value.ladderSettings === undefined || isLadderState(value.ladderSettings)) &&
-    (value.modelSettings === undefined || isModelSettings(value.modelSettings)) &&
-    (value.voiceSettings === undefined || isVoiceSettingsSnapshot(value.voiceSettings)) &&
-    (value.capabilities === undefined || isCapabilities(value.capabilities)) &&
+    isModelSettings(value.models) &&
     isIsoTimestamp(value.updatedAt)
   );
 }

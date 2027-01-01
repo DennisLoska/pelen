@@ -44,7 +44,7 @@ import type {
   PelenVersionPayload,
 } from "./types.js";
 
-/** Feature slots in construction order: settings first, so chat can pin the settings Model Override. */
+/** Feature slots in construction order: settings first, so chat can follow saved ladders. */
 const SLOT_ORDER = ["settings", "chat", "usage", "system", "eval"] as const;
 /** Feature slots in match/report order. */
 const ROUTE_SLOT_ORDER = ["chat", "settings", "usage", "system", "eval"] as const;
@@ -278,7 +278,7 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
   };
   const reportUnknown = report as RequestState["report"];
 
-  // 1) Mount features: settings first so chat can pin the Model Override.
+  // 1) Mount features: settings first so chat can follow saved ladders.
   const env: MountEnv = {
     basePath,
     router: opts.router,

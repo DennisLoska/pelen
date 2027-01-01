@@ -1,18 +1,11 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show, untrack, type JSX } from "solid-js";
-import type { AiModelOverride, AiProviderModels } from "../../chat/index.js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
+import type { AiRoute } from "../../chat/index.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Select, type SelectOption } from "../primitives/select.js";
 import { usePelenUi } from "../i18n/index.js";
+import type { AiProviderDiscoveryState } from "./create-models-controller.js";
 import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
-
-/** Discovery snapshot consumed by {@link AddLadderStep}. */
-export interface AddLadderStepDiscovery {
-  result?: AiProviderModels;
-  loading: boolean;
-  refreshing: boolean;
-  failed: boolean;
-}
 
 /** Props for the internal {@link AddLadderStep} inline form. */
 export interface AddLadderStepProps {
@@ -20,13 +13,13 @@ export interface AddLadderStepProps {
   groupLabel?: string;
   providers: readonly string[];
   providerName: (id: string) => string;
-  deployment: readonly AiModelOverride[];
-  draft: readonly AiModelOverride[];
-  disabled: (route: AiModelOverride) => boolean;
-  discoveryFor: (provider: string) => AddLadderStepDiscovery;
-  loadModels: (provider: string, refresh?: boolean) => void | Promise<void>;
+  deployment: readonly AiRoute[];
+  draft: readonly AiRoute[];
+  disabled: (route: AiRoute) => boolean;
+  discoveryFor: (provider: string) => AiProviderDiscoveryState;
+  loadModels: (provider: string, refresh?: boolean) => void;
   saving: boolean;
-  onAdd: (route: AiModelOverride) => void;
+  onAdd: (route: AiRoute) => void;
   onCancel: () => void;
 }
 
@@ -52,7 +45,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
 
   createEffect(() => {
     const current = provider();
-    if (current) untrack(() => void props.loadModels(current));
+    if (current) props.loadModels(current);
   });
 
   const info = () => props.discoveryFor(provider());
@@ -204,7 +197,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
             size="sm"
             loading={info().refreshing}
             disabled={props.saving}
-            onClick={() => void props.loadModels(provider(), true)}
+            onClick={() => props.loadModels(provider(), true)}
           >
             {t().refreshModels}
           </Button>

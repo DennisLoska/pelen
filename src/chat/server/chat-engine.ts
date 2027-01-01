@@ -19,7 +19,6 @@ import {
   resolveAgentSystemPrompt,
   type ChatToolLike,
 } from "./agent-adapter.js";
-import type { AiChatRouting } from "./ai-settings-service.js";
 import { hydrateAttachments } from "./attachment-hydration.js";
 import {
   AttachmentSetupError,
@@ -142,13 +141,15 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
    * @default 8 — or `agent.maxToolSteps` when the agent sets it.
    */
   maxToolSteps?: number;
-  /** Returns a Pinned Route for this request, or nothing to continue to routing settings. */
+  /** Returns a Pinned Route for this request, or nothing to continue to `resolveLadder`. */
   route?: (ctx: Ctx) => MaybePromise<Route | null | undefined>;
   /**
-   * Resolves the principal's Model Override or Ladder Override once per turn when no Route is pinned.
-   * @default undefined — turns without a pinned Route use the deployment Ladder.
+   * Resolves the principal's Route Ladder once per turn when no Route is pinned, usually from
+   * {@link AiSettingsService.routes}. Return nothing to use the deployment Ladder.
+   * @default undefined
+   * Turns without a pinned Route use the deployment Ladder.
    */
-  resolveRouting?: (ctx: Ctx) => MaybePromise<AiChatRouting>;
+  resolveLadder?: (ctx: Ctx) => MaybePromise<RouteLadder | null | undefined>;
   /**
    * Usage Attribution recorded for every Router call in a turn, or a resolver called once per
    * turn after the session ID is known.
@@ -756,19 +757,14 @@ export function createChatEngine<Ctx = undefined>(
             : opts.tools
           : (opts.agent?.tools ?? []);
       const tools = adaptChatTools(rawTools);
-      let route =
+      const route =
         opts.route !== undefined
           ? (await opts.route(ctx)) ?? undefined
           : opts.agent !== undefined
             ? await resolveAgentRoute(opts.agent, ctx)
             : undefined;
 
-      let ladder: RouteLadder | undefined;
-      if (route === undefined && opts.resolveRouting !== undefined) {
-        const routing = await opts.resolveRouting(ctx);
-        route = routing.override;
-        if (route === undefined) ladder = routing.ladder;
-      }
+      const ladder = route === undefined ? (await opts.resolveLadder?.(ctx)) ?? undefined : undefined;
 
       const explicitAttribution =
         opts.usageAttribution !== undefined

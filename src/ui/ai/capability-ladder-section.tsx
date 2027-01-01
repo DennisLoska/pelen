@@ -2,38 +2,35 @@ import { useCollapsibleContext } from "@kobalte/core/collapsible";
 import { createMemo, createSignal, createUniqueId, untrack, type JSX } from "solid-js";
 import type {
   AiCapability,
-  AiLadderClient,
   AiLadderRouteStatus,
   AiLadderState,
-  AiModelOverride,
   AiProviderStatus,
+  AiRoute,
+  AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
-import { capabilityState } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconChevronDown } from "../icons.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
 import type { AiModelsController } from "./create-models-controller.js";
+import { routesSummary } from "./merge-models.js";
 import { LadderEditorCore, type LadderEditorLabels } from "./fallback-ladder-editor.js";
 
 /** Props for the internal {@link CapabilityLadderSection}. */
 export interface CapabilityLadderSectionProps {
   capability: AiCapability;
   ladder: AiLadderState;
-  /** Active steps shown while no model is pinned. */
-  summary: string;
+  /** Steps in use with their availability. */
   routes: readonly AiLadderRouteStatus[];
+  /** Providers whose models can become steps. */
   providers: readonly AiProviderStatus[];
-  /** Pinned model that bypasses the ladder. */
-  activeOverride: AiModelOverride | null;
-  /** Omit for a read-only ladder. */
-  client?: AiLadderClient;
-  models?: AiModelsController;
-  disabled?: readonly AiModelOverride[];
+  client: Pick<AiSettingsClient, "saveLadder" | "models">;
+  models: AiModelsController;
+  disabled?: readonly AiRoute[];
   /** Expands the section initially. @default false */
   defaultOpen?: boolean;
-  confirmSave?: (routes: readonly AiModelOverride[] | null) => boolean | Promise<boolean>;
+  confirmSave?: (routes: readonly AiRoute[] | null) => boolean | Promise<boolean>;
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
   onReload?: () => void | Promise<void>;
 }
@@ -66,10 +63,8 @@ export function CapabilityLadderSection(props: CapabilityLadderSectionProps): JS
     props.capability === "chat"
       ? ui.messages().aiSettings.fallbackLadderTitle
       : ui.messages().aiCapabilities.ladderTitle(props.capability);
-  const summary = (): string => {
-    const t = ui.messages().aiCapabilities;
-    return props.activeOverride !== null ? t.ladderPaused : props.summary || t.ladderEmpty;
-  };
+  const summary = (): string =>
+    routesSummary(props.routes) || ui.messages().aiCapabilities.ladderEmpty;
   // Chat keeps the editor's own labels.
   const labels = createMemo<LadderEditorLabels | undefined>(() => {
     const { capability } = props;
@@ -77,7 +72,6 @@ export function CapabilityLadderSection(props: CapabilityLadderSectionProps): JS
     const t = ui.messages().aiCapabilities;
     return {
       routesList: t.ladderRoutes(capability),
-      pinnedNotice: t.voicePinnedNotice,
       addStepButton: t.addStep(capability),
       saveButton: t.saveLadder(capability),
       discardButton: t.discardLadder(capability),
@@ -85,10 +79,7 @@ export function CapabilityLadderSection(props: CapabilityLadderSectionProps): JS
       ...(capability === "embedding" ? { invalidWrite: t.mixedSpaces } : {}),
     };
   });
-  // The chat ladder accepts only deployment providers.
-  const eligible = createMemo(() =>
-    props.capability === "chat" ? undefined : props.providers.map((provider) => provider.id),
-  );
+  const eligible = createMemo(() => props.providers.map((provider) => provider.id));
 
   return (
     <Collapsible
@@ -116,12 +107,11 @@ export function CapabilityLadderSection(props: CapabilityLadderSectionProps): JS
         <div role="group" aria-label={title()} class="border-t border-border p-3">
           <LadderEditorCore
             variant="embedded"
+            capability={props.capability}
             state={props.ladder}
-            stateOf={(snapshot) => capabilityState(snapshot, props.capability)?.ladder}
             routes={props.routes}
             providers={props.providers}
             eligibleProviders={eligible()}
-            activeOverride={props.activeOverride}
             client={props.client}
             models={props.models}
             disabled={props.disabled}

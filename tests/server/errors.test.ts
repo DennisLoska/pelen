@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createChatEngine } from "../../src/chat/server/chat-engine.js";
+import { memoryAiSettingsStore } from "../../src/chat/server/ai-settings-store.js";
 import type { RouterStreamAdapter } from "../../src/chat/server/router-adapter.js";
 import type { ChatSessionStore } from "../../src/chat/server/types.js";
 import { aiSettingsFeature, chatFeature, createPelenServer, evalFeature, systemFeature } from "../../src/server/index.js";
@@ -59,14 +60,16 @@ describe("uniform sanitized errors", () => {
       router: offlineRouter(),
       onError,
       settings: aiSettingsFeature<UserCtx>({
-        getOverride: () => {
-          throw new Error(UPSTREAM);
+        store: {
+          ...memoryAiSettingsStore<UserCtx>(),
+          listDisabledModels: () => {
+            throw new Error(UPSTREAM);
+          },
         },
-        setOverride: () => undefined,
       }),
     });
     const res = await pelen(new Request(url("/api/ai/settings")));
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(503);
     await expectSafeJsonError(res);
     expect(onError).toHaveBeenCalledWith(
       expect.anything(),

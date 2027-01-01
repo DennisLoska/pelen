@@ -12,13 +12,7 @@ import type { AnyTRPCRouter } from "@trpc/server";
 import {
   isChatEvent,
   isUsageSnapshot,
-  type AiCapabilityLadderWrite,
-  type AiLadderCapability,
-  type AiLadderWrite,
-  type AiModelEnabledWrite,
-  type AiModelOverride,
   type AiSettingsClient,
-  type AiVoiceOverride,
   type ChatErrorCode,
   type ChatEvent,
   type ChatRequest,
@@ -331,18 +325,8 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
 /**
  * Adapts a tRPC client's `aiSettings` procedures into an {@link AiSettingsClient}.
  *
- * `save(null)` and `reset()` call `resetOverride`; `save(override)` calls `setOverride`.
- * When `client.aiSettings.ladder` is present, the returned client also exposes `ladder`
- * (`save`, `models` and `refreshModels`); otherwise `ladder` is omitted. When
- * `client.aiSettings.models` is present, the returned client also exposes `models` (`list`,
- * `refresh` and `setEnabled`); otherwise `models` is omitted. When `client.aiSettings.voice`
- * is present, the returned client also exposes `voice` (`save` and `reset`); otherwise `voice`
- * is omitted. When `client.aiSettings.capabilities` is present, the returned client also exposes
- * `capabilities` (`save`, `models` and `refreshModels`); otherwise `capabilities` is omitted.
- *
  * @param client - tRPC client exposing the `aiSettings` procedures.
- * @returns An AI Settings Client for the AI Settings UI.
- * @remarks Server errors reject with the tRPC client error unchanged.
+ * @returns An {@link AiSettingsClient} for `createAiSettings` in `@pelen/kit/ui`.
  * @example
  * ```ts
  * import { trpcAiSettingsClient } from "@pelen/kit/rpc";
@@ -351,85 +335,19 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
  * declare const client: AiSettingsTrpcClientLike;
  *
  * const settings = trpcAiSettingsClient(client);
- * const snapshot = await settings.save({ provider: "anthropic", model: "claude-sonnet-5-5" });
- * console.log(snapshot.effective);
+ * const snapshot = await settings.get();
+ * console.log(snapshot.capabilities.chat?.effective);
  * ```
  */
 export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettingsClient {
-  const result: AiSettingsClient = {
-    get(signal?: AbortSignal) {
-      return client.aiSettings.get.query(undefined, signal ? { signal } : undefined);
-    },
-    save(override: AiModelOverride | null, signal?: AbortSignal) {
-      const opts = signal ? { signal } : undefined;
-      if (override === null) {
-        return client.aiSettings.resetOverride.mutate(undefined, opts);
-      }
-      return client.aiSettings.setOverride.mutate(override, opts);
-    },
-    reset(signal?: AbortSignal) {
-      return client.aiSettings.resetOverride.mutate(undefined, signal ? { signal } : undefined);
-    },
+  const options = (signal: AbortSignal | undefined) => (signal ? { signal } : undefined);
+  const { aiSettings } = client;
+  return {
+    get: (signal) => aiSettings.get.query(undefined, options(signal)),
+    saveLadder: (input, signal) => aiSettings.saveLadder.mutate(input, options(signal)),
+    models: (query, signal) => aiSettings.models.mutate(query, options(signal)),
+    setModelEnabled: (input, signal) => aiSettings.setModelEnabled.mutate(input, options(signal)),
   };
-
-  if (client.aiSettings.ladder !== undefined) {
-    const ladderProc = client.aiSettings.ladder;
-    result.ladder = {
-      save(input: AiLadderWrite, signal?: AbortSignal) {
-        return ladderProc.save.mutate(input, signal ? { signal } : undefined);
-      },
-      models(provider: string, signal?: AbortSignal) {
-        return ladderProc.models.query({ provider }, signal ? { signal } : undefined);
-      },
-      refreshModels(provider: string, signal?: AbortSignal) {
-        return ladderProc.refreshModels.mutate({ provider }, signal ? { signal } : undefined);
-      },
-    };
-  }
-
-  if (client.aiSettings.models !== undefined) {
-    const modelsProc = client.aiSettings.models;
-    result.models = {
-      list(provider: string, signal?: AbortSignal) {
-        return modelsProc.list.query({ provider }, signal ? { signal } : undefined);
-      },
-      refresh(provider: string, signal?: AbortSignal) {
-        return modelsProc.refresh.mutate({ provider }, signal ? { signal } : undefined);
-      },
-      setEnabled(input: AiModelEnabledWrite, signal?: AbortSignal) {
-        return modelsProc.setEnabled.mutate(input, signal ? { signal } : undefined);
-      },
-    };
-  }
-
-  if (client.aiSettings.voice !== undefined) {
-    const voiceProc = client.aiSettings.voice;
-    result.voice = {
-      save(override: AiVoiceOverride, signal?: AbortSignal) {
-        return voiceProc.setOverride.mutate(override, signal ? { signal } : undefined);
-      },
-      reset(signal?: AbortSignal) {
-        return voiceProc.resetOverride.mutate(undefined, signal ? { signal } : undefined);
-      },
-    };
-  }
-
-  if (client.aiSettings.capabilities !== undefined) {
-    const capabilitiesProc = client.aiSettings.capabilities;
-    result.capabilities = {
-      save(input: AiCapabilityLadderWrite, signal?: AbortSignal) {
-        return capabilitiesProc.save.mutate(input, signal ? { signal } : undefined);
-      },
-      models(capability: AiLadderCapability, provider: string, signal?: AbortSignal) {
-        return capabilitiesProc.models.query({ capability, provider }, signal ? { signal } : undefined);
-      },
-      refreshModels(capability: AiLadderCapability, provider: string, signal?: AbortSignal) {
-        return capabilitiesProc.refreshModels.mutate({ capability, provider }, signal ? { signal } : undefined);
-      },
-    };
-  }
-
-  return result;
 }
 
 /**

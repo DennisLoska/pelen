@@ -4,9 +4,6 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   scriptedTransport,
-  type AiLadderClient,
-  type AiModelsClient,
-  type AiSettingsSnapshot,
   type ChatSessionSummary,
   type UiMessage,
   type UsageSnapshot,
@@ -72,7 +69,7 @@ import {
   type AiModelsController,
   type PelenUiLocale,
 } from "../../src/ui/index.js";
-import { defaultsSnapshot } from "./fixtures/ai-settings.js";
+import { chatState, defaultsSnapshot, fakeSettingsClient } from "./fixtures/ai-settings.js";
 
 afterEach(cleanup);
 
@@ -144,30 +141,6 @@ function makeUsageSnapshot(): UsageSnapshot {
   };
 }
 
-function makeRichAiSnapshot(): AiSettingsSnapshot {
-  return {
-    ...defaultsSnapshot,
-    ladderRoutes: [
-      { provider: "anthropic", model: "claude-x", state: "ready" },
-      { provider: "openai", model: "gpt-x", state: "cooldown" },
-    ],
-    ladderSettings: {
-      deployment: [
-        { provider: "anthropic", model: "claude-x" },
-        { provider: "openai", model: "gpt-x" },
-      ],
-      saved: null,
-      revision: "rev-1",
-      invalid: false,
-    },
-    modelSettings: {
-      disabled: [{ provider: "openai", model: "gpt-mini" }],
-      inUse: [{ provider: "anthropic", model: "claude-x", usedBy: "ladder" }],
-      editable: true,
-    },
-  };
-}
-
 function makeFakeModelsController(): AiModelsController {
   return {
     entry: (provider) => ({
@@ -175,6 +148,7 @@ function makeFakeModelsController(): AiModelsController {
       refreshing: false,
       failed: false,
       result: {
+        capability: "chat",
         provider,
         models: [
           {
@@ -867,121 +841,62 @@ describe("Chat components live localization", () => {
 });
 
 describe("AI Settings and Usage live localization", () => {
-  it("localizes AiSettingsPanel, FallbackLadderEditor, ModelManager, ProviderStatusList, and supports section toggles", async () => {
-    const [locale, setLocale] = createSignal<PelenUiLocale>("en");
-    const snap = makeRichAiSnapshot();
-    const providerModels = (provider: string, model: string, label?: string) => ({
-      provider,
-      models: [
-        {
-          provider,
-          model,
-          ...(label !== undefined ? { label } : {}),
-          capabilities: [],
-          source: "live" as const,
-        },
-      ],
-      issues: [],
-      checkedAt: "2026-12-26T14:30:00.000Z",
-    });
-    const listLadderModels = vi.fn(async (provider: string) =>
-      providerModels(provider, "claude-x", "Claude X"),
-    );
-    const listManagedModels = vi.fn(async (provider: string) =>
-      providerModels(provider, provider === "anthropic" ? "claude-x" : "gpt-x"),
-    );
-    const ladderClient: AiLadderClient = {
-      save: vi.fn(async () => snap),
-      models: listLadderModels,
-      refreshModels: listLadderModels,
-    };
-    const modelsClient: AiModelsClient = {
-      list: listManagedModels,
-      refresh: listManagedModels,
-      setEnabled: vi.fn(async () => snap),
-    };
+  it.each(["en", "de"] as const)("keeps the default capabilities in the %s setup hints", (locale) => {
+    const { unavailableDescription } = getPelenUiMessages(locale).aiCapabilities;
+    for (const capability of ["embedding", "image"] as const) {
+      expect(unavailableDescription(capability)).toContain(`capabilities: ['chat', 'transcription', '${capability}']`);
+    }
+  });
 
+  it("switches AiSettingsPanel live across en -> de -> en", async () => {
+    const [locale, setLocale] = createSignal<PelenUiLocale>("en");
     render(() => (
       <PelenUiProvider locale={locale()}>
         <AiSettingsPanel
-          snapshot={snap}
-          ladderClient={ladderClient}
-          modelsClient={modelsClient}
-          onRefresh={vi.fn()}
+          client={fakeSettingsClient()}
+          capabilityCards={{ chat: { ladderDefaultOpen: true } }}
         />
       </PelenUiProvider>
     ));
-
-    expect(screen.getByText("Active AI Model")).toBeInTheDocument();
-    expect(screen.getByText("Deployment Defaults")).toBeInTheDocument();
-    expect(screen.getByText("Model override")).toBeInTheDocument();
-    expect(screen.getByText("Fallback ladder")).toBeInTheDocument();
-    expect(screen.getByText("Models")).toBeInTheDocument();
-    expect(screen.getByText("Providers")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save Override" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save ladder" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
-
-    setLocale("de");
-    await waitFor(() => {
-      expect(screen.getByText("Aktives KI-Modell")).toBeInTheDocument();
-      expect(screen.getByText("Standardkonfiguration")).toBeInTheDocument();
-      expect(screen.getByText("Modell-Überschreibung")).toBeInTheDocument();
-      expect(screen.getByText("Fallback-Kette")).toBeInTheDocument();
-      expect(screen.getByText("Modelle")).toBeInTheDocument();
-      expect(screen.getByText("Anbieter")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Überschreibung speichern" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Kette speichern" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Änderungen verwerfen" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Fallback-Schritt hinzufügen" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Modelle aktualisieren" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Aktualisieren" })).toBeInTheDocument();
-      expect(screen.getAllByText("bereit").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("Abkühlzeit").length).toBeGreaterThan(0);
-      expect(screen.getByText("nicht konfiguriert")).toBeInTheDocument();
-      // Provider tablist label updates live too
-      expect(screen.getByRole("tablist", { name: "Anbieter" })).toBeInTheDocument();
-    });
-
-    setLocale("en");
-    await waitFor(() => {
-      expect(screen.getByText("Active AI Model")).toBeInTheDocument();
-      expect(screen.getByText("Fallback ladder")).toBeInTheDocument();
-      expect(screen.getByRole("tablist", { name: "Provider" })).toBeInTheDocument();
-    });
-  });
-
-  it("allows consumers to hide Active AI Model and Model Override sections via sections prop", () => {
-    const snap = makeRichAiSnapshot();
-    render(() => (
-      <PelenUiProvider locale="de">
-        <AiSettingsPanel
-          snapshot={snap}
-          sections={{ activeModel: false, modelOverride: false }}
-        />
-      </PelenUiProvider>
-    ));
-
-    expect(screen.queryByText("Aktives KI-Modell")).not.toBeInTheDocument();
-    expect(screen.queryByText("Modell-Überschreibung")).not.toBeInTheDocument();
-    expect(screen.getByText("Fallback-Kette")).toBeInTheDocument();
-    expect(screen.getByText("Anbieter")).toBeInTheDocument();
+    const texts = {
+      en: {
+        headings: ["Chat model", "Models", "Providers"],
+        buttons: ["Save chat model", "Fallback ladder", "Save ladder", "Discard changes", "Add fallback step", "Refresh models", "Refresh"],
+        tablist: "Provider",
+        texts: ["Deployment Defaults", "ready", "cooldown", "unconfigured"],
+      },
+      de: {
+        headings: ["Chat-Modell", "Modelle", "Anbieter"],
+        buttons: ["Chat-Modell speichern", "Fallback-Kette", "Kette speichern", "Änderungen verwerfen", "Fallback-Schritt hinzufügen", "Modelle aktualisieren", "Aktualisieren"],
+        tablist: "Anbieter",
+        texts: ["Standardkonfiguration", "bereit", "Abkühlzeit", "nicht konfiguriert"],
+      },
+    };
+    await screen.findByRole("heading", { name: "Chat model" });
+    for (const language of ["en", "de", "en"] as const) {
+      setLocale(language);
+      const expected = texts[language];
+      for (const name of expected.headings) expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+      for (const name of expected.buttons) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+      expect(screen.getByRole("tablist", { name: expected.tablist })).toBeInTheDocument();
+      for (const text of expected.texts) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    }
   });
 
   it("localizes standalone FallbackLadderEditor, ModelManager, and ProviderStatusList", async () => {
-    const snap = makeRichAiSnapshot();
+    const disabled = [{ provider: "openai", model: "gpt-mini" }];
     const models = makeFakeModelsController();
     render(() => (
       <PelenUiProvider locale="de">
         <FallbackLadderEditor
-          state={snap.ladderSettings!}
-          providers={snap.providers}
-          activeOverride={{ provider: "openai", model: "gpt-x" }}
+          capability="chat"
+          state={chatState.ladder!}
+          providers={defaultsSnapshot.providers}
         />
         <ModelManager
-          providers={snap.providers}
-          catalog={snap.catalog}
-          modelSettings={snap.modelSettings!}
+          providers={defaultsSnapshot.providers}
+          catalog={chatState.catalog}
+          modelSettings={{ ...defaultsSnapshot.models, disabled }}
           models={models}
         />
         <ProviderStatusList
@@ -1013,11 +928,7 @@ describe("AI Settings and Usage live localization", () => {
     ));
 
     const user = userEvent.setup();
-    expect(
-      screen.getByText(
-        "Der Chat ist auf gpt-x fixiert. Modell-Überschreibung entfernen, um diese Kette zu verwenden.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Fallback-Routen" })).toBeInTheDocument();
     expect(screen.getByText("In Verwendung")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "OpenAI" }));
     expect(screen.getByText("Deaktiviert")).toBeInTheDocument();

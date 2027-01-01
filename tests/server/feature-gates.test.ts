@@ -46,35 +46,6 @@ describe("feature body and content-type gates", () => {
     });
   });
 
-  it("gates settings content type and body size, including streamed bodies", async () => {
-    const pelen = createPelenServer({ router: offlineRouter(), settings: aiSettingsFeature() });
-
-    const plain = await pelen(new Request(url("/api/ai/settings"), { method: "PUT", headers: { "content-type": "text/plain" }, body: "x" }));
-    expect(plain.status).toBe(415);
-
-    const declared = await pelen(jsonRequest("/api/ai/settings", "PUT", { provider: "offline", model: "offline-1" }, { "content-length": "16385" }));
-    expect(declared.status).toBe(413);
-
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("x".repeat(20_000)));
-        controller.close();
-      },
-    });
-    const streamed = await pelen(
-      new Request(url("/api/ai/settings"), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: stream,
-        duplex: "half",
-      } as RequestInit & { duplex: "half" }),
-    );
-    expect(streamed.status).toBe(413);
-    expect(await streamed.json()).toEqual({
-      error: { code: "bad_request", message: "Request body is too large.", retryable: false },
-    });
-  });
-
   it("applies the eval content-type rules per sub-route", async () => {
     const { engine, calls } = fakeEvalEngine();
     const pelen = createPelenServer({ eval: evalFeature({ engine }) });
@@ -160,7 +131,7 @@ describe("feature body and content-type gates", () => {
     const crossOrigin = { origin: "http://evil.local" };
 
     const requests = [
-      new Request(url("/api/ai/settings"), { method: "DELETE", headers: crossOrigin }),
+      new Request(url("/api/ai/settings/ladders"), { method: "PUT", headers: crossOrigin }),
       new Request(url("/api/chat/sessions/x"), { method: "DELETE", headers: crossOrigin }),
       new Request(url("/api/eval/datasets"), { method: "POST", headers: { "content-type": "application/json", ...crossOrigin }, body: "{}" }),
       new Request(url("/api/chat"), { method: "POST", headers: { ...chatHeaders, ...crossOrigin }, body: JSON.stringify({ message: { content: "hi" } }) }),

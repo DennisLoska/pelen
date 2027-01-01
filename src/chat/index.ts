@@ -10,7 +10,6 @@
  */
 
 export * from "./protocol.js";
-export { capabilityState } from "./capability-state.js";
 export {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   DEFAULT_ATTACHMENT_ACCEPT,
@@ -28,10 +27,8 @@ export {
 } from "./transcribe-policy.js";
 export {
   ChatTranscribeError,
-  createVoiceSettingsClient,
   transcribeChatAudio,
   type ChatAudioInput,
-  type CreateVoiceSettingsClientOptions,
   type TranscribeChatAudioOptions,
 } from "./transcribe.js";
 export type { StoredChatMessage, StoredToolCall } from "./stored-types.js";

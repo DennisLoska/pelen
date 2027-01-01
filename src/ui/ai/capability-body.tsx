@@ -1,10 +1,10 @@
-import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 import type {
   AiCapabilityModel,
   AiCapabilityProviderStatus,
   AiCapabilityState,
-  AiModelOverride,
   AiProviderStatus,
+  AiRoute,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { usePelenUi, type PelenUiAiSettingsMessages } from "../i18n/index.js";
@@ -14,7 +14,7 @@ import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { IconButton } from "../primitives/icon-button.js";
 import type { AiModelsController } from "./create-models-controller.js";
-import { discoveryIssueMessage } from "./discovery-labels.js";
+import { discoveryIssueMessage, tagLabel } from "./discovery-labels.js";
 import { routeKey } from "./merge-models.js";
 import {
   matchesProviderModelQuery,
@@ -38,7 +38,7 @@ function stateLabel(state: ProviderState, messages: PelenUiAiSettingsMessages): 
   }
 }
 
-function sameRoute(a: AiModelOverride | null, b: AiModelOverride | null): boolean {
+function sameRoute(a: AiRoute | null, b: AiRoute | null): boolean {
   return a !== null && b !== null && a.provider === b.provider && a.model === b.model;
 }
 
@@ -118,21 +118,15 @@ export interface CapabilityPickerState {
   provider: Accessor<string | undefined>;
   setProvider: (provider: string | undefined) => void;
   /** Unsaved choice, or `null` when nothing was picked. */
-  selected: Accessor<AiModelOverride | null>;
-  setSelected: (route: AiModelOverride | null) => void;
+  selected: Accessor<AiRoute | null>;
+  setSelected: (route: AiRoute | null) => void;
 }
 
-/**
- * Creates the state of one model picker.
- *
- * @param savedKey - Identifies the saved choice; an unsaved choice is dropped when it changes.
- */
-export function createCapabilityPickerState(savedKey: () => string): CapabilityPickerState {
+/** Creates the state of one model picker. */
+export function createCapabilityPickerState(): CapabilityPickerState {
   const [query, setQuery] = createSignal("");
   const [provider, setProvider] = createSignal<string | undefined>(undefined);
-  const [selected, setSelected] = createSignal<AiModelOverride | null>(null);
-  // The memo keeps the choice when a snapshot arrives without a new saved choice.
-  createEffect(on(createMemo(savedKey), () => setSelected(null), { defer: true }));
+  const [selected, setSelected] = createSignal<AiRoute | null>(null);
   return { query, setQuery, provider, setProvider, selected, setSelected };
 }
 
@@ -144,15 +138,13 @@ export interface CapabilityBodyProps {
   /** Badge next to the active route. */
   source: ActiveRouteSource;
   /** Choice that is already saved, so saving it again is pointless. */
-  pinned: AiModelOverride | null;
+  pinned: AiRoute | null;
   /** Choice shown as checked while nothing is picked. */
-  current: AiModelOverride | null;
-  /** Models to choose from. @default state.catalog */
-  catalog?: readonly AiCapabilityModel[];
+  current: AiRoute | null;
+  /** Models to choose from. */
+  catalog: readonly AiCapabilityModel[];
   /** Resolves a provider ID to its display name. */
   providerName: (id: string) => string;
-  /** Whether credentials are configured. @default derived from the provider state */
-  isConfigured?: (id: string) => boolean;
   /** Enables a refresh button per provider and shows discovery issues. */
   discovery?: { models: AiModelsController; refreshLabel: (provider: string) => string };
   showProviders: boolean;
@@ -160,18 +152,14 @@ export interface CapabilityBodyProps {
   unsupported?: { providers: readonly AiProviderStatus[]; badge: string; note: string };
   showModels: boolean;
   searchable?: boolean;
-  /** Whether a model can be picked. */
+  /** Whether a model can be picked and saved; otherwise a read-only note replaces the buttons. */
   canSelect: boolean;
   canReset: boolean;
   saving: boolean;
   error?: { title: string; description: string };
-  /** Shows the save and reset buttons instead of the read-only note. */
-  canMutate: boolean;
-  onSave: (route: AiModelOverride) => void;
+  onSave: (route: AiRoute) => void;
   /** Omit to hide the reset button. */
   onReset?: () => void;
-  /** Attribute that holds the provider and model of each choice. @default "data-capability-model" */
-  modelAttribute?: `data-${string}`;
   /** Receives the active route, which can take the focus. */
   activeRouteRef?: (element: HTMLDivElement) => void;
   /** Embedded ladder section. */
@@ -179,24 +167,23 @@ export interface CapabilityBodyProps {
 }
 
 /**
- * Body shared by {@link AiCapabilityCard} and Option 2 of {@link VoiceSettingsCard}: active route,
- * provider availability and a provider-tabbed model picker.
+ * View of {@link CapabilitySettings}: active route, provider availability and a provider-tabbed model
+ * picker.
  */
 export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
   const ui = usePelenUi();
   const aiT = () => ui.messages().aiSettings;
 
-  const catalog = (): readonly AiCapabilityModel[] => props.catalog ?? props.state.catalog;
   const query = (): string => (props.searchable === false ? "" : props.picker.query());
   const providerById = createMemo(
     () => new Map(props.state.providers.map((provider) => [provider.id, provider])),
   );
   const isConfigured = (id: string): boolean =>
-    props.isConfigured?.(id) ?? providerById().get(id)?.state !== "unconfigured";
+    providerById().get(id)?.state !== "unconfigured";
 
   const byProvider = createMemo(() => {
     const grouped = new Map<string, AiCapabilityModel[]>();
-    for (const entry of catalog()) {
+    for (const entry of props.catalog) {
       const list = grouped.get(entry.provider);
       if (list) list.push(entry);
       else grouped.set(entry.provider, [entry]);
@@ -229,13 +216,13 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
   /** Unsaved choice, unless its model was disabled in the meantime. */
   const selected = createMemo(() => {
     const route = props.picker.selected();
-    return route !== null && catalog().some((entry) => sameRoute(entry, route)) ? route : null;
+    return route !== null && props.catalog.some((entry) => sameRoute(entry, route)) ? route : null;
   });
   // Without this, the choice would come back when the model is enabled again.
   createEffect(() => {
     if (props.picker.selected() !== null && selected() === null) props.picker.setSelected(null);
   });
-  const checkedRoute = (): AiModelOverride | null => selected() ?? props.current;
+  const checkedRoute = (): AiRoute | null => selected() ?? props.current;
   const defaultProvider = createMemo(() => {
     const preferred = checkedRoute()?.provider;
     const order = providerOrder();
@@ -277,7 +264,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
     </Show>
   );
 
-  const select = ({ provider, model }: AiModelOverride): void =>
+  const select = ({ provider, model }: AiRoute): void =>
     props.picker.setSelected({ provider, model });
   const canSave = (): boolean =>
     props.canSelect && !props.saving && selected() !== null && !sameRoute(selected(), props.pinned);
@@ -369,7 +356,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
                         aria-checked={checked()}
                         disabled={props.saving || !props.canSelect}
                         onClick={() => select(entry())}
-                        {...{ [props.modelAttribute ?? "data-capability-model"]: key }}
+                        data-capability-model={key}
                         class={cn(
                           "flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
                           checked() ? "bg-primary/5" : "bg-card hover:bg-muted/40",
@@ -396,6 +383,14 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
                                 {ui.messages().aiCapabilities.notLoaded}
                               </Badge>
                             </Show>
+                            <For each={entry().capabilities}>
+                              {(tag) => (
+                                <>
+                                  {" "}
+                                  <Badge variant="secondary">{tagLabel(tag, aiT())}</Badge>
+                                </>
+                              )}
+                            </For>
                             <Show when={entry().dimensions}>
                               {(count) => (
                                 <>
@@ -527,7 +522,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
             {props.labels.models}
           </span>
           <Show
-            when={catalog().length > 0}
+            when={props.catalog.length > 0}
             fallback={<p class="text-sm text-muted-foreground">{props.labels.noModels}</p>}
           >
             <ProviderModelTabs
@@ -547,7 +542,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
         </div>
 
         <Show
-          when={props.canMutate}
+          when={props.canSelect}
           fallback={<p class="text-xs text-muted-foreground">{props.labels.readOnly}</p>}
         >
           <div class="flex flex-wrap items-center gap-2 pt-1">

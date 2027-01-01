@@ -9,7 +9,7 @@ Most AI stacks start fast and stall at the seams: one SDK for OpenAI, another fo
 - **Working starter in one command.** `npx @pelen/kit create my-app` boots a SolidJS + Hono app with streaming chat, session history, file uploads, 20 built-in themes, and live fallback controls, runnable offline with no API keys.
 - **One package, strict boundaries.** Server entry points never pull `solid-js` or `@kobalte/core`, UI code never sees API keys, and non-RPC apps never install `zod` or `@trpc/*`. `openai` is the sole hard dependency.
 - **Multi-provider failover and cooldowns.** Put OpenAI, Anthropic, Gemini, OpenCode Go, or local LM Studio on a fallback ladder. On `429` or timeout, the router cools down the failing provider and skips it until recovery.
-- **Database-agnostic seams.** Sessions, attachments, cooldowns, usage ledgers, eval runs, and AI overrides sit behind small TypeScript interfaces with memory and file defaults. Swap in SQLite, Postgres, Drizzle, or Redis anytime.
+- **Database-agnostic seams.** Sessions, attachments, cooldowns, usage ledgers, eval runs, and AI settings sit behind small TypeScript interfaces with memory and file defaults. Swap in SQLite, Postgres, Drizzle, or Redis anytime.
 - **Zero vendor lock-in.** MIT-licensed and built on Web-standard `Request`, `Response`, and `ReadableStream`. Run on Node, Bun, or Deno, bundle Web Entry Points for edge runtimes, or use `@pelen/kit/themes` and `@pelen/kit/chat` in React or plain HTML.
 - **Deterministic router testing.** `@pelen/kit/testing` drives the real router with scripted providers and a virtual clock, letting you assert fallback order, cooldown expiry, stream cuts, and chat turns in milliseconds with no network.
 

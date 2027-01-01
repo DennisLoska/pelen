@@ -1,9 +1,9 @@
 import { vi } from "vitest";
 import { chatFeature, createPelenServer, aiSettingsFeature, type AiSettingsFeatureOptions } from "../../../src/server/index.js";
-import { capabilityRouter } from "../../chat/server/capability-fixtures.js";
+import { ALL_CAPABILITIES, capabilityRouter } from "../../chat/server/capability-fixtures.js";
 
 export const SETTINGS = "/api/ai/settings";
-export const CAPABILITIES = `${SETTINGS}/capabilities`;
+export const LADDERS = `${SETTINGS}/ladders`;
 
 export interface CapabilityServer {
   fetch: typeof fetch;
@@ -23,12 +23,7 @@ export function capabilityServer(
     router,
     onError: vi.fn(),
     chat: chatFeature({ voice: true }),
-    settings: aiSettingsFeature({
-      ladder: true,
-      voice: true,
-      capabilities: { embedding: true, image: true, transcription: true },
-      ...options,
-    }),
+    settings: aiSettingsFeature({ capabilities: ALL_CAPABILITIES, ...options }),
   });
   const calls: string[] = [];
   let handler: Parameters<CapabilityServer["intercept"]>[0];

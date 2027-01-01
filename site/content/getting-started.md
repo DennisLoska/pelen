@@ -70,7 +70,7 @@ export function Workspace() {
 }
 ```
 
-Chat streams from `/api/chat` and settings load from `/api/ai/settings`. `AiSettingsPanel` manages its own state under `PelenApiProvider` unless you pass a `snapshot` prop.
+Chat streams from `/api/chat` and settings load from `/api/ai/settings`. `AiSettingsPanel` manages its own state under `PelenApiProvider` unless you pass a `controller` or `client`.
 
 ### 3. Import Tailwind v4 styles
 

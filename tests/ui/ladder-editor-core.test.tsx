@@ -4,14 +4,14 @@ import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type {
-  AiLadderClient,
   AiLadderState,
-  AiLadderWrite,
-  AiModelOverride,
+  AiModelsQuery,
   AiProviderModelOption,
   AiProviderModels,
   AiProviderModelSource,
   AiProviderStatus,
+  AiRoute,
+  AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../src/chat/index.js";
 import {
@@ -23,6 +23,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../src/ui/primitives/collapsible.js";
+import { defaultsSnapshot, withCapability } from "./fixtures/ai-settings.js";
 
 const CHECKED_AT = "2026-12-30T05:00:00.000Z";
 
@@ -62,6 +63,7 @@ function modelOption(
 
 const discoveryByProvider: Record<string, AiProviderModels> = {
   lmstudio: {
+    capability: "embedding",
     provider: "lmstudio",
     models: [
       modelOption("lmstudio", "text-embedding-qwen3-embedding-8b", "live"),
@@ -71,6 +73,7 @@ const discoveryByProvider: Record<string, AiProviderModels> = {
     checkedAt: CHECKED_AT,
   },
   openai: {
+    capability: "embedding",
     provider: "openai",
     models: [
       modelOption("openai", "text-embedding-3-small", "catalog"),
@@ -80,12 +83,14 @@ const discoveryByProvider: Record<string, AiProviderModels> = {
     checkedAt: CHECKED_AT,
   },
   gemini: {
+    capability: "embedding",
     provider: "gemini",
     models: [modelOption("gemini", "gemini-embedding-001", "catalog")],
     issues: [],
     checkedAt: CHECKED_AT,
   },
   anthropic: {
+    capability: "embedding",
     provider: "anthropic",
     models: [
       modelOption("anthropic", "claude-sonnet-5-5", "live"),
@@ -96,78 +101,32 @@ const discoveryByProvider: Record<string, AiProviderModels> = {
   },
 };
 
-type SnapshotWithCapabilityLadders = AiSettingsSnapshot & {
-  capabilityLadders?: {
-    embedding?: AiLadderState;
-  };
-};
-
-function makeSnapshot(
-  embeddingRoutes: readonly AiModelOverride[] | null,
-  embeddingRevision: string,
-): SnapshotWithCapabilityLadders {
-  return {
-    source: "defaults",
-    effective: { provider: "anthropic", model: "claude-sonnet-5-5" },
-    override: null,
-    ladder: ["anthropic", "openai"],
-    providers,
-    catalog: [],
-    quickPicks: [],
-    updatedAt: CHECKED_AT,
-    ladderSettings: chatLadderState,
-    capabilityLadders: {
-      embedding: {
-        revision: embeddingRevision,
-        deployment: embeddingLadderState.deployment,
-        saved: embeddingRoutes === null ? null : [...embeddingRoutes],
-        invalid: false,
-      },
-    },
-  };
+/** Snapshot whose chat and embedding ladders differ. */
+function makeSnapshot(routes: readonly AiRoute[] | null, revision: string): AiSettingsSnapshot {
+  return withCapability(
+    withCapability(defaultsSnapshot, "chat", { ladder: chatLadderState }),
+    "embedding",
+    { ladder: { ...embeddingLadderState, revision, saved: routes } },
+  );
 }
 
-function makeClient(
-  saveImpl?: (input: AiLadderWrite) => Promise<AiSettingsSnapshot>,
-): {
-  client: AiLadderClient;
-  save: ReturnType<typeof vi.fn>;
-  models: ReturnType<typeof vi.fn>;
-  refreshModels: ReturnType<typeof vi.fn>;
-} {
+function makeClient() {
   let rev = 1;
-  const save = vi.fn(
-    saveImpl ??
-      (async (input: AiLadderWrite) => {
-        rev += 1;
-        return makeSnapshot(input.routes, `emb-rev-${rev}`);
-      }),
-  );
-  const models = vi.fn(async (provider: string) => ({
-    ...(discoveryByProvider[provider] ?? {
-      provider,
-      models: [],
-      issues: [],
-      checkedAt: CHECKED_AT,
-    }),
+  const saveLadder = vi.fn<AiSettingsClient["saveLadder"]>(async ({ routes }) =>
+    makeSnapshot(routes, `emb-rev-${++rev}`));
+  const models = vi.fn(async ({ provider, capability }: AiModelsQuery): Promise<AiProviderModels> => ({
+    ...(discoveryByProvider[provider] ?? { provider, models: [], issues: [], checkedAt: CHECKED_AT }),
+    capability,
   }));
-  const refreshModels = vi.fn(async (provider: string) => ({
-    ...(discoveryByProvider[provider] ?? {
-      provider,
-      models: [],
-      issues: [],
-      checkedAt: CHECKED_AT,
-    }),
-  }));
-  return { client: { save, models, refreshModels }, save, models, refreshModels };
+  return { client: { saveLadder, models }, save: saveLadder, models };
 }
 
 function renderCore(props: Partial<LadderEditorCoreProps> = {}) {
   return render(() => (
     <LadderEditorCore
+      capability="embedding"
       state={embeddingLadderState}
       providers={providers}
-      activeOverride={null}
       {...props}
     />
   ));
@@ -180,9 +139,9 @@ describe("LadderEditorCore", () => {
       <main>
         <LadderEditorCore
           variant="embedded"
+          capability="embedding"
           state={embeddingLadderState}
           providers={providers}
-          activeOverride={null}
           client={client}
           eligibleProviders={["lmstudio", "openai"]}
           labels={{ routesList: "Embedding fallback routes" }}
@@ -198,7 +157,7 @@ describe("LadderEditorCore", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("resets draft and revision from stateOf(snapshot) on save without leaking chat ladderSettings", async () => {
+  it("resets draft and revision from its own capability on save, not from the chat ladder", async () => {
     const user = userEvent.setup();
     const { client, save } = makeClient();
     const onSaved = vi.fn();
@@ -207,18 +166,14 @@ describe("LadderEditorCore", () => {
     render(() => (
       <LadderEditorCore
         variant="embedded"
+        capability="embedding"
         state={state()}
         providers={providers}
-        activeOverride={null}
         client={client}
         eligibleProviders={["lmstudio", "openai"]}
-        stateOf={(snapshot) =>
-          (snapshot as SnapshotWithCapabilityLadders).capabilityLadders?.embedding
-        }
         onSaved={(snapshot) => {
           onSaved(snapshot);
-          const next = (snapshot as SnapshotWithCapabilityLadders).capabilityLadders?.embedding;
-          if (next) setState(next);
+          setState(snapshot.capabilities.embedding!.ladder!);
         }}
         labels={{ routesList: "Embedding fallback routes" }}
       />
@@ -240,12 +195,11 @@ describe("LadderEditorCore", () => {
     const list = screen.getByRole("list", { name: "Embedding fallback routes" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
 
-    // Save: snapshot.ladderSettings still has chat routes (anthropic/openai),
-    // but stateOf(snapshot) returns the updated embedding ladder (lmstudio + openai, emb-rev-2).
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save).toHaveBeenCalledWith(
       {
+        capability: "embedding",
         expectedRevision: "emb-rev-1",
         routes: [
           { provider: "lmstudio", model: "text-embedding-qwen3-embedding-8b" },
@@ -256,7 +210,7 @@ describe("LadderEditorCore", () => {
     );
     expect(onSaved).toHaveBeenCalledTimes(1);
 
-    // Draft must stay on the embedding routes (NOT anthropic/claude-sonnet-5-5 from snapshot.ladderSettings)
+    // Draft must stay on the embedding routes
     const rowsAfterSave = within(list).getAllByRole("listitem");
     expect(rowsAfterSave).toHaveLength(2);
     expect(rowsAfterSave[0]).toHaveTextContent("LM Studio");
@@ -264,49 +218,18 @@ describe("LadderEditorCore", () => {
     expect(screen.queryByText(/Anthropic/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
 
-    // A second save must carry the updated embedding revision ("emb-rev-2"), proving base updated from stateOf
+    // A second save must carry the updated embedding revision ("emb-rev-2")
     await user.click(screen.getByRole("button", { name: "Move OpenAI up" }));
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1]![0]).toEqual({
+      capability: "embedding",
       expectedRevision: "emb-rev-2",
       routes: [
         { provider: "openai", model: "text-embedding-3-small" },
         { provider: "lmstudio", model: "text-embedding-qwen3-embedding-8b" },
       ],
     });
-  });
-
-  it("falls back to props.state when stateOf(snapshot) returns undefined", async () => {
-    const user = userEvent.setup();
-    const { client, save } = makeClient(async () => ({
-      ...makeSnapshot(null, "emb-rev-2"),
-      capabilityLadders: {},
-    }));
-
-    renderCore({
-      variant: "embedded",
-      client,
-      eligibleProviders: ["lmstudio", "openai"],
-      stateOf: (snapshot) =>
-        (snapshot as SnapshotWithCapabilityLadders).capabilityLadders?.embedding,
-    });
-
-    await user.click(screen.getByRole("button", { name: "Add fallback step" }));
-    const group = screen.getByRole("group", { name: "Add fallback step" });
-    await waitFor(() =>
-      expect(within(group).getByRole("combobox", { name: "Model" })).toHaveTextContent(
-        "text-embedding-nomic-v1.5",
-      ),
-    );
-    await user.click(within(group).getByRole("button", { name: "Add step" }));
-    await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-
-    // Falls back to props.state (embeddingLadderState), NOT chat ladderSettings
-    const rows = screen.getAllByRole("listitem");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("LM Studio");
   });
 
   it("respects eligibleProviders for adding steps, filtering deployment add-back, empty deployment, and empty eligible list", async () => {
@@ -317,9 +240,9 @@ describe("LadderEditorCore", () => {
     const { unmount } = render(() => (
       <LadderEditorCore
         variant="embedded"
+        capability="chat"
         state={chatLadderState}
         providers={providers}
-        activeOverride={null}
         client={client}
         eligibleProviders={["openai", "openai", "gemini"]}
       />
@@ -348,9 +271,9 @@ describe("LadderEditorCore", () => {
     const { unmount: unmountEmpty } = render(() => (
       <LadderEditorCore
         variant="embedded"
+        capability="embedding"
         state={emptyState}
         providers={providers}
-        activeOverride={null}
         client={client}
         eligibleProviders={["lmstudio", "openai"]}
       />
@@ -388,22 +311,20 @@ describe("LadderEditorCore", () => {
       <main>
         <LadderEditorCore
           variant="card"
+          capability="chat"
           state={chatLadderState}
           providers={providers}
-          activeOverride={{ provider: "anthropic", model: "claude-sonnet-5-5" }}
           client={client}
         />
         <LadderEditorCore
           variant="embedded"
+          capability="embedding"
           state={embeddingLadderState}
           providers={providers}
-          activeOverride={{ provider: "lmstudio", model: "text-embedding-qwen3-embedding-8b" }}
           client={client}
           eligibleProviders={["lmstudio", "openai"]}
           labels={{
             routesList: "Embedding fallback routes",
-            pinnedNotice: (model) =>
-              `Embedding is pinned to ${model}. Clear the embedding override to use this ladder.`,
             addStepButton: "Add embedding step",
             addStepGroup: "Add embedding fallback step",
             saveButton: "Save embedding ladder",
@@ -417,11 +338,6 @@ describe("LadderEditorCore", () => {
     // Default chat labels stay identical for E2E compatibility
     expect(screen.getByRole("heading", { name: "Fallback ladder" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Fallback routes" })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Chat is pinned to claude-sonnet-5-5. Clear the model override to use this ladder.",
-      ),
-    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add fallback step" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save ladder" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Discard changes" })).toBeInTheDocument();
@@ -429,11 +345,6 @@ describe("LadderEditorCore", () => {
 
     // Non-chat labels are distinct and accessible
     expect(screen.getByRole("list", { name: "Embedding fallback routes" })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Embedding is pinned to text-embedding-qwen3-embedding-8b. Clear the embedding override to use this ladder.",
-      ),
-    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save embedding ladder" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Discard embedding changes" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reset embedding defaults" })).toBeInTheDocument();
@@ -454,9 +365,9 @@ describe("LadderEditorCore", () => {
           <CollapsibleContent>
             <LadderEditorCore
               variant="embedded"
+              capability="embedding"
               state={embeddingLadderState}
               providers={providers}
-              activeOverride={null}
               client={client}
               eligibleProviders={["lmstudio", "openai"]}
               labels={{ routesList: "Embedding fallback routes" }}

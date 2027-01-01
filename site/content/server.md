@@ -30,11 +30,9 @@ Mount each **Pelen Feature** in its slot or omit it to skip its routes. `createP
   - **Router or engine mode**: builds a Chat Engine from the shared Router by default, or reuses an existing one via `chatFeature({ engine })`.
   - **Sessions**: mounted by default; pass `sessions: false` to omit session routes.
   - **Attachments**: pass `attachments: { principal, store?, limits? }` to mount `/chat/attachments` under `authorize` and Origin Guard (engine mode mounts them automatically when enabled and fails fast on a `basePath` mismatch).
-- **`settings: aiSettingsFeature(options?)`**: serves model discovery, overrides, Disabled Models, and Route Ladders from the Router's catalog.
-  - **Overrides**: default in-memory overrides are single-tenant and ephemeral; supply `getOverride` and `setOverride` for per-user storage.
-  - **Disabled Models**: pass `models: { store }` to enable editable Disabled Models.
-  - **Route Ladders**: pass `ladder: true` or `ladder: { store }` (`AiLadderStore`) to mount `/ai/settings/ladder` and `/ai/settings/ladder/models`.
-  - **Capability Ladders**: pass `capabilities: { embedding, image, transcription }`, each `true` or `{ store }` with its own store, to mount `/ai/settings/capabilities`. `chatFeature({ voice: true })` follows the saved transcription ladder when no voice override is set. See [Chat](chat.md#embedding-image-and-transcription-ladders).
+- **`settings: aiSettingsFeature(options?)`**: serves the AI settings snapshot, one editable fallback ladder per AI Capability, model discovery and Disabled Models.
+  - **Store**: the default in-memory `AiSettingsStore` is shared by all users and lost on restart. Pass `store` for per-user storage.
+  - **Capabilities**: `capabilities` defaults to `["chat", "transcription"]`, whose saved ladders the server applies itself. Add `"embedding"` or `"image"` when your application passes their saved routes to its own calls. See [Chat](chat.md#embedding-image-and-transcription-ladders).
 - **`usage: usageFeature(options?)`**: mounts read-only usage at `GET {basePath}/ai/usage` (`cache-control: no-store`) independently so spend metrics can use separate auth.
   - **Router mode** (default): wraps `router` with optional `resolveQuery(ctx, query)` and `includeBudget` (`true` without `resolveQuery`; `false` with `resolveQuery` so deployment-wide Budget Policy state never leaks to scoped tenants unless opted in).
   - **Service mode**: pass `usageFeature({ service })` to share a `UsageService` (e.g. with `createUsageTrpcRouter`).
@@ -42,7 +40,7 @@ Mount each **Pelen Feature** in its slot or omit it to skip its routes. `createP
 - **`system: systemFeature({ sampler })`**: wraps `createSystemSampler` (`@pelen/kit/system/server`); restrict to callers allowed host telemetry.
 - **`eval: evalFeature({ engine })`**: wraps `createEvalEngine` (`@pelen/kit/eval/server`); restrict dataset, run, and tool access at the host boundary.
 
-When `chat` and `settings` share a Router in router mode, chat honors an explicit Model Override (or saved Ladder Override) unless `route`, `resolveRouting`, or `agent.route` is set. Otherwise the Router uses its deployment ladder; to pin settings `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults`.
+When `chat` and `settings` share a Router in router mode, chat follows the saved chat ladder unless `route`, `resolveLadder`, or `agent.route` is set. `chatFeature({ voice: true })` follows the saved transcription ladder the same way. With nothing saved, the Router uses its deployment ladder.
 
 Scope `usageFeature` per tenant in router mode, or share a pre-built `UsageService` across HTTP and tRPC:
 
@@ -79,15 +77,13 @@ export const sharedUsage = createPelenServer<Tenant>({
 
 ```ts
 import type { Router } from "@pelen/kit/ai";
-import type { AiModelOverride } from "@pelen/kit/chat";
-import { memorySessionStore } from "@pelen/kit/chat/server";
+import { memorySessionStore, type AiSettingsStore } from "@pelen/kit/chat/server";
 import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
 
 type User = { userId: string };
 declare const router: Router;
 declare function verifySession(req: Request): Promise<User | undefined>;
-declare function getOverride(ctx: User): Promise<AiModelOverride | null>;
-declare function setOverride(ctx: User, value: AiModelOverride | null): Promise<void>;
+declare const settingsStore: AiSettingsStore<User>; // keyed by ctx.userId
 
 export const server = createPelenServer<User>({
   router,
@@ -96,7 +92,7 @@ export const server = createPelenServer<User>({
     store: memorySessionStore<User>({ principal: (ctx) => ctx.userId }),
     attachments: { principal: (ctx) => ctx.userId },
   }),
-  settings: aiSettingsFeature<User>({ getOverride, setOverride }),
+  settings: aiSettingsFeature<User>({ store: settingsStore }),
   onError: (err, info) => console.error(info.feature, err instanceof Error ? err.name : "unknown"),
 });
 ```
@@ -225,7 +221,7 @@ export function App() {
 }
 ```
 
-Create UI controllers inside a descendant component so they read `usePelenApi()` once (explicit per-call options override the provider). `createPelenChat()` and `createAiSettings()` fall back to `/api`, while `createSystemTelemetry` and `AiSettingsPanel` stay idle unless given a provider or explicit endpoint (pass a defined `snapshot` to run `AiSettingsPanel` in controlled mode).
+Create UI controllers inside a descendant component so they read `usePelenApi()` once (explicit per-call options override the provider). `createPelenChat()` and `createAiSettings()` fall back to `/api`, while `createSystemTelemetry` and `AiSettingsPanel` stay idle unless given a provider or explicit endpoint (or `client` or `controller` for `AiSettingsPanel`).
 
 ## Route reference
 
@@ -237,10 +233,9 @@ Create UI controllers inside a descendant component so they read `usePelenApi()`
 | POST | `/chat` | Stream chat turn over SSE |
 | POST / GET, HEAD, DELETE | `/chat/attachments`, `/chat/attachments/:id` | Upload, range-stream, probe, or delete attachments |
 | GET / GET, PATCH, DELETE | `/chat/sessions`, `/chat/sessions/:id` | List, load, rename (`{ title }`), delete + abort |
-| GET, PUT, DELETE | `/ai/settings` | Read snapshot, set Model Override, or reset |
-| GET, POST, PUT | `/ai/settings/models` | Discover models or toggle enabled state |
-| PUT / GET, POST | `/ai/settings/ladder`, `/ai/settings/ladder/models` | Save/reset Ladder Override; list/refresh Eligible Models |
-| GET, PUT, POST | `/ai/settings/capabilities` | List/refresh a capability's models; save/reset the embedding, image or transcription ladder |
+| GET | `/ai/settings` | Read the AI Settings Snapshot |
+| PUT | `/ai/settings/ladders` | Save or reset the ladder of one AI Capability |
+| GET, POST, PUT | `/ai/settings/models` | List or refresh models of a capability; enable or disable a model |
 | GET | `/ai/usage` | Client-safe Usage Snapshot (`cache-control: no-store`) |
 | GET | `/system`, `/system/stream` | Telemetry snapshot and SSE stream |
 | GET, POST, PUT, DELETE | `/eval/*` | Datasets, cases, JSONL, scorers, targets, runs, streams, reviews, concordance, compare (no slashes in IDs; [Evaluation](eval.md)) |

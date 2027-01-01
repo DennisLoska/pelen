@@ -730,13 +730,9 @@ const chatSessionsHandler = createChatSessionsHandler({
   store: sessionStore,
   basePath: "/api/chat/sessions",
 });
-const aiSettingsService = createAiSettingsService({
-  router,
-  getOverride: () => null,
-  setOverride: () => {},
-});
+const aiSettingsService = createAiSettingsService({ router });
 const aiSettingsSnapshot = await aiSettingsService.get(undefined);
-if (aiSettingsSnapshot.effective?.provider !== "smoke") {
+if (aiSettingsSnapshot.capabilities.chat?.effective?.provider !== "smoke") {
   throw new Error("Installed package createAiSettingsService smoke failed");
 }
 const sessionsResp = await chatSessionsHandler(new Request("http://localhost/api/chat/sessions"));
@@ -1395,11 +1391,7 @@ const chatSessionsHandler: (req: Request) => Promise<Response> = createChatSessi
   store: chatStore,
   authorize: () => "user",
 });
-const aiSettingsService: AiSettingsService<string> = createAiSettingsService({
-  router,
-  getOverride: () => null,
-  setOverride: () => {},
-});
+const aiSettingsService: AiSettingsService<string> = createAiSettingsService({ router });
 const chatHandler: (req: Request) => Promise<Response> = createChatHandler({
   router,
   store: chatStore,
@@ -1407,9 +1399,8 @@ const chatHandler: (req: Request) => Promise<Response> = createChatHandler({
   tools: [chatTool],
 });
 const aiSettingsHandler: (req: Request) => Promise<Response> = createAiSettingsHandler({
-  router,
-  getOverride: () => null,
-  setOverride: () => {},
+  service: aiSettingsService,
+  authorize: () => "user",
 });
 const sseResp: Response = createSSEResponse({
   onStream: (writer) => writer.send({ type: "aborted" }),
@@ -1476,7 +1467,7 @@ const zTool = zodChatTool({
 const trpcRouter = createPelenRouter({
   chat: createChatTrpcRouter({ engine: createChatEngine({ router }) }),
   aiSettings: createAiSettingsTrpcRouter({
-    service: createAiSettingsService({ router, getOverride: () => null, setOverride: () => {} }),
+    service: createAiSettingsService({ router }),
   }),
   system: createSystemTrpcRouter({ sampler }),
   eval: createEvalTrpcRouter({ engine: evalEngineTyped }),
@@ -1669,7 +1660,7 @@ if (typeof transport !== "function" || typeof evalRpcClient.listDatasets !== "fu
 `;
 
 const SOLID_APP_SOURCE = `import type { JSX } from "solid-js";
-import { scriptedReply, scriptedTransport, type AiSettingsSnapshot } from "@pelen/kit/chat";
+import { scriptedReply, scriptedTransport, type AiSettingsClient, type AiSettingsSnapshot } from "@pelen/kit/chat";
 import { createEvalClient, safeArtifactUrl } from "@pelen/kit/eval";
 import type { SystemSnapshot } from "@pelen/kit/system";
 import {
@@ -1696,14 +1687,26 @@ import {
 } from "@pelen/kit/ui";
 
 const snapshot: AiSettingsSnapshot = {
-  source: "defaults",
-  effective: { provider: "openai", model: "gpt-6.2-sol" },
-  override: null,
-  ladder: ["openai"],
-  providers: [{ id: "openai", state: "ready", ladderIndex: 0 }],
-  catalog: [{ provider: "openai", model: "gpt-6.2-sol", capabilities: ["tools"] }],
-  quickPicks: [],
+  capabilities: {
+    chat: {
+      capability: "chat",
+      editable: false,
+      effective: { provider: "openai", model: "gpt-6.2-sol" },
+      providers: [{ id: "openai", state: "ready" }],
+      catalog: [{ provider: "openai", model: "gpt-6.2-sol", capabilities: ["tools"] }],
+      routes: [{ provider: "openai", model: "gpt-6.2-sol", state: "ready" }],
+    },
+  },
+  providers: [{ id: "openai", state: "ready" }],
+  models: { editable: false, disabled: [], inUse: [] },
   updatedAt: "2026-12-06T00:00:00.000Z",
+};
+
+const settingsClient: AiSettingsClient = {
+  get: async () => snapshot,
+  saveLadder: async () => snapshot,
+  models: async ({ capability, provider }) => ({ capability, provider, models: [], issues: [], checkedAt: null }),
+  setModelEnabled: async () => snapshot,
 };
 
 const sysSnapshot: SystemSnapshot = {
@@ -1767,7 +1770,7 @@ export function App(): JSX.Element {
         }}
       />
       <ChatPanel chat={chat} />
-      <AiSettingsPanel snapshot={snapshot} />
+      <AiSettingsPanel client={settingsClient} />
       <ChatSidebar open onClose={() => {}}>
         <ChatPanel chat={chat} variant="drawer" />
       </ChatSidebar>
@@ -1892,12 +1895,8 @@ const engine = createChatEngine({ router, store });
 if (typeof engine.streamTurn !== "function") {
   throw new Error("Bare consumer: createChatEngine failed");
 }
-const aiSettings = await createAiSettingsService({
-  router,
-  getOverride: () => null,
-  setOverride: () => {},
-}).get(undefined);
-if (aiSettings.effective?.provider !== "bare") {
+const aiSettings = await createAiSettingsService({ router }).get(undefined);
+if (aiSettings.capabilities.chat?.effective?.provider !== "bare") {
   throw new Error("Bare consumer: createAiSettingsService failed");
 }
 const chatHandler = createChatHandler({ router, store, heartbeatMs: 0 });

@@ -1,5 +1,5 @@
 /**
- * Errors, messages and payload checks shared by the AI Settings Service, its Capability Ladders and
+ * Errors, messages and payload checks shared by the AI Settings Service, its capability sources and
  * the AI Settings transports.
  *
  * @internal
@@ -7,9 +7,8 @@
  */
 
 import type { Cooldown } from "../../ai/types.js";
-import type { AiLadderWrite, AiModelOverride } from "../protocol.js";
+import type { AiCapability, AiLadderWrite, AiModelEnabledWrite, AiModelsQuery, AiRoute } from "../protocol.js";
 import { hasUniqueRoutes, isWithinLadderLimit } from "../ladder-routes.js";
-import type { AiLadderStore, StoredAiLadder } from "./ladder-store.js";
 
 /** Reason an {@link AiSettingsService} operation failed. */
 export type AiSettingsErrorCode =
@@ -51,17 +50,15 @@ export class AiSettingsError extends Error {
 export const SERVICE_ERROR_MESSAGES = {
   invalidRequest: "Invalid AI settings request.",
   unknownModel: "Unknown or disallowed model.",
-  conflict: "The Ladder changed. Reload and try again.",
+  conflict: "The ladder changed. Reload and try again.",
   unavailable: "Ladder storage is temporarily unavailable.",
   modelDisabled: "This model is disabled. Enable it in Settings first.",
-  modelInUse: "This model is in use. Change the active route first.",
+  modelInUse: "This model is in use. Remove it from the ladder first.",
   unverifiedModel: "Could not verify this model with its provider. Try again.",
   modelSettingsUnavailable: "Model settings are temporarily unavailable.",
   modelsNotFound: "AI Settings model management is unavailable.",
-  voiceNotFound: "AI Settings voice override editing is unavailable.",
-  capabilityNotFound: "AI Settings capability ladder editing is unavailable.",
+  capabilityNotFound: "AI Settings do not expose this capability.",
   mixedSpaces: "All embedding steps must share one Embedding Space.",
-  unsupportedVoiceProvider: "Selected provider does not support speech-to-text transcription.",
 } as const;
 
 export function latestCooldownUntil(cooldowns: readonly Cooldown[]): string | undefined {
@@ -84,11 +81,11 @@ export function modelLabel(name: unknown): string | undefined {
   return label.length > 0 ? label : undefined;
 }
 
-export function cloneOverride(override: AiModelOverride): AiModelOverride {
-  return { provider: override.provider, model: override.model };
+export function copyRoute({ provider, model }: AiRoute): AiRoute {
+  return { provider, model };
 }
 
-export function includesRoute(routes: readonly AiModelOverride[], route: AiModelOverride): boolean {
+export function includesRoute(routes: readonly AiRoute[], route: AiRoute): boolean {
   return routes.some((entry) => entry.provider === route.provider && entry.model === route.model);
 }
 
@@ -108,16 +105,26 @@ export function hasOnlyFields(value: unknown, ...fields: string[]): value is Rec
   );
 }
 
-/** @internal Validates and copies the shared Ladder write payload. */
+/** Every AI Capability, in display order. */
+export const AI_CAPABILITIES: readonly AiCapability[] = ["chat", "embedding", "image", "transcription"];
+
+/** @internal Checks that a value names an AI Capability. */
+export function isAiCapability(value: unknown): value is AiCapability {
+  return AI_CAPABILITIES.includes(value as AiCapability);
+}
+
+/** @internal Validates and copies a ladder write payload. */
 export function parseLadderWrite(value: unknown): AiLadderWrite | null {
-  if (!hasOnlyFields(value, "expectedRevision", "routes") || !isLadderId(value.expectedRevision)) {
-    return null;
-  }
-  const { expectedRevision, routes } = value;
-  if (routes === null) return { expectedRevision, routes };
+  if (
+    !hasOnlyFields(value, "capability", "expectedRevision", "routes") ||
+    !isAiCapability(value.capability) ||
+    !isLadderId(value.expectedRevision)
+  ) return null;
+  const { capability, expectedRevision, routes } = value;
+  if (routes === null) return { capability, expectedRevision, routes };
   if (!Array.isArray(routes) || routes.length === 0) return null;
 
-  const parsed: AiModelOverride[] = [];
+  const parsed: AiRoute[] = [];
   for (const route of routes as unknown[]) {
     if (
       !hasOnlyFields(route, "provider", "model") ||
@@ -127,7 +134,28 @@ export function parseLadderWrite(value: unknown): AiLadderWrite | null {
     parsed.push({ provider: route.provider, model: route.model });
   }
   if (!hasUniqueRoutes(parsed) || !isWithinLadderLimit(parsed)) return null;
-  return { expectedRevision, routes: parsed };
+  return { capability, expectedRevision, routes: parsed };
+}
+
+/** @internal Validates and copies a Disabled Model write payload. */
+export function parseModelEnabledWrite(value: unknown): AiModelEnabledWrite | null {
+  if (
+    !hasOnlyFields(value, "provider", "model", "enabled") ||
+    !isLadderId(value.provider) ||
+    !isLadderId(value.model) ||
+    typeof value.enabled !== "boolean"
+  ) return null;
+  return { provider: value.provider, model: value.model, enabled: value.enabled };
+}
+
+/** @internal Validates and copies the capability and provider of a model discovery request. */
+export function parseModelsQuery(value: unknown): Pick<AiModelsQuery, "capability" | "provider"> | null {
+  if (
+    !hasOnlyFields(value, "capability", "provider") ||
+    !isAiCapability(value.capability) ||
+    !isLadderId(value.provider)
+  ) return null;
+  return { capability: value.capability, provider: value.provider };
 }
 
 export function invalidRequest(): AiSettingsError {
@@ -142,27 +170,17 @@ export function ladderUnavailable(cause: unknown): AiSettingsError {
   return new AiSettingsError("unavailable", SERVICE_ERROR_MESSAGES.unavailable, 503, cause);
 }
 
-export function modelDisabled(): AiSettingsError {
-  return new AiSettingsError("model_disabled", SERVICE_ERROR_MESSAGES.modelDisabled);
-}
-
 export type ModelVerdict = "ok" | "disabled" | "unverified" | "unknown";
 
 /** Throws the client-safe error for a model that could not be confirmed. */
 export function requireKnown(verdict: ModelVerdict): void {
-  if (verdict === "disabled") throw modelDisabled();
+  if (verdict === "disabled") {
+    throw new AiSettingsError("model_disabled", SERVICE_ERROR_MESSAGES.modelDisabled);
+  }
   if (verdict === "unverified") {
     throw new AiSettingsError("unavailable", SERVICE_ERROR_MESSAGES.unverifiedModel, 503);
   }
   if (verdict === "unknown") {
     throw new AiSettingsError("unknown_model", SERVICE_ERROR_MESSAGES.unknownModel);
-  }
-}
-
-export async function readStoredLadder<Ctx>(store: AiLadderStore<Ctx>, ctx: Ctx): Promise<StoredAiLadder> {
-  try {
-    return await store.read(ctx);
-  } catch (error) {
-    throw ladderUnavailable(error);
   }
 }

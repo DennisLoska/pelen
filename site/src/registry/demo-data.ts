@@ -1,4 +1,4 @@
-import type { AiModelOverride, AiSettingsSnapshot, ChatRequest, ChatSessionSummary, ChatTransport, ScriptStep, UiMessage } from "@pelen/kit/chat";
+import type { AiCapability, AiCapabilityModel, AiProviderStatus, AiRoute, AiSettingsClient, AiSettingsSnapshot, ChatRequest, ChatSessionSummary, ChatTransport, ScriptStep, UiMessage } from "@pelen/kit/chat";
 import { scriptedReply, scriptedTransport } from "@pelen/kit/chat";
 import {
   compareRuns,
@@ -29,25 +29,23 @@ import type { SystemSnapshot } from "@pelen/kit/system";
 import { createPelenChat, type ImageViewerItem, type MediaCardItem, type PelenChat, type SequenceSnapshot } from "@pelen/kit/ui";
 import { assetUrl } from "../lib/site.js";
 
-/** Static AI Settings Snapshot for browser-only previews (no endpoint, no keys). */
-export const demoSnapshot: AiSettingsSnapshot = {
-  source: "defaults",
-  effective: { provider: "anthropic", model: "claude-sonnet-5-5" },
-  override: null,
-  ladder: ["anthropic", "openai", "opencode-go"],
-  providers: [
-    { id: "anthropic", label: "Anthropic", state: "ready", ladderIndex: 0 },
-    {
-      id: "openai",
-      label: "OpenAI",
-      state: "cooldown",
-      cooldownUntil: new Date(Date.now() + 18 * 60_000).toISOString(),
-      ladderIndex: 1,
-    },
-    { id: "opencode-go", label: "OpenCode Go", state: "ready", ladderIndex: 2 },
-    { id: "lmstudio", label: "LM Studio", state: "unconfigured" },
-  ],
-  catalog: [
+/** Provider states for browser-only previews (no endpoint, no keys). */
+export const demoProviders: AiProviderStatus[] = [
+  { id: "anthropic", label: "Anthropic", state: "ready" },
+  {
+    id: "openai",
+    label: "OpenAI",
+    state: "cooldown",
+    cooldownUntil: new Date(Date.now() + 18 * 60_000).toISOString(),
+  },
+  { id: "opencode-go", label: "OpenCode Go", state: "ready" },
+  { id: "gemini", label: "Google Gemini", state: "unconfigured" },
+  { id: "lmstudio", label: "LM Studio", state: "ready" },
+];
+
+/** Selectable models per AI Capability. */
+export const demoModels: Record<AiCapability, readonly AiCapabilityModel[]> = {
+  chat: [
     { provider: "anthropic", model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", capabilities: ["vision", "tools", "json"] },
     { provider: "anthropic", model: "claude-haiku-4-5", label: "Claude Haiku 4.5", capabilities: ["vision", "tools"] },
     { provider: "openai", model: "gpt-6.2-sol", label: "GPT-6.2 Sol", capabilities: ["vision", "tools", "json"] },
@@ -55,43 +53,101 @@ export const demoSnapshot: AiSettingsSnapshot = {
     { provider: "opencode-go", model: "glm-5.4", label: "GLM-5.4", capabilities: ["tools"] },
     { provider: "opencode-go", model: "kimi-k3", label: "Kimi K3", capabilities: ["tools", "json"] },
   ],
-  quickPicks: [
-    {
-      id: "balanced",
-      label: "Balanced",
-      description: "Great default for chat and tools",
-      provider: "anthropic",
-      model: "claude-sonnet-5-5",
-      capabilities: ["vision", "tools", "json"],
-    },
-    {
-      id: "fast",
-      label: "Fast",
-      description: "Low latency, low cost",
-      provider: "openai",
-      model: "gpt-6-luna",
-      capabilities: ["tools", "json"],
-    },
-    {
-      id: "open",
-      label: "Open weights",
-      description: "Routed through OpenCode Go",
-      provider: "opencode-go",
-      model: "glm-5.4",
-      capabilities: ["tools"],
-    },
+  embedding: [
+    { provider: "openai", model: "text-embedding-3-small", label: "Text Embedding 3 Small", description: "Low-cost general-purpose text embeddings.", dimensions: 1536, default: true, capabilities: [] },
+    { provider: "openai", model: "text-embedding-3-large", label: "Text Embedding 3 Large", description: "Higher-accuracy text embeddings.", dimensions: 3072, capabilities: [] },
+    { provider: "lmstudio", model: "text-embedding-nomic-embed-text-v1.5", label: "Nomic Embed Text v1.5", description: "Runs on your own machine.", dimensions: 768, loaded: false, default: true, capabilities: [] },
   ],
-  updatedAt: new Date().toISOString(),
+  image: [
+    { provider: "openai", model: "gpt-image-2.6-sunburst", label: "GPT Image 2.6 Sunburst", default: true, capabilities: [] },
+  ],
+  transcription: [
+    { provider: "openai", model: "gpt-4o-mini-transcribe", label: "GPT-4o mini Transcribe", description: "Fast, low-cost speech-to-text.", default: true, capabilities: [] },
+    { provider: "openai", model: "gpt-4o-transcribe", label: "GPT-4o Transcribe", description: "High-accuracy speech-to-text.", capabilities: [] },
+    { provider: "gemini", model: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", description: "Fast multimodal audio transcription.", default: true, capabilities: [] },
+  ],
 };
 
-/** Applies a Model Override to a snapshot locally, mimicking `createAiSettingsHandler`. */
-export function withOverride(snapshot: AiSettingsSnapshot, override: AiModelOverride | null): AiSettingsSnapshot {
+const DEMO_LADDERS: Record<AiCapability, readonly AiRoute[]> = {
+  chat: [
+    { provider: "anthropic", model: "claude-sonnet-5-5" },
+    { provider: "openai", model: "gpt-6-luna" },
+    { provider: "opencode-go", model: "glm-5.4" },
+  ],
+  embedding: [{ provider: "openai", model: "text-embedding-3-small" }],
+  image: [{ provider: "openai", model: "gpt-image-2.6-sunburst" }],
+  transcription: [
+    { provider: "openai", model: "gpt-4o-mini-transcribe" },
+    { provider: "gemini", model: "gemini-4-hydrogen" },
+  ],
+};
+
+/** In-memory AI Settings client for browser-only previews: ladders and Disabled Models can be changed. */
+export function createDemoSettingsClient(
+  capabilities: readonly AiCapability[] = ["chat", "embedding", "image", "transcription"],
+): AiSettingsClient {
+  const saved = new Map<AiCapability, { revision: number; routes: readonly AiRoute[] | null }>();
+  let disabled: AiRoute[] = [];
+  const same = (a: AiRoute, b: AiRoute) => a.provider === b.provider && a.model === b.model;
+  const stateOf = (provider: string, capability: AiCapability) => {
+    // The demo cools OpenAI down for chat only, because every capability has its own quota.
+    const status = demoProviders.find((entry) => entry.id === provider);
+    return capability !== "chat" && status?.state === "cooldown"
+      ? { state: "ready" as const }
+      : { state: status?.state ?? "unconfigured", ...(status?.cooldownUntil ? { cooldownUntil: status.cooldownUntil } : {}) };
+  };
+  const snapshot = (): AiSettingsSnapshot => {
+    const entries = capabilities.map((capability) => {
+      const { revision, routes: own } = saved.get(capability) ?? { revision: 0, routes: null };
+      const routes = (own ?? DEMO_LADDERS[capability]).map((route) => ({ ...route, ...stateOf(route.provider, capability) }));
+      const catalog = demoModels[capability].filter((entry) => !disabled.some((route) => same(route, entry)));
+      const effective = routes.find((route) => route.state === "ready");
+      return [capability, {
+        capability,
+        editable: true,
+        effective: effective ? { provider: effective.provider, model: effective.model } : null,
+        effectiveStatus: { state: (effective ?? routes[0]!).state },
+        providers: demoProviders
+          .filter(({ id }) => demoModels[capability].some((entry) => entry.provider === id))
+          .map(({ id, label }) => ({ id, label, ...stateOf(id, capability) })),
+        catalog,
+        routes,
+        ladder: { revision: String(revision), deployment: DEMO_LADDERS[capability], saved: own, invalid: false },
+      }] as const;
+    });
+    return {
+      capabilities: Object.fromEntries(entries),
+      providers: demoProviders,
+      models: {
+        editable: true,
+        disabled,
+        inUse: entries.flatMap(([capability, { routes }]) =>
+          routes.map(({ provider, model }) => ({ provider, model, capability }))),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+  };
   return {
-    ...snapshot,
-    source: override ? "override" : "defaults",
-    override,
-    effective: override ?? demoSnapshot.effective,
-    updatedAt: new Date().toISOString(),
+    get: async () => snapshot(),
+    async saveLadder({ capability, routes }) {
+      saved.set(capability, { revision: (saved.get(capability)?.revision ?? 0) + 1, routes });
+      return snapshot();
+    },
+    models: async ({ capability, provider }) => ({
+      capability,
+      provider,
+      models: demoModels[capability]
+        .filter((entry) => entry.provider === provider)
+        .map((entry) => ({ ...entry, source: provider === "anthropic" ? "live" : "catalog" })),
+      issues: [],
+      checkedAt: new Date().toISOString(),
+    }),
+    async setModelEnabled({ provider, model, enabled }) {
+      const route = { provider, model };
+      disabled = disabled.filter((entry) => !same(entry, route));
+      if (!enabled) disabled.push(route);
+      return snapshot();
+    },
   };
 }
 

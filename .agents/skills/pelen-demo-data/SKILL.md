@@ -40,4 +40,4 @@ Files under `tests/integration/fixtures/database-v<n>.ts` (starting with `databa
 
 ## Store boundary
 
-Keep all `@pelen/kit` store seams (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `EvalStore`, and override callbacks) database-agnostic (`AGENTS.md` rule 3). All SQL and `node:sqlite` / `bun:sqlite` code stays in `demo/`.
+Keep all `@pelen/kit` store seams (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiSettingsStore`, and `EvalStore`) database-agnostic (`AGENTS.md` rule 3). All SQL and `node:sqlite` / `bun:sqlite` code stays in `demo/`.

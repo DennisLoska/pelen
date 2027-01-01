@@ -5,15 +5,13 @@ import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { mockMatchMedia, REDUCED_MOTION_QUERY } from "./helpers/match-media.js";
 import type {
-  AiLadderClient,
   AiLadderState,
   AiLadderWrite,
-  AiModelOverride,
-  AiModelsClient,
   AiProviderModelOption,
   AiProviderModels,
   AiProviderModelSource,
   AiProviderStatus,
+  AiRoute,
   AiSettingsSnapshot,
 } from "../../src/chat/index.js";
 import { MAX_LADDER_ROUTES as SERVER_LIMIT } from "../../src/chat/ladder-routes.js";
@@ -22,10 +20,8 @@ import {
   type FallbackLadderEditorProps,
 } from "../../src/ui/ai/fallback-ladder-editor.js";
 import { MAX_LADDER_ROUTES } from "../../src/ui/ai/merge-models.js";
-import {
-  createModelsController,
-  type AiModelsController,
-} from "../../src/ui/ai/create-models-controller.js";
+import type { AiModelsController } from "../../src/ui/ai/create-models-controller.js";
+import { defaultsSnapshot, withCapability } from "./fixtures/ai-settings.js";
 
 const CHECKED_AT = "2026-12-13T10:00:00.000Z";
 
@@ -61,6 +57,7 @@ function modelOption(
 
 const providerModels: Record<string, AiProviderModels> = {
   anthropic: {
+    capability: "chat",
     provider: "anthropic",
     models: [
       modelOption("anthropic", "claude-sonnet-5-5", "live"),
@@ -70,6 +67,7 @@ const providerModels: Record<string, AiProviderModels> = {
     checkedAt: CHECKED_AT,
   },
   openai: {
+    capability: "chat",
     provider: "openai",
     models: [
       modelOption("openai", "gpt-6.2-sol", "live"),
@@ -79,6 +77,7 @@ const providerModels: Record<string, AiProviderModels> = {
     checkedAt: CHECKED_AT,
   },
   "opencode-go": {
+    capability: "chat",
     provider: "opencode-go",
     models: [modelOption("opencode-go", "deepseek-v4.1-flash", "live")],
     issues: [],
@@ -89,6 +88,7 @@ const providerModels: Record<string, AiProviderModels> = {
 function modelsFor(provider: string): AiProviderModels {
   const found = providerModels[provider];
   return {
+    capability: "chat",
     provider,
     models: found ? [...found.models] : [],
     issues: [],
@@ -96,47 +96,36 @@ function modelsFor(provider: string): AiProviderModels {
   };
 }
 
-const baseSnapshot: AiSettingsSnapshot = {
-  source: "defaults",
-  effective: { provider: "anthropic", model: "claude-sonnet-5-5" },
-  override: null,
-  ladder: ["anthropic", "openai", "opencode-go"],
-  providers: ladderProviders,
-  catalog: [],
-  quickPicks: [],
-  updatedAt: CHECKED_AT,
-  ladderSettings: ladderState,
-};
-
-function snapshotFor(
-  routes: readonly AiModelOverride[] | null,
-  revision = "rev-2",
-): AiSettingsSnapshot {
-  return {
-    ...baseSnapshot,
-    ladderSettings: {
-      revision,
-      deployment: ladderState.deployment,
-      saved: routes === null ? null : [...routes],
-      invalid: false,
-    },
-  };
+function snapshotFor(routes: readonly AiRoute[] | null, revision = "rev-2"): AiSettingsSnapshot {
+  return withCapability(defaultsSnapshot, "chat", {
+    ladder: { ...ladderState, revision, saved: routes },
+  });
 }
 
-function createClient(overrides: Partial<AiLadderClient> = {}) {
-  const save = vi.fn(async (input: AiLadderWrite) => snapshotFor(input.routes));
-  const models = vi.fn(async (provider: string) => modelsFor(provider));
-  const refreshModels = vi.fn(async (provider: string) => modelsFor(provider));
-  const client: AiLadderClient = { save, models, refreshModels, ...overrides };
+type Discovery = (provider: string, signal?: AbortSignal) => Promise<AiProviderModels>;
+
+/** Client whose lookups and refreshes are separate spies. */
+function createClient(overrides: {
+  save?: (input: AiLadderWrite, signal?: AbortSignal) => Promise<AiSettingsSnapshot>;
+  models?: Discovery;
+  refreshModels?: Discovery;
+} = {}) {
+  const save = vi.fn(overrides.save ?? (async (input: AiLadderWrite) => snapshotFor(input.routes)));
+  const models = vi.fn<Discovery>(overrides.models ?? (async (provider) => modelsFor(provider)));
+  const refreshModels = vi.fn<Discovery>(overrides.refreshModels ?? (async (provider) => modelsFor(provider)));
+  const client: NonNullable<FallbackLadderEditorProps["client"]> = {
+    saveLadder: save,
+    models: ({ provider, refresh }, signal) => (refresh ? refreshModels : models)(provider, signal),
+  };
   return { client, save, models, refreshModels };
 }
 
 function renderEditor(props: Partial<FallbackLadderEditorProps> = {}) {
   return render(() => (
     <FallbackLadderEditor
+      capability="chat"
       state={ladderState}
       providers={ladderProviders}
-      activeOverride={null}
       {...props}
     />
   ));
@@ -203,7 +192,7 @@ describe("FallbackLadderEditor rendering", () => {
     expect(within(rowFor("OpenCode Go")).getByText(/unconfigured|not configured/i)).toBeInTheDocument();
   });
 
-  it("falls back to the deployment routes when no Ladder Override is saved", () => {
+  it("falls back to the deployment routes when no ladder is saved", () => {
     renderEditor();
     expect(rows()).toHaveLength(3);
     expect(rows().map((row) => row.textContent ?? "")).toEqual([
@@ -214,14 +203,7 @@ describe("FallbackLadderEditor rendering", () => {
     expect(rows()[0]).toHaveTextContent(/claude-sonnet-5-5/);
   });
 
-  it("banners the active Model Override pin and the deployment drift warning", () => {
-    const { unmount } = renderEditor({
-      activeOverride: { provider: "openai", model: "gpt-6.2-sol" },
-    });
-    expect(screen.getByText(/chat is pinned to/i)).toBeInTheDocument();
-    expect(screen.getByText(/clear the model override to use this ladder/i)).toBeInTheDocument();
-    unmount();
-
+  it("warns when the saved ladder no longer fits the deployment", () => {
     renderEditor({
       state: {
         ...ladderState,
@@ -277,7 +259,7 @@ describe("FallbackLadderEditor discovery", () => {
   it("keeps the refreshed options when an older discovery request completes late", async () => {
     const user = userEvent.setup();
     let finish!: (models: AiProviderModels) => void;
-    const models = vi.fn<AiLadderClient["models"]>(() =>
+    const models = vi.fn<Discovery>(() =>
       new Promise<AiProviderModels>((resolve) => { finish = resolve; }),
     );
     const { client, refreshModels } = createClient({ models });
@@ -300,7 +282,8 @@ describe("FallbackLadderEditor discovery", () => {
   it("shows source badges for Live, Cached, Catalog, and Saved models", async () => {
     const user = userEvent.setup();
     const { client } = createClient({
-      models: vi.fn(async () => ({
+      models: vi.fn<Discovery>(async () => ({
+        capability: "chat",
         provider: "anthropic",
         models: [
           modelOption("anthropic", "claude-opus-5-5", "live"),
@@ -336,7 +319,8 @@ describe("FallbackLadderEditor discovery", () => {
   ] as const)("surfaces the sanitized %s discovery issue and keeps the selected model", async (issue, message) => {
     const user = userEvent.setup();
     const { client } = createClient({
-      models: vi.fn(async () => ({
+      models: vi.fn<Discovery>(async () => ({
+        capability: "chat",
         provider: "anthropic",
         models: [modelOption("anthropic", "claude-opus-5-5", "catalog")],
         issues: [issue],
@@ -481,12 +465,12 @@ describe("FallbackLadderEditor saving", () => {
 
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    const expectedRoutes: AiModelOverride[] = [
+    const expectedRoutes: AiRoute[] = [
       { provider: "anthropic", model: "claude-opus-5-5" },
       { provider: "openai", model: "gpt-6.2-sol" },
       { provider: "opencode-go", model: "deepseek-v4.1-flash" },
     ];
-    expect(save.mock.calls[0]![0]).toEqual({ expectedRevision: "rev-1", routes: expectedRoutes });
+    expect(save.mock.calls[0]![0]).toEqual({ capability: "chat", expectedRevision: "rev-1", routes: expectedRoutes });
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(snapshotFor(expectedRoutes)));
   });
 
@@ -517,7 +501,7 @@ describe("FallbackLadderEditor saving", () => {
 
     await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]![0]).toEqual({ expectedRevision: "rev-1", routes: null });
+    expect(save.mock.calls[0]![0]).toEqual({ capability: "chat", expectedRevision: "rev-1", routes: null });
   });
 
   it("retains the dirty draft on a 409 conflict, focuses the alert, and rebases the revision on review", async () => {
@@ -552,6 +536,7 @@ describe("FallbackLadderEditor saving", () => {
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1]![0]).toEqual({
+      capability: "chat",
       expectedRevision: "rev-2",
       routes: [
         { provider: "anthropic", model: "claude-opus-5-5" },
@@ -568,7 +553,7 @@ describe("FallbackLadderEditor saving", () => {
       revision: "rev-1",
       saved: [{ provider: "openai", model: "gpt-6-luna" }],
     };
-    const latestRoutes: AiModelOverride[] = [
+    const latestRoutes: AiRoute[] = [
       { provider: "anthropic", model: "claude-opus-5-5" },
       { provider: "openai", model: "gpt-6.2-sol" },
     ];
@@ -606,7 +591,7 @@ describe("FallbackLadderEditor saving", () => {
 
     await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    expect(save.mock.calls[1]![0]).toEqual({ expectedRevision: "rev-2", routes: null });
+    expect(save.mock.calls[1]![0]).toEqual({ capability: "chat", expectedRevision: "rev-2", routes: null });
   });
 
   it("retains the dirty draft and focuses the alert on a 400 validation error", async () => {
@@ -667,6 +652,7 @@ describe("FallbackLadderEditor saving", () => {
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1]![0]).toEqual({
+      capability: "chat",
       expectedRevision: "rev-2",
       routes: [
         { provider: "anthropic", model: "claude-opus-5-5" },
@@ -723,18 +709,10 @@ describe("FallbackLadderEditor shared models", () => {
     ensure: vi.fn(), refresh: vi.fn(async () => {}), setEnabled: vi.fn(async () => true),
     pending: () => false, error: () => undefined,
   });
-  const ladderClient = (): AiLadderClient => ({
-    save: vi.fn(async () => snapshotFor(null)),
-    models: vi.fn(async (provider) => modelsFor(provider)),
-    refreshModels: vi.fn(async (provider) => modelsFor(provider)),
-  });
-  const setup = (disabled: AiModelOverride[], state: AiLadderState = ladderState) => {
-    const client = ladderClient();
+  const setup = (disabled: AiRoute[], state: AiLadderState = ladderState) => {
+    const client = createClient();
     const models = shared();
-    render(() => (
-      <FallbackLadderEditor state={state} providers={ladderProviders} activeOverride={null}
-        client={client} models={models} disabled={disabled} />
-    ));
+    renderEditor({ state, client: client.client, models, disabled });
     return { client, models, user: userEvent.setup() };
   };
 
@@ -754,7 +732,7 @@ describe("FallbackLadderEditor shared models", () => {
     await user.click(screen.getByRole("button", { name: "Remove OpenAI" }));
     await user.click(screen.getByRole("button", { name: "Add OpenAI" }));
     await user.click(screen.getByRole("button", { name: "Save ladder" }));
-    expect(vi.mocked(client.save).mock.calls[0]?.[0].routes).toContainEqual({ provider: "openai", model: "gpt-6-luna" });
+    expect(client.save.mock.calls[0]?.[0].routes).toContainEqual({ provider: "openai", model: "gpt-6-luna" });
   });
 
   it("explains why a provider without enabled models cannot be added", async () => {
@@ -809,105 +787,10 @@ describe("FallbackLadderEditor shared models", () => {
     expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /claude-legacy/ })).not.toBeInTheDocument();
   });
-
-  it("replays an in-flight dropdown discovery through client.models when shared discovery returns 404", async () => {
-    let rejectList!: (error: unknown) => void;
-    const list = vi.fn<AiModelsClient["list"]>(
-      () => new Promise<AiProviderModels>((_resolve, reject) => { rejectList = reject; }),
-    );
-    const modelsClient: AiModelsClient = {
-      list,
-      refresh: vi.fn(async (provider) => modelsFor(provider)),
-      setEnabled: vi.fn(async () => baseSnapshot),
-    };
-    const client = ladderClient();
-    const user = userEvent.setup();
-
-    render(() => {
-      const models = createModelsController({
-        client: () => modelsClient,
-        snapshot: () => baseSnapshot,
-        begin: () => 0,
-        commit: () => {},
-        settled: () => {},
-      });
-      return (
-        <FallbackLadderEditor
-          state={ladderState}
-          providers={ladderProviders}
-          activeOverride={null}
-          client={client}
-          models={models}
-        />
-      );
-    });
-
-    const listbox = await openModelSelect(user, "anthropic");
-    expect(list).toHaveBeenCalledTimes(1);
-    expect(client.models).not.toHaveBeenCalled();
-    expect(within(listbox).queryByRole("option", { name: /claude-opus-5-5/i })).not.toBeInTheDocument();
-
-    rejectList(Object.assign(new Error("Not found"), { status: 404 }));
-
-    await waitFor(() =>
-      expect(client.models).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)),
-    );
-    expect(client.models).toHaveBeenCalledTimes(1);
-    expect(await within(listbox).findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
-  });
-
-  it("replays refresh through client.refreshModels and falls back standalone when shared refresh returns 404", async () => {
-    let rejectRefresh!: (error: unknown) => void;
-    const refresh = vi.fn<AiModelsClient["refresh"]>(
-      () => new Promise<AiProviderModels>((_resolve, reject) => { rejectRefresh = reject; }),
-    );
-    const modelsClient: AiModelsClient = {
-      list: vi.fn(async (provider) => modelsFor(provider)),
-      refresh,
-      setEnabled: vi.fn(async () => baseSnapshot),
-    };
-    const client = ladderClient();
-    const user = userEvent.setup();
-
-    render(() => {
-      const models = createModelsController({
-        client: () => modelsClient,
-        snapshot: () => baseSnapshot,
-        begin: () => 0,
-        commit: () => {},
-        settled: () => {},
-      });
-      return (
-        <FallbackLadderEditor
-          state={ladderState}
-          providers={ladderProviders}
-          activeOverride={null}
-          client={client}
-          models={models}
-        />
-      );
-    });
-
-    await user.click(screen.getByRole("button", { name: "Refresh models for Anthropic" }));
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(client.refreshModels).not.toHaveBeenCalled();
-
-    rejectRefresh(Object.assign(new Error("Not found"), { status: 404 }));
-
-    await waitFor(() =>
-      expect(client.refreshModels).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)),
-    );
-    expect(client.refreshModels).toHaveBeenCalledTimes(1);
-    expect(client.models).not.toHaveBeenCalled();
-
-    const listbox = await openModelSelect(user, "anthropic");
-    expect(await within(listbox).findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
-    expect(client.models).not.toHaveBeenCalled();
-  });
 });
 
 describe("FallbackLadderEditor repeated providers", () => {
-  const repeatedRoutes: AiModelOverride[] = [
+  const repeatedRoutes: AiRoute[] = [
     { provider: "openai", model: "gpt-6.2-sol" },
     { provider: "anthropic", model: "claude-sonnet-5-5" },
     { provider: "openai", model: "gpt-6-luna" },
@@ -931,6 +814,7 @@ describe("FallbackLadderEditor repeated providers", () => {
   ];
 
   const repeatedOpenAiModels = (): AiProviderModels => ({
+    capability: "chat",
     provider: "openai",
     models: [
       modelOption("openai", "gpt-6.2-sol", "live"),
@@ -941,9 +825,9 @@ describe("FallbackLadderEditor repeated providers", () => {
     checkedAt: CHECKED_AT,
   });
 
-  const repeatedClient = (overrides: Partial<AiLadderClient> = {}) =>
+  const repeatedClient = (overrides: Parameters<typeof createClient>[0] = {}) =>
     createClient({
-      models: vi.fn(async (provider: string) =>
+      models: vi.fn<Discovery>(async (provider) =>
         provider === "openai" ? repeatedOpenAiModels() : modelsFor(provider),
       ),
       refreshModels: vi.fn(async (provider: string) =>
@@ -958,7 +842,7 @@ describe("FallbackLadderEditor repeated providers", () => {
       state: repeatedState,
       client,
       routes: stepStatuses,
-    } as Partial<FallbackLadderEditorProps>);
+    });
 
     const items = rows();
     expect(items).toHaveLength(3);
@@ -989,7 +873,7 @@ describe("FallbackLadderEditor repeated providers", () => {
     const { client, save } = repeatedClient();
     const [state, setState] = createSignal<AiLadderState>(repeatedState);
     const onSaved = (snap: AiSettingsSnapshot) => {
-      if (snap.ladderSettings) setState(snap.ladderSettings);
+      setState(snap.capabilities.chat!.ladder!);
     };
 
     renderEditor({ get state() { return state(); }, client, onSaved });
@@ -1108,10 +992,10 @@ describe("FallbackLadderEditor add step form", () => {
 
   it("recovers from failed discovery with Refresh models", async () => {
     const user = userEvent.setup();
-    const models = vi.fn<AiLadderClient["models"]>(async () => {
+    const models = vi.fn<Discovery>(async () => {
       throw new Error("discovery failed");
     });
-    const refreshModels = vi.fn<AiLadderClient["refreshModels"]>(async (provider) =>
+    const refreshModels = vi.fn<Discovery>(async (provider) =>
       modelsFor(provider),
     );
     const { client } = createClient({ models, refreshModels });
@@ -1131,7 +1015,7 @@ describe("FallbackLadderEditor add step form", () => {
   it("stops at the server's step limit", () => {
     expect(MAX_LADDER_ROUTES).toBe(SERVER_LIMIT);
 
-    const maxRoutes: AiModelOverride[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
+    const maxRoutes: AiRoute[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
       provider: "openai",
       model: `gpt-model-${index}`,
     }));
@@ -1152,7 +1036,7 @@ describe("FallbackLadderEditor add step form", () => {
 
   it("blocks Add back to ladder at the 64-step limit when adding a removed provider would exceed the cap", async () => {
     const user = userEvent.setup();
-    const sixtyFourOpenAi: AiModelOverride[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
+    const sixtyFourOpenAi: AiRoute[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
       provider: "openai",
       model: `gpt-model-${index}`,
     }));
@@ -1187,7 +1071,7 @@ describe("FallbackLadderEditor add step form", () => {
       label: `Provider ${index + 1}`,
       state: "ready",
     }));
-    const deployment: AiModelOverride[] = manyProviders.map((provider) => ({
+    const deployment: AiRoute[] = manyProviders.map((provider) => ({
       provider: provider.id,
       model: `${provider.id}-model-a`,
     }));
@@ -1195,7 +1079,8 @@ describe("FallbackLadderEditor add step form", () => {
     const unusedProvider = manyProviders[SERVER_LIMIT]!;
     const unusedLabel = `Provider ${totalProviders}`;
     const { client } = createClient({
-      models: vi.fn(async (provider: string) => ({
+      models: vi.fn<Discovery>(async (provider) => ({
+        capability: "chat",
         provider,
         models: [
           modelOption(provider, `${provider}-model-a`, "live"),

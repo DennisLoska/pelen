@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aiSettingsCapabilitiesEndpoint,
-  aiSettingsLadderEndpoints,
-  aiSettingsModelsEndpoint,
-  aiSettingsVoiceEndpoint,
+  aiSettingsEndpoints,
   chatEndpoints,
   chatTranscribeEndpoint,
 } from "../../src/chat/endpoints.js";
@@ -27,12 +24,12 @@ describe("server manifest vs client Endpoint Helpers", () => {
         basePath,
         router: offlineRouter(),
         chat: chatFeature({ attachments: { principal: () => "user-1" }, voice: true }),
-        settings: aiSettingsFeature({ ladder: true, voice: true, capabilities: { embedding: true } }),
+        settings: aiSettingsFeature(),
         system: systemFeature({ sampler: fakeSampler() }),
         eval: evalFeature({ engine: fakeEvalEngine().engine }),
       });
       const c = chatEndpoints(basePath);
-      const l = aiSettingsLadderEndpoints(c.aiSettings);
+      const a = aiSettingsEndpoints(c.aiSettings);
       const s = systemEndpoints(basePath);
       const e = evalEndpoints(basePath);
       // Every Endpoint Helper field must appear here (key sets asserted below), so a new helper
@@ -44,7 +41,8 @@ describe("server manifest vs client Endpoint Helpers", () => {
           ["sessions", `${c.sessions}/:id`],
         ],
         "chat.aiSettings": [["settings", c.aiSettings]],
-        "chat.aiSettingsModels": [["settings", aiSettingsModelsEndpoint(c.aiSettings)]],
+        "aiSettings.ladders": [["settings", a.ladders]],
+        "aiSettings.models": [["settings", a.models]],
         // Attachment routes are optional in the server; mount them with `chatFeature({ attachments })`.
         "chat.attachments": [
           ["chat", c.attachments],
@@ -52,31 +50,19 @@ describe("server manifest vs client Endpoint Helpers", () => {
         ],
         // Voice transcription route is optional in the server; mount it with `chatFeature({ voice })`.
         "chat.transcribe": [["chat", chatTranscribeEndpoint(basePath)]],
-        // Ladder routes are optional in the server; mount them with `aiSettingsFeature({ ladder })`.
-        "chat.aiSettingsLadder": [
-          ["settings", l.ladder],
-          ["settings", l.models],
-        ],
-        // Voice settings override route is optional in the server; mount it with `aiSettingsFeature({ voice })`.
-        "chat.aiSettingsVoice": [["settings", aiSettingsVoiceEndpoint(c.aiSettings)]],
-        // Capability Ladder route is optional in the server; mount it with `aiSettingsFeature({ capabilities })`.
-        "chat.aiSettingsCapabilities": [["settings", aiSettingsCapabilitiesEndpoint(c.aiSettings)]],
         "system.snapshot": [["system", s.snapshot]],
         "system.stream": [["system", s.stream]],
         "eval.base": [["eval", `${e.base}/*`]],
       };
       expect(Object.keys(c).sort()).toEqual(["aiSettings", "attachments", "chat", "sessions"]);
-      expect(Object.keys(l).sort()).toEqual(["ladder", "models"]);
+      expect(Object.keys(a).sort()).toEqual(["ladders", "models"]);
       expect(Object.keys(s).sort()).toEqual(["snapshot", "stream"]);
       expect(Object.keys(e).sort()).toEqual(["base"]);
       expect(Object.keys(fromHelpers).sort()).toEqual(
         [
           ...Object.keys(c).map((k) => `chat.${k}`),
           "chat.transcribe",
-          "chat.aiSettingsModels",
-          "chat.aiSettingsLadder",
-          "chat.aiSettingsVoice",
-          "chat.aiSettingsCapabilities",
+          ...Object.keys(a).map((k) => `aiSettings.${k}`),
           ...Object.keys(s).map((k) => `system.${k}`),
           ...Object.keys(e).map((k) => `eval.${k}`),
         ].sort(),

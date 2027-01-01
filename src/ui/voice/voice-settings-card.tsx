@@ -9,20 +9,6 @@ import {
   Show,
   type JSX,
 } from "solid-js";
-import {
-  aiSettingsCapabilitiesEndpoint,
-  capabilityState,
-  chatEndpoints,
-  createVoiceSettingsClient,
-  type AiCapabilitiesClient,
-  type AiCapabilityState,
-  type AiProviderStatus,
-  type AiSettingsSnapshot,
-  type AiVoiceOverride,
-  type AiVoiceSettingsClient,
-  type AiVoiceSettingsSnapshot,
-} from "../../chat/index.js";
-import { usePelenApi } from "../api/pelen-api.js";
 import { formatBytes } from "../chat/attachment-strip.js";
 import { useChatSettings } from "../chat/chat-settings.js";
 import { cn } from "../cn.js";
@@ -47,14 +33,10 @@ import { Select } from "../primitives/select.js";
 import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
 import { Switch } from "../primitives/switch.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
-import { capabilityLadderClient, httpCapabilitiesClient } from "../ai/capabilities-client.js";
-import {
-  CapabilityBody,
-  createCapabilityPickerState,
-  type CapabilityBodyLabels,
-} from "../ai/capability-body.js";
-import { CapabilityLadderSection } from "../ai/capability-ladder-section.js";
-import { routeKey, routesSummary } from "../ai/merge-models.js";
+import { createCapabilityPickerState } from "../ai/capability-body.js";
+import { CapabilitySettings } from "../ai/capability-settings.js";
+import type { AiSettingsController } from "../ai/create-ai-settings.js";
+import { createSettingsTarget } from "../ai/settings-target.js";
 import {
   checkMicrophonePermission,
   checkOnDeviceSpeechAvailability,
@@ -140,38 +122,18 @@ export interface VoiceSettingsCardProps extends SettingsCardConfig {
   onProcessLocallyChange?: (enabled: boolean) => void;
   /** Injectable browser environment for capability, microphone permission, and Chrome SODA checks. */
   browserEnv?: BrowserSpeechEnv;
-  /** Sanitized server-side STT provider availability, catalog, and override state for Option 2. */
-  voiceSettings?: AiVoiceSettingsSnapshot;
-  /** Full provider list from {@link AiSettingsSnapshot.providers} used to mark non-STT providers (such as Anthropic) as unsupported. */
-  allProviders?: readonly AiProviderStatus[];
   /**
-   * Client used to save (`PUT`) or reset (`DELETE`) server-side voice overrides in Option 2.
-   * Pass `null` to disable automatic `PelenApiProvider` fallback and keep Option 2 read-only unless
-   * explicit save/reset callbacks are provided.
+   * Shared {@link AiSettingsController} whose speech-to-text settings Option 2 shows. When omitted,
+   * the card loads the settings of `apiBase` or the nearest {@link PelenApiProvider} once Option 2 is
+   * selected.
    */
-  voiceClient?: AiVoiceSettingsClient | null;
-  /** Explicit server voice override endpoint URL used when `voiceClient` and callbacks are omitted. */
-  voiceEndpoint?: string;
-  /** API Base used to derive the server voice override endpoint when `voiceClient` and `voiceEndpoint` are omitted. */
+  settings?: AiSettingsController;
+  /** API Base whose AI Settings Option 2 uses when `settings` is omitted. */
   apiBase?: string;
-  /** Custom `fetch` implementation forwarded to the server voice client or local model downloads. */
+  /** Custom `fetch` implementation for the AI Settings of `apiBase` and for local model downloads. */
   fetch?: typeof fetch;
-  /** Called with the updated {@link AiSettingsSnapshot} after saving or resetting a server voice override. */
-  onVoiceSettingsSaved?: (snapshot: AiSettingsSnapshot) => void;
-  /**
-   * Client for the speech-to-text ladder shown in Option 2 when `voiceSettings.ladderSettings` is
-   * present. When omitted, it is derived from `apiBase` or `PelenApiProvider`, unless a custom voice
-   * client, endpoint or handler is set. Without a client, or with `null`, the ladder is read-only.
-   */
-  capabilitiesClient?: AiCapabilitiesClient | null;
-  /** Called to fetch a current AI Settings Snapshot when a ladder write conflicts. */
-  onReloadVoiceSettings?: () => void | Promise<void>;
   /** Expands the speech-to-text ladder in Option 2 initially. @default false */
   ladderDefaultOpen?: boolean;
-  /** Custom save handler for controlled Option 2 usage when `voiceClient` is omitted. */
-  onSaveVoiceOverride?: (override: AiVoiceOverride) => void | Promise<void>;
-  /** Custom reset handler for controlled Option 2 usage when `voiceClient` is omitted. */
-  onResetVoiceOverride?: () => void | Promise<void>;
   /** Controlled active local ONNX model ID for Option 3. */
   localModelId?: string;
   /** Called when the user selects an installed local model in Option 3. */
@@ -265,24 +227,6 @@ function browserDisplayName(family: string): string {
   }
 }
 
-/** Projects standalone voice settings into the shape shared by all capabilities. */
-function voiceCapabilityState(voiceSettings: AiVoiceSettingsSnapshot): AiCapabilityState | undefined {
-  return capabilityState(
-    {
-      source: "defaults",
-      effective: null,
-      override: null,
-      ladder: [],
-      providers: [],
-      catalog: [],
-      quickPicks: [],
-      voiceSettings,
-      updatedAt: "",
-    },
-    "transcription",
-  );
-}
-
 /**
  * Unified 3-mode Voice & Speech-to-Text settings card supporting Browser (Web Speech API),
  * Provider API (Server), and Local in Browser (WebGPU / ONNX) transcription.
@@ -302,7 +246,6 @@ function voiceCapabilityState(voiceSettings: AiVoiceSettingsSnapshot): AiCapabil
  * ```
  */
 export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
-  const api = usePelenApi();
   const ui = usePelenUi();
   const chatSettings = useChatSettings();
   const t = () => ui.messages().voice;
@@ -564,164 +507,29 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
 
   // --- Option 2: Provider API (Server) ----------------------------------------------------
 
-  const resolvedVoiceClient = createMemo<AiVoiceSettingsClient | undefined>(() => {
-    if (props.voiceClient === null) return undefined;
-    if (props.voiceClient !== undefined) return props.voiceClient;
-    if (props.onSaveVoiceOverride !== undefined || props.onResetVoiceOverride !== undefined) {
-      return undefined;
-    }
-    const url = props.voiceEndpoint;
-    const apiBase = props.apiBase ?? api?.apiBase;
-    if (url === undefined && apiBase === undefined) return undefined;
-    return createVoiceSettingsClient({
-      ...(url !== undefined ? { url } : { apiBase }),
-      ...(props.fetch !== undefined ? { fetch: props.fetch } : {}),
-    });
-  });
-
-  // A new ladder client discards the draft, so rerun only for a target that really changed.
-  const capabilitiesClient = createMemo(() => props.capabilitiesClient);
-  const ladderApiBase = createMemo(() => props.apiBase ?? api?.apiBase);
-  const ladderFetch = createMemo(() => props.fetch);
-  const hasOwnVoiceTarget = createMemo(
-    () =>
-      props.voiceClient !== undefined ||
-      props.voiceEndpoint !== undefined ||
-      props.onSaveVoiceOverride !== undefined ||
-      props.onResetVoiceOverride !== undefined,
+  const settings = createSettingsTarget(
+    {
+      get controller() {
+        return props.settings;
+      },
+      get apiBase() {
+        return props.apiBase;
+      },
+      get fetch() {
+        return props.fetch;
+      },
+    },
+    () => activeMode() === "provider",
   );
-  const ladderClient = createMemo(() => {
-    const explicit = capabilitiesClient();
-    if (explicit === null) return undefined;
-    if (explicit !== undefined) return capabilityLadderClient(explicit, "transcription");
-    const apiBase = ladderApiBase();
-    if (hasOwnVoiceTarget() || apiBase === undefined) return undefined;
-    const url = aiSettingsCapabilitiesEndpoint(chatEndpoints(apiBase).aiSettings);
-    const fetchFn: typeof fetch = ladderFetch() ?? ((input, init) => globalThis.fetch(input, init));
-    return capabilityLadderClient(httpCapabilitiesClient(() => url, fetchFn), "transcription");
-  });
-
-  const [providerSaving, setProviderSaving] = createSignal(false);
-  const [providerError, setProviderError] = createSignal(false);
-  let activeVoiceAbort: AbortController | undefined;
-
-  const voiceState = createMemo(() => props.voiceSettings && voiceCapabilityState(props.voiceSettings));
-  const usesSavedLadder = (): boolean => {
-    const ladder = voiceState()?.ladder;
-    return ladder !== undefined && ladder.saved !== null && !ladder.invalid;
-  };
   // Lives here because switching the voice mode unmounts the picker.
-  const picker = createCapabilityPickerState(() => {
-    const override = props.voiceSettings?.override;
-    return override ? routeKey(override) : "";
-  });
-
-  const providerLabelById = createMemo(
-    () => new Map((props.allProviders ?? []).map((provider) => [provider.id, provider.label])),
-  );
-  const voiceProviderName = (providerId: string): string =>
-    providerLabelById().get(providerId) || providerId;
-  const isVoiceProviderConfigured = (providerId: string): boolean =>
-    props.voiceSettings?.providers.find((provider) => provider.id === providerId)?.configured ?? true;
-
-  const providerLabels = createMemo<CapabilityBodyLabels>(() => ({
-    activeRoute: t().activeVoiceRouteLabel,
-    noActiveRoute: t().noReadyVoiceRoute,
-    providers: t().sttProvidersLabel,
-    configured: t().configuredBadge,
-    notConfigured: t().notConfiguredBadge,
-    models: t().sttModelsLabel,
-    providerTabs: t().sttProvidersTabsLabel,
-    searchModels: t().searchSttModels,
-    filterPlaceholder: t().filterSttModelsPlaceholder,
-    noModels: t().noSttModels,
-    noModelsMatch: t().noSttModelsMatch,
-    modelsCount: t().sttModelsCount,
-    defaultModel: t().defaultModelBadge,
-    save: t().saveVoiceOverride,
-    reset: t().resetVoiceOverride,
-    readOnly: t().readOnlyVoiceNotice,
-  }));
-
-  const hasSaveTransport = (): boolean =>
-    resolvedVoiceClient() !== undefined || props.onSaveVoiceOverride !== undefined;
-
-  const hasResetTransport = (): boolean =>
-    resolvedVoiceClient() !== undefined || props.onResetVoiceOverride !== undefined;
-
-  const canMutateVoice = (): boolean =>
-    Boolean(props.voiceSettings?.editable) && (hasSaveTransport() || hasResetTransport());
-
-  const canSelectRoute = (): boolean =>
-    Boolean(props.voiceSettings?.editable) && hasSaveTransport();
-
-  const canResetVoice = (): boolean => {
-    const vs = props.voiceSettings;
-    if (!vs?.editable || !hasResetTransport() || providerSaving()) return false;
-    return vs.source === "override";
-  };
-
+  const picker = createCapabilityPickerState();
   const unsupportedProviders = createMemo(() => {
-    const all = props.allProviders;
-    const vs = props.voiceSettings;
-    if (!all || !vs) return [];
-    const sttIds = new Set(vs.providers.map((p) => p.id));
-    return all.filter((provider) => !sttIds.has(provider.id));
+    const snapshot = settings()?.snapshot();
+    const supported = new Set(
+      snapshot?.capabilities.transcription?.providers.map((provider) => provider.id),
+    );
+    return snapshot?.providers.filter((provider) => !supported.has(provider.id)) ?? [];
   });
-
-  const handleSaveVoice = async (sel: AiVoiceOverride): Promise<void> => {
-    if (!canSelectRoute() || providerSaving()) return;
-    activeVoiceAbort?.abort();
-    const abort = new AbortController();
-    activeVoiceAbort = abort;
-    setProviderSaving(true);
-    setProviderError(false);
-    try {
-      const client = resolvedVoiceClient();
-      if (client) {
-        const updated = await client.save(sel, abort.signal);
-        if (!disposed && activeVoiceAbort === abort) {
-          props.onVoiceSettingsSaved?.(updated);
-        }
-      } else if (props.onSaveVoiceOverride) {
-        await props.onSaveVoiceOverride(sel);
-      }
-    } catch (err) {
-      if (!disposed && !isAbortError(err)) {
-        setProviderError(true);
-      }
-    } finally {
-      if (activeVoiceAbort === abort) activeVoiceAbort = undefined;
-      if (!disposed) setProviderSaving(false);
-    }
-  };
-
-  const handleResetVoice = async (): Promise<void> => {
-    if (!canResetVoice()) return;
-    activeVoiceAbort?.abort();
-    const abort = new AbortController();
-    activeVoiceAbort = abort;
-    setProviderSaving(true);
-    setProviderError(false);
-    try {
-      const client = resolvedVoiceClient();
-      if (client) {
-        const updated = await client.reset(abort.signal);
-        if (!disposed && activeVoiceAbort === abort) {
-          props.onVoiceSettingsSaved?.(updated);
-        }
-      } else if (props.onResetVoiceOverride) {
-        await props.onResetVoiceOverride();
-      }
-    } catch (err) {
-      if (!disposed && !isAbortError(err)) {
-        setProviderError(true);
-      }
-    } finally {
-      if (activeVoiceAbort === abort) activeVoiceAbort = undefined;
-      if (!disposed) setProviderSaving(false);
-    }
-  };
 
   // --- Option 3: Local in Browser (WebGPU / ONNX) -----------------------------------------
 
@@ -821,7 +629,6 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
 
   onCleanup(() => {
     disposed = true;
-    activeVoiceAbort?.abort();
     for (const abort of downloadAborts.values()) {
       abort.abort();
     }
@@ -1121,7 +928,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
             <p class="text-sm text-muted-foreground">{t().modeProviderDescription}</p>
 
             <Show
-              when={voiceState()}
+              when={settings()}
               fallback={
                 <div class="rounded-lg border border-dashed border-border p-4 text-sm">
                   <p class="font-medium text-foreground">{t().providerNotConfiguredTitle}</p>
@@ -1131,67 +938,18 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): JSX.Element {
                 </div>
               }
             >
-              {(state) => (
-                <CapabilityBody
-                  state={state()}
-                  labels={providerLabels()}
-                  picker={picker}
-                  source={
-                    state().override !== null
-                      ? { label: t().voiceSourceOverride, chosen: true }
-                      : usesSavedLadder()
-                        ? { label: ui.messages().aiCapabilities.sourceSavedLadder, chosen: true }
-                        : { label: t().voiceSourceDefaults, chosen: false }
-                  }
-                  pinned={state().override}
-                  current={state().override ?? state().effective}
-                  providerName={voiceProviderName}
-                  isConfigured={isVoiceProviderConfigured}
-                  showProviders
-                  unsupported={{
-                    providers: unsupportedProviders(),
-                    badge: t().unsupportedSttBadge,
-                    note: t().unsupportedProvidersNote,
-                  }}
-                  showModels
-                  searchable={props.searchable}
-                  modelAttribute="data-voice-model"
-                  canSelect={canSelectRoute()}
-                  canReset={canResetVoice()}
-                  canMutate={canMutateVoice()}
-                  saving={providerSaving()}
-                  error={
-                    providerError()
-                      ? {
-                          title: t().voiceUpdateErrorTitle,
-                          description: t().voiceUpdateErrorDescription,
-                        }
-                      : undefined
-                  }
-                  onSave={(route) => void handleSaveVoice(route)}
-                  onReset={() => void handleResetVoice()}
-                >
-                  <Show when={state().ladder}>
-                    {(ladder) => (
-                      <CapabilityLadderSection
-                        capability="transcription"
-                        ladder={ladder()}
-                        summary={routesSummary(state().routes)}
-                        routes={state().routes}
-                        providers={state().providers.map((provider) => ({
-                          ...provider,
-                          label: voiceProviderName(provider.id),
-                        }))}
-                        activeOverride={state().override}
-                        client={ladderClient()}
-                        defaultOpen={props.ladderDefaultOpen}
-                        onSaved={props.onVoiceSettingsSaved}
-                        onReload={props.onReloadVoiceSettings}
-                      />
-                    )}
-                  </Show>
-                </CapabilityBody>
-              )}
+              <CapabilitySettings
+                capability="transcription"
+                controller={settings()}
+                picker={picker}
+                searchable={props.searchable}
+                ladderDefaultOpen={props.ladderDefaultOpen}
+                unsupported={{
+                  providers: unsupportedProviders(),
+                  badge: t().unsupportedSttBadge,
+                  note: t().unsupportedProvidersNote,
+                }}
+              />
             </Show>
           </TabsContent>
 

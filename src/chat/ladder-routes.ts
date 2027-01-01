@@ -1,15 +1,15 @@
-import type { AiModelOverride } from "./protocol.js";
+import type { AiRoute } from "./protocol.js";
 
 /** Steps a Ladder write may contain, unless it names more unique providers. */
 export const MAX_LADDER_ROUTES = 64;
 
 /** Identity of one Ladder step. */
-export function routeKey({ provider, model }: AiModelOverride): string {
+export function routeKey({ provider, model }: AiRoute): string {
   return `${provider}\0${model}`;
 }
 
 /** Whether every provider and model pair appears once. */
-export function hasUniqueRoutes(routes: readonly AiModelOverride[]): boolean {
+export function hasUniqueRoutes(routes: readonly AiRoute[]): boolean {
   return new Set(routes.map(routeKey)).size === routes.length;
 }
 
@@ -19,6 +19,6 @@ export function maxLadderRouteCount(providerCount: number): number {
 }
 
 /** Whether a Ladder write stays within the step cap. */
-export function isWithinLadderLimit(routes: readonly AiModelOverride[]): boolean {
+export function isWithinLadderLimit(routes: readonly AiRoute[]): boolean {
   return routes.length <= maxLadderRouteCount(new Set(routes.map((route) => route.provider)).size);
 }

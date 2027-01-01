@@ -12,6 +12,7 @@ import {
   pelenEndpoints,
   usePelenApi,
 } from "../../src/ui/index.js";
+import { fakeSettingsClient } from "./fixtures/ai-settings.js";
 
 const fetchSpy = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
   async () => new Response("{}", { status: 500 }),
@@ -354,23 +355,22 @@ describe("per-request targets (nothing existing changes meaning)", () => {
     });
     await controller.refresh();
     tenant = "b";
-    await controller.save({ provider: "openai", model: "m" });
+    await expect(
+      controller.client.saveLadder({ capability: "chat", expectedRevision: "r", routes: null }),
+    ).rejects.toThrow();
     expect(fetchSpy.mock.calls.map((call) => [String(call[0]), call[1]?.method])).toEqual([
       ["/t/a/settings", "GET"],
-      ["/t/b/settings", "PUT"],
+      ["/t/b/settings/ladders", "PUT"],
     ]);
   });
 
   it("reads a getter createAiSettings client on every request", async () => {
     vi.stubGlobal("fetch", fetchSpy);
-    const fakeClient = (): AiSettingsClient => ({
-      get: vi.fn(async () => Promise.reject(new Error("offline"))),
-      save: vi.fn(async () => Promise.reject(new Error("offline"))),
-      reset: vi.fn(async () => Promise.reject(new Error("offline"))),
-    });
+    const offline = async () => Promise.reject(new Error("offline"));
+    const fakeClient = () => fakeSettingsClient(undefined, { get: offline, saveLadder: offline });
     const first = fakeClient();
     const second = fakeClient();
-    let current = first;
+    let current: AiSettingsClient = first;
     const controller = createAiSettings({
       get client(): AiSettingsClient {
         return current;
@@ -378,10 +378,12 @@ describe("per-request targets (nothing existing changes meaning)", () => {
     });
     await controller.refresh();
     current = second;
-    await controller.reset();
+    await expect(
+      controller.client.saveLadder({ capability: "chat", expectedRevision: "r", routes: null }),
+    ).rejects.toThrow("offline");
     expect(first.get).toHaveBeenCalledTimes(1);
-    expect(first.reset).not.toHaveBeenCalled();
-    expect(second.reset).toHaveBeenCalledTimes(1);
+    expect(first.saveLadder).not.toHaveBeenCalled();
+    expect(second.saveLadder).toHaveBeenCalledTimes(1);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -395,6 +397,7 @@ describe("per-request targets (nothing existing changes meaning)", () => {
       createAiSettings({ apiBase: "/api", fetch: globalThis.fetch });
       createAiSettings({ endpoint: "/x" });
       createAiSettings({ client });
+      // @ts-expect-error -- client and endpoint are mutually exclusive
       createAiSettings({ client, endpoint: "/x" });
       // @ts-expect-error -- endpoint and apiBase are mutually exclusive
       createAiSettings({ endpoint: "/x", apiBase: "/api" });

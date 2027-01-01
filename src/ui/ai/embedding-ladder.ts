@@ -1,13 +1,13 @@
-import type { AiCapabilityModel, AiLadderState, AiModelOverride } from "../../chat/index.js";
+import type { AiCapabilityModel, AiLadderState, AiRoute } from "../../chat/index.js";
 import { routeKey } from "./merge-models.js";
 
 /** Steps the server currently follows: a valid saved ladder, else the deployment ladder. */
-export function activeSteps(ladder: AiLadderState): readonly AiModelOverride[] {
+export function activeSteps(ladder: AiLadderState): readonly AiRoute[] {
   return ladder.invalid ? ladder.deployment : (ladder.saved ?? ladder.deployment);
 }
 
 /** Gemini accepts `models/<id>` and `<id>` for the same model. */
-function canonicalKey({ provider, model }: AiModelOverride): string {
+function canonicalKey({ provider, model }: AiRoute): string {
   return routeKey({ provider, model: model.replace(/^models\//, "") });
 }
 
@@ -16,9 +16,9 @@ function canonicalKey({ provider, model }: AiModelOverride): string {
  * no step is lost; any other model replaces the first step.
  */
 export function withFirstStep(
-  steps: readonly AiModelOverride[],
-  route: AiModelOverride,
-): AiModelOverride[] {
+  steps: readonly AiRoute[],
+  route: AiRoute,
+): AiRoute[] {
   const key = canonicalKey(route);
   const known = steps.some((step) => canonicalKey(step) === key);
   const rest = known ? steps.filter((step) => canonicalKey(step) !== key) : steps.slice(1);
@@ -33,7 +33,7 @@ interface VectorShape {
   readonly known: boolean;
 }
 
-function shapeOf(catalog: readonly AiCapabilityModel[], route: AiModelOverride): VectorShape {
+function shapeOf(catalog: readonly AiCapabilityModel[], route: AiRoute): VectorShape {
   const key = canonicalKey(route);
   const entry = catalog.find((model) => canonicalKey(model) === key);
   return {
@@ -52,7 +52,7 @@ function fitOneIndex(shapes: readonly VectorShape[]): boolean {
 /** Shapes that tell where a ladder's vectors live; the space of an unlisted model is only a guess. */
 function shapesOf(
   catalog: readonly AiCapabilityModel[],
-  steps: readonly AiModelOverride[],
+  steps: readonly AiRoute[],
 ): VectorShape[] {
   const shapes = steps.map((step) => shapeOf(catalog, step));
   const known = shapes.filter((shape) => shape.known);
@@ -62,8 +62,8 @@ function shapesOf(
 /** Whether vectors of `route` can live in one index with those of `steps`, as far as the catalog tells. */
 export function sharesEveryStep(
   catalog: readonly AiCapabilityModel[],
-  steps: readonly AiModelOverride[],
-  route: AiModelOverride,
+  steps: readonly AiRoute[],
+  route: AiRoute,
 ): boolean {
   return fitOneIndex([...shapesOf(catalog, steps), shapeOf(catalog, route)]);
 }
@@ -74,8 +74,8 @@ export function sharesEveryStep(
  */
 export function requiresReindex(
   catalog: readonly AiCapabilityModel[],
-  active: readonly AiModelOverride[],
-  next: readonly AiModelOverride[],
+  active: readonly AiRoute[],
+  next: readonly AiRoute[],
 ): boolean {
   if (active.length === 0 || next.length === 0) return false;
   const target = shapesOf(catalog, next);

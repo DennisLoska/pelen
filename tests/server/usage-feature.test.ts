@@ -404,7 +404,7 @@ describe("usageFeature HTTP methods and Origin Guard", () => {
 
     const chat = await pelen(new Request(url("/api/chat"), { method: "POST", headers, body: "{}" }));
     expect(chat.status).toBe(403);
-    const settings = await pelen(new Request(url("/api/ai/settings"), { method: "PUT", headers, body: "{}" }));
+    const settings = await pelen(new Request(url("/api/ai/settings/ladders"), { method: "PUT", headers, body: "{}" }));
     expect(settings.status).toBe(403);
     expect((await pelen(new Request(url(USAGE_PATH)))).status).toBe(200);
   });

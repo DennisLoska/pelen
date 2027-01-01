@@ -4,6 +4,68 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+### Breaking changes
+
+AI settings now have one mechanism: every AI Capability (chat, embedding, image, transcription) has one fallback ladder, and the first step is the chosen model. Pinned models, Quick Picks and settings `defaults` are gone. There are no aliases for the old names. Old saved overrides are not read; choose the model again as the first ladder step.
+
+**Server (`@pelen/kit/server`, `@pelen/kit/chat/server`)**
+
+| Removed | Replacement |
+| --- | --- |
+| `aiSettingsFeature({ ladder, models, voice })` | `aiSettingsFeature()`; all three are on by default |
+| `capabilities: { embedding: true \| { store } }` | `capabilities: ["chat", "embedding"]` with one shared `store` (default `["chat", "transcription"]`) |
+| `getOverride`, `setOverride`, `getVoiceOverride`, `setVoiceOverride` | `store: AiSettingsStore` |
+| `AiLadderStore`, `AiDisabledModelStore`, `ladderStore`, `disabledModelStore`, `capabilityLadders` | `AiSettingsStore` |
+| `memoryLadderStore()`, `memoryDisabledModelStore()` | `memoryAiSettingsStore()` |
+| `defaults`, `quickPicks` | The Router's deployment ladder |
+| `service.ladder.resolveRouting`, chat option `resolveRouting` | `resolveLadder: (ctx) => service.routes(ctx, "chat")` |
+| `service.capabilities.resolveRoutes(ctx, capability)` | `service.routes(ctx, capability)` |
+| `service.setOverride`, `service.resetOverride`, and the nested `ladder`, `models`, `voice`, `capabilities` services | `service.saveLadder`, `service.models`, `service.setModelEnabled` |
+| `createAiSettingsLadderHandlers`, `createAiSettingsModelsHandler`, `createAiSettingsVoiceHandler`, `createAiSettingsCapabilitiesHandler` | `createAiSettingsHandler({ service })` serves every route; pass `basePath` when it is not mounted at `/api/ai/settings`, because other paths get a 404 |
+| `buildAiSettingsSnapshot` | `service.get(ctx)` |
+
+**Routes (below `/api/ai/settings`)**
+
+| Removed | Replacement |
+| --- | --- |
+| `PUT`, `DELETE` on the base path, `/ladder`, `/voice`, `PUT /capabilities` | `PUT /ladders` with `{ capability, expectedRevision, routes }` (`routes: null` resets) |
+| `/ladder/models`, `GET`, `POST /capabilities` | `GET`, `POST /models` with `capability` and `provider` |
+
+**Snapshot and client (`@pelen/kit/chat`)**
+
+| Removed | Replacement |
+| --- | --- |
+| `snapshot.effective`, `effectiveStatus`, `catalog`, `ladderRoutes`, `ladderSettings` | `snapshot.capabilities.chat`: `effective`, `effectiveStatus`, `catalog`, `routes`, `ladder` |
+| `snapshot.ladder`, `providers[].ladderIndex` | The order of `snapshot.capabilities.chat.routes` |
+| `snapshot.voiceSettings` | `snapshot.capabilities.transcription` |
+| `snapshot.modelSettings` | `snapshot.models` |
+| `snapshot.source`, `override`, `quickPicks` | None; compare `capabilities.chat.ladder.saved` with `null` |
+| `capabilityState(snapshot, capability)` | `snapshot.capabilities[capability]` |
+| `AiModelOverride`, `AiVoiceOverride` | `AiRoute` |
+| `AiSettingsClient.save`, `reset`, `ladder`, `voice`, `capabilities`; `createVoiceSettingsClient` | `AiSettingsClient.saveLadder`, `models`, `setModelEnabled` |
+| `aiSettingsLadderEndpoints`, `aiSettingsModelsEndpoint`, `aiSettingsVoiceEndpoint`, `aiSettingsCapabilitiesEndpoint` | `aiSettingsEndpoints` |
+
+**tRPC (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`)**
+
+| Removed | Replacement |
+| --- | --- |
+| `aiSettings.setOverride`, `resetOverride`, `ladder.*`, `voice.*`, `capabilities.*`, `models.*` | `aiSettings.saveLadder`, `aiSettings.models`, `aiSettings.setModelEnabled` |
+| `AiModelOverrideSchema` | `AiRouteSchema` |
+| `AiCapabilityLadderWriteSchema`, `AiVoiceOverrideWriteSchema` | `AiLadderWriteSchema` |
+
+**UI (`@pelen/kit/ui`)**
+
+| Removed | Replacement |
+| --- | --- |
+| `AiSettingsPanel` props `snapshot`, `onSaveOverride`, `onResetOverride`, `ladderClient`, `modelsClient`, `onLadderSaved`, `onModelsSaved`, `fallbackLadderProps`, `modelManagerProps`, and the sections `activeModel`, `modelOverride`, `fallbackLadder` | `controller`, `client`, `endpoint` or `apiBase`, and `onSaved`; one `AiCapabilityCard` per capability, adjusted with `capabilityCards`; `cards.modelManager` for the model manager |
+| `AiCapabilityCard` props `snapshot`, `onReload` | `controller` |
+| `createAiSettings()`: `save`, `reset`, `saving`, `ladder`, `voice`, `capabilities` | `client.saveLadder`, `client.models`, `models` |
+| `FallbackLadderEditor` prop `activeOverride` | `capability` |
+| `ModelPicker` props `quickPicks`, `source` | None |
+| The server settings props of `VoiceSettingsCard` (`voiceSettings`, `voiceClient`, `voiceEndpoint`, `capabilitiesClient`, `allProviders` and their callbacks); `ChatSettingsPanel` prop `voiceSettings` | `settings` on `VoiceSettingsCard`, `voiceCardProps.settings` on `ChatSettingsPanel` |
+| UI message keys for model overrides, voice overrides and Quick Picks (`PelenUiProvider messages`) | The `aiCapabilities` messages |
+
+
 ## 0.4.0 (2026-12-25)
 
 ### Added

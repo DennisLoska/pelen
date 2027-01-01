@@ -14,11 +14,12 @@ import {
   type RouterEvent,
   type Transport,
 } from "../../src/ai/index.js";
-import type { AiVoiceOverride } from "../../src/chat/protocol.js";
+import type { AiRoute, AiSettingsSnapshot } from "../../src/chat/protocol.js";
 import {
-  buildAiSettingsSnapshot,
+  createAiSettingsHandler,
   createAiSettingsService,
-  createAiSettingsVoiceHandler,
+  memoryAiSettingsStore,
+  type CreateAiSettingsHandlerOptions,
 } from "../../src/chat/server/index.js";
 import { testClock } from "../../src/testing/index.js";
 
@@ -79,44 +80,34 @@ function makeHangingFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
   );
 }
 
-function makeVoiceHarness(
+/** AI settings over `router`, with helpers for the transcription ladder. */
+function makeSettings(
   router: ReturnType<typeof pelen>,
-  options: { readonly onError?: Parameters<typeof createAiSettingsVoiceHandler>[0]["onError"] } = {},
+  options: Pick<CreateAiSettingsHandlerOptions, "onError"> = {},
 ) {
-  let saved: AiVoiceOverride | null = null;
-  const service = createAiSettingsService({
-    router,
-    getVoiceOverride: () => saved,
-    setVoiceOverride: (_ctx, next) => {
-      saved = next;
-    },
-  });
-  const handler = createAiSettingsVoiceHandler({
-    service,
-    ...(options.onError !== undefined ? { onError: options.onError } : {}),
-  });
-  const putVoice = (body: unknown, signal?: AbortSignal): Promise<Response> =>
-    handler(
-      new Request("https://app.example/api/ai/settings/voice", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        ...(signal !== undefined ? { signal } : {}),
-      }),
-    );
+  const store = memoryAiSettingsStore();
+  const service = createAiSettingsService({ router, store });
+  const handler = createAiSettingsHandler({ service, ...options });
   return {
     service,
-    handler,
-    putVoice,
-    getSaved: () => saved,
-    setSaved: (next: AiVoiceOverride | null) => {
-      saved = next;
+    /** Saves a transcription ladder with one step. */
+    async putRoute(route: AiRoute, signal?: AbortSignal): Promise<Response> {
+      const { revision } = await store.readLadder(undefined, "transcription");
+      return handler(
+        new Request("https://app.example/api/ai/settings/ladders", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ capability: "transcription", expectedRevision: revision, routes: [route] }),
+          ...(signal !== undefined ? { signal } : {}),
+        }),
+      );
     },
+    savedRoutes: async () => (await store.readLadder(undefined, "transcription")).routes,
   };
 }
 
 describe("automated API-backed STT model discovery", () => {
-  it("excludes LM Studio chat/VLM models (qwen4-35b-a3b) from Voice Settings and rejects voice overrides", async () => {
+  it("excludes LM Studio chat/VLM models (qwen4-35b-a3b) from the transcription settings and rejects them as steps", async () => {
     const lmFetch = makeAsrFetch([
       { id: "qwen4-35b-a3b", owned_by: "organization_owner" },
       { id: "qwen2.5-vl-72b-instruct", type: "vlm" },
@@ -135,27 +126,23 @@ describe("automated API-backed STT model discovery", () => {
     // Before discovery runs, lmstudio must NEVER blindly promote qwen4-35b-a3b.
     expect(router.transcriptionSettings!.allows({ provider: "lmstudio", model: "qwen4-35b-a3b" })).toBe(false);
 
-    const { service, putVoice, getSaved, setSaved } = makeVoiceHarness(router);
+    const { service, putRoute, savedRoutes } = makeSettings(router);
 
     const snapshot = await service.get(undefined);
-    expect(snapshot.voiceSettings?.providers.map((p) => p.id)).toEqual(["openai"]);
-    expect(snapshot.voiceSettings?.catalog.map((m) => `${m.provider}/${m.model}`)).toEqual([
+    expect(snapshot.capabilities.transcription?.providers.map((p) => p.id)).toEqual(["openai"]);
+    expect(snapshot.capabilities.transcription?.catalog.map((m) => `${m.provider}/${m.model}`)).toEqual([
       "openai/gpt-4o-mini-transcribe",
     ]);
-    expect(snapshot.voiceSettings?.routes).toEqual([
-      { provider: "openai", model: "gpt-4o-mini-transcribe" },
+    expect(snapshot.capabilities.transcription?.routes).toEqual([
+      { provider: "openai", model: "gpt-4o-mini-transcribe", state: "ready" },
     ]);
-    expect(snapshot.voiceSettings?.catalog.some((m) => m.model === "qwen4-35b-a3b")).toBe(false);
+    expect(snapshot.capabilities.transcription?.catalog.some((m) => m.model === "qwen4-35b-a3b")).toBe(false);
     expect(JSON.stringify(snapshot)).not.toContain("sk-openai-secret");
 
-    // PUT /ai/settings/voice must reject selecting lmstudio / qwen4-35b-a3b.
-    const rejected = await putVoice({ provider: "lmstudio", model: "qwen4-35b-a3b" });
+    // A ladder must not accept lmstudio / qwen4-35b-a3b.
+    const rejected = await putRoute({ provider: "lmstudio", model: "qwen4-35b-a3b" });
     expect(rejected.status).toBe(400);
-    expect(getSaved()).toBeNull();
-
-    // A stale persisted override (e.g., upgraded from 0.10.1) resolves to null.
-    setSaved({ provider: "lmstudio", model: "qwen4-35b-a3b" });
-    expect(await service.voice!.resolveOverride(undefined)).toBeNull();
+    expect(await savedRoutes()).toBeNull();
   });
 
   it("never auto-routes unpinned transcribe() to an LM Studio-only chat server", async () => {
@@ -218,9 +205,9 @@ describe("automated API-backed STT model discovery", () => {
       env: {},
     });
 
-    const snapshot = await buildAiSettingsSnapshot(router, null);
-    expect(snapshot.voiceSettings?.providers.map((p) => p.id)).toEqual(["openai"]);
-    expect(snapshot.voiceSettings?.catalog.map((m) => `${m.provider}/${m.model}`)).toEqual([
+    const snapshot = await createAiSettingsService({ router }).get(undefined);
+    expect(snapshot.capabilities.transcription?.providers.map((p) => p.id)).toEqual(["openai"]);
+    expect(snapshot.capabilities.transcription?.catalog.map((m) => `${m.provider}/${m.model}`)).toEqual([
       "openai/gpt-4o-mini-transcribe",
       "openai/gpt-6-transcribe",
     ]);
@@ -266,28 +253,27 @@ describe("automated API-backed STT model discovery", () => {
       env: {},
     });
 
-    const { putVoice, getSaved } = makeVoiceHarness(router);
+    const { putRoute, savedRoutes } = makeSettings(router);
 
     // Cold PUT for a novel live-discovered model (gpt-6-transcribe) must succeed!
-    const putNovel = await putVoice({ provider: "openai", model: "gpt-6-transcribe" });
+    const putNovel = await putRoute({ provider: "openai", model: "gpt-6-transcribe" });
     expect(putNovel.status).toBe(200);
-    expect(getSaved()).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+    expect(await savedRoutes()).toEqual([{ provider: "openai", model: "gpt-6-transcribe" }]);
 
-    const body = (await putNovel.json()) as {
-      voiceSettings: NonNullable<Awaited<ReturnType<ReturnType<typeof createAiSettingsService>["get"]>>["voiceSettings"]>;
-    };
-    const modelIds = body.voiceSettings.catalog.map((m) => m.model);
+    const { capabilities } = (await putNovel.json()) as AiSettingsSnapshot;
+    const transcription = capabilities.transcription!;
+    const modelIds = transcription.catalog.map((m) => m.model);
     expect(modelIds).toContain("gpt-4o-mini-transcribe");
     expect(modelIds).toContain("gpt-6-transcribe");
     expect(modelIds).toContain("whisper-v4");
     expect(modelIds).toContain("whisper-1");
     expect(modelIds).toHaveLength(4);
-    expect(body.voiceSettings.catalog.find((m) => m.model === "gpt-4o-mini-transcribe")?.default).toBe(true);
-    expect(body.voiceSettings.effective).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+    expect(transcription.catalog.find((m) => m.model === "gpt-4o-mini-transcribe")?.default).toBe(true);
+    expect(transcription.effective).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
 
     // Non-STT models returned by /v1/models must be rejected.
     for (const badModel of ["gpt-4o", "gpt-6.2-sol", "tts-1", "gpt-4o-mini-tts", "text-embedding-3-large", "dall-e-3"]) {
-      const res = await putVoice({ provider: "openai", model: badModel });
+      const res = await putRoute({ provider: "openai", model: badModel });
       expect(res.status).toBe(400);
     }
 
@@ -548,7 +534,7 @@ describe("automated API-backed STT model discovery", () => {
     });
   });
 
-  it("returns 499 without invoking onError when PUT /ai/settings/voice is aborted mid-discovery", async () => {
+  it("returns 499 without invoking onError when PUT /ai/settings/ladders is aborted mid-discovery", async () => {
     const controller = new AbortController();
     const onError = vi.fn();
     const slowFetch: typeof fetch = (_input, init) =>
@@ -565,9 +551,9 @@ describe("automated API-backed STT model discovery", () => {
       providers: [openai({ defaultModel: "gpt-6-luna", apiKey: "sk-openai", fetch: slowFetch })],
       env: {},
     });
-    const { putVoice } = makeVoiceHarness(router, { onError });
+    const { putRoute } = makeSettings(router, { onError });
 
-    const response = await putVoice(
+    const response = await putRoute(
       { provider: "openai", model: "gpt-6-transcribe" },
       controller.signal,
     );
@@ -935,7 +921,7 @@ describe("automated API-backed STT model discovery", () => {
       env: {},
     });
 
-    const { putVoice, getSaved } = makeVoiceHarness(router);
+    const { putRoute, savedRoutes } = makeSettings(router);
 
     // 1. Cold hanging fetch under short timeoutMs (50ms) degrades cleanly to static fallback.
     const cold = await router.transcriptionSettings!.status({ timeoutMs: 50 });
@@ -948,15 +934,15 @@ describe("automated API-backed STT model discovery", () => {
     expect(live.catalog.map((m) => m.id)).toEqual(["gpt-6-transcribe"]);
 
     // 3. Past FRESH_MS (< STALE_MS), hanging refresh under tight timeoutMs reuses stale live cache
-    // so status() and allows() stay aligned and PUT /ai/settings/voice accepts gpt-6-transcribe.
+    // so status() and allows() stay aligned and PUT /ai/settings/ladders accepts gpt-6-transcribe.
     clock.advance(6 * 60_000);
     mode = "hang";
     const staleStatus = await router.transcriptionSettings!.status({ timeoutMs: 50 });
     expect(staleStatus.catalog.map((m) => m.id)).toEqual(["gpt-6-transcribe"]);
     expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-transcribe" })).toBe(true);
-    const putStale = await putVoice({ provider: "openai", model: "gpt-6-transcribe" });
+    const putStale = await putRoute({ provider: "openai", model: "gpt-6-transcribe" });
     expect(putStale.status).toBe(200);
-    expect(getSaved()).toEqual({ provider: "openai", model: "gpt-6-transcribe" });
+    expect(await savedRoutes()).toEqual([{ provider: "openai", model: "gpt-6-transcribe" }]);
 
     // 4. HTTP 404 (unsupported) on explicit refresh evicts active.success so status() and allows()
     // both fall back to static catalog and PUT accepts gpt-4o-mini-transcribe.
@@ -966,7 +952,7 @@ describe("automated API-backed STT model discovery", () => {
     expect(after404.catalog.map((m) => m.id)).toContain("gpt-4o-mini-transcribe");
     expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-transcribe" })).toBe(false);
     expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-4o-mini-transcribe" })).toBe(true);
-    const putFallback = await putVoice({ provider: "openai", model: "gpt-4o-mini-transcribe" });
+    const putFallback = await putRoute({ provider: "openai", model: "gpt-4o-mini-transcribe" });
     expect(putFallback.status).toBe(200);
   });
 
@@ -1225,7 +1211,7 @@ describe("automated API-backed STT model discovery", () => {
       providers: [custom({ id: "my-custom", defaultModel: "fallback-stt", transport })],
       timeoutMs: 50,
     });
-    const { putVoice, getSaved } = makeVoiceHarness(router);
+    const { putRoute, savedRoutes } = makeSettings(router);
 
     const first = await router.transcriptionSettings!.status();
     expect(first.catalog.map((m) => m.id)).toEqual(["whisper-custom-1"]);
@@ -1236,8 +1222,8 @@ describe("automated API-backed STT model discovery", () => {
     expect(router.transcriptionSettings!.allows({ provider: "my-custom", model: "fallback-stt" })).toBe(true);
     expect(router.transcriptionSettings!.allows({ provider: "my-custom", model: "whisper-custom-1" })).toBe(false);
 
-    const put = await putVoice({ provider: "my-custom", model: "fallback-stt" });
+    const put = await putRoute({ provider: "my-custom", model: "fallback-stt" });
     expect(put.status).toBe(200);
-    expect(getSaved()).toEqual({ provider: "my-custom", model: "fallback-stt" });
+    expect(await savedRoutes()).toEqual([{ provider: "my-custom", model: "fallback-stt" }]);
   });
 });
