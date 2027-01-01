@@ -96,13 +96,53 @@ describe("createChatSettings", () => {
     const settings = createChatSettings();
     settings.update({ showFloatingButton: false, sttEnabled: false });
     expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBe(
-      JSON.stringify({
-        ...DEFAULT_SETTINGS_SNAPSHOT,
-        showFloatingButton: false,
-        sttEnabled: false,
-      }),
+      JSON.stringify({ showFloatingButton: false, sttEnabled: false }),
     );
     expect(createChatSettings().settings()).toEqual(settings.settings());
+  });
+
+  it("stores only the values the user changed, so later defaults still apply", () => {
+    createChatSettings({ defaults: { vadEnabled: false } }).setAllowAttachments(false);
+    expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBe(JSON.stringify({ allowAttachments: false }));
+    const later = createChatSettings({ defaults: { vadEnabled: true } });
+    expect(later.vadEnabled()).toBe(true);
+    expect(later.allowAttachments()).toBe(false);
+  });
+
+  it("does not store a value that stayed the same", () => {
+    const settings = createChatSettings();
+    settings.setVadEnabled(false);
+    settings.update({ sttEnabled: true, vadShortcut: " Alt+V " });
+    expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps a choice that equals the default, because the user made it", () => {
+    const settings = createChatSettings();
+    settings.setVadEnabled(true);
+    settings.setVadEnabled(false);
+    expect(createChatSettings({ defaults: { vadEnabled: true } }).vadEnabled()).toBe(false);
+  });
+
+  it("keeps changes that another controller stored meanwhile", () => {
+    const [first, second] = [createChatSettings(), createChatSettings()];
+    first.setAllowAttachments(false);
+    second.setVadEnabled(true);
+    expect(JSON.parse(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY) ?? "{}"))
+      .toEqual({ allowAttachments: false, vadEnabled: true });
+  });
+
+  it("ignores the whole state that earlier versions stored", () => {
+    localStorage.setItem("pelen-chat-settings", JSON.stringify({ ...DEFAULT_SETTINGS_SNAPSHOT, sttEnabled: false }));
+    expect(DEFAULT_CHAT_SETTINGS_STORAGE_KEY).toBe("pelen-chat-preferences");
+    expect(createChatSettings({ defaults: { vadEnabled: true } }).settings()).toEqual({ ...DEFAULT_SETTINGS_SNAPSHOT, vadEnabled: true });
+  });
+
+  it("forgets every stored choice on reset", () => {
+    const settings = createChatSettings();
+    settings.setSttEnabled(false);
+    settings.reset();
+    expect(localStorage.getItem(DEFAULT_CHAT_SETTINGS_STORAGE_KEY)).toBeNull();
+    expect(settings.sttEnabled()).toBe(true);
   });
 
   it("recovers from corrupt JSON and ignores fields that are not valid types", () => {
@@ -186,7 +226,6 @@ describe("createChatSettings", () => {
 
     // localStorage must preserve the nested effect's sttEnabled=false update rather than overwriting it.
     expect(JSON.parse(localStorage.getItem("ordering-test-settings") ?? "{}")).toEqual({
-      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
       allowAttachments: false,
       sttEnabled: false,
@@ -196,9 +235,7 @@ describe("createChatSettings", () => {
     settings.reset();
     settings.setShowFloatingButton(false);
     expect(JSON.parse(localStorage.getItem("ordering-test-settings") ?? "{}")).toEqual({
-      ...DEFAULT_SETTINGS_SNAPSHOT,
       showFloatingButton: false,
-      allowAttachments: true,
       sttEnabled: false,
     });
 
