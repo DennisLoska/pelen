@@ -4,7 +4,6 @@ import { createRouter, custom } from "../../src/ai/index.js";
 import type { Transport } from "../../src/ai/types.js";
 import type { ChatEvent } from "../../src/chat/protocol.js";
 import {
-  createAiSettingsService,
   createChatEngine,
   createChatHandler,
   memorySessionStore,
@@ -17,7 +16,6 @@ import {
   ChatEventSchema,
   createPelenClient,
   StoredChatMessageSchema,
-  trpcAiSettingsClient,
   trpcChatTransport,
   trpcSystemTelemetryClient,
 } from "../../src/rpc/index.js";
@@ -95,87 +93,6 @@ describe("pelen/rpc edge cases", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(cancelled).toBe(true);
     expect(chunksProduced).toBeLessThan(10);
-  });
-
-  it("maps AiSettingsService errors cleanly without leaking internal secrets and supports save(null)", async () => {
-    const router = createRouter({
-      providers: [
-        custom({
-          id: "mock",
-          defaultModel: "mock-1",
-          models: [{ id: "mock-1", name: "Mock One" }],
-          transport: makeIdleTransport(),
-        }),
-      ],
-    });
-
-    const readOnlyService = createAiSettingsService({ router, getOverride: () => null });
-    const unavailableService: AiSettingsService = {
-      async get() {
-        const err = new Error("secret-db-password-leak");
-        err.name = "AiSettingsUnavailableError";
-        throw err;
-      },
-      async setOverride() {
-        return await readOnlyService.get(undefined);
-      },
-      async resetOverride() {
-        return await readOnlyService.get(undefined);
-      },
-    };
-
-    const roRouter = createPelenRouter({
-      aiSettings: createAiSettingsTrpcRouter({ service: readOnlyService }),
-    });
-    const { client: roClient } = makeTrpcPair<typeof roRouter>({ router: roRouter });
-    const roAiClient = trpcAiSettingsClient(roClient);
-
-    await expect(roAiClient.save({ provider: "mock", model: "mock-1" })).rejects.toMatchObject({
-      data: { code: "FORBIDDEN", httpStatus: 403 },
-    });
-    await expect(roAiClient.save(null)).rejects.toMatchObject({
-      data: { code: "FORBIDDEN", httpStatus: 403 },
-    });
-
-    const unavailRouter = createPelenRouter({
-      aiSettings: createAiSettingsTrpcRouter({ service: unavailableService }),
-    });
-    const unavailRaw: string[] = [];
-    const { client: unavailClient } = makeTrpcPair<typeof unavailRouter>({
-      router: unavailRouter,
-      onResponse: async (res) => {
-        unavailRaw.push(await res.clone().text());
-      },
-    });
-    await expect(trpcAiSettingsClient(unavailClient).get()).rejects.toMatchObject({
-      data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 },
-    });
-    expect(unavailRaw.at(-1)).not.toContain("secret-db-password-leak");
-
-    // Writable service: unknown_model -> BAD_REQUEST, save(null) -> resets override
-    let override: { provider: string; model: string } | null = {
-      provider: "mock",
-      model: "mock-1",
-    };
-    const writableService = createAiSettingsService({
-      router,
-      getOverride: () => override,
-      setOverride: (_ctx, next) => {
-        override = next;
-      },
-    });
-    const wRouter = createPelenRouter({
-      aiSettings: createAiSettingsTrpcRouter({ service: writableService }),
-    });
-    const { client: wClient } = makeTrpcPair<typeof wRouter>({ router: wRouter });
-    const wAiClient = trpcAiSettingsClient(wClient);
-
-    await expect(wAiClient.save({ provider: "mock", model: "nonexistent" })).rejects.toMatchObject({
-      data: { code: "BAD_REQUEST", httpStatus: 400 },
-    });
-    const cleared = await wAiClient.save(null);
-    expect(cleared.override).toBeNull();
-    expect(cleared.source).toBe("defaults");
   });
 
   it("handles pre-aborted signals, ChatEngineError mapping, StoredChatMessageSchema, and zodChatTool validation", async () => {

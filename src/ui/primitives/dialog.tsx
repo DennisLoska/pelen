@@ -48,7 +48,7 @@ export interface DialogProps {
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -93,7 +93,7 @@ export interface DialogTriggerProps extends JSX.ButtonHTMLAttributes<HTMLButtonE
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -154,7 +154,7 @@ export interface DialogContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -235,7 +235,7 @@ export interface DialogHeaderProps extends JSX.HTMLAttributes<HTMLDivElement> {
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -280,7 +280,7 @@ export interface DialogTitleProps extends JSX.HTMLAttributes<HTMLHeadingElement>
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -331,7 +331,7 @@ export interface DialogDescriptionProps extends JSX.HTMLAttributes<HTMLParagraph
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -376,7 +376,7 @@ export interface DialogFooterProps extends JSX.HTMLAttributes<HTMLDivElement> {
  *       <DialogContent>
  *         <DialogHeader>
  *           <DialogTitle>Reset to defaults?</DialogTitle>
- *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *           <DialogDescription>The saved ladder will be removed.</DialogDescription>
  *         </DialogHeader>
  *         <DialogFooter>
  *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>

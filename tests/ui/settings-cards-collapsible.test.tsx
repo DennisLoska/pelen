@@ -3,16 +3,8 @@ import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AiLadderClient,
-  AiLadderState,
-  AiModelSettings,
-  AiModelsClient,
-  AiProviderModels,
-  AiSettingsSnapshot,
-  AiVoiceSettingsSnapshot,
-} from "../../src/chat/index.js";
 import { AiSettingsPanel } from "../../src/ui/ai/ai-settings-panel.js";
+import { createAiSettings } from "../../src/ui/ai/create-ai-settings.js";
 import type { AiModelsController } from "../../src/ui/ai/create-models-controller.js";
 import { FallbackLadderEditor } from "../../src/ui/ai/fallback-ladder-editor.js";
 import { ModelManager } from "../../src/ui/ai/model-manager.js";
@@ -25,77 +17,17 @@ import {
 } from "../../src/ui/primitives/collapsible.js";
 import { createMemoryModelStore } from "../../src/ui/voice/local-models.js";
 import { VoiceSettingsCard } from "../../src/ui/voice/voice-settings-card.js";
-import { defaultsSnapshot } from "./fixtures/ai-settings.js";
+import { chatState, defaultsSnapshot, fakeSettingsClient, voiceSnapshot } from "./fixtures/ai-settings.js";
 
-const ladderState: AiLadderState = {
-  revision: "rev-1",
-  deployment: [
-    { provider: "anthropic", model: "claude-x" },
-    { provider: "openai", model: "gpt-x" },
-  ],
-  saved: null,
-  invalid: false,
-};
+const ladderState = chatState.ladder!;
+const modelSettings = defaultsSnapshot.models;
 
-const modelSettings: AiModelSettings = {
-  editable: true,
-  disabled: [],
-  inUse: [{ provider: "anthropic", model: "claude-x", usedBy: "ladder" }],
-};
-
-const voiceSettings: AiVoiceSettingsSnapshot = {
-  source: "defaults",
-  editable: true,
-  effective: { provider: "openai", model: "gpt-4o-mini-transcribe" },
-  effectiveStatus: { state: "ready" },
-  override: null,
-  providers: [
-    {
-      id: "openai",
-      kind: "openai",
-      configured: true,
-      state: "ready",
-      defaultModel: "gpt-4o-mini-transcribe",
-    },
-  ],
-  catalog: [
-    {
-      provider: "openai",
-      model: "gpt-4o-mini-transcribe",
-      label: "GPT-4o mini Transcribe",
-      default: true,
-    },
-    {
-      provider: "openai",
-      model: "gpt-4o-transcribe",
-      label: "GPT-4o Transcribe",
-    },
-  ],
-  routes: [{ provider: "openai", model: "gpt-4o-mini-transcribe" }],
-};
-
-const fullSnapshot: AiSettingsSnapshot = {
-  ...defaultsSnapshot,
-  ladderSettings: ladderState,
-  modelSettings,
-};
-
-function makeModelsClient(): AiModelsClient {
-  return {
-    list: vi.fn(async (provider): Promise<AiProviderModels> => ({
-      provider,
-      issues: [],
-      checkedAt: "2026-12-23T10:00:00.000Z",
-      models: [{ provider, model: `${provider}-live-1`, capabilities: [], source: "live" }],
-    })),
-    refresh: vi.fn(async (provider): Promise<AiProviderModels> => ({
-      provider,
-      issues: [],
-      checkedAt: "2026-12-23T10:00:00.000Z",
-      models: [{ provider, model: `${provider}-live-1`, capabilities: [], source: "live" }],
-    })),
-    setEnabled: vi.fn(async () => fullSnapshot),
-  };
+/** Settings that are already loaded, so every card renders at once. */
+function loaded(snapshot = defaultsSnapshot) {
+  const client = fakeSettingsClient(snapshot);
+  const settings = createAiSettings({ client });
+  settings.applySnapshot(snapshot);
+  return { client, settings };
 }
 
 function makeModelsController(): AiModelsController {
@@ -105,6 +37,7 @@ function makeModelsController(): AiModelsController {
       refreshing: false,
       failed: false,
       result: {
+        capability: "chat",
         provider: id,
         issues: [],
         checkedAt: "2026-12-23T10:00:00.000Z",
@@ -124,109 +57,63 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Collapsible settings cards across all 7 cards", () => {
-  it("keeps all 5 AiSettingsPanel cards non-collapsible by default", () => {
-    const { container } = render(() => (
-      <AiSettingsPanel
-        snapshot={fullSnapshot}
-        modelsClient={makeModelsClient()}
-        onRefresh={vi.fn()}
-      />
-    ));
+describe("Collapsible settings cards", () => {
+  it("keeps the AiSettingsPanel cards non-collapsible by default", () => {
+    const { container } = render(() => <AiSettingsPanel controller={loaded().settings} />);
 
     expect(container.querySelectorAll('[data-slot="settings-card-trigger"]')).toHaveLength(0);
-    for (const heading of [
-      "Active AI Model",
-      "Model override",
-      "Fallback ladder",
-      "Models",
-      "Providers",
-    ]) {
+    for (const heading of ["Chat model", "Models", "Providers"]) {
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: heading })).toBeNull();
     }
   });
 
-  it("enables accessible collapse/expand on all 5 AiSettingsPanel cards without header actions toggling collapse", async () => {
+  it("collapses and expands every AiSettingsPanel card without header actions toggling it", async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn();
-    const modelsClient = makeModelsClient();
+    const { client, settings } = loaded();
 
     const { container } = render(() => (
       <main>
-        <AiSettingsPanel
-          snapshot={fullSnapshot}
-          modelsClient={modelsClient}
-          onRefresh={onRefresh}
-          collapsible
-        />
+        <AiSettingsPanel controller={settings} onRefresh={onRefresh} collapsible />
       </main>
     ));
 
-    const triggers = container.querySelectorAll('[data-slot="settings-card-trigger"]');
-    expect(triggers).toHaveLength(5);
-
-    // Verify no nested buttons exist anywhere
+    const triggers = [...container.querySelectorAll<HTMLElement>('[data-slot="settings-card-trigger"]')];
+    expect(triggers.map((trigger) => trigger.textContent)).toEqual(["Chat model", "Models", "Providers"]);
     for (const trigger of triggers) {
       expect(trigger.querySelector("button")).toBeNull();
       expect(trigger).toHaveAttribute("aria-expanded", "true");
       expect(trigger.getAttribute("aria-controls")).toBeTruthy();
     }
-
     expect(await axe(container)).toHaveNoViolations();
 
-    // Clicking Refresh on Providers card triggers refresh and does NOT collapse Providers
-    const providersTrigger = screen.getByRole("button", { name: "Providers" });
     await user.click(screen.getByRole("button", { name: /^Refresh$/ }));
-    expect(onRefresh).toHaveBeenCalledOnce();
-    expect(providersTrigger).toHaveAttribute("aria-expanded", "true");
-
-    // Clicking Refresh models on Models card refreshes models and does NOT collapse Models
-    const modelsTrigger = screen.getByRole("button", { name: "Models" });
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
     await user.click(screen.getByRole("button", { name: /^Refresh models$/ }));
-    expect(modelsClient.refresh).toHaveBeenCalled();
-    expect(modelsTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(client.models).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }), expect.any(AbortSignal));
+    for (const trigger of triggers) expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-    // Collapse every single card via click and keyboard (Enter / Space)
-    const activeTrigger = screen.getByRole("button", { name: "Active AI Model" });
-    await user.click(activeTrigger);
-    expect(activeTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText(/Fallback ladder:/)).not.toBeVisible();
-
-    const overrideTrigger = screen.getByRole("button", { name: "Model override" });
-    overrideTrigger.focus();
-    await user.keyboard("{Enter}");
-    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Save Override" })).toBeNull();
-
-    const ladderTrigger = screen.getByRole("button", { name: "Fallback ladder" });
-    ladderTrigger.focus();
-    await user.keyboard(" ");
-    expect(ladderTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("list", { name: "Fallback routes" })).toBeNull();
-
-    const modelsContent = document.getElementById(modelsTrigger.getAttribute("aria-controls")!)!;
-    await user.click(modelsTrigger);
-    expect(modelsTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(modelsContent).toHaveAttribute("hidden");
-    expect(modelsContent).not.toBeVisible();
-    expect(screen.queryByRole("tablist", { name: "Provider" })).toBeNull();
-
-    const providersContent = document.getElementById(providersTrigger.getAttribute("aria-controls")!)!;
-    await user.click(providersTrigger);
-    expect(providersTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(providersContent).toHaveAttribute("hidden");
-    expect(providersContent).not.toBeVisible();
-
+    // By pointer and by keyboard
+    for (const [index, press] of ["click", "{Enter}", " "].entries()) {
+      const trigger = triggers[index]!;
+      const content = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+      if (press === "click") await user.click(trigger);
+      else {
+        trigger.focus();
+        await user.keyboard(press);
+      }
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(content).toHaveAttribute("hidden");
+      expect(content).not.toBeVisible();
+    }
     expect(await axe(container)).toHaveNoViolations();
 
-    // Expand Active AI Model again
-    await user.click(activeTrigger);
-    expect(activeTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/Fallback ladder:/)).toBeVisible();
+    await user.click(triggers[0]!);
+    expect(screen.getByText("anthropic / claude-x")).toBeVisible();
   });
 
-  it("supports per-section defaultOpen, controlled open/onOpenChange, custom title/description/headerActions, and modelManagerProps/fallbackLadderProps on AiSettingsPanel", async () => {
+  it("supports per-card open state, title, description, header actions and classes on AiSettingsPanel", async () => {
     const user = userEvent.setup();
     const [providersOpen, setProvidersOpen] = createSignal(false);
     const onProvidersToggle = vi.fn((next: boolean) => setProvidersOpen(next));
@@ -234,50 +121,35 @@ describe("Collapsible settings cards across all 7 cards", () => {
 
     render(() => (
       <AiSettingsPanel
-        snapshot={fullSnapshot}
-        modelsClient={makeModelsClient()}
+        controller={loaded().settings}
         collapsible
-        defaultOpen={{ activeModel: true, modelOverride: false, fallbackLadder: false }}
-        modelManagerProps={{ searchable: false, showRefreshButton: false }}
-        fallbackLadderProps={{ description: "Ordered failover routes." }}
-        cards={{
-          activeModel: {
+        defaultOpen={{ modelManager: false }}
+        capabilityCards={{
+          chat: {
             collapsible: false,
             title: "Current Model",
             description: null,
             headerActions: <button type="button" onClick={onExtraClick}>Inspect</button>,
-            class: "custom-active-card",
-            contentClass: "custom-active-content",
+            class: "custom-chat-card",
+            contentClass: "custom-chat-content",
           },
-          providers: {
-            open: providersOpen(),
-            onOpenChange: onProvidersToggle,
-          },
+        }}
+        cards={{
+          modelManager: { description: "Models people may pick." },
+          providers: { open: providersOpen(), onOpenChange: onProvidersToggle },
         }}
       />
     ));
 
-    // activeModel overrode collapsible: false, title, description=null, headerActions, classes
     expect(screen.getByRole("heading", { name: "Current Model" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Current Model" })).toBeNull();
-    expect(screen.queryByText(/Effective provider and model/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Inspect" }));
     expect(onExtraClick).toHaveBeenCalledOnce();
-    expect(document.querySelector(".custom-active-card")).not.toBeNull();
-    expect(document.querySelector(".custom-active-content")).not.toBeNull();
+    expect(document.querySelector(".custom-chat-card .custom-chat-content")).not.toBeNull();
 
-    // modelOverride and fallbackLadder start closed via defaultOpen map
-    expect(screen.getByRole("button", { name: "Model override" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("button", { name: "Fallback ladder" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("Ordered failover routes.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Models people may pick.")).toBeInTheDocument();
 
-    // modelManagerProps forwarded searchable=false and showRefreshButton=false
-    expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute("aria-expanded", "true");
-    const modelsContentId = screen.getByRole("button", { name: "Models" }).getAttribute("aria-controls")!;
-    expect(document.getElementById(modelsContentId)!.querySelector("input")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
-
-    // providers is controlled via cards.providers.open + onOpenChange
     const providersTrigger = screen.getByRole("button", { name: "Providers" });
     expect(providersTrigger).toHaveAttribute("aria-expanded", "false");
     await user.click(providersTrigger);
@@ -295,8 +167,10 @@ describe("Collapsible settings cards across all 7 cards", () => {
     const { container: defaultContainer, unmount } = render(() => (
       <ChatSettingsPanel
         persist={false}
-        voiceSettings={voiceSettings}
-        voiceCardProps={{ defaultMode: "provider", persistMode: false, modelStore: createMemoryModelStore() }}
+        voiceCardProps={{
+          settings: loaded(voiceSnapshot).settings,
+          defaultMode: "provider", persistMode: false, modelStore: createMemoryModelStore(),
+        }}
       />
     ));
     expect(defaultContainer.querySelectorAll('[data-slot="settings-card-trigger"]')).toHaveLength(0);
@@ -307,10 +181,10 @@ describe("Collapsible settings cards across all 7 cards", () => {
       <main>
         <ChatSettingsPanel
           persist={false}
-          voiceSettings={voiceSettings}
           collapsible
           defaultOpen={{ chat: true, voice: true }}
           voiceCardProps={{
+            settings: loaded(voiceSnapshot).settings,
             defaultMode: "provider",
             persistMode: false,
             showModeBadge: true,
@@ -362,9 +236,9 @@ describe("Collapsible settings cards across all 7 cards", () => {
     const { container } = render(() => (
       <main>
         <FallbackLadderEditor
+          capability="chat"
           state={ladderState}
           providers={defaultsSnapshot.providers}
-          activeOverride={null}
           collapsible
           open={ladderOpen()}
           onOpenChange={setLadderOpen}
@@ -372,7 +246,7 @@ describe("Collapsible settings cards across all 7 cards", () => {
         />
         <ModelManager
           providers={defaultsSnapshot.providers}
-          catalog={defaultsSnapshot.catalog}
+          catalog={chatState.catalog}
           modelSettings={modelSettings}
           models={makeModelsController()}
           collapsible
@@ -381,7 +255,7 @@ describe("Collapsible settings cards across all 7 cards", () => {
         <VoiceSettingsCard
           defaultMode="provider"
           persistMode={false}
-          voiceSettings={voiceSettings}
+          settings={loaded(voiceSnapshot).settings}
           collapsible
           defaultOpen={false}
           title="Dictation"
@@ -408,75 +282,36 @@ describe("Collapsible settings cards across all 7 cards", () => {
 
     await user.click(voiceTrigger);
     expect(voiceTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("radiogroup", { name: "Transcription model" })).toBeVisible();
+    expect(screen.getByRole("radiogroup", { name: "Transcription models" })).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("preserves unsaved ModelPicker draft/search and AddLadderStep form across collapse and re-expand", async () => {
+  it("keeps an unsaved pick, the search and the add-step form across collapse and re-expand", async () => {
     const user = userEvent.setup();
-    const onSaveOverride = vi.fn();
-    const ladderClient: AiLadderClient = {
-      save: vi.fn(async () => fullSnapshot),
-      models: vi.fn(async (provider): Promise<AiProviderModels> => ({
-        provider,
-        issues: [],
-        checkedAt: "2026-12-23T10:00:00.000Z",
-        models: [
-          { provider, model: `${provider}-alt`, label: `${provider} Alt`, capabilities: [], source: "live" },
-        ],
-      })),
-      refreshModels: vi.fn(async (provider): Promise<AiProviderModels> => ({
-        provider,
-        issues: [],
-        checkedAt: "2026-12-23T10:00:00.000Z",
-        models: [
-          { provider, model: `${provider}-alt`, label: `${provider} Alt`, capabilities: [], source: "live" },
-        ],
-      })),
-    };
-
+    const { client, settings } = loaded();
     render(() => (
       <AiSettingsPanel
-        snapshot={fullSnapshot}
-        ladderClient={ladderClient}
-        onSaveOverride={onSaveOverride}
-        collapsible
+        controller={settings} collapsible sections={{ modelManager: false }}
+        capabilityCards={{ chat: { ladderDefaultOpen: true } }}
       />
     ));
 
-    // Type a search filter and pick an unsaved model override in ModelPicker
-    const pickerSearch = screen.getByRole("textbox", { name: "Search models" });
-    await user.type(pickerSearch, "gpt-mini");
-    await user.click(screen.getByText("gpt-mini"));
-    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
-
-    // Collapse and re-expand Model Override card
-    const overrideTrigger = screen.getByRole("button", { name: "Model override" });
-    await user.click(overrideTrigger);
-    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(pickerSearch).not.toBeVisible();
-
-    await user.click(overrideTrigger);
-    expect(overrideTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("textbox", { name: "Search models" })).toHaveValue("gpt-mini");
-    const saveBtn = screen.getByRole("button", { name: "Save Override" });
-    expect(saveBtn).toBeEnabled();
-    await user.click(saveBtn);
-    expect(onSaveOverride).toHaveBeenCalledWith({ provider: "openai", model: "gpt-mini" });
-
-    // Open AddLadderStep form inside FallbackLadderEditor, then collapse and re-expand
+    await user.type(screen.getByRole("textbox", { name: "Search chat models" }), "gpt-mini");
+    await user.click(screen.getByRole("radio", { name: /GPT Mini/ }));
     await user.click(screen.getByRole("button", { name: "Add fallback step" }));
     const addGroup = screen.getByRole("group", { name: "Add fallback step" });
     expect(addGroup).toBeVisible();
 
-    const ladderTrigger = screen.getByRole("button", { name: "Fallback ladder" });
-    await user.click(ladderTrigger);
-    expect(ladderTrigger).toHaveAttribute("aria-expanded", "false");
+    const trigger = screen.getByRole("button", { name: "Chat model" });
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(addGroup).not.toBeVisible();
 
-    await user.click(ladderTrigger);
-    expect(ladderTrigger).toHaveAttribute("aria-expanded", "true");
+    await user.click(trigger);
     expect(screen.getByRole("group", { name: "Add fallback step" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Search chat models" })).toHaveValue("gpt-mini");
+    await user.click(screen.getByRole("button", { name: "Save chat model" }));
+    await waitFor(() => expect(client.saveLadder.mock.calls[0]?.[0].routes?.[0]).toEqual({ provider: "openai", model: "gpt-mini" }));
   });
 
   it("mounts JSX title, description, and headerActions slots exactly once and omits empty action wrappers for falsy values", async () => {
@@ -497,23 +332,20 @@ describe("Collapsible settings cards across all 7 cards", () => {
     const VoiceDesc = () => { counts.voiceDesc += 1; return <span>Counted Voice Desc</span>; };
     const VoiceAction = () => { counts.voiceAction += 1; return <button type="button">Counted Voice Action</button>; };
 
-    const activeCardConfig = {
+    const chatCardConfig = {
       title: <AiTitle />,
       description: <AiDesc />,
       headerActions: <AiAction />,
     };
     const [providersOpen, setProvidersOpen] = createSignal(true);
-    const aiCards = () => ({
-      activeModel: activeCardConfig,
-      modelOverride: { headerActions: false as const },
-      providers: { open: providersOpen(), onOpenChange: setProvidersOpen },
-    });
 
     const { container: aiContainer, unmount } = render(() => (
       <AiSettingsPanel
-        snapshot={fullSnapshot}
+        controller={loaded().settings}
         collapsible
-        cards={aiCards()}
+        sections={{ modelManager: false }}
+        capabilityCards={{ chat: chatCardConfig }}
+        cards={{ providers: { open: providersOpen(), onOpenChange: setProvidersOpen } }}
       />
     ));
 
@@ -521,25 +353,23 @@ describe("Collapsible settings cards across all 7 cards", () => {
     expect(counts.aiDesc).toBe(1);
     expect(counts.aiAction).toBe(1);
 
-    // Toggling sibling providers card must not remount activeModel's JSX slots
+    // Toggling sibling providers card must not remount the JSX slots of the chat card
     await user.click(screen.getByRole("button", { name: "Providers" }));
     expect(counts.aiTitle).toBe(1);
     expect(counts.aiDesc).toBe(1);
     expect(counts.aiAction).toBe(1);
 
-    // Model Override card with headerActions={false} and no built-in actions must not render an empty actions wrapper
-    const overrideHeader = screen.getByRole("button", { name: "Model override" }).closest("div")!.parentElement!;
-    expect(overrideHeader.querySelector('[data-slot="settings-card-actions"]')).toBeNull();
-    expect(aiContainer.querySelectorAll('[data-slot="settings-card-actions"]').length).toBe(1);
+    // Chat card action and the refresh button of the Providers card
+    expect(aiContainer.querySelectorAll('[data-slot="settings-card-actions"]')).toHaveLength(2);
     unmount();
 
     // ChatSettingsPanel + voiceCardProps single-mount check and falsy headerActions omission
     const { container: chatContainer } = render(() => (
       <ChatSettingsPanel
         persist={false}
-        voiceSettings={voiceSettings}
         collapsible
         voiceCardProps={{
+          settings: loaded(voiceSnapshot).settings,
           defaultMode: "provider",
           persistMode: false,
           description: <VoiceDesc />,
@@ -575,7 +405,7 @@ describe("Collapsible settings cards across all 7 cards", () => {
       <main>
         <ModelManager
           providers={defaultsSnapshot.providers}
-          catalog={defaultsSnapshot.catalog}
+          catalog={chatState.catalog}
           modelSettings={modelSettings}
           models={makeModelsController()}
           collapsible
@@ -584,7 +414,7 @@ describe("Collapsible settings cards across all 7 cards", () => {
         <VoiceSettingsCard
           defaultMode="provider"
           persistMode={false}
-          voiceSettings={voiceSettings}
+          settings={loaded(voiceSnapshot).settings}
           collapsible
           open={voiceOpen()}
           onOpenChange={onIgnoredOpenChange}
@@ -688,44 +518,39 @@ describe("Collapsible settings cards across all 7 cards", () => {
   it("preserves unsaved card state after a controlled open prop transitions from false to undefined", async () => {
     const user = userEvent.setup();
     const [lockedClosed, setLockedClosed] = createSignal(true);
-    const onSaveOverride = vi.fn();
+    const { client, settings } = loaded();
 
     render(() => (
       <AiSettingsPanel
-        snapshot={fullSnapshot}
-        onSaveOverride={onSaveOverride}
-        cards={{
-          modelOverride: {
-            collapsible: true,
-            open: lockedClosed() ? false : undefined,
-          },
-        }}
+        controller={settings}
+        sections={{ modelManager: false }}
+        capabilityCards={{ chat: { collapsible: true, open: lockedClosed() ? false : undefined } }}
       />
     ));
 
-    const overrideTrigger = screen.getByRole("button", { name: "Model override" });
-    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("textbox", { name: "Search models" })).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Chat model" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Search chat models" })).toBeNull();
 
     // Release controlled open (false -> undefined): card opens via defaultOpen=true
     setLockedClosed(false);
-    await waitFor(() => expect(overrideTrigger).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "true"));
 
-    const pickerSearch = screen.getByRole("textbox", { name: "Search models" });
+    const pickerSearch = screen.getByRole("textbox", { name: "Search chat models" });
     await user.type(pickerSearch, "gpt-mini");
-    await user.click(screen.getByText("gpt-mini"));
-    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+    await user.click(screen.getByRole("radio", { name: /GPT Mini/ }));
+    expect(screen.getByRole("button", { name: "Save chat model" })).toBeEnabled();
 
     // Collapse and re-expand: hasOpened must have latched so unsaved state survives
-    await user.click(overrideTrigger);
-    expect(overrideTrigger).toHaveAttribute("aria-expanded", "false");
-    await user.click(overrideTrigger);
-    expect(overrideTrigger).toHaveAttribute("aria-expanded", "true");
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-    expect(screen.getByRole("textbox", { name: "Search models" })).toHaveValue("gpt-mini");
-    const saveBtn = screen.getByRole("button", { name: "Save Override" });
+    expect(screen.getByRole("textbox", { name: "Search chat models" })).toHaveValue("gpt-mini");
+    const saveBtn = screen.getByRole("button", { name: "Save chat model" });
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
-    expect(onSaveOverride).toHaveBeenCalledWith({ provider: "openai", model: "gpt-mini" });
+    await waitFor(() => expect(client.saveLadder.mock.calls[0]?.[0].routes?.[0]).toEqual({ provider: "openai", model: "gpt-mini" }));
   });
 });

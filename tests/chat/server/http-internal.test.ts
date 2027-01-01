@@ -10,6 +10,7 @@ import {
 } from "../../../src/chat/server/http-internal.js";
 import {
   createAiSettingsHandler,
+  createAiSettingsService,
   createChatEngine,
   createChatHandler,
   createChatSessionsHandler,
@@ -82,12 +83,8 @@ describe("a stalled request stream cannot delay an early rejection", () => {
   });
 
   it("answers 413 in the AI Settings handler", async () => {
-    const handler = createAiSettingsHandler({
-      router: fakeRouter,
-      getOverride: () => null,
-      setOverride: () => {},
-    });
-    const { req, cancel } = stalledRequest("PUT", json, 20_000);
+    const handler = createAiSettingsHandler({ service: createAiSettingsService({ router: fakeRouter }) });
+    const { req, cancel } = stalledRequest("PUT", json, 20_000, "http://local/api/ai/settings/ladders");
     expect((await handler(req)).status).toBe(413);
     expect(cancel).toHaveBeenCalledTimes(1);
   });

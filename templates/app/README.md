@@ -56,7 +56,7 @@ In dev, `.env` is read when Vite starts and again when it restarts after you edi
 
 - **Add `authorize`** in `server/app.ts`. The Pelen Server is open by default: every caller may chat, upload attachments, and change AI settings. That is only safe because `start` binds `127.0.0.1`. Return a string principal (or `null` for a 401); object principals also need a session store keyed by a string (`memorySessionStore({ principal })` from `@pelen/kit/chat/server`) and `attachments.principal` mapped to the same user ID.
 - **DNS rebinding:** in dev, Vite's Host header check rejects rebinding requests. `start` has no such check, so do not rely on the loopback bind alone once real keys are set; add `authorize` (and a reverse proxy that pins `Host`) before exposing it.
-- The default in-memory stores (`memoryAttachmentStore()`, `aiSettingsFeature({ ladder: true })`, and the default session store) are process-wide and reset on restart. Swap in persistent stores (`fileAttachmentStore()` from `@pelen/kit/chat/fs`, a database-backed `ChatSessionStore`, and `ladder: { store }`) for multi-user or durable deployments.
+- The default in-memory stores (`memoryAttachmentStore()`, `aiSettingsFeature()`, and the default session store) are process-wide and reset on restart. Swap in persistent stores (`fileAttachmentStore()` from `@pelen/kit/chat/fs`, a database-backed `ChatSessionStore`, and an `AiSettingsStore` in `aiSettingsFeature({ store })`) for multi-user or durable deployments.
 - Set `HOST`/`PORT` for your platform, and set provider keys in the platform's secret store, not in the build.
 
 ## Add more pelen features

@@ -1,16 +1,10 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AiProviderStatus,
-  AiSettingsSnapshot,
-  AiVoiceSettingsClient,
-  AiVoiceSettingsSnapshot,
-} from "../../../src/chat/index.js";
+import type { AiCapabilityModel, AiSettingsClient, AiSettingsSnapshot } from "../../../src/chat/index.js";
 import { AiSettingsPanel } from "../../../src/ui/ai/ai-settings-panel.js";
-import { createAiSettings } from "../../../src/ui/ai/create-ai-settings.js";
+import { createAiSettings, type AiSettingsController } from "../../../src/ui/ai/create-ai-settings.js";
 import { PelenApiProvider } from "../../../src/ui/api/pelen-api.js";
 import { ChatSettingsPanel } from "../../../src/ui/chat/chat-settings-panel.js";
 import { PelenUiProvider } from "../../../src/ui/i18n/index.js";
@@ -25,8 +19,7 @@ import {
 } from "../../../src/ui/voice/local-models.js";
 import type { LocalModelStore, LocalVoiceModel } from "../../../src/ui/voice/types.js";
 import { VoiceSettingsCard } from "../../../src/ui/voice/voice-settings-card.js";
-import { defaultsSnapshot } from "../fixtures/ai-settings.js";
-import { runInRoot } from "../helpers/voice-fakes.js";
+import { fakeSettingsClient, voiceSnapshot, withCapability } from "../fixtures/ai-settings.js";
 
 function webGpuRuntime(statusMessage = "WebGPU ready.", adapterDescription?: string) {
   return async () => ({
@@ -59,61 +52,16 @@ function modelCard(label: string): HTMLElement {
   return screen.getByText(label).closest("[data-local-model-id]") as HTMLElement;
 }
 
-const sampleVoiceSettings: AiVoiceSettingsSnapshot = {
-  source: "defaults",
-  editable: true,
-  effective: { provider: "openai", model: "gpt-4o-mini-transcribe" },
-  effectiveStatus: { state: "ready" },
-  override: null,
-  providers: [
-    {
-      id: "openai",
-      kind: "openai",
-      configured: true,
-      state: "ready",
-      defaultModel: "gpt-4o-mini-transcribe",
-    },
-    {
-      id: "gemini",
-      kind: "gemini",
-      configured: false,
-      state: "unconfigured",
-      defaultModel: "gemini-2.5-flash",
-    },
-  ],
-  catalog: [
-    {
-      provider: "openai",
-      model: "gpt-4o-mini-transcribe",
-      label: "GPT-4o mini Transcribe",
-      description: "Fast, low-cost speech-to-text.",
-      default: true,
-    },
-    {
-      provider: "openai",
-      model: "gpt-4o-transcribe",
-      label: "GPT-4o Transcribe",
-      description: "High-accuracy speech-to-text.",
-    },
-    {
-      provider: "gemini",
-      model: "gemini-2.5-flash",
-      label: "Gemini 2.5 Flash",
-      description: "Fast multimodal audio transcription.",
-      default: true,
-    },
-  ],
-  routes: [
-    { provider: "openai", model: "gpt-4o-mini-transcribe" },
-    { provider: "gemini", model: "gemini-2.5-flash" },
-  ],
-};
-
-const allProvidersWithAnthropic: AiProviderStatus[] = [
-  { id: "anthropic", label: "Anthropic", state: "ready", ladderIndex: 0 },
-  { id: "openai", label: "OpenAI", state: "ready", ladderIndex: 1 },
-  { id: "gemini", label: "Google Gemini", state: "unconfigured", ladderIndex: 2 },
-];
+/** Loaded settings of a server that answers with `snapshot`. */
+function loaded(
+  snapshot: AiSettingsSnapshot = voiceSnapshot,
+  overrides: Partial<AiSettingsClient> = {},
+): AiSettingsController & { spies: ReturnType<typeof fakeSettingsClient> } {
+  const spies = fakeSettingsClient(snapshot, overrides);
+  const settings = createAiSettings({ client: spies });
+  settings.applySnapshot(snapshot);
+  return Object.assign(settings, { spies });
+}
 
 function makeChromeSodaEnv(): BrowserSpeechEnv {
   class FakeSpeechRecognition {
@@ -232,70 +180,49 @@ describe("VoiceSettingsCard", () => {
     expect(await screen.findByText("Denied")).toBeInTheDocument();
   });
 
-  it("renders Option 2 (Provider API) with configured badges, Anthropic unsupported badge, and save/reset override", async () => {
+  it("renders Option 2 (Provider API) with availability badges, unsupported providers, and save/reset", async () => {
     const user = userEvent.setup();
-    const [voiceSettings, setVoiceSettings] = createSignal(sampleVoiceSettings);
-    const voiceClient: AiVoiceSettingsClient = {
-      save: vi.fn(async (override) => {
-        const next: AiVoiceSettingsSnapshot = {
-          ...voiceSettings(),
-          source: "override",
-          override,
-          effective: override,
-        };
-        setVoiceSettings(next);
-        return { ...defaultsSnapshot, voiceSettings: next };
-      }),
-      reset: vi.fn(async () => {
-        setVoiceSettings(sampleVoiceSettings);
-        return { ...defaultsSnapshot, voiceSettings: sampleVoiceSettings };
-      }),
-    };
-
+    const settings = loaded();
     const { container } = render(() => (
       <main>
         <VoiceSettingsCard
           defaultMode="provider"
           persistMode={false}
-          voiceSettings={voiceSettings()}
-          allProviders={allProvidersWithAnthropic}
-          voiceClient={voiceClient}
+          settings={settings}
+          ladderDefaultOpen
           modelStore={createMemoryModelStore()}
           detectLocalRuntime={wasmRuntime()}
         />
       </main>
     ));
 
-    expect(screen.getByRole("tab", { name: /Provider API \(Server\)/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByRole("tab", { name: /Provider API \(Server\)/i })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Deployment Defaults")).toBeInTheDocument();
-    expect(screen.getByText("Configured")).toBeInTheDocument();
-    expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("No STT API")).toBeInTheDocument();
-    expect(screen.getByText("Anthropic")).toBeInTheDocument();
+    const providers = within(screen.getByRole("list", { name: "Transcription provider status" }));
+    expect(providers.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/OpenAI.*Configured/),
+      expect.stringMatching(/Google Gemini.*Not configured/),
+      expect.stringMatching(/Anthropic.*No STT API/),
+      expect.stringMatching(/OpenCode Go.*No STT API/),
+    ]);
 
-    // Select a different STT model and save override
-    const radio = screen.getByRole("radio", { name: /GPT-4o Transcribe/i });
-    await user.click(radio);
-    const saveBtn = screen.getByRole("button", { name: /Save Voice Override/i });
-    expect(saveBtn).toBeEnabled();
-    await user.click(saveBtn);
-
-    expect(voiceClient.save).toHaveBeenCalledWith(
-      { provider: "openai", model: "gpt-4o-transcribe" },
+    await user.click(screen.getByRole("radio", { name: /GPT-4o Transcribe/i }));
+    await user.click(screen.getByRole("button", { name: "Save transcription model" }));
+    expect(settings.spies.saveLadder).toHaveBeenCalledWith(
+      {
+        capability: "transcription",
+        expectedRevision: "t1",
+        routes: [
+          { provider: "openai", model: "gpt-4o-transcribe" },
+          { provider: "gemini", model: "gemini-2.5-flash" },
+        ],
+      },
       expect.any(AbortSignal),
     );
-    expect(await screen.findByText("Voice Override")).toBeInTheDocument();
+    expect(await screen.findByText("Saved ladder")).toBeInTheDocument();
 
-    // Reset override back to defaults
-    const resetBtn = screen.getByRole("button", { name: /Reset Voice Override/i });
-    expect(resetBtn).toBeEnabled();
-    await user.click(resetBtn);
-    expect(voiceClient.reset).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Reset transcription ladder to defaults" }));
     expect(await screen.findByText("Deployment Defaults")).toBeInTheDocument();
-
     expect(await axe(container)).toHaveNoViolations();
   });
 
@@ -387,78 +314,35 @@ describe("VoiceSettingsCard", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("integrates into ChatSettingsPanel with PelenApiProvider auto-fetch and is no longer embedded in AiSettingsPanel", async () => {
-    const user = userEvent.setup();
-    let currentSnapshot: AiSettingsSnapshot = {
-      ...defaultsSnapshot,
-      voiceSettings: sampleVoiceSettings,
-    };
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/voice" && method === "PUT") {
-        const body = JSON.parse(String(init?.body)) as { provider: string; model: string };
-        currentSnapshot = {
-          ...currentSnapshot,
-          voiceSettings: {
-            ...sampleVoiceSettings,
-            source: "override",
-            override: body,
-            effective: body,
-          },
-        };
-      } else if (url === "/api/ai/settings/voice" && method === "DELETE") {
-        currentSnapshot = {
-          ...currentSnapshot,
-          voiceSettings: sampleVoiceSettings,
-        };
-      }
-      return Response.json(currentSnapshot);
-    });
-
+  it("loads its settings through PelenApiProvider inside ChatSettingsPanel and is not part of AiSettingsPanel", async () => {
+    const fetchMock = vi.fn(async () => Response.json(voiceSnapshot));
     const { unmount } = render(() => (
       <PelenApiProvider apiBase="/api">
         <ChatSettingsPanel
           persist={false}
           fetch={fetchMock}
-          voiceCardProps={{
-            defaultMode: "provider",
-            persistMode: false,
-            modelStore: createMemoryModelStore(),
-            detectLocalRuntime: wasmRuntime(),
-          }}
+          voiceCardProps={{ defaultMode: "provider", persistMode: false, modelStore: createMemoryModelStore() }}
         />
       </PelenApiProvider>
     ));
-
-    expect(await screen.findByText("Voice & Speech-to-Text")).toBeInTheDocument();
-    await user.click(await screen.findByRole("radio", { name: /GPT-4o Transcribe/i }));
-    await user.click(screen.getByRole("button", { name: /Save Voice Override/i }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/ai/settings/voice",
-        expect.objectContaining({ method: "PUT" }),
-      );
-    });
-    expect(await screen.findByText("Voice Override")).toBeInTheDocument();
+    expect(screen.getByText("Voice & Speech-to-Text")).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /GPT-4o Transcribe/i })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/ai/settings", expect.objectContaining({ method: "GET" }));
     unmount();
 
-    // sections.stt = false hides the STT toggle and embedded VoiceSettingsCard
-    const { unmount: unmountHidden } = render(() => (
-      <ChatSettingsPanel
-        persist={false}
-        voiceSettings={sampleVoiceSettings}
-        sections={{ stt: false }}
-      />
-    ));
+    // sections.stt = false hides the STT toggle and the embedded card.
+    const hidden = render(() => <ChatSettingsPanel persist={false} sections={{ stt: false }} />);
     expect(screen.queryByText("Voice & Speech-to-Text")).toBeNull();
-    unmountHidden();
+    hidden.unmount();
 
-    // AiSettingsPanel no longer embeds VoiceSettingsCard even when voiceSettings is on the snapshot
-    render(() => <AiSettingsPanel snapshot={currentSnapshot} />);
+    render(() => <AiSettingsPanel controller={loaded()} />);
+    expect(screen.getByRole("heading", { name: "Transcription model" })).toBeInTheDocument();
     expect(screen.queryByText("Voice & Speech-to-Text")).toBeNull();
+  });
+
+  it("says that server transcription is unavailable without a target", () => {
+    render(() => <VoiceSettingsCard defaultMode="provider" persistMode={false} />);
+    expect(screen.getByText("Server transcription unavailable")).toBeInTheDocument();
   });
 
   it("localizes cleanly in German via PelenUiProvider and syncs with a shared VoiceController", async () => {
@@ -499,134 +383,33 @@ describe("VoiceSettingsCard", () => {
     expect(LOCAL_VOICE_MODELS[0]?.recommended).toBe(true);
   });
 
-  it("handles read-only server voice settings, sanitized save errors, and WASM fallback runtime", async () => {
+  it("hides raw save errors, shows the WASM fallback runtime, and is read-only without a ladder", async () => {
     const user = userEvent.setup();
-    const failingClient: AiVoiceSettingsClient = {
-      save: vi.fn().mockRejectedValue(new Error("SECRET_INTERNAL_STACK")),
-      reset: vi.fn().mockRejectedValue(new Error("SECRET_INTERNAL_STACK")),
-    };
-
     const { unmount } = render(() => (
       <VoiceSettingsCard
         defaultMode="provider"
         persistMode={false}
-        voiceSettings={sampleVoiceSettings}
-        voiceClient={failingClient}
+        settings={loaded(voiceSnapshot, { saveLadder: async () => { throw new Error("SECRET_INTERNAL_STACK"); } })}
         modelStore={createMemoryModelStore()}
         detectLocalRuntime={wasmRuntime("WebGPU is not supported in this browser; using WASM CPU fallback (slower).")}
       />
     ));
 
     await user.click(screen.getByRole("radio", { name: /GPT-4o Transcribe/i }));
-    await user.click(screen.getByRole("button", { name: /Save Voice Override/i }));
+    await user.click(screen.getByRole("button", { name: "Save transcription model" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Could not update voice settings.");
+    expect(alert).toHaveTextContent("Could not update AI settings.");
     expect(alert).not.toHaveTextContent("SECRET_INTERNAL_STACK");
 
-    // Switch to Local tab and verify WASM fallback badge
     await user.click(screen.getByRole("tab", { name: /Local in Browser \(WebGPU\)/i }));
     expect(await screen.findByText("WASM CPU fallback")).toBeInTheDocument();
     unmount();
 
-    // Read-only server voice settings hide save/reset buttons
-    render(() => (
-      <VoiceSettingsCard
-        defaultMode="provider"
-        persistMode={false}
-        voiceSettings={{ ...sampleVoiceSettings, editable: false }}
-        modelStore={createMemoryModelStore()}
-        detectLocalRuntime={async () => ({
-          webgpuSupported: false,
-          webgpuAdapterAvailable: false,
-          wasmSupported: false,
-          executionProvider: "none",
-          statusMessage: "No local runtime.",
-        })}
-      />
-    ));
-    expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
-  });
-
-  it("does not revert newer model overrides when an overlapping voice mutation finishes later (F1)", async () => {
-    let resolveVoiceSave!: (res: Response) => void;
-    let getCount = 0;
-    const modelOverrideSnap: AiSettingsSnapshot = {
-      ...defaultsSnapshot,
-      source: "override",
-      override: { provider: "openai", model: "gpt-5.4-mini" },
-      effective: { provider: "openai", model: "gpt-5.4-mini" },
-      voiceSettings: sampleVoiceSettings,
-    };
-    const staleVoiceSnap: AiSettingsSnapshot = {
-      ...defaultsSnapshot,
-      voiceSettings: {
-        ...sampleVoiceSettings,
-        source: "override",
-        override: { provider: "openai", model: "gpt-4o-transcribe" },
-        effective: { provider: "openai", model: "gpt-4o-transcribe" },
-      },
-    };
-    const mergedSnap: AiSettingsSnapshot = {
-      ...modelOverrideSnap,
-      voiceSettings: staleVoiceSnap.voiceSettings,
-    };
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/ai/settings/voice" && method === "PUT") {
-        return await new Promise<Response>((resolve) => {
-          resolveVoiceSave = resolve;
-        });
-      }
-      if (url === "/api/ai/settings" && method === "PUT") {
-        return Response.json(modelOverrideSnap);
-      }
-      getCount += 1;
-      return Response.json(getCount === 1 ? { ...defaultsSnapshot, voiceSettings: sampleVoiceSettings } : mergedSnap);
-    });
-
-    await runInRoot(async () => {
-      const ctrl = createAiSettings({ apiBase: "/api", fetch: fetchMock });
-      await ctrl.refresh();
-
-      const voicePromise = ctrl.voice!.save({
-        provider: "openai",
-        model: "gpt-4o-transcribe",
-      });
-      await ctrl.save({ provider: "openai", model: "gpt-5.4-mini" });
-      expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
-
-      resolveVoiceSave(Response.json(staleVoiceSnap));
-      const returned = await voicePromise;
-      // Panel forwards returned snapshot to applySnapshot; must NOT revert newer model override.
-      ctrl.applySnapshot(returned);
-      expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
-
-      await waitFor(() => {
-        expect(ctrl.snapshot()?.override?.model).toBe("gpt-5.4-mini");
-        expect(ctrl.snapshot()?.voiceSettings?.override?.model).toBe("gpt-4o-transcribe");
-      });
-    });
-  });
-
-  it("suppresses PelenApiProvider fallback in ChatSettingsPanel controlled voiceSettings mode (F2)", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-
-    render(() => (
-      <PelenApiProvider apiBase="/api">
-        <ChatSettingsPanel
-          persist={false}
-          voiceSettings={sampleVoiceSettings}
-          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
-        />
-      </PelenApiProvider>
-    ));
-
-    expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Save Voice Override/i })).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    const readOnly = withCapability(voiceSnapshot, "transcription", { editable: false, ladder: undefined });
+    render(() => <VoiceSettingsCard defaultMode="provider" persistMode={false} settings={loaded(readOnly)} />);
+    expect(screen.getByText("The transcription model is read-only here.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save transcription model" })).toBeNull();
+    expect(screen.getByRole("radio", { name: /GPT-4o Transcribe/i })).toBeDisabled();
   });
 
   it("preserves restarted download progress when a canceled download rejects later and surfaces partial cache delete (F3, F4)", async () => {
@@ -685,7 +468,7 @@ describe("VoiceSettingsCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("handles rejecting modelStore checks safely without unhandled rejections (F6) and gates save/reset individually (F7)", async () => {
+  it("handles rejecting modelStore checks safely without unhandled rejections (F6)", async () => {
     const brokenStore: LocalModelStore = {
       kind: "memory",
       async get() {
@@ -705,7 +488,7 @@ describe("VoiceSettingsCard", () => {
       async clear() {},
     };
 
-    const { unmount } = render(() => (
+    render(() => (
       <VoiceSettingsCard
         defaultMode="local"
         persistMode={false}
@@ -715,36 +498,6 @@ describe("VoiceSettingsCard", () => {
     ));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("IndexedDB blocked");
-    unmount();
-
-    // F7: editable: true with only onSaveVoiceOverride -> Reset stays disabled even when source === "override"
-    const overrideVoice: AiVoiceSettingsSnapshot = {
-      ...sampleVoiceSettings,
-      source: "override",
-      override: { provider: "openai", model: "gpt-4o-transcribe" },
-      effective: { provider: "openai", model: "gpt-4o-transcribe" },
-    };
-    const { unmount: unmount2 } = render(() => (
-      <VoiceSettingsCard
-        defaultMode="provider"
-        persistMode={false}
-        voiceSettings={overrideVoice}
-        onSaveVoiceOverride={vi.fn()}
-      />
-    ));
-    expect(screen.getByRole("button", { name: /Reset Voice Override/i })).toBeDisabled();
-    unmount2();
-
-    // F7: editable: true with no transport at all -> read-only notice & disabled radios
-    render(() => (
-      <VoiceSettingsCard
-        defaultMode="provider"
-        persistMode={false}
-        voiceSettings={sampleVoiceSettings}
-      />
-    ));
-    expect(screen.getByText("Voice overrides are read-only on this server.")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /GPT-4o Transcribe/i })).toBeDisabled();
   });
 
   it("supports custom localModels with a shared VoiceController when clicking Use (F8)", async () => {
@@ -865,14 +618,15 @@ describe("VoiceSettingsCard", () => {
     expect(installedCard.className).toContain("border-primary/60");
   });
 
-  it("groups 30+ Option 2 STT models under provider tabs with search, auto-switch, scrollable radiogroup, keyboard nav, and cross-tab save/reset", async () => {
+  it("groups 30+ Option 2 STT models under provider tabs with search, auto-switch, scrollable radiogroup, keyboard nav, and cross-tab save", async () => {
     const user = userEvent.setup();
-    const largeCatalog = [
+    const largeCatalog: AiCapabilityModel[] = [
       ...Array.from({ length: 12 }, (_, idx) => ({
         provider: "openai",
         model: `openai-stt-${idx + 1}`,
         label: `OpenAI Transcribe ${idx + 1}`,
         description: idx === 0 ? "Fast default OpenAI STT." : `OpenAI variant ${idx + 1}.`,
+        capabilities: [],
         ...(idx === 0 ? { default: true } : {}),
       })),
       ...Array.from({ length: 12 }, (_, idx) => ({
@@ -880,6 +634,7 @@ describe("VoiceSettingsCard", () => {
         model: `gemini-audio-${idx + 1}`,
         label: `Gemini Audio ${idx + 1}`,
         description: idx === 2 ? "Ultra-accurate multilingual speech." : `Gemini variant ${idx + 1}.`,
+        capabilities: [],
         ...(idx === 0 ? { default: true } : {}),
       })),
       ...Array.from({ length: 10 }, (_, idx) => ({
@@ -887,60 +642,42 @@ describe("VoiceSettingsCard", () => {
         model: `groq-whisper-${idx + 1}`,
         label: `Groq Whisper ${idx + 1}`,
         description: `Low-latency Groq model ${idx + 1}.`,
+        capabilities: [],
         ...(idx === 0 ? { default: true } : {}),
       })),
     ];
 
-    const initialLargeVoice: AiVoiceSettingsSnapshot = {
-      source: "defaults",
-      editable: true,
-      effective: { provider: "gemini", model: "gemini-audio-1" },
-      effectiveStatus: { state: "ready" },
-      override: null,
+    const large: AiSettingsSnapshot = {
+      ...withCapability(voiceSnapshot, "transcription", {
+        effective: { provider: "gemini", model: "gemini-audio-1" },
+        providers: [
+          { id: "openai", kind: "openai", state: "ready", defaultModel: "openai-stt-1" },
+          { id: "gemini", kind: "gemini", state: "ready", defaultModel: "gemini-audio-1" },
+          { id: "groq", kind: "openai-compatible", state: "unconfigured", defaultModel: "groq-whisper-1" },
+        ],
+        catalog: largeCatalog,
+        routes: [{ provider: "gemini", model: "gemini-audio-1", state: "ready" }],
+        ladder: {
+          revision: "t1",
+          deployment: [{ provider: "gemini", model: "gemini-audio-1" }],
+          saved: null,
+          invalid: false,
+        },
+      }),
       providers: [
-        { id: "openai", kind: "openai", configured: true, state: "ready", defaultModel: "openai-stt-1" },
-        { id: "gemini", kind: "gemini", configured: true, state: "ready", defaultModel: "gemini-audio-1" },
-        { id: "groq", kind: "openai-compatible", configured: false, state: "unconfigured", defaultModel: "groq-whisper-1" },
-      ],
-      catalog: largeCatalog,
-      routes: [
-        { provider: "gemini", model: "gemini-audio-1" },
-        { provider: "openai", model: "openai-stt-1" },
+        { id: "openai", label: "OpenAI", state: "ready" },
+        { id: "gemini", label: "Google Gemini", state: "ready" },
+        { id: "groq", label: "Groq Cloud", state: "unconfigured" },
       ],
     };
-
-    const providersMeta: AiProviderStatus[] = [
-      { id: "openai", label: "OpenAI", state: "ready", ladderIndex: 0 },
-      { id: "gemini", label: "Google Gemini", state: "ready", ladderIndex: 1 },
-      { id: "groq", label: "Groq Cloud", state: "unconfigured", ladderIndex: 2 },
-    ];
-
-    const [voiceSettings, setVoiceSettings] = createSignal(initialLargeVoice);
-    const voiceClient: AiVoiceSettingsClient = {
-      save: vi.fn(async (override) => {
-        const next: AiVoiceSettingsSnapshot = {
-          ...voiceSettings(),
-          source: "override",
-          override,
-          effective: override,
-        };
-        setVoiceSettings(next);
-        return { ...defaultsSnapshot, voiceSettings: next };
-      }),
-      reset: vi.fn(async () => {
-        setVoiceSettings(initialLargeVoice);
-        return { ...defaultsSnapshot, voiceSettings: initialLargeVoice };
-      }),
-    };
+    const settings = loaded(large);
 
     const { container } = render(() => (
       <main>
         <VoiceSettingsCard
           defaultMode="provider"
           persistMode={false}
-          voiceSettings={voiceSettings()}
-          allProviders={providersMeta}
-          voiceClient={voiceClient}
+          settings={settings}
           modelStore={createMemoryModelStore()}
           detectLocalRuntime={wasmRuntime()}
         />
@@ -948,7 +685,7 @@ describe("VoiceSettingsCard", () => {
     ));
 
     // Defaults to the effective route's provider tab (Google Gemini), showing only its 12 models in a scrollable radiogroup.
-    const providerTabs = screen.getByRole("tablist", { name: "Transcription providers" });
+    const providerTabs = screen.getByRole("tablist", { name: "Transcription model sources" });
     const tabs = within(providerTabs).getAllByRole("tab");
     expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     expect(tabs[0]).toHaveAccessibleName("OpenAI");
@@ -958,7 +695,7 @@ describe("VoiceSettingsCard", () => {
     expect(tabs[2]).toHaveAccessibleName("Groq Cloud");
     expect(tabs[2]!.querySelector("[data-tab-count]")).toHaveTextContent("10");
 
-    const radiogroup = screen.getByRole("radiogroup", { name: "Transcription model" });
+    const radiogroup = screen.getByRole("radiogroup", { name: "Transcription models" });
     expect(radiogroup).toHaveClass("max-h-80", "overflow-y-auto");
     expect(within(radiogroup).getAllByRole("radio")).toHaveLength(12);
     expect(within(radiogroup).getByRole("radio", { name: /gemini-audio-1\b/ })).toHaveAttribute("aria-checked", "true");
@@ -987,7 +724,7 @@ describe("VoiceSettingsCard", () => {
     expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveTextContent("0");
     expect(tabs[0]!.querySelector("[data-tab-count]")).toHaveClass("opacity-50");
     const groqRadio = screen.getByRole("radio", { name: /Groq Whisper 7/ });
-    expect(groqRadio).toHaveAttribute("data-voice-model", "groq\0groq-whisper-7");
+    expect(groqRadio).toHaveAttribute("data-capability-model", "groq\0groq-whisper-7");
 
     // Manual tab click back to a 0-match tab stays there and shows the empty match message.
     await user.click(tabs[0]!);
@@ -1000,19 +737,13 @@ describe("VoiceSettingsCard", () => {
     await user.click(screen.getByRole("radio", { name: /Groq Whisper 5/ }));
     await user.click(tabs[0]!);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    const saveBtn = screen.getByRole("button", { name: /Save Voice Override/i });
+    const saveBtn = screen.getByRole("button", { name: "Save transcription model" });
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
-    expect(voiceClient.save).toHaveBeenCalledWith(
+    await waitFor(() => expect(settings.spies.saveLadder.mock.calls[0]?.[0].routes).toEqual([
       { provider: "groq", model: "groq-whisper-5" },
-      expect.any(AbortSignal),
-    );
-    expect(await screen.findByText("Voice Override")).toBeInTheDocument();
-
-    // Reset works even while viewing a different provider tab.
-    await user.click(screen.getByRole("button", { name: /Reset Voice Override/i }));
-    expect(voiceClient.reset).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText("Deployment Defaults")).toBeInTheDocument();
+    ]));
+    expect(await screen.findByText("Saved ladder")).toBeInTheDocument();
   });
 
   it("supports searchable=false, showModeBadge=false, and German Option 2 search labels", () => {
@@ -1020,7 +751,7 @@ describe("VoiceSettingsCard", () => {
       <VoiceSettingsCard
         defaultMode="provider"
         persistMode={false}
-        voiceSettings={sampleVoiceSettings}
+        settings={loaded()}
         searchable={false}
         showModeBadge={false}
       />
@@ -1028,7 +759,7 @@ describe("VoiceSettingsCard", () => {
 
     expect(screen.queryByLabelText("Search transcription models")).toBeNull();
     expect(screen.queryByText("Provider", { exact: true })).toBeNull();
-    expect(screen.getByRole("radiogroup", { name: "Transcription model" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Transcription models" })).toBeInTheDocument();
     unmount();
 
     render(() => (
@@ -1036,13 +767,13 @@ describe("VoiceSettingsCard", () => {
         <VoiceSettingsCard
           defaultMode="provider"
           persistMode={false}
-          voiceSettings={sampleVoiceSettings}
+          settings={loaded()}
         />
       </PelenUiProvider>
     ));
 
-    expect(screen.getByLabelText("Transkriptionsmodelle suchen")).toBeInTheDocument();
-    expect(screen.getByRole("tablist", { name: "Transkriptionsanbieter" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Transkriptions-Modelle suchen")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Transkriptions-Modellquellen" })).toBeInTheDocument();
   });
 
   it("preserves both search query and auto-switched provider tab across Voice mode switches", async () => {
@@ -1051,8 +782,7 @@ describe("VoiceSettingsCard", () => {
       <VoiceSettingsCard
         defaultMode="provider"
         persistMode={false}
-        voiceSettings={sampleVoiceSettings}
-        allProviders={allProvidersWithAnthropic}
+        settings={loaded()}
         browserEnv={makeChromeSodaEnv()}
         modelStore={createMemoryModelStore()}
         detectLocalRuntime={wasmRuntime()}

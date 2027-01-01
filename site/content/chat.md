@@ -64,7 +64,7 @@ export function Assistant() {
 - **Safety & limits:** Bounded tool loop (`maxToolSteps`, default `8`, ends with `finishReason: "tool_limit"`), body/message caps, per-session turn locking, heartbeats, and abort propagation.
 - **Sanitized errors:** Provider bodies never reach clients (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or `mapError`).
 - **Auth:** Omitting `authorize` allows anonymous requests; returning `null` or `undefined` returns `401` across chat, session, and AI settings handlers.
-- **Routing:** Pass `route: (ctx) => ...` for a Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` for Model and Ladder Overrides.
+- **Routing:** Pass `route: (ctx) => ...` to pin one model, or `resolveLadder: (ctx) => aiSettingsService.routes(ctx, "chat")` to follow the ladder saved in AI settings.
 - **Non-HTTP engine:** Use `createChatEngine(options)` directly in `@pelen/kit/rpc/server`, WebSockets, or workers to access `streamTurn`, session CRUD, optional `agent?: AgentDefinition<Ctx>`, and `ChatEngineError`.
 
 ### Prompt caching
@@ -254,136 +254,107 @@ Render cards with the Chat Renderer Registry ([SolidJS renderer example](compone
 
 ## AI Settings endpoint
 
-`createAiSettingsService` backs HTTP handlers, `@pelen/kit/rpc/server`, and `<AiSettingsPanel endpoint="/api/ai/settings" />`.
+`createAiSettingsService` backs the HTTP handler, `@pelen/kit/rpc/server` and `<AiSettingsPanel endpoint="/api/ai/settings" />`. Each AI Capability (chat, embedding, image, transcription) has one fallback ladder. Saving a ladder is the only way to choose a model: its first step answers, and the next steps take over when it fails.
 
-| Handler & path helper | Routes | Purpose |
-| --- | --- | --- |
-| `createAiSettingsHandler` (`/api/ai/settings`) | `GET`, `PUT`, `DELETE` | Read snapshot, save Model Override, or reset to Deployment Defaults. |
-| `createAiSettingsLadderHandlers` (`aiSettingsLadderEndpoints`) | `PUT .../ladder`, `GET`/`POST .../ladder/models` | Save/reset Ladder Override and list/refresh Eligible Models. |
-| `createAiSettingsCapabilitiesHandler` (`aiSettingsCapabilitiesEndpoint`) | `GET ?capability=<id>&provider=<id>`, `POST { capability, provider }`, `PUT { capability, expectedRevision, routes }` | List/refresh a capability's models and save/reset its ladder. |
-| `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) | `GET ?provider=<id>`, `POST { provider }`, `PUT { provider, model, enabled }` | List/refresh discovered models and toggle Disabled Models. |
+`createAiSettingsHandler({ service })` serves every route. Mount it for `/api/ai/settings` and everything below it:
 
-- **Client disconnects:** Confirmed client aborts return `499` (`cache-control: no-store`) and skip `onError`; internal aborts follow normal error handling.
-- **Route Ladders:** Supply `AiLadderStore<Ctx>` (`memoryLadderStore()` in dev) and wire `resolveRouting: service.ladder!.resolveRouting` into `createChatEngine`. Providers may repeat with unique `(provider, model)` pairs (up to 64 steps). `snapshot.ladder` lists unique provider IDs; `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) reports per-step `state` and `cooldownUntil`.
-
-Wire `createAiSettingsService` into `createChatEngine` and mount the settings and ladder HTTP handlers:
+| Route | Use |
+| --- | --- |
+| `GET /ai/settings` | Read the snapshot. |
+| `PUT /ai/settings/ladders` | Save the ladder of one capability, or reset it with `routes: null`. A stale `expectedRevision` returns `409`. |
+| `GET /ai/settings/models?capability=<id>&provider=<id>` | List the models of one provider for a capability. |
+| `POST /ai/settings/models` `{ capability, provider }` | Ask the provider for a fresh list. |
+| `PUT /ai/settings/models` `{ provider, model, enabled }` | Enable or disable a model. A model on an active ladder returns `409`. |
 
 ```ts
 import type { Router } from "@pelen/kit/ai";
-import { aiSettingsLadderEndpoints, type AiModelOverride } from "@pelen/kit/chat";
 import {
   createAiSettingsHandler,
-  createAiSettingsLadderHandlers,
   createAiSettingsService,
   createChatEngine,
-  memoryLadderStore,
+  type AiSettingsStore,
 } from "@pelen/kit/chat/server";
 
-// Host-provided: your router, admin check, and settings table.
+// Host-provided: your router, admin check, and database-backed store.
+type Principal = { userId: string };
 declare const router: Router;
 declare function verifyAdmin(req: Request): Promise<{ userId: string } | null>;
-declare const db: {
-  getOverride(userId: string): Promise<AiModelOverride | null>;
-  setOverride(userId: string, next: AiModelOverride | null): Promise<void>;
-};
+declare const store: AiSettingsStore<Principal>; // keyed by ctx.userId
 
-// Single-tenant dev default; supply a principal-keyed AiLadderStore in production.
-const ladderStore = memoryLadderStore<{ userId: string }>();
+export const aiSettingsService = createAiSettingsService<Principal>({ router, store });
 
-export const aiSettingsService = createAiSettingsService({
+export const chatEngine = createChatEngine<Principal>({
   router,
-  getOverride: (ctx) => db.getOverride(ctx.userId),
-  setOverride: (ctx, next) => db.setOverride(ctx.userId, next),
-  ladderStore,
-  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools", "json"] }],
+  resolveLadder: (ctx) => aiSettingsService.routes(ctx, "chat"),
 });
 
-export const chatEngine = createChatEngine({
-  router,
-  resolveRouting: aiSettingsService.ladder!.resolveRouting,
+export const handleAiSettings = createAiSettingsHandler<Principal>({
+  service: aiSettingsService,
+  authorize: async (req) => {
+    const admin = await verifyAdmin(req);
+    return admin ? { userId: admin.userId } : null;
+  },
 });
-
-const authorize = async (req: Request) => {
-  const admin = await verifyAdmin(req);
-  return admin ? { userId: admin.userId } : null;
-};
-
-export const handleAiSettings = createAiSettingsHandler({ service: aiSettingsService, authorize });
-export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: aiSettingsService, authorize });
-export const ladderPaths = aiSettingsLadderEndpoints("/api/ai/settings");
 ```
 
-### Live models and Disabled Models
+- **One shape for every capability:** `snapshot.capabilities.chat` has the same `AiCapabilityState` as the other three: the route in use, its status, providers, models, active steps, and the saved and deployment ladder.
+- **Ladders:** a ladder has up to 64 steps. A provider may repeat with another model.
+- **Resolved routes:** `service.routes(ctx, capability)` returns the saved ladder, or `undefined` when the deployment ladder applies. It rejects when the store cannot be read, instead of guessing.
+- **Client helpers (`@pelen/kit/chat`):** `aiSettingsEndpoints("/api/ai/settings")` returns the `ladders` and `models` URLs.
+- **Client disconnects:** confirmed client aborts return `499` (`cache-control: no-store`) and skip `onError`.
 
-With `router.modelSettings`, pass `disabledModelStore` to hide models from pickers:
+### AI Settings Store
 
-```ts
-import type { Router } from "@pelen/kit/ai";
-import { createAiSettingsModelsHandler, createAiSettingsService, memoryDisabledModelStore } from "@pelen/kit/chat/server";
+`AiSettingsStore<Ctx>` keeps saved ladders and Disabled Models. The default, `memoryAiSettingsStore()`, is shared by all users and lost on restart. For production, implement its four methods on your database and key every row by the authenticated principal:
 
-declare const router: Router;
+| Method | Task |
+| --- | --- |
+| `readLadder(ctx, capability)` | Return the saved routes and their revision. |
+| `saveLadder(ctx, write)` | Compare `expectedRevision` and save in one transaction. |
+| `listDisabledModels(ctx)` | Return the Disabled Models. |
+| `setModelDisabled(ctx, route, disabled)` | Add or remove one Disabled Model. |
 
-const service = createAiSettingsService({ router, disabledModelStore: memoryDisabledModelStore() });
-export const models = createAiSettingsModelsHandler({ service });
-```
-
-New models start enabled. Active overrides and ladder steps cannot be disabled (`409`), and disabled models cannot be selected (`400`). Because Disabled Models only hide choices in the UI, keep provider `allow` lists as the security boundary and implement a principal-scoped `AiDisabledModelStore` for multi-user apps (`memoryDisabledModelStore()` is shared).
+New models start enabled. A disabled model cannot be added to a ladder (`400`), and a model on an active ladder cannot be disabled (`409`). Disabled Models only hide choices in the UI, so keep provider `allow` lists as the security boundary.
 
 ### Embedding, image and transcription ladders
 
-Chat, embedding, image and transcription each have their own ladder. Pass one `AiLadderStore` per capability to make the last three editable, and pass the resolved routes to the Router:
+`capabilities` defaults to `["chat", "transcription"]`, because the Pelen Server applies these two ladders itself. Add `"embedding"` or `"image"` only when your application passes the saved routes to its own calls:
 
 ```ts
 import { createRouter, openai } from "@pelen/kit/ai";
-import { capabilityState } from "@pelen/kit/chat";
-import { createAiSettingsCapabilitiesHandler, createAiSettingsService, memoryLadderStore } from "@pelen/kit/chat/server";
+import { createAiSettingsService } from "@pelen/kit/chat/server";
 
 const router = createRouter({ providers: [openai({ defaultModel: "gpt-6-luna" })] });
 const service = createAiSettingsService({
   router,
-  capabilityLadders: { embedding: memoryLadderStore(), image: memoryLadderStore(), transcription: memoryLadderStore() },
+  capabilities: ["chat", "embedding", "image", "transcription"],
   onCapabilityError: (error, _ctx, capability) => console.error(capability, error),
 });
-export const capabilities = createAiSettingsCapabilitiesHandler({ service });
 
-const embedding = capabilityState(await service.get(undefined), "embedding");
-console.log(embedding?.effective, embedding?.ladder?.revision);
-
-const routes = await service.capabilities!.resolveRoutes(undefined, "embedding");
+const routes = await service.routes(undefined, "embedding");
 const { embeddings, space } = await router.embed({ input: "Hello", routes });
 console.log(embeddings.length, space);
 ```
 
-- **One shape for every capability:** `capabilityState(snapshot, capability)` returns the same `AiCapabilityState` for all four. Chat and transcription are read from the existing snapshot fields; embedding and image live in `snapshot.capabilities`, only when they have a store.
 - **Embedding Space:** a ladder that mixes Embedding Spaces is rejected (`400`). Saving a ladder in another space requires re-indexing, so store `space` next to your index and compare it. An invalid saved ladder (`ladder.invalid`) falls back to the deployment ladder.
-- **Isolated failures:** when one store cannot be read, only that capability becomes read-only and `onCapabilityError` receives the error. `resolveRoutes()` rejects instead of guessing.
-- **Speech-to-text:** pass `routes: (ctx) => service.capabilities!.resolveRoutes(ctx, "transcription")` to `createChatTranscribeHandler`. `chatFeature({ voice: true })` does this for you. A voice override wins over the ladder.
-- **Disabled Models:** a model on any active ladder cannot be disabled (`409`), and a disabled model cannot be added to one (`400`).
-- **Images:** the Router validates and reports the image ladder; your application generates the images.
+- **Isolated failures:** when the ladder of one capability cannot be read, only that capability becomes read-only and `onCapabilityError` receives the error.
+- **Images:** the Router validates and reports the image ladder; your application generates the images with `service.routes(ctx, "image")`.
 
-### Voice transcription & voice overrides
+### Voice transcription
 
-Mount `chatFeature({ voice: true })` and `aiSettingsFeature({ voice: true })` (or standalone `createChatTranscribeHandler` and `createAiSettingsVoiceHandler`) to serve `POST {basePath}/chat/transcribe` and `PUT`/`DELETE {basePath}/ai/settings/voice`:
+Mount `chatFeature({ voice: true })` (or standalone `createChatTranscribeHandler`) to serve `POST {basePath}/chat/transcribe`. With `aiSettingsFeature()` on the same Router, it follows the saved transcription ladder. A standalone handler takes `routes: (ctx) => service.routes(ctx, "transcription")`.
 
-- **Client helpers (`@pelen/kit/chat`):** `transcribeChatAudio(audio, options)` uploads audio (`multipart/form-data` or raw bytes), `createVoiceSettingsClient(options)` saves/resets server voice overrides, and `chatTranscribeEndpoint` / `aiSettingsVoiceEndpoint` derive endpoint URLs from `apiBase` or `settingsEndpoint`.
+- **Client helpers (`@pelen/kit/chat`):** `transcribeChatAudio(audio, options)` uploads audio (`multipart/form-data` or raw bytes), and `chatTranscribeEndpoint` derives its URL from `apiBase`.
 - **UI integration (`@pelen/kit/ui`):** `createVoiceController()` automatically reads `<PelenApiProvider>` to wire Provider API mode to `transcribeChatAudio`, drives the inline mic/stop/transcribing control and compact flowing waveform pill in `<ChatComposer>`, and pairs with `<VoiceSettingsCard>` (embedded inside `<ChatSettingsPanel>` while speech-to-text is enabled, or usable standalone). Wrap your app in `<ChatSettingsProvider>` (backed by `createChatSettings()` and `useChatSettings()`) so floating button, attachment upload, and speech-to-text toggles propagate automatically to `<ChatLauncher>` and `<ChatPanel>`.
 
 ```ts
-import {
-  aiSettingsVoiceEndpoint,
-  chatTranscribeEndpoint,
-  createVoiceSettingsClient,
-  transcribeChatAudio,
-} from "@pelen/kit/chat";
+import { chatTranscribeEndpoint, transcribeChatAudio } from "@pelen/kit/chat";
 
 declare const recording: Blob;
 
 export const transcribeUrl = chatTranscribeEndpoint("/api"); // "/api/chat/transcribe"
-export const voiceSettingsUrl = aiSettingsVoiceEndpoint("/api/ai/settings"); // "/api/ai/settings/voice"
 
 export async function runVoiceDemo(): Promise<string> {
-  const voiceSettings = createVoiceSettingsClient({ apiBase: "/api" });
-  await voiceSettings.save({ provider: "openai", model: "gpt-4o-mini-transcribe" });
   const transcript = await transcribeChatAudio(recording, { apiBase: "/api", language: "en" });
   return transcript.text;
 }

@@ -1,6 +1,5 @@
 /**
- * Isomorphic browser/edge client helpers for `POST {basePath}/chat/transcribe` and
- * `PUT`/`DELETE {basePath}/ai/settings/voice`.
+ * Isomorphic browser/edge client helpers for `POST {basePath}/chat/transcribe`.
  *
  * Web-standard Core module with zero Node built-ins or external dependencies.
  *
@@ -8,14 +7,9 @@
  */
 
 import { isValidAttachmentFilename } from "./attachment-policy.js";
-import { aiSettingsVoiceEndpoint, chatEndpoints, chatTranscribeEndpoint } from "./endpoints.js";
+import { chatTranscribeEndpoint } from "./endpoints.js";
 import { isAbortError, isRecord, readBoundedText, readErrorBody } from "./http-internal.js";
-import type {
-  AiSettingsSnapshot,
-  AiVoiceOverride,
-  AiVoiceSettingsClient,
-  ChatTranscriptionResult,
-} from "./protocol.js";
+import type { ChatTranscriptionResult } from "./protocol.js";
 import {
   MAX_TRANSCRIPTION_PROMPT_CHARS,
   isAllowedTranscriptionMimeType,
@@ -93,44 +87,6 @@ export interface TranscribeChatAudioOptions {
    * @default undefined
    */
   signal?: AbortSignal;
-}
-
-/** Options for {@link createVoiceSettingsClient}. */
-export interface CreateVoiceSettingsClientOptions {
-  /**
-   * Explicit voice override endpoint URL (for example `"/api/ai/settings/voice"`). Wins over
-   * `settingsEndpoint` and `apiBase` when set.
-   * @default undefined
-   * Derived from `settingsEndpoint` or `apiBase`.
-   */
-  url?: string;
-  /**
-   * AI Settings endpoint URL (for example `"/api/ai/settings"`), used to derive the voice
-   * override URL when `url` is omitted.
-   * @default undefined
-   * Uses `chatEndpoints(apiBase).aiSettings`.
-   */
-  settingsEndpoint?: string;
-  /**
-   * API Base used when both `url` and `settingsEndpoint` are omitted.
-   * @default "/api"
-   */
-  apiBase?: string;
-  /**
-   * Fetch implementation used for every request.
-   * @default globalThis.fetch
-   */
-  fetch?: typeof globalThis.fetch;
-  /**
-   * Extra request headers sent with every request.
-   * @default undefined
-   */
-  headers?: HeadersInit;
-  /**
-   * `RequestInit.credentials` applied to every request.
-   * @default "same-origin"
-   */
-  credentials?: RequestCredentials;
 }
 
 /**
@@ -231,26 +187,6 @@ function defaultTranscribeHttpError(status: number): ChatTranscribeError {
     status,
     "bad_request",
     false,
-  );
-}
-
-function isBasicAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
-  if (!isRecord(value)) return false;
-  return (
-    (value.source === "override" || value.source === "defaults") &&
-    (value.effective === null ||
-      (isRecord(value.effective) &&
-        typeof value.effective.provider === "string" &&
-        typeof value.effective.model === "string")) &&
-    (value.override === null ||
-      (isRecord(value.override) &&
-        typeof value.override.provider === "string" &&
-        typeof value.override.model === "string")) &&
-    Array.isArray(value.ladder) &&
-    Array.isArray(value.providers) &&
-    Array.isArray(value.catalog) &&
-    Array.isArray(value.quickPicks) &&
-    typeof value.updatedAt === "string"
   );
 }
 
@@ -470,103 +406,5 @@ export async function transcribeChatAudio(
     },
     ...(parsed.language !== undefined ? { language: parsed.language } : {}),
     ...(parsed.durationSec !== undefined ? { durationSec: parsed.durationSec } : {}),
-  };
-}
-
-/**
- * Creates a Fetch-based {@link AiVoiceSettingsClient} that saves (`PUT`) and resets (`DELETE`)
- * server-side voice transcription overrides via `PUT`/`DELETE {basePath}/ai/settings/voice`.
- *
- * @param options - Explicit endpoint URL, AI Settings endpoint, API Base, headers, credentials,
- *   and optional Fetch implementation.
- * @returns An {@link AiVoiceSettingsClient} resolving to updated {@link AiSettingsSnapshot} payloads.
- * @remarks Isomorphic Web-standard Core helper using global `fetch`. Throws a `TypeError` at
- *   creation when URL/API Base options are empty or contain `?` or `#`. Rejects with a sanitized
- *   `Error` on non-2xx responses or malformed payloads (never echoing non-JSON response bodies);
- *   native `AbortError`s propagate unchanged.
- * @example
- * ```ts
- * import { createVoiceSettingsClient } from "@pelen/kit/chat";
- *
- * const voice = createVoiceSettingsClient({ apiBase: "/api" });
- * const snapshot = await voice.save({ provider: "openai", model: "gpt-4o-mini-transcribe" });
- * console.log(snapshot.voiceSettings?.effective);
- * ```
- */
-export function createVoiceSettingsClient(
-  options: CreateVoiceSettingsClientOptions = {},
-): AiVoiceSettingsClient {
-  const endpoint =
-    options.url !== undefined
-      ? resolveExplicitUrl(options.url)
-      : aiSettingsVoiceEndpoint(
-          options.settingsEndpoint ?? chatEndpoints(options.apiBase).aiSettings,
-        );
-  const fetchFn = options.fetch ?? globalThis.fetch;
-  const credentials = options.credentials ?? "same-origin";
-
-  async function send(
-    method: "PUT" | "DELETE",
-    body?: AiVoiceOverride,
-    signal?: AbortSignal,
-  ): Promise<AiSettingsSnapshot> {
-    const headers = new Headers(options.headers);
-    headers.set("accept", "application/json");
-    if (method === "PUT") {
-      headers.set("content-type", "application/json");
-    }
-
-    const init: RequestInit = {
-      method,
-      cache: "no-store",
-      headers,
-      credentials,
-      ...(method === "PUT" ? { body: JSON.stringify(body) } : {}),
-      ...(signal !== undefined ? { signal } : {}),
-    };
-
-    const response = await fetchFn(endpoint, init);
-    if (!response.ok) {
-      const parsedError = await readErrorBody(response, signal);
-      throw new Error(
-        parsedError?.message ?? `Failed to update voice settings (HTTP ${response.status}).`,
-      );
-    }
-
-    const rawText = await readBoundedText(response, MAX_RESPONSE_BYTES, signal);
-    if (rawText === null || rawText.trim().length === 0) {
-      throw new Error("Invalid AI settings snapshot response.");
-    }
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(rawText);
-    } catch {
-      throw new Error("Invalid AI settings snapshot JSON response.");
-    }
-
-    if (!isBasicAiSettingsSnapshot(payload)) {
-      throw new Error("Invalid AI settings snapshot payload.");
-    }
-    return payload;
-  }
-
-  return {
-    async save(override: AiVoiceOverride, signal?: AbortSignal): Promise<AiSettingsSnapshot> {
-      if (
-        !isRecord(override) ||
-        typeof override.provider !== "string" ||
-        override.provider.trim().length === 0 ||
-        typeof override.model !== "string" ||
-        override.model.trim().length === 0
-      ) {
-        throw new Error("Voice override must include non-empty provider and model IDs.");
-      }
-      return send("PUT", { provider: override.provider, model: override.model }, signal);
-    },
-
-    reset(signal?: AbortSignal): Promise<AiSettingsSnapshot> {
-      return send("DELETE", undefined, signal);
-    },
   };
 }

@@ -146,7 +146,7 @@ function ToastLeadingIcon(props: { variant?: ToastVariant }): JSX.Element {
  *     const id = toast({ title: "Saving…", duration: 60_000 });
  *     setTimeout(() => {
  *       toast.dismiss(id);
- *       toast({ title: "Saved", description: "Model override updated.", variant: "success" });
+ *       toast({ title: "Saved", description: "Ladder updated.", variant: "success" });
  *     }, 500);
  *   };
  *   return (

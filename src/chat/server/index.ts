@@ -3,7 +3,7 @@
  *
  * {@link createChatHandler} streams Chat Events over SSE from a `@pelen/kit/ai` Router with a
  * bounded Tool Loop, {@link createChatSessionsHandler} lists, loads and deletes Chat Sessions,
- * and {@link createAiSettingsHandler} reads and saves Model Overrides. The transport-neutral
+ * and {@link createAiSettingsHandler} reads and saves AI settings. The transport-neutral
  * {@link createChatEngine} and {@link createAiSettingsService} back the same behavior for tRPC
  * and custom transports. The server handlers take a Fetch `Request` and return a `Response`.
  *
@@ -43,40 +43,22 @@ export {
 export * from "./handler.js";
 export {
   AiSettingsError,
-  buildAiSettingsSnapshot,
   createAiSettingsService,
-  type AiCapabilitiesService,
-  type AiCapabilityLadderStores,
-  type AiChatRouting,
-  type AiLadderService,
-  type AiModelsService,
   type AiSettingsErrorCode,
   type AiSettingsService,
-  type AiVoiceService,
-  type BuildAiSettingsSnapshotOptions,
   type CreateAiSettingsServiceOptions,
 } from "./ai-settings-service.js";
 export {
-  createAiSettingsCapabilitiesHandler,
   createAiSettingsHandler,
-  createAiSettingsLadderHandlers,
-  createAiSettingsModelsHandler,
-  createAiSettingsVoiceHandler,
   type AiSettingsHandler,
-  type AiSettingsLadderHandlers,
   type CreateAiSettingsHandlerOptions,
-  type CreateAiSettingsServiceHandlerOptions,
 } from "./ai-settings.js";
 export {
-  memoryDisabledModelStore,
-  type AiDisabledModelStore,
-} from "./disabled-model-store.js";
-export {
-  memoryLadderStore,
-  type AiLadderStore,
+  memoryAiSettingsStore,
   type AiLadderWriteResult,
+  type AiSettingsStore,
   type StoredAiLadder,
-} from "./ladder-store.js";
+} from "./ai-settings-store.js";
 export {
   createUsageService,
   UsageServiceError,

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
-import type { AiCatalogModel, AiModelSettings, AiProviderStatus } from "../../chat/index.js";
+import type { AiCapabilityModel, AiModelSettings, AiProviderStatus } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { Badge } from "../primitives/badge.js";
@@ -10,7 +10,7 @@ import {
   type AiModelsController,
 } from "./create-models-controller.js";
 import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
-import { keepOrder, managedModels, routeKey, type SelectableModel } from "./merge-models.js";
+import { keepOrder, managedModels, routeKey } from "./merge-models.js";
 import {
   matchesProviderModelQuery,
   ProviderModelTabs,
@@ -22,8 +22,8 @@ import { formatCooldownTime } from "./provider-status-list.js";
 export interface ModelManagerProps extends SettingsCardConfig {
   /** Registered providers, in display order. */
   providers: readonly AiProviderStatus[];
-  /** Selectable models from the AI Settings Snapshot. */
-  catalog: readonly AiCatalogModel[];
+  /** Chat models from the AI Settings Snapshot. */
+  catalog: readonly AiCapabilityModel[];
   /** Disabled Models, in-use Routes and whether changes can be saved. */
   modelSettings: AiModelSettings;
   /** Shared model discovery and change controller. */
@@ -38,7 +38,7 @@ interface ProviderSectionProps {
   provider: string;
   name: string;
   query: string;
-  catalog: readonly AiCatalogModel[];
+  catalog: readonly AiCapabilityModel[];
   modelSettings: AiModelSettings;
   models: AiModelsController;
   announce(message: string): void;
@@ -48,7 +48,7 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
   const ui = usePelenUi();
   const t = () => ui.messages().aiSettings;
   const entry = () => props.models.entry(props.provider);
-  const rows = createMemo<SelectableModel[]>(
+  const rows = createMemo<AiCapabilityModel[]>(
     (previous) => keepOrder(
       previous.map(routeKey),
       managedModels(props.provider, props.catalog, props.modelSettings, entry().result),
@@ -120,13 +120,8 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                 {(row) => {
                   const reasonId = createUniqueId();
                   const enabled = () => !disabled().has(key);
-                  const reason = () => props.modelSettings.inUse
-                    .filter((route) => routeKey(route) === key)
-                    .map((route) =>
-                      route.usedBy === "override" ? t().usedByOverride : t().usedByLadder,
-                    )
-                    .join(" ");
-                  const locked = () => enabled() && reason() !== "";
+                  const inUse = () => props.modelSettings.inUse.some((route) => routeKey(route) === key);
+                  const locked = () => enabled() && inUse();
                   const toggle = async (): Promise<void> => {
                     if (locked()) return;
                     const { provider, model } = row();
@@ -150,15 +145,15 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                               </Badge>
                             )}
                           </Show>
-                          <Show when={reason()}>
+                          <Show when={inUse()}>
                             <Badge variant="secondary">{t().inUseBadge}</Badge>
                           </Show>
                           <Show when={!enabled()}>
                             <Badge variant="outline">{t().disabledBadge}</Badge>
                           </Show>
                         </div>
-                        <Show when={reason()}>
-                          <span id={reasonId} class="text-xs text-muted-foreground">{reason()}</span>
+                        <Show when={inUse()}>
+                          <span id={reasonId} class="text-xs text-muted-foreground">{t().usedByLadder}</span>
                         </Show>
                       </div>
                       <Show when={props.modelSettings.editable}>
@@ -168,7 +163,7 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
                           aria-checked={enabled() ? "true" : "false"}
                           aria-disabled={locked() ? "true" : undefined}
                           aria-busy={props.models.pending(row()) ? "true" : undefined}
-                          aria-describedby={reason() ? reasonId : undefined}
+                          aria-describedby={inUse() ? reasonId : undefined}
                           aria-label={t().enableModelAria(row().model, props.name)}
                           onClick={() => void toggle()}
                           class={cn(
@@ -209,7 +204,7 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
  * Model Manager: organizes each provider's Eligible Models under provider tabs with a single
  * height-limited scrollable list so users can enable or disable models without stacking lists.
  *
- * @remarks Models in use cannot be disabled until the active route changes. Switches are hidden
+ * @remarks Models in use cannot be disabled until the ladder changes. Switches are hidden
  * when `modelSettings.editable` is `false`.
  * @example
  * ```tsx
@@ -218,17 +213,18 @@ function ProviderSection(props: ProviderSectionProps): JSX.Element {
  *
  * export function Models() {
  *   const settings = createAiSettings({ apiBase: "/api" });
+ *   const chat = () => settings.snapshot()?.capabilities.chat;
  *   void settings.refresh().then(() => {
- *     settings.models?.ensure(settings.snapshot()?.providers.map((provider) => provider.id) ?? []);
+ *     settings.models.ensure(chat()?.providers.map((provider) => provider.id) ?? []);
  *   });
  *   return (
- *     <Show when={settings.snapshot()?.modelSettings}>
- *       {(modelSettings) => (
+ *     <Show when={settings.snapshot()}>
+ *       {(snapshot) => (
  *         <ModelManager
- *           providers={settings.snapshot()?.providers ?? []}
- *           catalog={settings.snapshot()?.catalog ?? []}
- *           modelSettings={modelSettings()}
- *           models={settings.models!}
+ *           providers={chat()?.providers ?? []}
+ *           catalog={chat()?.catalog ?? []}
+ *           modelSettings={snapshot().models}
+ *           models={settings.models}
  *         />
  *       )}
  *     </Show>

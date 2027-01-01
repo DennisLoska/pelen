@@ -11,9 +11,9 @@ import { formatCostUsd, formatTokenCount } from "./format-usage.js";
 /** Props for {@link ProviderStatusList}. */
 export interface ProviderStatusListProps {
   /** Provider readiness records reported by the AI Settings Snapshot. */
-  providers: AiProviderStatus[];
-  /** Provider ids in fallback Ladder order. */
-  ladder: string[];
+  providers: readonly AiProviderStatus[];
+  /** Provider IDs in the order to show them; other providers follow. */
+  ladder?: readonly string[];
   /** Optional callback for the "Refresh" button. */
   onRefresh?: () => void | Promise<void>;
   /** Disables the refresh button and displays a spinner while refreshing. */
@@ -171,7 +171,7 @@ export function ProviderRefreshButton(props: {
 }
 
 /**
- * Displays configured AI providers ordered by fallback Ladder with readiness, usage, rate-limit, and Cooldown badges.
+ * Displays AI providers in ladder order with readiness, usage, rate-limit, and Cooldown badges.
  *
  * @example
  * ```tsx
@@ -180,7 +180,7 @@ export function ProviderRefreshButton(props: {
  *
  * declare const snapshot: AiSettingsSnapshot;
  *
- * const view = <ProviderStatusList providers={snapshot.providers} ladder={snapshot.ladder} />;
+ * const view = <ProviderStatusList providers={snapshot.providers} ladder={["anthropic", "openai"]} />;
  * ```
  */
 export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element {
@@ -189,7 +189,7 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
   const formatLocale = () => ui.formatLocale();
   const sortedProviders = createMemo(() => {
     const ladderOrder = new Map<string, number>();
-    props.ladder.forEach((id, index) => {
+    props.ladder?.forEach((id, index) => {
       if (!ladderOrder.has(id)) {
         ladderOrder.set(id, index);
       }
@@ -198,7 +198,7 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
       .map((provider, originalIndex) => ({
         provider,
         originalIndex,
-        rank: ladderOrder.get(provider.id) ?? provider.ladderIndex ?? Number.POSITIVE_INFINITY,
+        rank: ladderOrder.get(provider.id) ?? Number.POSITIVE_INFINITY,
       }))
       .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.originalIndex - b.originalIndex))
       .map((entry) => entry.provider);

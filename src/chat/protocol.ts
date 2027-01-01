@@ -387,40 +387,12 @@ export interface UiMessage {
 /** Capability tag shown next to a model in AI Settings UIs. */
 export type AiCapabilityTag = "vision" | "tools" | "json";
 
-/** Model Override: an explicit provider and model pair that pins chat routing. */
-export interface AiModelOverride {
+/** AI Route: one provider and model pair, the unit of every Capability Ladder in AI settings. */
+export interface AiRoute {
   /** Provider ID. */
   provider: string;
   /** Model ID on that provider. */
   model: string;
-}
-
-/** Quick Pick: a curated one-click provider and model preset for AI Settings UIs. */
-export interface AiQuickPick {
-  /** Stable preset ID. */
-  id: string;
-  /** Human-readable preset name. */
-  label: string;
-  /** Short description shown under the label. */
-  description?: string;
-  /** Provider ID the preset selects. */
-  provider: string;
-  /** Model ID the preset selects. */
-  model: string;
-  /** Capability tags shown with the preset. */
-  capabilities?: AiCapabilityTag[];
-}
-
-/** Allowlisted model that the user may select in AI settings. */
-export interface AiCatalogModel {
-  /** Provider ID. */
-  provider: string;
-  /** Model ID on that provider. */
-  model: string;
-  /** Human-readable model name. */
-  label?: string;
-  /** Capability tags derived from the model's capabilities. */
-  capabilities: AiCapabilityTag[];
 }
 
 /** Usage Ledger totals and Budget Policy state for one provider. */
@@ -478,16 +450,14 @@ export interface AiProviderStatus {
   state: "ready" | "cooldown" | "unconfigured";
   /** ISO 8601 end of the active Cooldown, when `state` is `"cooldown"`. */
   cooldownUntil?: string;
-  /** Position of the provider in the Ladder, when it is on the Ladder. */
-  ladderIndex?: number;
   /** Usage Ledger totals and budget state. */
   usage?: AiProviderUsage;
   /** Latest Provider Rate Limits. */
   rateLimits?: AiProviderRateLimits;
 }
 
-/** Availability of one step on the active Route Ladder. */
-export interface AiLadderRouteStatus extends AiModelOverride {
+/** Availability of one step on an active Capability Ladder. */
+export interface AiLadderRouteStatus extends AiRoute {
   /** `"ready"`, in a Cooldown, or missing credentials. */
   state: AiProviderStatus["state"];
   /** ISO 8601 end of the active Cooldown, when `state` is `"cooldown"`. */
@@ -497,17 +467,17 @@ export interface AiLadderRouteStatus extends AiModelOverride {
 }
 
 /**
- * Origin of an {@link AiProviderModelOption} shown in Ladder editing UIs.
+ * Origin of an {@link AiProviderModelOption}.
  *
  * @remarks
  * `"live"`: fetched from live provider discovery. `"stale"`: served from a cached discovery result
  * after a refresh failed. `"catalog"`: taken from the deployment Catalog. `"saved"`: preserved from
- * the principal's saved Route Ladder even when discovery did not return it.
+ * the principal's saved ladder even when discovery did not return it.
  */
 export type AiProviderModelSource = "live" | "stale" | "catalog" | "saved";
 
 /**
- * Non-fatal discovery issue encountered while loading Eligible Models for a provider.
+ * Non-fatal discovery issue encountered while loading models for a provider.
  *
  * @remarks
  * `"unconfigured"`: the provider has no credentials. `"unsupported"`: the provider does not expose
@@ -522,111 +492,30 @@ export type AiProviderModelDiscoveryIssue =
   | "timeout"
   | "unavailable";
 
-/**
- * Editable Route Ladder state included in an {@link AiSettingsSnapshot} when Ladder editing is enabled.
- */
-export interface AiLadderState {
-  /** Opaque revision token passed back as `expectedRevision` for optimistic concurrency control. */
-  revision: string;
-  /** Deployment-configured Route Ladder used when no Ladder Override is active. */
-  deployment: readonly AiModelOverride[];
-  /** Saved principal Ladder Override, or `null` when routing uses the deployment Ladder. */
-  saved: readonly AiModelOverride[] | null;
-  /** Whether the saved Ladder Override is no longer valid against the current deployment policy. */
-  invalid: boolean;
-}
-
-/**
- * Request payload for saving or clearing a principal Ladder Override.
- */
-export interface AiLadderWrite {
-  /** Revision token from the last {@link AiLadderState} read, used to reject stale writes. */
-  expectedRevision: string;
-  /** Ordered Route Ladder to save, or `null` to reset back to the deployment Ladder. */
-  routes: readonly AiModelOverride[] | null;
-}
-
-/**
- * Eligible Model entry returned by provider model discovery for Ladder editing UIs.
- */
-export interface AiProviderModelOption extends AiCatalogModel {
-  /** Origin of this model entry. */
-  source: AiProviderModelSource;
-}
-
-/**
- * Eligible Model list and discovery metadata for a single configured provider.
- */
-export interface AiProviderModels {
-  /** Provider ID the model list belongs to. */
-  provider: string;
-  /** Eligible Models available for selection on this provider. */
-  models: readonly AiProviderModelOption[];
-  /** Discovery issues encountered while building `models`, empty when live discovery succeeded. */
-  issues: readonly AiProviderModelDiscoveryIssue[];
-  /** ISO 8601 timestamp of the latest discovery attempt, or `null` when never checked. */
-  checkedAt: string | null;
-}
-
-/**
- * Client for editing the Route Ladder and querying Eligible Models per provider.
- */
-export interface AiLadderClient {
-  /** Saves or clears the Ladder Override and resolves to the updated {@link AiSettingsSnapshot}. */
-  save(input: AiLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Loads Eligible Models for `provider`; `signal` cancels the request. */
-  models(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
-  /** Refreshes live model discovery for `provider` and resolves to the updated {@link AiProviderModels}. */
-  refreshModels(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
-}
-
-/** Chat Route that cannot currently be disabled because active settings reference it. */
-export interface AiModelInUse extends AiModelOverride {
-  /** Active routing setting that references this Route. */
-  usedBy: "override" | "ladder";
-}
-
-/** Model discovery and Disabled Model state included in an {@link AiSettingsSnapshot}. */
-export interface AiModelSettings {
-  /** Whether the server persists changes to Disabled Models. */
-  editable: boolean;
-  /** Disabled Models of the principal. */
-  disabled: readonly AiModelOverride[];
-  /**
-   * Chat Routes in use. A Route used by the Model Override and the Route Ladder appears twice.
-   * Steps of other active Capability Ladders are not repeated here; disabling one is rejected as well.
-   */
-  inUse: readonly AiModelInUse[];
-}
-
-/** Payload for enabling or disabling one provider model. */
-export interface AiModelEnabledWrite {
-  /** Provider ID. */
-  provider: string;
-  /** Model ID on that provider. */
-  model: string;
-  /** Whether the model can be selected. */
-  enabled: boolean;
-}
-
-/** Client for discovering Eligible Models across providers and changing Disabled Models. */
-export interface AiModelsClient {
-  /** Lists Eligible Models for `provider`; `signal` cancels the request. */
-  list(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
-  /** Refreshes live discovery for `provider` and resolves to the updated {@link AiProviderModels}. */
-  refresh(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
-  /** Enables or disables one model and resolves to the updated {@link AiSettingsSnapshot}. */
-  setEnabled(input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-}
-
 /** Kind of AI work with its own models and its own Capability Ladder in AI settings. */
 export type AiCapability = "chat" | "embedding" | "image" | "transcription";
 
-/**
- * AI Capability whose saved ladder is edited through {@link AiCapabilitiesClient}. Chat keeps its own
- * {@link AiLadderClient}.
- */
-export type AiLadderCapability = Exclude<AiCapability, "chat">;
+/** Saved and deployment ladder of one AI Capability. */
+export interface AiLadderState {
+  /** Opaque revision token passed back as `expectedRevision` for optimistic concurrency control. */
+  revision: string;
+  /** Deployment-configured ladder used when nothing is saved. */
+  deployment: readonly AiRoute[];
+  /** Saved ladder of the principal, or `null` when routing uses the deployment ladder. */
+  saved: readonly AiRoute[] | null;
+  /** Whether the saved ladder is no longer valid against the current deployment policy. */
+  invalid: boolean;
+}
+
+/** Payload for saving or resetting the ladder of one AI Capability. */
+export interface AiLadderWrite {
+  /** AI Capability the ladder belongs to. */
+  capability: AiCapability;
+  /** Revision token from the last {@link AiLadderState} read, used to reject stale writes. */
+  expectedRevision: string;
+  /** Ordered steps to save, or `null` to reset to the deployment ladder. */
+  routes: readonly AiRoute[] | null;
+}
 
 /** Availability of one provider for an AI Capability in {@link AiCapabilityState}. */
 export interface AiCapabilityProviderStatus
@@ -643,7 +532,11 @@ export interface AiCapabilityProviderStatus
 }
 
 /** Selectable model of an AI Capability in {@link AiCapabilityState}. */
-export interface AiCapabilityModel extends AiCatalogModel {
+export interface AiCapabilityModel extends AiRoute {
+  /** Human-readable model name. */
+  label?: string;
+  /** Capability tags derived from the model's capabilities; empty unless the capability is `"chat"`. */
+  capabilities: AiCapabilityTag[];
   /** Concise description of quality, speed or cost trade-offs. */
   description?: string;
   /** Whether this is the provider's default model for the capability. */
@@ -661,140 +554,80 @@ export interface AiCapabilityModel extends AiCatalogModel {
 /**
  * Settings state of one AI Capability, in the same shape for every capability.
  *
- * @remarks Never contains credentials. Read it with `capabilityState()`.
+ * @remarks Never contains credentials.
  */
 export interface AiCapabilityState {
-  /**
-   * Whether a single model can be picked: by a Model Override for chat, a Voice Override for
-   * transcription, or the first ladder step for embedding and image. The ladder is editable whenever
-   * `ladder` is present.
-   */
+  /** AI Capability the state describes. */
+  capability: AiCapability;
+  /** Whether the ladder can be saved. `false` when its current state could not be read. */
   editable: boolean;
   /** Route that currently serves the capability, or `null` when none is ready or known. */
-  effective: AiModelOverride | null;
-  /** Availability of the effective route, or of the pinned route when it is unavailable. */
+  effective: AiRoute | null;
+  /** Availability of the effective route, or of the first step while no step is ready. */
   effectiveStatus?: Pick<AiProviderStatus, "state" | "cooldownUntil">;
-  /** Active Model Override or Voice Override; always `null` for embedding and image. */
-  override: AiModelOverride | null;
-  /** Providers that can serve the capability. */
+  /** Providers whose models can be steps of the ladder. */
   providers: AiCapabilityProviderStatus[];
   /** Models the user may select for the capability. */
   catalog: AiCapabilityModel[];
-  /** Steps of the active Capability Ladder in fallback order; empty when the saved ladder cannot be read. */
+  /** Steps of the active ladder in fallback order; empty when the saved ladder cannot be read. */
   routes: AiLadderRouteStatus[];
-  /** Saved and deployment ladder; absent when it cannot be edited or its store cannot be read. */
+  /** Saved and deployment ladder; absent when it could not be read. */
   ladder?: AiLadderState;
 }
 
-/** Payload for saving or clearing the Ladder Override of one AI Capability. */
-export interface AiCapabilityLadderWrite extends AiLadderWrite {
-  /** AI Capability the ladder belongs to. */
-  capability: AiLadderCapability;
-}
-
-/** Selectable model returned by model discovery for one AI Capability. */
-export interface AiCapabilityModelOption extends AiCapabilityModel {
+/** Model returned by model discovery for one AI Capability. */
+export interface AiProviderModelOption extends AiCapabilityModel {
   /** Origin of this model entry. */
   source: AiProviderModelSource;
 }
 
+/** Selects the models that {@link AiSettingsClient.models} lists. */
+export interface AiModelsQuery {
+  /** AI Capability the models must serve. */
+  capability: AiCapability;
+  /** Provider ID whose models to list. */
+  provider: string;
+  /**
+   * Whether to ask the provider for a fresh list, subject to discovery throttling.
+   * @default false
+   */
+  refresh?: boolean;
+}
+
 /** Models of one provider for one AI Capability, with discovery metadata. */
-export interface AiCapabilityModels extends AiProviderModels {
+export interface AiProviderModels {
   /** AI Capability the models serve. */
-  capability: AiLadderCapability;
-  /** Models available for the capability on this provider. */
-  models: readonly AiCapabilityModelOption[];
-}
-
-/** Client for editing the Capability Ladders of embedding, image and transcription. */
-export interface AiCapabilitiesClient {
-  /** Saves or clears one Capability Ladder and resolves to the updated {@link AiSettingsSnapshot}. */
-  save(input: AiCapabilityLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Lists the models of `provider` for `capability`; `signal` cancels the request. */
-  models(capability: AiLadderCapability, provider: string, signal?: AbortSignal): Promise<AiCapabilityModels>;
-  /** Refreshes live discovery and resolves to the updated {@link AiCapabilityModels}. */
-  refreshModels(
-    capability: AiLadderCapability,
-    provider: string,
-    signal?: AbortSignal,
-  ): Promise<AiCapabilityModels>;
-}
-
-/** Explicit provider and speech-to-text model override persisted for server-side voice transcription. */
-export interface AiVoiceOverride {
-  /** Registered STT-capable provider ID. */
+  capability: AiCapability;
+  /** Provider ID the model list belongs to. */
   provider: string;
-  /** Speech-to-text model ID on that provider. */
-  model: string;
+  /** Models of this provider, including Disabled Models and saved steps. */
+  models: readonly AiProviderModelOption[];
+  /** Discovery issues encountered while building `models`, empty when live discovery succeeded. */
+  issues: readonly AiProviderModelDiscoveryIssue[];
+  /** ISO 8601 timestamp of the latest discovery attempt, or `null` when never checked. */
+  checkedAt: string | null;
 }
 
-/** Sanitized availability of one speech-to-text capable provider in {@link AiVoiceSettingsSnapshot}. */
-export interface AiVoiceProviderStatus {
-  /** Registered provider ID. */
-  id: string;
-  /** Provider kind (for example `"openai"`, `"gemini"`, `"openai-compatible"`, or `"custom"`). */
-  kind: string;
-  /** Whether credentials are configured for this provider (`true` or `false` only; never secrets). */
-  configured: boolean;
-  /** `"ready"`, in a Cooldown, or missing credentials. */
-  state: "ready" | "cooldown" | "unconfigured";
-  /** ISO 8601 end of the active Cooldown, when `state` is `"cooldown"`. */
-  cooldownUntil?: string;
-  /** Default transcription model for this provider. */
-  defaultModel: string;
+/** Route that cannot currently be disabled because an active ladder contains it. */
+export interface AiModelInUse extends AiRoute {
+  /** AI Capability whose active ladder contains the Route. */
+  capability: AiCapability;
 }
 
-/** Speech-to-text model entry exposed in {@link AiVoiceSettingsSnapshot}. */
-export interface AiVoiceCatalogModel {
-  /** Provider ID that serves this transcription model. */
-  provider: string;
-  /** Speech-to-text model ID. */
-  model: string;
-  /** Human-readable display label. */
-  label: string;
-  /** Optional concise description of trade-offs or capabilities. */
-  description?: string;
-  /** Whether this is the provider's default transcription model. */
-  default?: boolean;
-}
-
-/**
- * Sanitized speech-to-text provider availability, catalog, and override state embedded on
- * {@link AiSettingsSnapshot.voiceSettings}.
- *
- * @remarks
- * Built on the server from the Router's transcription status. Never contains API keys
- * (`configured: true | false` only). Providers without STT support (such as Anthropic) are excluded.
- */
-export interface AiVoiceSettingsSnapshot {
-  /** Whether server-side transcription uses a persisted voice override or the default STT ladder. */
-  source: "override" | "defaults";
-  /** Whether the server persists voice override writes (`PUT`/`DELETE .../voice`). */
+/** Disabled Model state included in an {@link AiSettingsSnapshot}. */
+export interface AiModelSettings {
+  /** Whether models can be enabled and disabled. */
   editable: boolean;
-  /** Effective transcription route currently ready to serve audio, or `null` when none is ready. */
-  effective: AiVoiceOverride | null;
-  /** Availability of the effective route, or the pinned override route when unavailable. */
-  effectiveStatus?: Pick<AiProviderStatus, "state" | "cooldownUntil">;
-  /** Active persisted voice override, or `null` when using the default transcription ladder. */
-  override: AiVoiceOverride | null;
-  /** STT-capable registered providers and their sanitized availability state. */
-  providers: AiVoiceProviderStatus[];
-  /** Curated and configured transcription models across STT-capable providers. */
-  catalog: AiVoiceCatalogModel[];
-  /** Active transcription fallback ladder in priority order: the valid saved ladder, else the deployment ladder. */
-  routes: AiVoiceOverride[];
-  /** Availability of every step in `routes`, when the server exposes transcription ladder editing. */
-  ladderRoutes?: AiLadderRouteStatus[];
-  /** Optional ladder state when the server exposes transcription ladder editing. */
-  ladderSettings?: AiLadderState;
+  /** Disabled Models of the principal. */
+  disabled: AiRoute[];
+  /** Steps of every active ladder. A Route used by two capabilities appears twice. */
+  inUse: AiModelInUse[];
 }
 
-/** Client for saving and resetting the persisted server-side voice transcription override. */
-export interface AiVoiceSettingsClient {
-  /** Saves a voice transcription override and resolves to the updated {@link AiSettingsSnapshot}. */
-  save(override: AiVoiceOverride, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Clears the voice transcription override back to defaults and resolves to the updated {@link AiSettingsSnapshot}. */
-  reset(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+/** Payload for enabling or disabling one provider model. */
+export interface AiModelEnabledWrite extends AiRoute {
+  /** Whether the model can be selected. */
+  enabled: boolean;
 }
 
 /** Normalized transcript payload returned by `POST {basePath}/chat/transcribe`. */
@@ -812,69 +645,36 @@ export interface ChatTranscriptionResult {
 /**
  * AI Settings Snapshot: the serializable state that AI Settings UIs render.
  *
- * @remarks
- * Built on the server from the Router status and catalog; it never contains credentials. When the
- * server enables Ladder editing, `ladderSettings` exposes the deployment and saved Route Ladder
- * state.
+ * @remarks Built on the server from the Router and the AI Settings Store; it never contains
+ * credentials.
  */
 export interface AiSettingsSnapshot {
-  /** Whether routing follows a Model Override or the default Ladder. */
-  source: "override" | "defaults";
-  /** Route chat requests currently use, or `null` when no route is available. */
-  effective: AiModelOverride | null;
-  /** Availability of the effective route, or the pinned route when unavailable. */
-  effectiveStatus?: Pick<AiProviderStatus, "state" | "cooldownUntil">;
-  /** Active Model Override, or `null` when routing uses defaults. */
-  override: AiModelOverride | null;
-  /** Unique provider IDs in fallback order. */
-  ladder: string[];
-  /** Status of each step on the active Route Ladder, in fallback order. */
-  ladderRoutes?: AiLadderRouteStatus[];
-  /** Status of every configured provider. */
+  /** State of each AI Capability the server exposes, all in the same shape. */
+  capabilities: Partial<Record<AiCapability, AiCapabilityState>>;
+  /** Status, usage and rate limits of every registered provider. */
   providers: AiProviderStatus[];
-  /** Allowlisted models the user may select. */
-  catalog: AiCatalogModel[];
-  /** Curated Quick Picks. */
-  quickPicks: AiQuickPick[];
-  /** Optional Route Ladder state when the server exposes Ladder editing. */
-  ladderSettings?: AiLadderState;
-  /** Optional model discovery and Disabled Model state when the server supports it. */
-  modelSettings?: AiModelSettings;
-  /** Optional speech-to-text provider availability and override state when supported by the Router. */
-  voiceSettings?: AiVoiceSettingsSnapshot;
-  /**
-   * Optional embedding and image state, for each capability whose ladder the server persists. Read
-   * every capability alike with `capabilityState()`.
-   */
-  capabilities?: Partial<Record<"embedding" | "image", AiCapabilityState>>;
+  /** Disabled Models and the Routes that active ladders use. */
+  models: AiModelSettings;
   /** ISO 8601 time the snapshot was built. */
   updatedAt: string;
 }
 
 /**
- * AI Settings Client: reads, saves and resets the Model Override from the browser.
+ * AI Settings Client: reads the AI Settings Snapshot and saves ladders and Disabled Models.
  *
  * @remarks
  * Implemented by `trpcAiSettingsClient` from `@pelen/kit/rpc`, or by your own code; accepted by
- * `createAiSettings` and `AiSettingsPanel` in `@pelen/kit/ui`. Each method resolves to a fresh
- * {@link AiSettingsSnapshot}. Clients that support Ladder editing also expose the optional
- * `ladder` sub-client.
+ * `createAiSettings` in `@pelen/kit/ui`. Every write resolves to a fresh {@link AiSettingsSnapshot}.
  */
 export interface AiSettingsClient {
   /** Loads the current snapshot; `signal` cancels the request. */
   get(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Saves `override` (`null` clears it) and resolves to the updated snapshot. */
-  save(override: AiModelOverride | null, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Clears the Model Override and resolves to the updated snapshot. */
-  reset(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Optional {@link AiLadderClient} for editing the Route Ladder and listing Eligible Models. */
-  ladder?: AiLadderClient;
-  /** Optional {@link AiModelsClient} for discovering Eligible Models and changing Disabled Models. */
-  models?: AiModelsClient;
-  /** Optional {@link AiVoiceSettingsClient} for saving and resetting server-side voice overrides. */
-  voice?: AiVoiceSettingsClient;
-  /** Optional {@link AiCapabilitiesClient} for editing embedding, image and transcription ladders. */
-  capabilities?: AiCapabilitiesClient;
+  /** Saves or resets the ladder of one AI Capability and resolves to the updated snapshot. */
+  saveLadder(input: AiLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /** Lists or refreshes the models of one provider for one AI Capability. */
+  models(query: AiModelsQuery, signal?: AbortSignal): Promise<AiProviderModels>;
+  /** Enables or disables one model and resolves to the updated snapshot. */
+  setModelEnabled(input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
 }
 
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);

@@ -58,7 +58,8 @@ describe("feature mounting", () => {
       ["chat", "POST", "/api/chat", false],
       ["sessions", "GET", "/api/chat/sessions", false],
       ["sessions", "GET,PATCH,DELETE", "/api/chat/sessions/:id", false],
-      ["settings", "GET,PUT,DELETE", "/api/ai/settings", false],
+      ["settings", "GET", "/api/ai/settings", false],
+      ["settings", "PUT", "/api/ai/settings/ladders", false],
       ["settings", "GET,POST,PUT", "/api/ai/settings/models", false],
       ["system", "GET", "/api/system", false],
       ["system", "GET", "/api/system/stream", false],
@@ -109,7 +110,7 @@ describe("feature mounting", () => {
   it.each([
     ["chat", { settings: aiSettingsFeature() }, ["/api/chat", "/api/chat/sessions"]],
     ["sessions:false", { chat: chatFeature({ sessions: false }) }, ["/api/chat/sessions"]],
-    ["settings", { chat: chatFeature() }, ["/api/ai/settings", "/api/ai/settings/models"]],
+    ["settings", { chat: chatFeature() }, ["/api/ai/settings", "/api/ai/settings/ladders", "/api/ai/settings/models"]],
     ["system", { chat: chatFeature() }, ["/api/system", "/api/system/stream"]],
     ["eval", { chat: chatFeature() }, ["/api/eval/datasets"]],
   ] as const)("omitting %s removes its routes (404) and manifest entries", async (_name, slots, paths) => {
@@ -120,46 +121,9 @@ describe("feature mounting", () => {
     }
   });
 
-  it("pins the settings Model Override on router-mode chat", async () => {
-    const { adapter, calls } = fakeAdapter([{ text: "ok", reasoning: "", toolCalls: [], finish: "stop" }]);
-    const pelen = createPelenServer({
-      router: offlineRouter(),
-      settings: aiSettingsFeature(),
-      chat: chatFeature({ streamAdapter: adapter }),
-    });
-    const put = await pelen(
-      new Request(url("/api/ai/settings"), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ provider: "offline", model: "offline-1" }),
-      }),
-    );
-    expect(put.status).toBe(200);
-    await (await pelen(chatPost())).text();
-    expect(calls[0]!.route).toEqual({ provider: "offline", model: "offline-1" });
-  });
-
   it("leaves the route undefined without a settings feature", async () => {
     const { adapter, calls } = fakeAdapter([{ text: "ok", reasoning: "", toolCalls: [], finish: "stop" }]);
     const pelen = createPelenServer({ router: offlineRouter(), chat: chatFeature({ streamAdapter: adapter }) });
-    await (await pelen(chatPost())).text();
-    expect(calls[0]!.route).toBeUndefined();
-  });
-
-  it("does not override an explicit chatFeature route with the settings Model Override", async () => {
-    const { adapter, calls } = fakeAdapter([{ text: "ok", reasoning: "", toolCalls: [], finish: "stop" }]);
-    const pelen = createPelenServer({
-      router: offlineRouter(),
-      settings: aiSettingsFeature(),
-      chat: chatFeature({ streamAdapter: adapter, route: () => undefined }),
-    });
-    await pelen(
-      new Request(url("/api/ai/settings"), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ provider: "offline", model: "offline-1" }),
-      }),
-    );
     await (await pelen(chatPost())).text();
     expect(calls[0]!.route).toBeUndefined();
   });
@@ -212,21 +176,6 @@ describe("feature mounting", () => {
 
   it("rejects a feature in the wrong slot", () => {
     expect(() => createPelenServer({ system: chatFeature() as never })).toThrow(TypeError);
-  });
-
-  it("shares the default in-memory Model Override across requests", async () => {
-    const pelen = createPelenServer({ router: offlineRouter(), settings: aiSettingsFeature() });
-    const override = { provider: "offline", model: "offline-1" };
-    const put = await pelen(
-      new Request(url("/api/ai/settings"), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(override),
-      }),
-    );
-    expect(put.status).toBe(200);
-    const get = await pelen(new Request(url("/api/ai/settings")));
-    expect((await get.json()).override).toEqual(override);
   });
 
   it("renames a session through PATCH and guards its origin and content type", async () => {

@@ -1,251 +1,127 @@
+import { MIXED_SPACE_HINT } from "../../ai/capabilities.js";
 import { PelenError } from "../../ai/errors.js";
-import { routeCooldowns } from "../../ai/status.js";
-import { transcriptionRouteCooldowns } from "../../ai/transcription.js";
 import type { ProviderRateLimits } from "../../ai/transports/rate-limits.js";
-import type {
-  Catalog,
-  CatalogModel,
-  Cooldown,
-  ModelCapabilities,
-  ProviderStatus,
-  RouteLadder,
-  Router,
-  RouterLadderSettings,
-  RouterModelSettings,
-  RouterStatus,
-  RouterTranscriptionStatus,
-} from "../../ai/types.js";
+import type { Router } from "../../ai/types.js";
 import type { ProviderUsageStatus } from "../../ai/usage/types.js";
 import type {
-  AiCapabilityTag,
-  AiCatalogModel,
-  AiLadderCapability,
+  AiCapability,
+  AiCapabilityState,
   AiLadderRouteStatus,
-  AiLadderState,
   AiLadderWrite,
   AiModelEnabledWrite,
   AiModelInUse,
-  AiModelOverride,
-  AiProviderModelOption,
+  AiModelsQuery,
   AiProviderModels,
   AiProviderRateLimits,
   AiProviderStatus,
   AiProviderUsage,
-  AiQuickPick,
+  AiRoute,
   AiSettingsSnapshot,
-  AiVoiceOverride,
-  AiVoiceSettingsSnapshot,
 } from "../protocol.js";
-import type { AiDisabledModelStore } from "./disabled-model-store.js";
 import {
+  catalogAllows,
+  chatProviderAvailability,
+  createCapabilitySource,
+  ladderUses,
+  type CapabilitySource,
+  type CapabilityStatus,
+  type DeploymentState,
+} from "./ai-settings-capabilities.js";
+import {
+  AI_CAPABILITIES,
   AiSettingsError,
-  cloneOverride,
-  hasOnlyFields,
+  copyRoute,
   includesRoute,
   invalidRequest,
+  isAiCapability,
   isLadderId,
   ladderConflict,
   ladderUnavailable,
-  latestCooldownUntil,
-  modelDisabled,
-  modelLabel,
   parseLadderWrite,
-  readStoredLadder,
+  parseModelEnabledWrite,
+  parseModelsQuery,
   requireKnown,
   SERVICE_ERROR_MESSAGES,
   type ModelVerdict,
 } from "./ai-settings-shared.js";
 import {
-  assertCapabilityStores,
-  createCapabilityLadders,
-  type AiCapabilitiesService,
-  type AiCapabilityLadderStores,
-  type KnownLadders,
-  type LoadedCapabilities,
-  type SavedTranscription,
-} from "./capability-ladders.js";
-import type { AiLadderStore, AiLadderWriteResult, StoredAiLadder } from "./ladder-store.js";
+  memoryAiSettingsStore,
+  type AiLadderWriteResult,
+  type AiSettingsStore,
+  type StoredAiLadder,
+} from "./ai-settings-store.js";
 
 export { AiSettingsError, type AiSettingsErrorCode } from "./ai-settings-shared.js";
-export type { AiCapabilitiesService, AiCapabilityLadderStores } from "./capability-ladders.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
-/** Principal routing settings resolved for one chat turn. */
-export interface AiChatRouting {
-  /** Model Override that pins the turn to one Route. */
-  override?: AiModelOverride;
-  /** Ladder Override used for automatic routing when there is no Model Override. */
-  ladder?: RouteLadder;
-}
-
-/**
- * Principal-scoped Ladder Override operations for the AI Settings Service.
- *
- * @typeParam Ctx - Request context identifying the principal.
- */
-export interface AiLadderService<Ctx = undefined> {
-  /** Saves or clears the Ladder Override at the expected revision and returns the committed snapshot. */
-  save(ctx: Ctx, input: AiLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Lists Eligible Models and any saved model for a Provider on the deployment Ladder. */
-  models(
-    ctx: Ctx,
-    provider: string,
-    options?: {
-      /** Whether to request a refresh of the Provider's model inventory. */
-      refresh?: boolean;
-      /** Signal that cancels the caller's discovery lookup. */
-      signal?: AbortSignal;
-    },
-  ): Promise<AiProviderModels>;
-  /** Resolves a Model Override, a valid saved Ladder, or empty settings for deployment routing. */
-  resolveRouting(ctx: Ctx): Promise<AiChatRouting>;
-}
-
-/**
- * Principal-scoped model discovery and Disabled Model operations for the AI Settings Service.
- *
- * @typeParam Ctx - Request context identifying the principal.
- */
-export interface AiModelsService<Ctx = undefined> {
-  /** Whether a Disabled Model Store is configured, so changes can be persisted. */
-  readonly editable: boolean;
-  /** Lists every Eligible Model of a registered Provider, including Disabled Models. */
-  list(
-    ctx: Ctx,
-    provider: string,
-    options?: {
-      /** Whether to request a refresh of the Provider's model inventory. */
-      refresh?: boolean;
-      /** Signal that cancels the caller's discovery lookup. */
-      signal?: AbortSignal;
-    },
-  ): Promise<AiProviderModels>;
-  /**
-   * Enables or disables one model and resolves to the updated snapshot.
-   * @throws {@link AiSettingsError} Rejects with `code` `"model_in_use"` for a model that active settings reference, `"unknown_model"` for a model that is not an Eligible Model, `"invalid_request"` for malformed input, or `"unavailable"` when the store or provider check fails.
-   */
-  setEnabled(ctx: Ctx, input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-}
-
-/**
- * Principal-scoped voice transcription override operations for the AI Settings Service.
- *
- * @typeParam Ctx - Request context identifying the principal.
- */
-export interface AiVoiceService<Ctx = undefined> {
-  /** Whether voice override writes can be persisted (`setVoiceOverride` is configured). */
-  readonly editable: boolean;
-  /**
-   * Validates and persists a voice transcription override, then resolves to the updated snapshot.
-   * @throws {@link AiSettingsError} Rejects with `code` `"invalid_request"` for malformed input or
-   * `"unknown_model"` when the provider is not registered or does not support speech-to-text.
-   */
-  setOverride(ctx: Ctx, override: AiVoiceOverride, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Clears the voice transcription override and resolves to the updated snapshot. */
-  resetOverride(ctx: Ctx): Promise<AiSettingsSnapshot>;
-  /** Resolves the persisted voice transcription override for a principal, or `null` when unset. */
-  resolveOverride(ctx: Ctx): Promise<AiVoiceOverride | null>;
-}
-
-/** Options for {@link buildAiSettingsSnapshot}. */
-export interface BuildAiSettingsSnapshotOptions {
-  /**
-   * Quick Picks offered in the AI Settings Snapshot.
-   * @default []
-   * The snapshot lists no Quick Picks.
-   */
-  quickPicks?: readonly AiQuickPick[];
-  /**
-   * Default route pinned when no Model Override is active.
-   * @default undefined
-   * The effective route is the first available provider default on the Ladder.
-   */
-  defaults?: AiModelOverride;
-  /**
-   * Active voice transcription override, or `null` when using the default STT ladder.
-   * @default null
-   */
-  voiceOverride?: AiVoiceOverride | null;
-  /** Clock used for the snapshot's `updatedAt`; defaults to `() => new Date()`. */
-  now?: () => Date;
-}
+/** Capabilities whose saved ladders a Pelen Server applies by itself. */
+const DEFAULT_CAPABILITIES: readonly AiCapability[] = ["chat", "transcription"];
 
 /**
  * Options for {@link createAiSettingsService}.
  *
- * @typeParam Ctx - Request context passed to the persistence callbacks and store.
+ * @typeParam Ctx - Request context passed to the store.
  */
 export interface CreateAiSettingsServiceOptions<Ctx = undefined> {
-  /** Router whose status and model catalog the snapshots describe. */
+  /** Router whose providers, models and deployment ladders the settings describe. */
   router: Router;
-  /** Called to load the persisted Model Override for a context; when omitted, no override is ever active. */
-  getOverride?: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
-  /** Called to persist a validated Model Override, or `null` to clear it; required for writes. */
-  setOverride?: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
-  /** Called to load the persisted voice transcription override for a context; when omitted, no voice override is active. */
-  getVoiceOverride?: (ctx: Ctx) => MaybePromise<AiVoiceOverride | null>;
-  /** Called to persist a validated voice transcription override, or `null` to clear it; required for voice writes. */
-  setVoiceOverride?: (ctx: Ctx, override: AiVoiceOverride | null) => MaybePromise<void>;
   /**
-   * Store that enables Ladder Override editing and routing for this service.
-   * @default undefined — Ladder editing is disabled.
+   * Persistence for saved ladders and Disabled Models.
+   * @default memoryAiSettingsStore()
+   * One in-memory state shared by every principal and lost on restart.
    */
-  ladderStore?: AiLadderStore<Ctx>;
+  store?: AiSettingsStore<Ctx>;
   /**
-   * Store that enables persisted Disabled Models for this service.
-   * @default undefined — models can be discovered but not disabled.
+   * AI Capabilities to expose. Add `"embedding"` and `"image"` only when the application passes
+   * {@link AiSettingsService.routes} to its own embedding and image calls.
+   * @default ["chat", "transcription"]
    */
-  disabledModelStore?: AiDisabledModelStore<Ctx>;
-  /**
-   * Stores that make the embedding, image and transcription ladders editable. The snapshot gains
-   * `capabilities.embedding`, `capabilities.image` and `voiceSettings.ladderSettings` for the stores given.
-   * @default undefined
-   * Only the chat ladder can be edited.
-   */
-  capabilityLadders?: AiCapabilityLadderStores<Ctx>;
+  capabilities?: readonly AiCapability[];
   /**
    * Called when one capability could not be read for a snapshot. The snapshot is still returned, with
    * that capability read-only.
+   * @default undefined
    */
-  onCapabilityError?: (error: unknown, ctx: Ctx, capability: AiLadderCapability) => void;
+  onCapabilityError?: (error: unknown, ctx: Ctx, capability: AiCapability) => void;
   /**
-   * Quick Picks offered in the AI Settings Snapshot.
-   * @default [] — the snapshot lists no Quick Picks.
+   * Clock used for the snapshot's `updatedAt`.
+   * @default () => new Date()
    */
-  quickPicks?: readonly AiQuickPick[];
-  /**
-   * Snapshot-only default route pinned when neither override applies.
-   * @default undefined — the effective route is the first available provider default on the Ladder.
-   */
-  defaults?: AiModelOverride;
-  /** Clock used for the snapshot's `updatedAt`; defaults to `() => new Date()`. */
   now?: () => Date;
 }
 
 /**
- * Transport-neutral service for reading AI Settings Snapshots and managing routing overrides.
+ * Transport-neutral service for reading AI Settings Snapshots, saving ladders and choosing models.
  *
- * @typeParam Ctx - Request context passed to the persistence callbacks and store.
+ * @typeParam Ctx - Request context passed to the store.
  */
 export interface AiSettingsService<Ctx = undefined> {
   /** Resolves to the current AI Settings Snapshot for the principal. */
-  get(ctx: Ctx): Promise<AiSettingsSnapshot>;
+  get(ctx: Ctx, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
   /**
-   * Validates and persists a Model Override, then resolves to the updated snapshot.
-   * @throws {@link AiSettingsError} Rejects with `code` `"invalid_request"` for a malformed override, `"model_disabled"` for a Disabled Model, `"unknown_model"` for a model that is not an Eligible Model, or `"unavailable"` when the store or provider check fails.
+   * Saves or resets the ladder of one capability and resolves to the committed snapshot.
+   * @throws {@link AiSettingsError} Rejects with `code` `"conflict"` for a stale revision, `"model_disabled"` or `"unknown_model"` for a step that cannot be selected, `"invalid_request"` for a malformed ladder, mixed Embedding Spaces or a capability that is not exposed (`status` 404), or `"unavailable"` when the store or provider check fails.
    */
-  setOverride(ctx: Ctx, override: AiModelOverride, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
-  /** Clears the Model Override and resolves to the snapshot for automatic routing. */
-  resetOverride(ctx: Ctx): Promise<AiSettingsSnapshot>;
-  /** Ladder editing and routing operations, available when a Ladder Store is configured. */
-  ladder?: AiLadderService<Ctx>;
-  /** Model discovery and Disabled Model operations, available when the Router has model settings. */
-  models?: AiModelsService<Ctx>;
-  /** Voice transcription override operations, available when the Router exposes transcription settings. */
-  voice?: AiVoiceService<Ctx>;
-  /** Embedding, image and transcription ladder operations, available when `capabilityLadders` has a store. */
-  capabilities?: AiCapabilitiesService<Ctx>;
+  saveLadder(ctx: Ctx, input: AiLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /**
+   * Lists or refreshes one provider's models for a capability, including Disabled Models and saved steps.
+   * @throws {@link AiSettingsError} Rejects with `code` `"invalid_request"` for a provider that cannot serve the capability or a capability that is not exposed (`status` 404), or `"unavailable"` when the store cannot be read.
+   */
+  models(ctx: Ctx, query: AiModelsQuery, signal?: AbortSignal): Promise<AiProviderModels>;
+  /**
+   * Enables or disables one model and resolves to the updated snapshot.
+   * @throws {@link AiSettingsError} Rejects with `code` `"model_in_use"` for a step of an active ladder, `"unknown_model"` for a model that no provider offers, `"invalid_request"` for malformed input, or `"unavailable"` when the store or provider check fails.
+   */
+  setModelEnabled(ctx: Ctx, input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /**
+   * Resolves the saved ladder of a capability, or `undefined` to use the deployment ladder because
+   * nothing valid is saved or the capability is not exposed. Pass it as `ladder` for chat and as
+   * `routes` for the other capabilities. For embedding, compare `EmbeddingResult.space` with the space
+   * of your index.
+   * @throws {@link AiSettingsError} Rejects with `code` `"unavailable"` when the store cannot be read.
+   */
+  routes(ctx: Ctx, capability: AiCapability): Promise<readonly AiRoute[] | undefined>;
 }
 
 function isFiniteNumber(v: unknown): v is number {
@@ -333,881 +209,392 @@ function sanitizeProviderRateLimits(
   return hasAny ? clean : undefined;
 }
 
-function toProviderStatus(
-  entry: ProviderStatus,
-  ladderIndex: number | undefined,
-  cooldowns: readonly Cooldown[],
-): AiProviderStatus {
-  const id = String(entry.provider);
-  const ladderPart = ladderIndex !== undefined ? { ladderIndex } : {};
-  const usage = sanitizeProviderUsage(entry.usage);
-  const rateLimits = sanitizeProviderRateLimits(entry.rateLimits);
-  const telemetryPart = {
-    ...(usage !== undefined ? { usage } : {}),
-    ...(rateLimits !== undefined ? { rateLimits } : {}),
-  };
-  if (!entry.configured) {
-    return { id, state: "unconfigured", ...ladderPart, ...telemetryPart };
-  }
-  const cooldownUntil = latestCooldownUntil(cooldowns);
-  if (cooldownUntil !== undefined) {
-    return { id, state: "cooldown", cooldownUntil, ...ladderPart, ...telemetryPart };
-  }
-  return { id, state: "ready", ...ladderPart, ...telemetryPart };
+/**
+ * Replaces steps without usable IDs by an empty ladder, which is invalid but keeps its revision, so
+ * a client can still reset it. Stores return data that nothing has checked yet.
+ */
+function usableLadder(stored: StoredAiLadder): StoredAiLadder {
+  if (typeof stored.revision !== "string") throw new TypeError("Malformed ladder revision.");
+  const routes: unknown = stored.routes;
+  if (routes === null) return { revision: stored.revision, routes };
+  const usable = Array.isArray(routes) && routes.every((route: Partial<AiRoute> | null) =>
+    isLadderId(route?.provider) && isLadderId(route?.model));
+  return { revision: stored.revision, routes: usable ? (routes as AiRoute[]).map(copyRoute) : [] };
 }
 
-function toCapabilityTags(capabilities?: ModelCapabilities): AiCapabilityTag[] {
-  const tags: AiCapabilityTag[] = [];
-  if (capabilities === undefined) {
-    return tags;
-  }
-  if (capabilities.images === true) {
-    tags.push("vision");
-  }
-  if (capabilities.tools === true) {
-    tags.push("tools");
-  }
-  if (capabilities.jsonSchema === true || capabilities.jsonObject === true) {
-    tags.push("json");
-  }
-  return tags;
-}
-
-function toCatalogModel(entry: CatalogModel): AiCatalogModel {
-  const model: AiCatalogModel = {
-    provider: String(entry.provider),
-    model: String(entry.id),
-    capabilities: toCapabilityTags(entry.capabilities),
-  };
-  const label = modelLabel(entry.name);
-  if (label !== undefined) model.label = label;
-  return model;
-}
-
-function cloneQuickPick(pick: AiQuickPick): AiQuickPick {
-  const copy: AiQuickPick = {
-    id: pick.id,
-    label: pick.label,
-    provider: pick.provider,
-    model: pick.model,
-  };
-  if (pick.description !== undefined) {
-    copy.description = pick.description;
-  }
-  if (pick.capabilities !== undefined) {
-    copy.capabilities = [...pick.capabilities];
-  }
-  return copy;
-}
-
-function providerOrder(status: RouterStatus): string[] {
-  const ids = status.ladder?.map(String) ?? status.providers.map((entry) => String(entry.provider));
-  return [...new Set(ids)];
-}
-
-function deploymentRoutes(status: RouterStatus): AiModelOverride[] {
-  if (status.routes !== undefined) {
-    return status.routes.map(cloneOverride);
-  }
-  const providers = new Map(status.providers.map((entry) => [entry.provider, entry.defaultModel]));
-  return providerOrder(status).flatMap((provider) => {
-    const model = providers.get(provider);
-    return model !== undefined ? [{ provider, model }] : [];
-  });
-}
-
-function catalogAllows(catalog: Catalog, { provider, model }: AiModelOverride): boolean {
-  return catalog.models.some(
-    (entry) => entry.allowed === true && entry.provider === provider && entry.id === model,
-  );
-}
-
-function parseOverrideValue(value: unknown): AiModelOverride | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.provider !== "string" ||
-    record.provider.trim().length === 0 ||
-    typeof record.model !== "string" ||
-    record.model.trim().length === 0
-  ) {
-    return null;
-  }
-  return { provider: record.provider, model: record.model };
-}
-
-/** @internal Validates and copies a Disabled Model write payload. */
-export function parseModelEnabledWrite(value: unknown): AiModelEnabledWrite | null {
-  if (
-    !hasOnlyFields(value, "provider", "model", "enabled") ||
-    !isLadderId(value.provider) ||
-    !isLadderId(value.model) ||
-    typeof value.enabled !== "boolean"
-  ) return null;
-  return { provider: value.provider, model: value.model, enabled: value.enabled };
-}
-
-/** @internal Validates and copies a voice transcription override write payload. */
-export function parseVoiceOverrideWrite(value: unknown): AiVoiceOverride | null {
-  if (
-    !hasOnlyFields(value, "provider", "model") ||
-    !isLadderId(value.provider) ||
-    !isLadderId(value.model)
-  ) return null;
-  return { provider: value.provider, model: value.model };
-}
-
-function isInvalidLadderError(error: unknown): boolean {
-  return error instanceof PelenError && error.code === "invalid_request";
-}
-
-function validSavedRoutes(
-  settings: RouterLadderSettings,
-  routes: StoredAiLadder["routes"],
-): readonly AiModelOverride[] | undefined {
+/** Copies the saved ladder when current deployment policy still accepts it. */
+function validRoutes(source: CapabilitySource, routes: StoredAiLadder["routes"]): AiRoute[] | undefined {
   if (routes === null) return undefined;
   try {
-    settings.validateLadder(routes);
+    source.validate(routes);
   } catch (error) {
-    if (!isInvalidLadderError(error)) throw error;
+    if (!(error instanceof PelenError)) throw error;
     return undefined;
   }
-  return routes.map(cloneOverride);
+  return routes.map(copyRoute);
 }
 
 function modelSettingsUnavailable(cause: unknown): AiSettingsError {
   return new AiSettingsError("unavailable", SERVICE_ERROR_MESSAGES.modelSettingsUnavailable, 503, cause);
 }
 
+/** What one snapshot knows about a capability. A missing part could not be read. */
+interface LoadedCapability {
+  readonly status?: CapabilityStatus;
+  readonly stored?: StoredAiLadder;
+}
+
 /** Everything a snapshot is built from, read for one principal. */
-interface SnapshotInputs {
-  status: RouterStatus;
-  catalog: Catalog;
-  override: AiModelOverride | null;
-  stored: StoredAiLadder | undefined;
-  disabled: readonly AiModelOverride[];
-  sttStatus: RouterTranscriptionStatus | undefined;
-  voiceOverride: AiVoiceOverride | null;
-  capabilities: LoadedCapabilities;
-}
-
-interface SnapshotModels {
-  editable: boolean;
-  disabled: readonly AiModelOverride[];
-}
-
-function assembleVoiceSettingsSnapshot(
-  sttStatus: RouterTranscriptionStatus,
-  voiceOverride: AiVoiceOverride | null,
-  editable: boolean,
-  allowsVoice?: (route: AiVoiceOverride) => boolean,
-  saved?: SavedTranscription,
-  deployment?: RouterStatus,
-): AiVoiceSettingsSnapshot {
-  const cleanOverride = voiceOverride !== null ? cloneOverride(voiceOverride) : null;
-  const providers = sttStatus.providers.map((entry) => ({
-    id: String(entry.provider),
-    kind: String(entry.kind),
-    configured: Boolean(entry.configured),
-    state: entry.state,
-    ...(entry.cooldownUntil !== undefined ? { cooldownUntil: entry.cooldownUntil } : {}),
-    defaultModel: String(entry.defaultModel),
-  }));
-  const catalog = sttStatus.catalog.map((entry) => ({
-    provider: String(entry.provider),
-    model: String(entry.id),
-    label: String(entry.label),
-    ...(entry.description !== undefined ? { description: String(entry.description) } : {}),
-    ...(entry.default === true ? { default: true } : {}),
-  }));
-  // An unreadable saved ladder leaves the active steps unknown instead of claiming the deployment ladder.
-  const routes = (saved === undefined ? sttStatus.routes : saved.routes ?? []).map((route) => ({
-    provider: String(route.provider),
-    model: String(route.model),
-  }));
-
-  let effective: AiVoiceOverride | null = null;
-  let effectiveStatus: AiVoiceSettingsSnapshot["effectiveStatus"];
-
-  function getVoiceRouteStatus(
-    route: AiVoiceOverride,
-  ): NonNullable<AiVoiceSettingsSnapshot["effectiveStatus"]> {
-    const provider = providers.find((entry) => entry.id === route.provider);
-    if (provider === undefined && saved !== undefined) {
-      // A saved step may use a provider that the speech-to-text status does not list.
-      const entry = deployment?.providers.find((candidate) => candidate.provider === route.provider);
-      if (deployment === undefined || entry?.configured !== true) return { state: "unconfigured" };
-      const cooldownUntil = latestCooldownUntil(routeCooldowns(deployment, entry, route.model));
-      return cooldownUntil === undefined ? { state: "ready" } : { state: "cooldown", cooldownUntil };
-    }
-    if (provider === undefined || !provider.configured) {
-      return { state: "unconfigured" };
-    }
-    const routeHits = transcriptionRouteCooldowns(sttStatus, route.provider, route.model);
-    if (routeHits !== undefined) {
-      const cooldownUntil = latestCooldownUntil(routeHits);
-      if (cooldownUntil !== undefined) {
-        return { state: "cooldown", cooldownUntil };
-      }
-      return { state: "ready" };
-    }
-    return {
-      state: provider.state,
-      ...(provider.cooldownUntil !== undefined ? { cooldownUntil: provider.cooldownUntil } : {}),
-    };
-  }
-
-  if (cleanOverride !== null) {
-    const allowed =
-      allowsVoice !== undefined
-        ? allowsVoice(cleanOverride)
-        : catalog.some(
-            (entry) =>
-              entry.provider === cleanOverride.provider && entry.model === cleanOverride.model,
-          );
-    if (!allowed) {
-      effectiveStatus = { state: "unconfigured" };
-    } else {
-      const routeStatus = getVoiceRouteStatus(cleanOverride);
-      if (routeStatus.state === "ready") {
-        effective = cloneOverride(cleanOverride);
-      }
-      effectiveStatus = routeStatus;
-    }
-  } else {
-    for (const route of routes) {
-      const routeStatus = getVoiceRouteStatus(route);
-      if (routeStatus.state === "ready") {
-        effective = cloneOverride(route);
-        effectiveStatus = routeStatus;
-        break;
-      }
-    }
-  }
-
-  return {
-    source: cleanOverride !== null ? "override" : "defaults",
-    editable,
-    effective,
-    ...(effectiveStatus !== undefined ? { effectiveStatus } : {}),
-    override: cleanOverride,
-    providers,
-    catalog,
-    routes,
-    ...(saved !== undefined
-      ? { ladderRoutes: routes.map((route) => ({ ...route, ...getVoiceRouteStatus(route) })) }
-      : {}),
-    ...(saved?.ladder !== undefined ? { ladderSettings: saved.ladder } : {}),
-  };
-}
-
-function assembleAiSettingsSnapshot(
-  status: RouterStatus,
-  rawCatalog: Catalog,
-  override: AiModelOverride | null,
-  opts: BuildAiSettingsSnapshotOptions = {},
-  ladderSettings?: AiLadderState,
-  models?: SnapshotModels,
-  allows?: RouterModelSettings["allows"],
-  voiceSettings?: AiVoiceSettingsSnapshot,
-  capabilities?: AiSettingsSnapshot["capabilities"],
-): AiSettingsSnapshot {
-  const saved = ladderSettings?.invalid === false ? ladderSettings.saved : null;
-  const ladder = saved !== null
-    ? [...new Set(saved.map((route) => route.provider))]
-    : providerOrder(status);
-  const automaticRoutes = saved ?? deploymentRoutes(status);
-  const stepsValidated = saved !== null || status.routes !== undefined;
-  const ladderIndexById = new Map(ladder.map((id, index) => [id, index]));
-
-  function providerCooldowns(entry: ProviderStatus): readonly Cooldown[] {
-    const stepModels = automaticRoutes
-      .filter((route) => route.provider === entry.provider)
-      .map((route) => route.model);
-    const modelsForProvider = stepModels.length > 0 ? stepModels : [entry.defaultModel];
-    let bestCooldowns: readonly Cooldown[] = [];
-    let bestUntil: string | undefined;
-    for (const model of modelsForProvider) {
-      const cooldowns = routeCooldowns(status, entry, model);
-      const until = latestCooldownUntil(cooldowns) ?? "";
-      if (bestUntil === undefined || until < bestUntil) {
-        bestUntil = until;
-        bestCooldowns = cooldowns;
-      }
-    }
-    return bestCooldowns;
-  }
-
-  const providers = status.providers.map((entry) =>
-    toProviderStatus(
-      entry,
-      ladderIndexById.get(String(entry.provider)),
-      providerCooldowns(entry),
-    ),
-  );
-  const selectable = (route: AiModelOverride): boolean =>
-    models === undefined || !includesRoute(models.disabled, route);
-  const catalog = rawCatalog.models
-    .filter((entry) => entry.allowed === true)
-    .map(toCatalogModel)
-    .filter(selectable);
-  const cleanOverride = override !== null ? cloneOverride(override) : null;
-  const pinned = cleanOverride ?? (saved === null ? opts.defaults : undefined);
-
-  function getRouteStatus(
-    route: AiModelOverride,
-    policyValidated: boolean,
-  ): NonNullable<AiSettingsSnapshot["effectiveStatus"]> {
-    const entry = status.providers.find((provider) => provider.provider === route.provider);
-    if (
-      entry === undefined ||
-      (!policyValidated && !catalogAllows(rawCatalog, route))
-    ) {
-      return { state: "unconfigured" };
-    }
-    const { state, cooldownUntil } = toProviderStatus(
-      entry,
-      undefined,
-      routeCooldowns(status, entry, route.model),
-    );
-    return { state, ...(cooldownUntil !== undefined ? { cooldownUntil } : {}) };
-  }
-
-  const ladderRoutes: AiLadderRouteStatus[] = automaticRoutes.map((route) => ({
-    ...cloneOverride(route),
-    ...getRouteStatus(route, stepsValidated),
-  }));
-
-  let effective: AiModelOverride | null = null;
-  let effectiveStatus: AiSettingsSnapshot["effectiveStatus"];
-  for (const route of pinned === undefined ? automaticRoutes : [pinned]) {
-    const policyValidated = pinned === undefined
-      ? stepsValidated
-      : cleanOverride !== null && allows?.(route) === true;
-    const routeStatus = getRouteStatus(route, policyValidated);
-    if (routeStatus.state === "ready") {
-      effective = cloneOverride(route);
-      effectiveStatus = routeStatus;
-      break;
-    }
-    if (pinned !== undefined) effectiveStatus = routeStatus;
-  }
-  const inUse: AiModelInUse[] = [
-    ...(cleanOverride !== null ? [{ ...cleanOverride, usedBy: "override" as const }] : []),
-    ...automaticRoutes.map((route) => ({ ...cloneOverride(route), usedBy: "ladder" as const })),
-  ];
-  const now = opts.now ?? (() => new Date());
-
-  return {
-    source: cleanOverride !== null ? "override" : "defaults",
-    effective,
-    ...(effectiveStatus !== undefined ? { effectiveStatus } : {}),
-    override: cleanOverride,
-    ladder,
-    ladderRoutes,
-    providers,
-    catalog,
-    quickPicks: (opts.quickPicks ?? []).filter(selectable).map(cloneQuickPick),
-    ...(ladderSettings !== undefined ? { ladderSettings } : {}),
-    ...(models !== undefined
-      ? { modelSettings: { editable: models.editable, disabled: models.disabled.map(cloneOverride), inUse } }
-      : {}),
-    ...(voiceSettings !== undefined ? { voiceSettings } : {}),
-    ...(capabilities !== undefined ? { capabilities } : {}),
-    updatedAt: now().toISOString(),
-  };
+interface SnapshotInputs extends DeploymentState {
+  readonly disabled: readonly AiRoute[];
+  readonly capabilities: ReadonlyMap<AiCapability, LoadedCapability>;
 }
 
 /**
- * Builds a sanitized, serializable AI Settings Snapshot from a Router and an optional active Model Override.
+ * Creates a transport-neutral AI Settings Service.
  *
- * Router objects are never spread into the snapshot, so credentials cannot leak.
- *
- * @param router - Router whose status and model catalog are described.
- * @param override - Active Model Override, or `null` to use the defaults and the Ladder.
- * @param opts - Quick Picks, default route and clock.
- * @returns Resolves to the AI Settings Snapshot.
- * @remarks Server-only. When the pinned route (override or `defaults`) is unconfigured, on
- * Cooldown or missing from the catalog, `effective` is `null` rather than falling back to the Ladder.
- * @example
- * ```ts
- * import { buildAiSettingsSnapshot } from "@pelen/kit/chat/server";
- * import type { Router } from "@pelen/kit/ai";
- *
- * declare const router: Router;
- *
- * const snapshot = await buildAiSettingsSnapshot(router, null, {
- *   quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna" }],
- * });
- * console.log(snapshot.effective, snapshot.providers.length);
- * ```
- */
-export async function buildAiSettingsSnapshot(
-  router: Router,
-  override: AiModelOverride | null,
-  opts: BuildAiSettingsSnapshotOptions = {},
-): Promise<AiSettingsSnapshot> {
-  const transcriptionSettings = router.transcriptionSettings;
-  const [status, rawCatalog, sttStatus] = await Promise.all([
-    router.status(),
-    router.listModels(),
-    transcriptionSettings !== undefined ? transcriptionSettings.status() : Promise.resolve(undefined),
-  ]);
-  const { modelSettings } = router;
-  const voiceSettings =
-    sttStatus !== undefined
-      ? assembleVoiceSettingsSnapshot(
-          sttStatus,
-          opts.voiceOverride ?? null,
-          false,
-          transcriptionSettings === undefined ? undefined : (route) => transcriptionSettings.allows(route),
-        )
-      : undefined;
-  return assembleAiSettingsSnapshot(
-    status,
-    rawCatalog,
-    override,
-    opts,
-    undefined,
-    undefined,
-    modelSettings === undefined ? undefined : (route) => modelSettings.allows(route),
-    voiceSettings,
-  );
-}
-
-/**
- * Creates a transport-neutral AI Settings Service with optional routing override persistence.
- *
- * @typeParam Ctx - Request context passed to the persistence callbacks and store.
- * @param opts - Router, persistence options, Quick Picks and defaults.
+ * @typeParam Ctx - Request context passed to the store.
+ * @param opts - Router, store, exposed capabilities and clock.
  * @returns An {@link AiSettingsService}.
- * @remarks Server-only. Throws `TypeError` when a Ladder Store is configured for a Router without
- * Ladder settings, a Disabled Model Store for a Router without model settings, capability stores for a
- * Router without capability settings, or the same Ladder Store for two capabilities. `setOverride`
- * and `resetOverride` reject with a plain `Error` when the `setOverride` callback is missing. The
- * service checks Model Overrides against the Router's catalog, the principal's Disabled Models and
- * live discovery before persisting them.
+ * @remarks Server-only. Throws a `TypeError` when `capabilities` names an unknown capability or one
+ * that the Router does not support. Each new ladder step is checked against the Router's policy, the
+ * principal's Disabled Models and live discovery before it is saved.
  * @example
  * ```ts
  * import { createAiSettingsService } from "@pelen/kit/chat/server";
  * import type { Router } from "@pelen/kit/ai";
- * import type { AiModelOverride } from "@pelen/kit/chat";
  *
  * declare const router: Router;
- * const overrides = new Map<string, AiModelOverride>();
  *
- * const settings = createAiSettingsService<{ userId: string }>({
- *   router,
- *   getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
- *   setOverride: (ctx, override) => {
- *     if (override === null) overrides.delete(ctx.userId);
- *     else overrides.set(ctx.userId, override);
- *   },
+ * const settings = createAiSettingsService({ router });
+ * const { capabilities } = await settings.get(undefined);
+ *
+ * await settings.saveLadder(undefined, {
+ *   capability: "chat",
+ *   expectedRevision: capabilities.chat!.ladder!.revision,
+ *   routes: [{ provider: "openai", model: "gpt-6.2-sol" }],
  * });
- *
- * const snapshot = await settings.setOverride({ userId: "user-1" }, { provider: "openai", model: "gpt-6.2-sol" });
+ * const ladder = await settings.routes(undefined, "chat");
  * ```
  */
 export function createAiSettingsService<Ctx = undefined>(
   opts: CreateAiSettingsServiceOptions<Ctx>,
 ): AiSettingsService<Ctx> {
-  const { router, ladderStore, disabledModelStore, quickPicks, defaults, now } = opts;
-  const snapshotOpts = { quickPicks, defaults, now };
-  const settings = router.ladderSettings;
-  if (ladderStore !== undefined && settings === undefined) {
-    throw new TypeError("A Ladder Store requires a Router with Ladder settings.");
-  }
-  const modelSettings = router.modelSettings;
-  if (disabledModelStore !== undefined && modelSettings === undefined) {
-    throw new TypeError("A Disabled Model Store requires a Router with model settings.");
-  }
-  const transcriptionSettings = router.transcriptionSettings;
-  const { capabilityLadders: stores } = opts;
-  let capabilityLadders: ReturnType<typeof createCapabilityLadders<Ctx>> | undefined;
-  if (stores !== undefined && (stores.embedding ?? stores.image ?? stores.transcription) !== undefined) {
-    const capabilitySettings = router.capabilitySettings;
-    assertCapabilityStores(capabilitySettings, transcriptionSettings !== undefined, stores, ladderStore);
-    capabilityLadders = createCapabilityLadders({
-      settings: capabilitySettings,
-      stores,
-      onError: opts.onCapabilityError,
-    });
-  }
-
-  const getOverride = async (ctx: Ctx) => (await opts.getOverride?.(ctx)) ?? null;
-  const getVoiceOverride = async (ctx: Ctx): Promise<AiVoiceOverride | null> => {
-    const raw = await opts.getVoiceOverride?.(ctx);
-    return raw === undefined || raw === null ? null : parseOverrideValue(raw);
-  };
-  const readSttStatus = async (signal?: AbortSignal): Promise<RouterTranscriptionStatus | undefined> => {
-    if (transcriptionSettings === undefined) return undefined;
-    try {
-      return await transcriptionSettings.status(signal === undefined ? undefined : { signal });
-    } catch (error) {
-      signal?.throwIfAborted();
-      throw error;
+  const { router, store = memoryAiSettingsStore<Ctx>(), now = () => new Date() } = opts;
+  const { modelSettings } = router;
+  const sources = new Map<AiCapability, CapabilitySource>();
+  const requested = opts.capabilities ?? DEFAULT_CAPABILITIES;
+  for (const capability of requested) {
+    if (!isAiCapability(capability)) {
+      throw new TypeError(`Unknown AI Capability ${JSON.stringify(capability)}.`);
     }
-  };
-  const readLadder = (ctx: Ctx) =>
-    ladderStore === undefined ? undefined : readStoredLadder(ladderStore, ctx);
+    const source = createCapabilitySource(router, capability);
+    if (source !== undefined) sources.set(capability, source);
+    if (opts.capabilities !== undefined && source?.editable !== true) {
+      throw new TypeError(`The Router does not support ${capability} settings.`);
+    }
+  }
 
-  const readDisabled = async (ctx: Ctx): Promise<readonly AiModelOverride[]> => {
-    if (disabledModelStore === undefined) return [];
+  function report(error: unknown, ctx: Ctx, capability: AiCapability): void {
     try {
-      return (await disabledModelStore.list(ctx)).map(cloneOverride);
+      void Promise.resolve(opts.onCapabilityError?.(error, ctx, capability)).catch(() => {});
+    } catch {
+      // Logging errors must never break the snapshot.
+    }
+  }
+
+  function requireSource(capability: AiCapability): CapabilitySource {
+    const source = sources.get(capability);
+    if (source === undefined) {
+      throw new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.capabilityNotFound, 404);
+    }
+    return source;
+  }
+
+  async function readLadder(ctx: Ctx, capability: AiCapability): Promise<StoredAiLadder> {
+    try {
+      return usableLadder(await store.readLadder(ctx, capability));
+    } catch (error) {
+      throw ladderUnavailable(error);
+    }
+  }
+
+  async function readDisabled(ctx: Ctx): Promise<readonly AiRoute[]> {
+    if (modelSettings === undefined) return [];
+    try {
+      return (await store.listDisabledModels(ctx)).map(copyRoute);
     } catch (error) {
       throw modelSettingsUnavailable(error);
     }
-  };
-
-  /** Decides whether a Route may be selected. Only the last step can contact a provider. */
-  async function checkSelectable(
-    route: AiModelOverride,
-    retained: readonly AiModelOverride[],
-    catalog: Catalog,
-    disabled: readonly AiModelOverride[],
-    discovery: Pick<RouterModelSettings, "listProviderModels"> | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<ModelVerdict> {
-    if (includesRoute(retained, route)) return "ok";
-    if (includesRoute(disabled, route)) return "disabled";
-    if (catalogAllows(catalog, route)) return "ok";
-    if (discovery === undefined || modelSettings?.allows(route) === false) return "unknown";
-
-    const result = await discovery.listProviderModels(route.provider, { signal });
-    // A cancelled lookup resolves to a Catalog fallback with a "timeout" issue.
-    signal?.throwIfAborted();
-    if (result.models.some((entry) =>
-      entry.allowed && entry.provider === route.provider && entry.id === route.model)) return "ok";
-    return result.issues.some((issue) =>
-      issue === "rate_limited" || issue === "timeout" || issue === "unavailable") ? "unverified" : "unknown";
   }
 
-  /** Reads everything a snapshot needs, except what the caller already has. */
+  /** Reads everything a snapshot needs. `known` holds ladders that the caller has already read. */
   async function load(
     ctx: Ctx,
-    signal?: AbortSignal,
-    known: Partial<SnapshotInputs> = {},
-    knownLadders?: KnownLadders,
+    signal: AbortSignal | undefined,
+    known: Partial<Record<AiCapability, StoredAiLadder>> = {},
   ): Promise<SnapshotInputs> {
-    const [status, catalog, override, stored, disabled, sttStatus, voiceOverride, capabilities] = await Promise.all([
-      router.status(),
-      known.catalog ?? router.listModels(),
-      known.override !== undefined ? known.override : getOverride(ctx),
-      known.stored ?? readLadder(ctx),
-      known.disabled ?? readDisabled(ctx),
-      known.sttStatus ?? readSttStatus(signal),
-      known.voiceOverride !== undefined ? known.voiceOverride : getVoiceOverride(ctx),
-      capabilityLadders?.load(ctx, signal, knownLadders) ?? {},
-    ]);
-    return { status, catalog, override, stored, disabled, sttStatus, voiceOverride, capabilities };
+    const [status, catalog, disabled] = await Promise.all([router.status(), router.listModels(), readDisabled(ctx)]);
+    const deployment = { status, catalog };
+    const loaded = await Promise.all([...sources].map(async ([capability, source]) => {
+      const attempt = async <T>(read: () => MaybePromise<T>): Promise<T | undefined> => {
+        try {
+          return await read();
+        } catch (error) {
+          signal?.throwIfAborted();
+          report(error instanceof AiSettingsError ? error.cause : error, ctx, capability);
+          return undefined;
+        }
+      };
+      const [capabilityStatus, stored] = await Promise.all([
+        attempt(() => source.status(deployment, signal)),
+        !source.editable ? undefined : known[capability] ?? attempt(() => readLadder(ctx, capability)),
+      ]);
+      return [capability, { status: capabilityStatus, stored }] as const;
+    }));
+    signal?.throwIfAborted();
+    return { ...deployment, disabled, capabilities: new Map(loaded) };
   }
 
-  async function snapshot(inputs: SnapshotInputs): Promise<AiSettingsSnapshot> {
-    const { status: deployment, catalog, override, stored, disabled, sttStatus, voiceOverride } = inputs;
-    const isConfigured = (id: string): boolean =>
-      deployment.providers.some((entry) => entry.provider === id && entry.configured);
-    const models = modelSettings === undefined ? undefined : {
-      editable: disabledModelStore !== undefined,
-      disabled,
-    };
-    const allows: RouterModelSettings["allows"] | undefined =
-      modelSettings === undefined ? undefined : (route) => modelSettings.allows(route);
-    const voiceSettings =
-      sttStatus !== undefined
-        ? assembleVoiceSettingsSnapshot(
-            sttStatus,
-            voiceOverride,
-            opts.setVoiceOverride !== undefined,
-            transcriptionSettings === undefined ? undefined : (route) => transcriptionSettings.allows(route),
-            capabilityLadders?.transcription(inputs.capabilities, sttStatus.routes),
-            deployment,
-          )
-        : undefined;
-    const capabilities = capabilityLadders?.states(inputs.capabilities, isConfigured, disabled);
-    if (stored === undefined || settings === undefined) {
-      return assembleAiSettingsSnapshot(
-        deployment, catalog, override, snapshotOpts, undefined, models, allows, voiceSettings, capabilities,
-      );
+  /** Steps in use, or `undefined` when they cannot be known. */
+  function activeRoutes(source: CapabilitySource, { status, stored }: LoadedCapability): readonly AiRoute[] | undefined {
+    if (source.editable && stored === undefined) return undefined;
+    return (stored && validRoutes(source, stored.routes)) ?? status?.deployment;
+  }
+
+  function capabilityState(
+    capability: AiCapability,
+    source: CapabilitySource,
+    loaded: LoadedCapability,
+    disabled: readonly AiRoute[],
+  ): AiCapabilityState {
+    const { status, stored } = loaded;
+    // Without a status, no step can be reported as ready.
+    if (status === undefined) {
+      return { capability, editable: false, effective: null, providers: [], catalog: [], routes: [] };
     }
-
-    const saved = validSavedRoutes(settings, stored.routes);
-    const status = saved === undefined ? deployment : await router.status({ ladder: saved });
-    return assembleAiSettingsSnapshot(status, catalog, override, snapshotOpts, {
-      revision: stored.revision,
-      deployment: deploymentRoutes(deployment),
-      saved: saved ?? stored.routes?.map(cloneOverride) ?? null,
-      invalid: stored.routes !== null && saved === undefined,
-    }, models, allows, voiceSettings, capabilities);
-  }
-
-  const service: AiSettingsService<Ctx> = {
-    async get(ctx) {
-      return snapshot(await load(ctx));
-    },
-
-    async setOverride(ctx, override, signal) {
-      if (opts.setOverride === undefined) {
-        throw new Error("setOverride callback is not configured.");
-      }
-
-      const candidate = parseOverrideValue(override);
-      if (candidate === null) {
-        throw invalidRequest();
-      }
-
-      const [catalog, disabled] = await Promise.all([router.listModels(), readDisabled(ctx)]);
-      if (includesRoute(disabled, candidate) || !catalogAllows(catalog, candidate)) {
-        const current = modelSettings === undefined ? null : await getOverride(ctx);
-        // Keeping the active override is fine, but never past a changed Allowlist.
-        const retained =
-          current !== null && (catalogAllows(catalog, current) || modelSettings?.allows(current) === true)
-            ? [current]
-            : [];
-        requireKnown(await checkSelectable(candidate, retained, catalog, disabled, modelSettings, signal));
-      }
-
-      const updated = await snapshot(await load(ctx, signal, { catalog, disabled, override: candidate }));
-      signal?.throwIfAborted();
-      await opts.setOverride(ctx, candidate);
-      return updated;
-    },
-
-    async resetOverride(ctx) {
-      if (opts.setOverride === undefined) {
-        throw new Error("setOverride callback is not configured.");
-      }
-
-      const updated = await snapshot(await load(ctx, undefined, { override: null }));
-      await opts.setOverride(ctx, null);
-      return updated;
-    },
-  };
-
-  if (ladderStore !== undefined && settings !== undefined) {
-    service.ladder = {
-      async save(ctx, input, signal) {
-        const write = parseLadderWrite(input);
-        if (write === null) throw invalidRequest();
-
-        const current = await readStoredLadder(ladderStore, ctx);
-        if (current.revision !== write.expectedRevision) throw ladderConflict();
-
-        signal?.throwIfAborted();
-        if (write.routes !== null) {
-          try {
-            settings.validateLadder(write.routes);
-          } catch (error) {
-            if (isInvalidLadderError(error)) throw invalidRequest();
-            throw error;
+    const active = activeRoutes(source, loaded) ?? [];
+    const saved = stored && validRoutes(source, stored.routes);
+    const routes = active.map((route): AiLadderRouteStatus => {
+      const model = status.catalog.find((entry) => entry.provider === route.provider && entry.model === route.model);
+      return {
+        ...copyRoute(route),
+        ...status.availability(route, saved !== undefined),
+        ...(model?.loaded !== undefined ? { loaded: model.loaded } : {}),
+      };
+    });
+    const effective = routes.find((route) => route.state === "ready" && route.loaded !== false);
+    const described = effective ?? routes[0];
+    return {
+      capability,
+      editable: stored !== undefined,
+      effective: effective === undefined ? null : copyRoute(effective),
+      ...(described !== undefined
+        ? {
+            effectiveStatus: {
+              state: described.state,
+              ...(described.cooldownUntil !== undefined ? { cooldownUntil: described.cooldownUntil } : {}),
+            },
           }
-        }
-
-        const inputs = await load(ctx, signal, { stored: current });
-        const { status, catalog, disabled } = inputs;
-        if (write.routes !== null) {
-          const defaults = deploymentRoutes(status);
-          const retained = [
-            ...(current.routes ?? []),
-            ...(validSavedRoutes(settings, current.routes) ?? defaults),
-          ];
-          await Promise.all(write.routes.map(async (route) => {
-            if (includesRoute(defaults, route) && !includesRoute(disabled, route)) return;
-            const verdict = await checkSelectable(
-              route, retained, catalog, disabled, modelSettings ?? settings, signal,
-            );
-            if (verdict === "disabled") throw modelDisabled();
-            if (verdict !== "ok") throw invalidRequest();
-          }));
-        }
-
-        signal?.throwIfAborted();
-        let committed: AiLadderWriteResult;
-        try {
-          committed = await ladderStore.compareAndSet(ctx, write);
-        } catch (error) {
-          throw ladderUnavailable(error);
-        }
-        if (!committed.ok) throw ladderConflict();
-        return snapshot({ ...inputs, stored: committed.value });
-      },
-
-      async models(ctx, provider, options) {
-        if (!isLadderId(provider)) {
-          throw invalidRequest();
-        }
-        let discovery;
-        try {
-          discovery = await settings.listProviderModels(provider, {
-            refresh: options?.refresh,
-            signal: options?.signal,
-          });
-        } catch (error) {
-          if (isInvalidLadderError(error)) throw invalidRequest();
-          throw error;
-        }
-        options?.signal?.throwIfAborted();
-        const [stored, disabled] = await Promise.all([readStoredLadder(ladderStore, ctx), readDisabled(ctx)]);
-        const savedRoutes = (stored.routes ?? []).filter((route) => route.provider === provider);
-        const savedModelIds = new Set(savedRoutes.map((route) => route.model));
-        const models: AiProviderModelOption[] = discovery.models
-          .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
-          .filter((entry) => savedModelIds.has(entry.id) || !includesRoute(disabled, { provider, model: entry.id }))
-          .map((entry) => ({ ...toCatalogModel(entry), source: entry.source }));
-        for (const saved of savedRoutes) {
-          if (
-            isLadderId(saved.model) &&
-            !models.some((entry) => entry.model === saved.model) &&
-            validSavedRoutes(settings, [saved]) !== undefined
-          ) {
-            models.push({ ...cloneOverride(saved), capabilities: [], source: "saved" });
+        : {}),
+      providers: status.providers(active),
+      catalog: status.catalog.filter((entry) => !includesRoute(disabled, entry) || includesRoute(active, entry)),
+      routes,
+      ...(stored !== undefined
+        ? {
+            ladder: {
+              revision: stored.revision,
+              deployment: status.deployment.map(copyRoute),
+              saved: saved ?? stored.routes,
+              invalid: stored.routes !== null && saved === undefined,
+            },
           }
-        }
-        return { provider, models, issues: [...discovery.issues], checkedAt: discovery.checkedAt };
-      },
-
-      async resolveRouting(ctx) {
-        const [override, stored] = await Promise.all([getOverride(ctx), ladderStore.read(ctx)]);
-        const candidate = parseOverrideValue(override);
-        if (candidate !== null) {
-          return { override: candidate };
-        }
-        const ladder = validSavedRoutes(settings, stored.routes);
-        return ladder === undefined ? {} : { ladder };
-      },
+        : {}),
     };
   }
 
-  if (modelSettings !== undefined) {
-    service.models = {
-      editable: disabledModelStore !== undefined,
-
-      async list(_ctx, provider, options) {
-        if (!isLadderId(provider)) throw invalidRequest();
-        let discovery;
-        try {
-          discovery = await modelSettings.listProviderModels(provider, {
-            refresh: options?.refresh,
-            signal: options?.signal,
-          });
-        } catch (error) {
-          if (isInvalidLadderError(error)) throw invalidRequest();
-          throw error;
-        }
-        options?.signal?.throwIfAborted();
+  function snapshot({ status, disabled, capabilities: loaded }: SnapshotInputs): AiSettingsSnapshot {
+    const capabilities: AiSettingsSnapshot["capabilities"] = {};
+    const inUse: AiModelInUse[] = [];
+    for (const capability of AI_CAPABILITIES) {
+      const source = sources.get(capability);
+      const entry = loaded.get(capability);
+      if (source === undefined || entry === undefined) continue;
+      const state = capabilityState(capability, source, entry, disabled);
+      capabilities[capability] = state;
+      inUse.push(...state.routes.map((route) => ({ ...copyRoute(route), capability })));
+    }
+    const chatRoutes = capabilities.chat?.routes ?? [];
+    return {
+      capabilities,
+      providers: status.providers.map((entry): AiProviderStatus => {
+        const usage = sanitizeProviderUsage(entry.usage);
+        const rateLimits = sanitizeProviderRateLimits(entry.rateLimits);
         return {
-          provider,
-          models: discovery.models
-            .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
-            .map((entry) => ({ ...toCatalogModel(entry), source: entry.source })),
-          issues: [...discovery.issues],
-          checkedAt: discovery.checkedAt,
+          id: String(entry.provider),
+          ...chatProviderAvailability(status, entry, chatRoutes),
+          ...(usage !== undefined ? { usage } : {}),
+          ...(rateLimits !== undefined ? { rateLimits } : {}),
         };
-      },
+      }),
+      models: { editable: modelSettings !== undefined, disabled: disabled.map(copyRoute), inUse },
+      updatedAt: now().toISOString(),
+    };
+  }
 
-      async setEnabled(ctx, input, signal) {
-        if (disabledModelStore === undefined) throw new Error("disabledModelStore is not configured.");
-        const write = parseModelEnabledWrite(input);
-        if (write === null) throw invalidRequest();
+  /** Looks a model up in its provider's inventory, which can contact the provider. */
+  async function verify(
+    list: () => Promise<Pick<AiProviderModels, "issues"> & { models: readonly AiRoute[] }>,
+    route: AiRoute,
+    signal: AbortSignal | undefined,
+  ): Promise<ModelVerdict> {
+    const { models, issues } = await list();
+    // A cancelled lookup resolves to a Catalog fallback with a "timeout" issue.
+    signal?.throwIfAborted();
+    if (includesRoute(models, route)) return "ok";
+    return issues.some((issue) => issue === "rate_limited" || issue === "timeout" || issue === "unavailable")
+      ? "unverified"
+      : "unknown";
+  }
+
+  return {
+    async get(ctx, signal) {
+      return snapshot(await load(ctx, signal));
+    },
+
+    async saveLadder(ctx, input, signal) {
+      const write = parseLadderWrite(input);
+      if (write === null) throw invalidRequest();
+      const { capability, expectedRevision, routes } = write;
+      const source = requireSource(capability);
+      if (!source.editable) {
+        throw new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.capabilityNotFound, 404);
+      }
+
+      const current = await readLadder(ctx, capability);
+      if (current.revision !== expectedRevision) throw ladderConflict();
+      signal?.throwIfAborted();
+      if (routes !== null) {
+        try {
+          source.validate(routes);
+        } catch (error) {
+          if (!(error instanceof PelenError)) throw error;
+          throw error.hint === MIXED_SPACE_HINT
+            ? new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.mixedSpaces)
+            : invalidRequest();
+        }
+      }
+
+      const inputs = await load(ctx, signal, { [capability]: current });
+      const loaded = inputs.capabilities.get(capability);
+      if (routes !== null) {
+        const deployment = loaded?.status?.deployment ?? [];
+        // Steps in use can stay, even when they were disabled or removed from the inventory since.
+        const retained = [
+          ...(current.routes ?? []),
+          ...(validRoutes(source, current.routes) === undefined ? deployment : []),
+        ];
+        await Promise.all(routes.map(async (route) => {
+          if (includesRoute(retained, route)) return;
+          if (includesRoute(inputs.disabled, route)) return requireKnown("disabled");
+          if (includesRoute(deployment, route) || includesRoute(loaded?.status?.catalog ?? [], route)) return;
+          requireKnown(await verify(() => source.listModels(route.provider, { signal }), route, signal));
+        }));
+      }
+
+      signal?.throwIfAborted();
+      let committed: AiLadderWriteResult;
+      try {
+        committed = await store.saveLadder(ctx, write);
+      } catch (error) {
+        throw ladderUnavailable(error);
+      }
+      if (!committed.ok) throw ladderConflict();
+      const capabilities = new Map(inputs.capabilities);
+      capabilities.set(capability, { ...loaded, stored: usableLadder(committed.value) });
+      return snapshot({ ...inputs, capabilities });
+    },
+
+    async models(ctx, query, signal) {
+      const { refresh, ...target } = query;
+      const parsed = parseModelsQuery(target);
+      if (parsed === null) throw invalidRequest();
+      const { capability, provider } = parsed;
+      const source = requireSource(capability);
+      let listing;
+      try {
+        listing = await source.listModels(provider, { refresh, signal });
+      } catch (error) {
         signal?.throwIfAborted();
+        if (
+          error instanceof PelenError &&
+          (error.code === "invalid_request" || error.code === "unsupported_capability")
+        ) throw invalidRequest();
+        throw error;
+      }
+      signal?.throwIfAborted();
+      const { models, issues, checkedAt } = listing;
+      const saved = source.editable ? (await readLadder(ctx, capability)).routes ?? [] : [];
+      for (const route of saved) {
+        if (
+          route.provider === provider &&
+          !includesRoute(models, route) &&
+          validRoutes(source, [route]) !== undefined
+        ) models.push({ ...copyRoute(route), capabilities: [], source: "saved" });
+      }
+      return { capability, provider, models, issues, checkedAt };
+    },
 
-        const route = { provider: write.provider, model: write.model };
-        if (!write.enabled) {
-          const inputs = await load(ctx, signal);
-          const { catalog, disabled } = inputs;
-          const current = await snapshot(inputs);
-          if (
-            includesRoute(current.modelSettings?.inUse ?? [], route) ||
-            capabilityLadders?.uses(inputs.capabilities, inputs.sttStatus, route) === true
-          ) {
+    async setModelEnabled(ctx, input, signal) {
+      const write = parseModelEnabledWrite(input);
+      if (write === null) throw invalidRequest();
+      if (modelSettings === undefined) {
+        throw new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.modelsNotFound, 404);
+      }
+      signal?.throwIfAborted();
+
+      const route = copyRoute(write);
+      if (!write.enabled) {
+        const inputs = await load(ctx, signal);
+        for (const [capability, source] of sources) {
+          const loaded = inputs.capabilities.get(capability)!;
+          const active = activeRoutes(source, loaded);
+          if (active === undefined) throw ladderUnavailable(undefined);
+          if (ladderUses(active, route, loaded.status?.providers(active))) {
             throw new AiSettingsError("model_in_use", SERVICE_ERROR_MESSAGES.modelInUse, 409);
           }
-          // An already disabled model is retained, so repeating the write succeeds.
-          requireKnown(await checkSelectable(route, disabled, catalog, [], modelSettings, signal));
-          signal?.throwIfAborted();
         }
-
-        try {
-          await disabledModelStore.setDisabled(ctx, route, !write.enabled);
-        } catch (error) {
-          throw modelSettingsUnavailable(error);
-        }
-        return service.get(ctx);
-      },
-    };
-  }
-
-  if (transcriptionSettings !== undefined) {
-    service.voice = {
-      editable: opts.setVoiceOverride !== undefined,
-
-      async setOverride(ctx, override, signal) {
-        if (opts.setVoiceOverride === undefined) {
-          throw new Error("setVoiceOverride callback is not configured.");
-        }
-        const candidate = parseVoiceOverrideWrite(override);
-        if (candidate === null) {
-          throw invalidRequest();
+        const known =
+          // An already disabled model is known, so repeating the write succeeds.
+          includesRoute(inputs.disabled, route) ||
+          catalogAllows(inputs.catalog, route) ||
+          [...inputs.capabilities.values()].some(({ status }) => includesRoute(status?.catalog ?? [], route));
+        if (!known) {
+          if (!modelSettings.allows(route)) requireKnown("unknown");
+          requireKnown(await verify(async () => {
+            const { models, issues } = await modelSettings.listProviderModels(route.provider, { signal });
+            return {
+              models: models.filter((entry) => entry.allowed).map((entry) => ({ provider: entry.provider, model: entry.id })),
+              issues,
+            };
+          }, route, signal));
         }
         signal?.throwIfAborted();
-        let sttStatus: RouterTranscriptionStatus;
-        try {
-          sttStatus = await transcriptionSettings.status(
-            signal === undefined ? undefined : { signal },
-          );
-        } catch (error) {
-          signal?.throwIfAborted();
-          throw error;
-        }
-        signal?.throwIfAborted();
-        const inCatalog = sttStatus.catalog.some(
-          (entry) => entry.provider === candidate.provider && entry.id === candidate.model,
-        );
-        if (!inCatalog || !transcriptionSettings.allows(candidate)) {
-          throw new AiSettingsError(
-            "unknown_model",
-            SERVICE_ERROR_MESSAGES.unsupportedVoiceProvider,
-          );
-        }
+      }
 
-        const updated = await snapshot(await load(ctx, signal, { sttStatus, voiceOverride: candidate }));
-        signal?.throwIfAborted();
-        await opts.setVoiceOverride(ctx, candidate);
-        return updated;
-      },
+      try {
+        await store.setModelDisabled(ctx, route, !write.enabled);
+      } catch (error) {
+        throw modelSettingsUnavailable(error);
+      }
+      return snapshot(await load(ctx, signal));
+    },
 
-      async resetOverride(ctx) {
-        if (opts.setVoiceOverride === undefined) {
-          throw new Error("setVoiceOverride callback is not configured.");
-        }
-        const updated = await snapshot(await load(ctx, undefined, { voiceOverride: null }));
-        await opts.setVoiceOverride(ctx, null);
-        return updated;
-      },
-
-      async resolveOverride(ctx) {
-        const current = await getVoiceOverride(ctx);
-        if (current === null) return null;
-        if (transcriptionSettings.allows(current)) return current;
-        const sttStatus = await transcriptionSettings.status();
-        const inCatalog = sttStatus.catalog.some(
-          (entry) => entry.provider === current.provider && entry.id === current.model,
-        );
-        return inCatalog && transcriptionSettings.allows(current) ? current : null;
-      },
-    };
-  }
-
-  if (capabilityLadders !== undefined) {
-    service.capabilities = capabilityLadders.service({
-      load: (ctx, signal, ladders) => load(ctx, signal, {}, ladders),
-      transcriptionRoutes: (inputs) => inputs.sttStatus?.routes ?? [],
-      snapshot,
-      readDisabled,
-    });
-  }
-
-  return service;
+    async routes(ctx, capability) {
+      const source = sources.get(capability);
+      return source?.editable === true
+        ? validRoutes(source, (await readLadder(ctx, capability)).routes)
+        : undefined;
+    },
+  };
 }

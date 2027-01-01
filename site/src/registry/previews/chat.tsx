@@ -24,7 +24,6 @@ import {
   type ComposerAttachment,
 } from "@pelen/kit/ui";
 import { PALETTES } from "@pelen/kit/themes";
-import type { AiVoiceSettingsSnapshot } from "@pelen/kit/chat";
 import {
   Show,
   createSignal,
@@ -38,10 +37,9 @@ import {
   createDemoChat,
   demoMessages,
   demoSessions,
-  demoSnapshot,
   demoSuggestions,
 } from "../demo-data.js";
-import { DEMO_VOICE_SETTINGS, usePreviewToast } from "./shared.js";
+import { createDemoSettings, usePreviewToast } from "./shared.js";
 
 function Reply() {
   return <Markdown text={"**pelen** renders _safe_ Markdown.\n\n- lists\n- `code`\n- [links](https://example.com)"} />;
@@ -248,29 +246,15 @@ function ChatActivityPreview() {
 }
 
 function ChatSettingsPanelPreview() {
-  const [voiceSettings, setVoiceSettings] = createSignal<AiVoiceSettingsSnapshot>(DEMO_VOICE_SETTINGS);
   const store = createMemoryModelStore();
   return (
     <ChatSettingsPanel
       class="w-full"
       persist={false}
-      voiceSettings={voiceSettings()}
-      allProviders={demoSnapshot.providers}
-      voiceClient={null}
       voiceCardProps={{
         defaultMode: "provider",
         persistMode: false,
-        onSaveVoiceOverride: (override) => {
-          setVoiceSettings((prev) => ({
-            ...prev,
-            source: "override",
-            override,
-            effective: override,
-          }));
-        },
-        onResetVoiceOverride: () => {
-          setVoiceSettings(DEMO_VOICE_SETTINGS);
-        },
+        settings: createDemoSettings(["transcription"]),
         modelStore: store,
         detectLocalRuntime: async () => ({
           webgpuSupported: true,
@@ -307,10 +291,7 @@ function ChatSettingsProviderPreview() {
       <div class="grid w-full gap-4">
         <ChatSettingsSummary />
         <ChatSettingsPanel
-          voiceClient={null}
-          voiceSettings={DEMO_VOICE_SETTINGS}
-          allProviders={demoSnapshot.providers}
-          voiceCardProps={{ defaultMode: "provider", persistMode: false }}
+          voiceCardProps={{ defaultMode: "provider", persistMode: false, settings: createDemoSettings(["transcription"]) }}
         />
       </div>
     </ChatSettingsProvider>

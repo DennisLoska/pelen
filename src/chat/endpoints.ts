@@ -25,14 +25,11 @@ export interface ChatEndpoints {
   attachments: string;
 }
 
-/**
- * AI Settings Ladder Endpoint Helpers: concrete Pelen Server paths for Ladder Override writes and
- * Eligible Model discovery.
- */
-export interface AiSettingsLadderEndpoints {
-  /** Ladder Override endpoint, e.g. `"/api/ai/settings/ladder"`. */
-  readonly ladder: string;
-  /** Eligible Model discovery endpoint, e.g. `"/api/ai/settings/ladder/models"`. */
+/** AI Settings Endpoint Helpers: concrete Pelen Server paths below the AI Settings endpoint. */
+export interface AiSettingsEndpoints {
+  /** `PUT` endpoint that saves or resets a ladder, e.g. `"/api/ai/settings/ladders"`. */
+  readonly ladders: string;
+  /** Model discovery and Disabled Model endpoint, e.g. `"/api/ai/settings/models"`. */
   readonly models: string;
 }
 
@@ -61,7 +58,24 @@ export function chatEndpoints(apiBase?: string): ChatEndpoints {
   };
 }
 
-function settingsBase(settingsEndpoint: string): string {
+/**
+ * Derives the ladder and model endpoints from an AI Settings endpoint URL or path.
+ *
+ * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
+ *   are ignored.
+ * @returns The ladder and model endpoint URLs.
+ * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
+ *   or `#`.
+ * @example
+ * ```ts
+ * import { aiSettingsEndpoints, chatEndpoints } from "@pelen/kit/chat";
+ *
+ * const { ladders, models } = aiSettingsEndpoints(chatEndpoints("/api").aiSettings);
+ * // ladders: "/api/ai/settings/ladders"
+ * // models: "/api/ai/settings/models"
+ * ```
+ */
+export function aiSettingsEndpoints(settingsEndpoint: string): AiSettingsEndpoints {
   if (settingsEndpoint.trim() === "") {
     throw new TypeError(
       `settingsEndpoint must not be empty or whitespace-only (received ${JSON.stringify(settingsEndpoint)}).`,
@@ -72,54 +86,8 @@ function settingsBase(settingsEndpoint: string): string {
       `settingsEndpoint must not contain "?" or "#" (received ${JSON.stringify(settingsEndpoint)}).`,
     );
   }
-  return settingsEndpoint.replace(/\/+$/, "");
-}
-
-/**
- * Derives the Ladder Override and Eligible Model discovery endpoints from an AI Settings endpoint
- * URL or path.
- *
- * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
- *   are ignored.
- * @returns The Ladder Override and model discovery endpoint URLs.
- * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
- *   or `#`.
- * @example
- * ```ts
- * import { aiSettingsLadderEndpoints, chatEndpoints } from "@pelen/kit/chat";
- *
- * const { aiSettings } = chatEndpoints("/api");
- * const { ladder, models } = aiSettingsLadderEndpoints(aiSettings);
- * // ladder: "/api/ai/settings/ladder"
- * // models: "/api/ai/settings/ladder/models"
- * ```
- */
-export function aiSettingsLadderEndpoints(settingsEndpoint: string): AiSettingsLadderEndpoints {
-  const base = settingsBase(settingsEndpoint);
-  return {
-    ladder: `${base}/ladder`,
-    models: `${base}/ladder/models`,
-  };
-}
-
-/**
- * Derives the model discovery and Disabled Model endpoint from an AI Settings endpoint URL or path.
- *
- * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
- *   are ignored.
- * @returns The models endpoint URL.
- * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
- *   or `#`.
- * @example
- * ```ts
- * import { aiSettingsModelsEndpoint, chatEndpoints } from "@pelen/kit/chat";
- *
- * const models = aiSettingsModelsEndpoint(chatEndpoints("/api").aiSettings);
- * // "/api/ai/settings/models"
- * ```
- */
-export function aiSettingsModelsEndpoint(settingsEndpoint: string): string {
-  return `${settingsBase(settingsEndpoint)}/models`;
+  const base = settingsEndpoint.replace(/\/+$/, "");
+  return { ladders: `${base}/ladders`, models: `${base}/models` };
 }
 
 /**
@@ -139,46 +107,4 @@ export function aiSettingsModelsEndpoint(settingsEndpoint: string): string {
  */
 export function chatTranscribeEndpoint(apiBase?: string): string {
   return joinApiBase(apiBase, "/chat/transcribe");
-}
-
-/**
- * Derives the voice transcription override endpoint from an AI Settings endpoint URL or path.
- *
- * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
- *   are ignored.
- * @returns The voice override endpoint URL, e.g. `"/api/ai/settings/voice"`.
- * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
- *   or `#`.
- * @example
- * ```ts
- * import { aiSettingsVoiceEndpoint, chatEndpoints } from "@pelen/kit/chat";
- *
- * const voice = aiSettingsVoiceEndpoint(chatEndpoints("/api").aiSettings);
- * // "/api/ai/settings/voice"
- * ```
- */
-export function aiSettingsVoiceEndpoint(settingsEndpoint: string): string {
-  return `${settingsBase(settingsEndpoint)}/voice`;
-}
-
-/**
- * Derives the Capability Ladder endpoint from an AI Settings endpoint URL or path.
- *
- * `GET ?capability=<id>&provider=<id>` lists models, `POST` refreshes them and `PUT` saves a ladder.
- *
- * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
- *   are ignored.
- * @returns The Capability Ladder endpoint URL, e.g. `"/api/ai/settings/capabilities"`.
- * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
- *   or `#`.
- * @example
- * ```ts
- * import { aiSettingsCapabilitiesEndpoint, chatEndpoints } from "@pelen/kit/chat";
- *
- * const capabilities = aiSettingsCapabilitiesEndpoint(chatEndpoints("/api").aiSettings);
- * // "/api/ai/settings/capabilities"
- * ```
- */
-export function aiSettingsCapabilitiesEndpoint(settingsEndpoint: string): string {
-  return `${settingsBase(settingsEndpoint)}/capabilities`;
 }

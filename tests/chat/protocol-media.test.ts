@@ -7,7 +7,6 @@ import {
   messageText,
   parseChatEvent,
   reduceChat,
-  type AiModelOverride,
   type AiProviderRateLimits,
   type AiProviderStatus,
   type AiProviderUsage,
@@ -155,29 +154,21 @@ describe("chat protocol media, activityLabel, and AI settings extensions", () =>
       rateLimits,
     };
     const snapshot: AiSettingsSnapshot = {
-      source: "defaults",
-      effective: { provider: "openai", model: "gpt-4o" },
-      override: null,
-      ladder: ["openai"],
+      capabilities: {},
       providers: [provider],
-      catalog: [],
-      quickPicks: [],
+      models: { editable: false, disabled: [], inUse: [] },
       updatedAt: "2026-12-07T10:00:00.000Z",
     };
-
     const client: AiSettingsClient = {
       get: async () => snapshot,
-      save: async (override: AiModelOverride | null) => ({
-        ...snapshot,
-        source: override ? "override" : "defaults",
-        override,
-      }),
-      reset: async () => snapshot,
+      saveLadder: async () => snapshot,
+      models: async ({ capability, provider: id }) => ({ capability, provider: id, models: [], issues: [], checkedAt: null }),
+      setModelEnabled: async () => snapshot,
     };
 
-    expect((await client.get()).providers[0]?.usage?.estimatedCostUsd).toBe(3.5);
-    expect((await client.save({ provider: "openai", model: "gpt-4o" })).source).toBe("override");
-    expect((await client.reset()).override).toBeNull();
+    const [entry] = (await client.get()).providers;
+    expect(entry?.usage?.estimatedCostUsd).toBe(3.5);
+    expect(entry?.rateLimits?.balanceUsd).toBe(18.75);
   });
 });
 

@@ -1,5 +1,5 @@
 import { Match, Show, Switch, type JSX } from "solid-js";
-import type { AiSettingsSnapshot } from "@pelen/kit/chat";
+import type { AiCapabilityState } from "@pelen/kit/chat";
 import {
   Alert,
   AlertDescription,
@@ -22,16 +22,8 @@ import {
   toast,
 } from "@pelen/kit/ui";
 
-function ladderSummary(snapshot: AiSettingsSnapshot): string {
-  const routes = snapshot.ladderRoutes;
-  if (
-    routes !== undefined &&
-    routes.length > 0 &&
-    new Set(routes.map((route) => route.provider)).size < routes.length
-  ) {
-    return routes.map((route) => `${route.provider}/${route.model}`).join(" -> ");
-  }
-  return snapshot.ladder.join(" -> ");
+function ladderSummary(chat: AiCapabilityState): string {
+  return chat.routes.map((route) => `${route.provider}/${route.model}`).join(" -> ");
 }
 
 export interface AiSettingsSectionProps {
@@ -58,29 +50,19 @@ export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
       <Switch>
         <Match when={ctrl.snapshot()}>
           {(snap) => {
-            const effectiveStatus = (): AiSettingsSnapshot["effectiveStatus"] =>
-              snap().effectiveStatus ??
-              (snap().effective
-                ? snap().providers.find((provider) => provider.id === snap().effective?.provider)
-                : undefined);
+            const chat = (): AiCapabilityState | undefined => snap().capabilities.chat;
+            const effective = (): AiCapabilityState["effective"] => chat()?.effective ?? null;
+            const effectiveStatus = (): AiCapabilityState["effectiveStatus"] => chat()?.effectiveStatus;
 
             const isEffectiveUnavailable = (): boolean => {
-              if (snap().effective === null) {
-                return true;
-              }
-              const provider = effectiveStatus();
-              return provider !== undefined && provider.state !== "ready";
+              const status = effectiveStatus();
+              return effective() === null || (status !== undefined && status.state !== "ready");
             };
 
-            const routingBadge = (): { label: string; variant: "default" | "secondary" } => {
-              if (snap().source === "override") {
-                return { label: "Model Override", variant: "default" };
-              }
-              if (snap().ladderSettings?.saved) {
-                return { label: "Custom Ladder", variant: "default" };
-              }
-              return { label: "Deployment Defaults", variant: "secondary" };
-            };
+            const routingBadge = (): { label: string; variant: "default" | "secondary" } =>
+              chat()?.ladder?.saved
+                ? { label: "Custom Ladder", variant: "default" }
+                : { label: "Deployment Ladder", variant: "secondary" };
 
             return (
               <>
@@ -115,16 +97,18 @@ export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
                   </CardHeader>
                   <CardContent class="flex flex-col gap-3">
                     <div class="font-mono text-sm text-foreground">
-                      {snap().effective !== null
-                        ? `${snap().effective!.provider} / ${snap().effective!.model}`
+                      {effective() !== null
+                        ? `${effective()!.provider} / ${effective()!.model}`
                         : "No active model"}
                     </div>
 
-                    <Show when={snap().ladder.length > 0 || (snap().ladderRoutes?.length ?? 0) > 0}>
-                      <div class="text-xs text-muted-foreground">
-                        <span class="font-medium text-foreground">Fallback ladder: </span>
-                        <span>{ladderSummary(snap())}</span>
-                      </div>
+                    <Show when={chat()?.routes.length ? chat() : undefined}>
+                      {(state) => (
+                        <div class="text-xs text-muted-foreground">
+                          <span class="font-medium text-foreground">Fallback ladder: </span>
+                          <span>{ladderSummary(state())}</span>
+                        </div>
+                      )}
                     </Show>
 
                     <Show when={isEffectiveUnavailable()}>
@@ -133,7 +117,7 @@ export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
                         <AlertTitle>Active model unavailable</AlertTitle>
                         <AlertDescription>
                           <Show
-                            when={snap().effective !== null || effectiveStatus() !== undefined}
+                            when={effective() !== null || effectiveStatus() !== undefined}
                             fallback="No active model is configured and the effective route is currently unavailable."
                           >
                             The active model is currently unavailable
@@ -153,23 +137,23 @@ export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
                   </CardContent>
                 </Card>
 
-                <Show when={snap().ladderSettings}>
-                  {(state) => (
+                <Show when={chat()?.ladder}>
+                  {(ladder) => (
                     <FallbackLadderEditor
-                      state={state()}
-                      routes={snap().ladderRoutes}
-                      providers={snap().providers}
-                      activeOverride={snap().override}
-                      client={ctrl.ladder}
-                      onSaved={(next) => {
-                        ctrl.applySnapshot(next);
+                      capability="chat"
+                      state={ladder()}
+                      routes={chat()?.routes ?? []}
+                      providers={chat()?.providers ?? []}
+                      disabled={snap().models.disabled}
+                      client={ctrl.client}
+                      onSaved={(next) =>
                         toast({
-                          title: next.ladderSettings?.saved
+                          title: next.capabilities.chat?.ladder?.saved
                             ? "Fallback ladder saved"
                             : "Fallback ladder reset to defaults",
                           variant: "success",
-                        });
-                      }}
+                        })
+                      }
                       onReload={ctrl.refresh}
                     />
                   )}
@@ -199,7 +183,7 @@ export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
                   <CardContent>
                     <ProviderStatusList
                       providers={snap().providers}
-                      ladder={snap().ladder}
+                      ladder={(chat()?.routes ?? []).map((route) => route.provider)}
                     />
                   </CardContent>
                 </Card>

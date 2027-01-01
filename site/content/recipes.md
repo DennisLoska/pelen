@@ -48,7 +48,7 @@ export const api = createPelenServer<{ userId: string }>({
     }),
     attachments: { principal: (ctx) => ctx.userId },
   }),
-  settings: aiSettingsFeature({ ladder: true }),
+  settings: aiSettingsFeature(),
   onError: (err, info) => {
     console.error(`[pelen:${info.feature}]`, err);
   },

@@ -23,7 +23,7 @@ export function createApp(env: AppEnv): Hono {
         store: memoryAttachmentStore(),
       },
     }),
-    settings: aiSettingsFeature({ ladder: true }),
+    settings: aiSettingsFeature(),
   });
   const app = new Hono();
   app.all("/api/*", (c) => pelen(c.req.raw));

@@ -55,7 +55,7 @@ describe("Custom Route shadowing cannot be bypassed with encoded or empty segmen
 describe("feature mounting", () => {
   it("mounts settings first, shares its accessor with chat, and threads ctx through ctxOf", async () => {
     const order: string[] = [];
-    const getOverride = () => null;
+    const routes = async () => undefined;
     let chatEnv: MountEnv | undefined;
     const pelen = createPelenServer<{ userId: string }>({
       authorize: () => ({ userId: "u1" }),
@@ -69,11 +69,11 @@ describe("feature mounting", () => {
       }),
       settings: mountFeature("settings", () => {
         order.push("settings");
-        return { routes: [], features: ["settings"], settings: { router: fakeRouter, getOverride } };
+        return { routes: [], features: ["settings"], settings: { router: fakeRouter, routes } };
       }),
     });
     expect(order).toEqual(["settings", "chat"]);
-    expect(chatEnv?.settings?.getOverride).toBe(getOverride);
+    expect(chatEnv?.settings?.routes).toBe(routes);
     expect(chatEnv).toMatchObject({ basePath: "/api", heartbeatMs: 15_000, router: undefined });
     expect(await (await pelen(new Request(url("/api/chat/me")))).json()).toEqual({ userId: "u1" });
   });

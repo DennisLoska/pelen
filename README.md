@@ -81,7 +81,7 @@ export const pelen = createPelenServer({
 });
 ```
 
-Mount it in Hono with `app.all("/api/*", (c) => pelen(c.req.raw))`. Before deployment, add `authorize` to authenticate callers, keep the **Origin Guard** enabled for cookie sessions, and store settings overrides per principal for multi-user apps.
+Mount it in Hono with `app.all("/api/*", (c) => pelen(c.req.raw))`. Before deployment, add `authorize` to authenticate callers, keep the **Origin Guard** enabled for cookie sessions, and pass `aiSettingsFeature({ store })` a per-user store for multi-user apps.
 
 ### 3. SolidJS + Tailwind v4 UI
 

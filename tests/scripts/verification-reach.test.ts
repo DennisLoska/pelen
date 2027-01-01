@@ -52,7 +52,7 @@ const UNOBSERVED_EXCEPTIONS: readonly Exception[] = [
   },
   {
     paths: [
-      "src/ai/usage/memory-ledger.ts", "src/chat/server/ladder-store.ts", "src/chat/server/stores/memory-attachments.ts",
+      "src/ai/usage/memory-ledger.ts", "src/chat/server/ai-settings-store.ts", "src/chat/server/stores/memory-attachments.ts",
       "src/eval/server/stores/",
     ],
     reason: "Defaults that the demo replaces with its own SQLite and file stores.",

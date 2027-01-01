@@ -15,17 +15,15 @@ import type {
   TranscriptionRoute,
 } from "../dist/ai/index.js";
 import type {
-  AiLadderClient,
+  AiCapability,
+  AiCapabilityState,
   AiLadderRouteStatus,
-  AiModelsClient,
-  AiVoiceOverride,
-  AiVoiceSettingsClient,
-  AiVoiceSettingsSnapshot,
+  AiSettingsClient,
+  AiSettingsSnapshot,
   ChatAttachmentRef,
   ChatAudioInput,
   ChatEndpoints,
   ChatTranscriptionResult,
-  CreateVoiceSettingsClientOptions,
   DeleteChatAttachmentOptions,
   StoredChatMessage as ClientStoredChatMessage,
   TranscribeChatAudioOptions,
@@ -33,7 +31,8 @@ import type {
 } from "../dist/chat/index.js";
 import type { FileAttachmentStoreOptions } from "../dist/chat/fs/index.js";
 import type {
-  AiVoiceService,
+  AiSettingsService,
+  AiSettingsStore,
   ChatAttachmentLimits,
   ChatAttachmentOptions,
   ChatAttachmentStore,
@@ -400,25 +399,20 @@ describe("public package API", () => {
     ]);
   }, 30_000); // cold parallel import of every dist Entry Point
 
-  it("exports the fallback ladder surfaces from the built package", async () => {
+  it("exports the AI settings surfaces from the built package", async () => {
     const [chat, chatServer, rpc] = await Promise.all([
       import("../dist/chat/index.js"),
       import("../dist/chat/server/index.js"),
       import("../dist/rpc/index.js"),
     ]);
 
-    expect(typeof chat.aiSettingsLadderEndpoints).toBe("function");
-    expect(chat.aiSettingsLadderEndpoints("/api/ai/settings")).toEqual({
-      ladder: "/api/ai/settings/ladder",
-      models: "/api/ai/settings/ladder/models",
+    expect(chat.aiSettingsEndpoints("/api/ai/settings")).toEqual({
+      ladders: "/api/ai/settings/ladders",
+      models: "/api/ai/settings/models",
     });
-    expect(typeof chat.aiSettingsModelsEndpoint).toBe("function");
-    expect(chat.aiSettingsModelsEndpoint("/api/ai/settings")).toBe("/api/ai/settings/models");
-
-    expect(typeof chatServer.memoryLadderStore).toBe("function");
-    expect(typeof chatServer.createAiSettingsLadderHandlers).toBe("function");
-    expect(typeof chatServer.memoryDisabledModelStore).toBe("function");
-    expect(typeof chatServer.createAiSettingsModelsHandler).toBe("function");
+    expect(typeof chatServer.createAiSettingsService).toBe("function");
+    expect(typeof chatServer.createAiSettingsHandler).toBe("function");
+    expect(typeof chatServer.memoryAiSettingsStore).toBe("function");
 
     for (const name of [
       "AiProviderModelSourceSchema",
@@ -426,7 +420,9 @@ describe("public package API", () => {
       "AiLadderRouteStatusSchema",
       "AiLadderStateSchema",
       "AiLadderWriteSchema",
-      "AiProviderModelsInputSchema",
+      "AiModelsQuerySchema",
+      "AiCapabilityStateSchema",
+      "AiSettingsSnapshotSchema",
       "AiProviderModelOptionSchema",
       "AiProviderModelsSchema",
       "AiModelInUseSchema",
@@ -438,19 +434,19 @@ describe("public package API", () => {
     }
   }, 30_000);
 
-  it("exports the fallback ladder types from the built declarations", () => {
+  it("exports the AI settings types from the built declarations", () => {
     expectTypeOf<RouteLadder>().toMatchTypeOf<readonly { provider: string; model: string }[]>();
     expectTypeOf<RouteLadder[number]["model"]>().toEqualTypeOf<string>();
     expectTypeOf<RouterLadderSettings["validateLadder"]>().toBeFunction();
     expectTypeOf<RouterLadderSettings["listProviderModels"]>().toBeFunction();
     expectTypeOf<RouterModelSettings["allows"]>().toBeFunction();
     expectTypeOf<RouterModelSettings["listProviderModels"]>().toBeFunction();
-    expectTypeOf<AiLadderClient["save"]>().toBeFunction();
-    expectTypeOf<AiLadderClient["models"]>().toBeFunction();
-    expectTypeOf<AiLadderClient["refreshModels"]>().toBeFunction();
-    expectTypeOf<AiModelsClient["list"]>().toBeFunction();
-    expectTypeOf<AiModelsClient["refresh"]>().toBeFunction();
-    expectTypeOf<AiModelsClient["setEnabled"]>().toBeFunction();
+    expectTypeOf<keyof AiSettingsClient>().toEqualTypeOf<"get" | "saveLadder" | "models" | "setModelEnabled">();
+    expectTypeOf<keyof AiSettingsService>().toEqualTypeOf<"get" | "saveLadder" | "models" | "setModelEnabled" | "routes">();
+    expectTypeOf<keyof AiSettingsStore>().toEqualTypeOf<
+      "readLadder" | "saveLadder" | "listDisabledModels" | "setModelDisabled"
+    >();
+    expectTypeOf<AiSettingsSnapshot["capabilities"]>().toEqualTypeOf<Partial<Record<AiCapability, AiCapabilityState>>>();
     expectTypeOf<RouterStatus>().toHaveProperty("routes");
     expectTypeOf<AiLadderRouteStatus["state"]>().toEqualTypeOf<"ready" | "cooldown" | "unconfigured">();
   });
@@ -621,16 +617,12 @@ describe("public package API", () => {
 
     expect(typeof chat.chatTranscribeEndpoint).toBe("function");
     expect(chat.chatTranscribeEndpoint("/api")).toBe("/api/chat/transcribe");
-    expect(typeof chat.aiSettingsVoiceEndpoint).toBe("function");
-    expect(chat.aiSettingsVoiceEndpoint("/api/ai/settings")).toBe("/api/ai/settings/voice");
     expect(typeof chat.transcribeChatAudio).toBe("function");
-    expect(typeof chat.createVoiceSettingsClient).toBe("function");
     expect(typeof chat.ChatTranscribeError).toBe("function");
     expect(chat.ALLOWED_TRANSCRIPTION_MIME_TYPES.length).toBeGreaterThan(0);
     expect(chat.DEFAULT_MAX_TRANSCRIBE_BYTES).toBeGreaterThan(0);
 
     expect(typeof chatServer.createChatTranscribeHandler).toBe("function");
-    expect(typeof chatServer.createAiSettingsVoiceHandler).toBe("function");
 
     expect(typeof testing.reply.transcript).toBe("function");
 
@@ -642,17 +634,11 @@ describe("public package API", () => {
     expectTypeOf<TranscriptionConfig["routes"]>().toEqualTypeOf<readonly (string | TranscriptionRoute)[] | undefined>();
     expectTypeOf<RouterTranscriptionSettings["status"]>().toBeFunction();
     expectTypeOf<RouterTranscriptionSettings["allows"]>().toBeFunction();
-    expectTypeOf<AiVoiceOverride["model"]>().toEqualTypeOf<string>();
-    expectTypeOf<AiVoiceSettingsSnapshot["editable"]>().toEqualTypeOf<boolean>();
-    expectTypeOf<AiVoiceSettingsClient["save"]>().toBeFunction();
-    expectTypeOf<AiVoiceSettingsClient["reset"]>().toBeFunction();
     expectTypeOf<ChatAudioInput>().not.toBeNever();
     expectTypeOf<ChatTranscriptionResult["text"]>().toEqualTypeOf<string>();
     expectTypeOf<TranscribeChatAudioOptions["language"]>().toEqualTypeOf<string | undefined>();
-    expectTypeOf<CreateVoiceSettingsClientOptions["url"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<CreateChatTranscribeHandlerOptions["transcriber"]>().toEqualTypeOf<SpeechTranscriber>();
     expectTypeOf<ChatTranscribeHandler>().toEqualTypeOf<(request: Request) => Promise<Response>>();
-    expectTypeOf<AiVoiceService["setOverride"]>().toBeFunction();
     expectTypeOf<ChatVoiceFeatureOptions["maxBytes"]>().toEqualTypeOf<number | undefined>();
     expectTypeOf<TranscriptReplyOptions["language"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ScriptedTranscriptionSnapshot["mimeType"]>().toEqualTypeOf<string>();

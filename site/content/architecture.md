@@ -26,6 +26,7 @@ In a full Pelen app, browser components stream over SSE or tRPC into `createPele
 | Token & spend tracking | `UsageLedger` | `memoryUsageLedger()`, `recordingUsageLedger()` (`testing`) |
 | Chat conversations | `ChatSessionStore` | `memorySessionStore()` (`chat/server`) |
 | Multimodal uploads | `ChatAttachmentStore` | `memoryAttachmentStore()`, `fileAttachmentStore()` (`chat/fs`) |
+| Saved ladders & Disabled Models | `AiSettingsStore` | `memoryAiSettingsStore()` (`chat/server`) |
 | Evaluation runs | `EvalStore` | `memoryEvalStore()`, `fileEvalStore()` (`eval/fs`) |
 | Host telemetry | `SystemProbe` | `createNativeSystemProbe()` (`system/native`) |
 
@@ -33,7 +34,7 @@ In a full Pelen app, browser components stream over SSE or tRPC into `createPele
 
 1. **Server-side credential resolution.** API keys resolve only on the server from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, or Workers `env` bindings), or a Credential Source such as `openCodeAuthFile()`.
 2. **Sanitized client surfaces.** Settings and telemetry endpoints report readiness (`ready`, `cooldown`, `unconfigured`), never raw key values. Raw provider error bodies stay on the server via `onError` and never leak into SSE chat streams.
-3. **Unified HTTP boundary.** `createPelenServer` applies the Origin Guard to every matched route (including public routes) and runs one `authorize(req)` callback to isolate sessions, uploads, and overrides per principal.
+3. **Unified HTTP boundary.** `createPelenServer` applies the Origin Guard to every matched route (including public routes) and runs one `authorize(req)` callback to isolate sessions, uploads, and AI settings per principal.
 
 ## Next steps
 

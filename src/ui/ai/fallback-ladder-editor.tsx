@@ -12,13 +12,13 @@ import {
   type JSX,
 } from "solid-js";
 import type {
-  AiLadderClient,
+  AiCapability,
   AiLadderRouteStatus,
   AiLadderState,
-  AiModelOverride,
-  AiProviderModels,
   AiProviderModelSource,
   AiProviderStatus,
+  AiRoute,
+  AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
@@ -31,30 +31,28 @@ import { Select, type SelectOption } from "../primitives/select.js";
 import { SettingsCard, type SettingsCardConfig } from "./settings-card.js";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../primitives/tooltip.js";
 import { AddLadderStep } from "./add-ladder-step.js";
-import {
-  isModelsControllerUnsupported,
-  type AiModelsController,
-} from "./create-models-controller.js";
+import { createModelsController, type AiModelsController } from "./create-models-controller.js";
 import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
 import { MAX_LADDER_ROUTES, routeKey } from "./merge-models.js";
-import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
+import { capabilityModels } from "./settings-client.js";
+import { isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Props for {@link FallbackLadderEditor}. */
 export interface FallbackLadderEditorProps extends SettingsCardConfig {
-  /** Deployment routes, saved Ladder Override, and revision from the AI Settings Snapshot. */
+  /** AI Capability whose ladder is edited. */
+  capability: AiCapability;
+  /** Deployment routes, saved ladder, and revision from the AI Settings Snapshot. */
   state: AiLadderState;
   /** Per-step availability on the active Route Ladder, used to badge repeated providers individually. */
   routes?: readonly AiLadderRouteStatus[];
   /** Provider statuses used as advisory context for each route. */
   providers: readonly AiProviderStatus[];
-  /** Active Model Override that takes precedence over the Route Ladder. */
-  activeOverride: AiModelOverride | null;
-  /** Transport for Ladder editing and model discovery. Omit for a read-only view. */
-  client?: AiLadderClient;
+  /** Transport for ladder saves and model discovery. Omit for a read-only view. */
+  client?: Pick<AiSettingsClient, "saveLadder" | "models">;
   /** Shared model discovery; when omitted, models load on interaction through `client`. */
   models?: AiModelsController;
   /** Disabled Models hidden from the model choices. */
-  disabled?: readonly AiModelOverride[];
+  disabled?: readonly AiRoute[];
   /** Called with the updated AI Settings Snapshot after a write succeeds. */
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
   /** Called to fetch a current AI Settings Snapshot when a write conflicts. */
@@ -70,8 +68,6 @@ export interface LadderEditorLabels {
   title?: string;
   /** Accessible `aria-label` for the ordered route list (`<ol>`). */
   routesList?: string;
-  /** Formats the notice shown when an active override supersedes the ladder. */
-  pinnedNotice?: (model: string) => string;
   /** Label for the button that toggles the inline add-step form. */
   addStepButton?: string;
   /** Accessible `aria-label` for the inline add-step form group. */
@@ -89,11 +85,6 @@ export interface LadderEditorLabels {
 /** Props for the internal capability-neutral {@link LadderEditorCore}. */
 export interface LadderEditorCoreProps extends FallbackLadderEditorProps {
   /**
-   * Selects this capability's ladder state from the snapshot returned by `client.save`.
-   * Defaults to `(snapshot) => snapshot.ladderSettings`.
-   */
-  stateOf?: (snapshot: AiSettingsSnapshot) => AiLadderState | undefined;
-  /**
    * Provider IDs eligible to be added to this ladder, even if not present in `state.deployment`.
    * When omitted, falls back to unique providers from `state.deployment`.
    */
@@ -104,7 +95,7 @@ export interface LadderEditorCoreProps extends FallbackLadderEditorProps {
    * Runs before a save (`routes`) or reset (`null`). Resolve to `false` to keep the draft and skip
    * the request.
    */
-  confirmSave?: (routes: readonly AiModelOverride[] | null) => boolean | Promise<boolean>;
+  confirmSave?: (routes: readonly AiRoute[] | null) => boolean | Promise<boolean>;
   /**
    * `"card"` wraps the editor in {@link SettingsCard}; `"embedded"` renders the body directly
    * for composition inside a collapsible capability card section.
@@ -144,14 +135,7 @@ function providerStateLabel(
   }
 }
 
-type Discovery = {
-  result?: AiProviderModels;
-  request?: AbortController;
-  refreshing?: boolean;
-  failed?: boolean;
-};
-
-type DraftStep = AiModelOverride & { id: string };
+type DraftStep = AiRoute & { id: string };
 
 type DragState = {
   stepId: string;
@@ -181,13 +165,13 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-const routesFor = (state: AiLadderState): readonly AiModelOverride[] => state.saved ?? state.deployment;
+const routesFor = (state: AiLadderState): readonly AiRoute[] => state.saved ?? state.deployment;
 
-function plainRoutes(steps: readonly DraftStep[]): AiModelOverride[] {
+function plainRoutes(steps: readonly DraftStep[]): AiRoute[] {
   return steps.map(({ provider, model }) => ({ provider, model }));
 }
 
-function sameRoutes(a: readonly AiModelOverride[], b: readonly AiModelOverride[]): boolean {
+function sameRoutes(a: readonly AiRoute[], b: readonly AiRoute[]): boolean {
   return (
     a.length === b.length &&
     a.every((route, index) => route.provider === b[index]?.provider && route.model === b[index]?.model)
@@ -214,7 +198,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
   let nextStepId = 0;
   const makeStepId = () => `step-${++nextStepId}`;
   const toSteps = (
-    routes: readonly AiModelOverride[],
+    routes: readonly AiRoute[],
     previous: readonly DraftStep[] = [],
   ): DraftStep[] => {
     const used = new Set<number>();
@@ -251,9 +235,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
   const [saving, setSaving] = createSignal(false);
   const [failure, setFailure] = createSignal<WriteFailure>();
   const [announcement, setAnnouncement] = createSignal("");
-  const [discovery, setDiscovery] = createSignal(new Map<string, Discovery>());
   const [drag, setDrag] = createSignal<DragState>();
-  const requestedProviders = new Map<string, boolean>();
   const rowElements = new Map<string, HTMLLIElement>();
   const addFormId = createUniqueId();
   const limitNoteId = createUniqueId();
@@ -265,8 +247,13 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let detachSettleListener: (() => void) | undefined;
 
-  const sharedModels = () =>
-    props.models !== undefined && !isModelsControllerUnsupported(props.models) ? props.models : undefined;
+  const ownModels = createModelsController({
+    transport: () =>
+      disposed || props.client === undefined ? undefined : capabilityModels(props.client, props.capability),
+    snapshot: () => undefined,
+    settled: () => {},
+  });
+  const models = (): AiModelsController => props.models ?? ownModels;
 
   const dirty = createMemo(() => !sameRoutes(draft(), routesFor(base())));
   const canRebase = () => props.state.revision !== base().revision;
@@ -292,7 +279,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
   const providerName = (id: string) => providerStatus(id)?.label ?? id;
   const deploymentProviders = createMemo(() => {
     const seen = new Set<string>();
-    const unique: AiModelOverride[] = [];
+    const unique: AiRoute[] = [];
     for (const route of props.state.deployment) {
       if (!seen.has(route.provider)) {
         seen.add(route.provider);
@@ -367,29 +354,26 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
     setDrag(undefined);
   };
 
-  const abortRequests = () => {
-    activeSave?.abort();
-    for (const entry of discovery().values()) entry.request?.abort();
-  };
   onCleanup(() => {
     disposed = true;
     cancelDrag();
-    abortRequests();
-    requestedProviders.clear();
+    activeSave?.abort();
+    ownModels.reset();
     rowElements.clear();
   });
   createEffect(() => {
     if (saving() && drag()) cancelDrag();
   });
-  createEffect(on(() => props.client, () => {
+  const client = createMemo(() => props.client);
+  const capability = createMemo(() => props.capability);
+  createEffect(on([client, capability], () => {
     cancelDrag();
-    abortRequests();
+    activeSave?.abort();
     activeSave = undefined;
-    requestedProviders.clear();
     batch(() => {
+      ownModels.reset();
       setAdding(false);
       setSaving(false);
-      setDiscovery(new Map());
       resetDraft(props.state);
     });
   }, { defer: true }));
@@ -399,78 +383,22 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
     if (!dirty() && failure() !== "conflict") resetDraft(props.state);
   };
 
-  const isDisabled = (route: AiModelOverride) =>
+  const isDisabled = (route: AiRoute) =>
     props.disabled?.some((item) => routeKey(item) === routeKey(route)) ?? false;
-  const discoveryFor = (provider: string) => {
-    const shared = sharedModels();
-    if (shared) return shared.entry(provider);
-    const local = discovery().get(provider);
-    return {
-      result: local?.result,
-      loading: local?.request !== undefined && !local.refreshing,
-      refreshing: local?.refreshing ?? false,
-      failed: local?.failed ?? false,
-    };
+  const discoveryFor = (provider: string) => models().entry(provider);
+  const loadModels = (provider: string, refresh = false): void => {
+    if (refresh) void models().refresh(provider);
+    else models().ensure([provider]);
   };
 
-  const loadModels = async (provider: string, refresh = false) => {
-    const shared = sharedModels();
-    if (shared) {
-      requestedProviders.set(provider, refresh || requestedProviders.get(provider) === true);
-      if (refresh) void shared.refresh(provider);
-      else shared.ensure([provider]);
-      return;
-    }
-    requestedProviders.delete(provider);
-    const client = props.client;
-    const previous = discovery().get(provider);
-    if (!client || (!refresh && previous) || previous?.refreshing) return;
-
-    const request = new AbortController();
-    const update = (entry: Discovery) => setDiscovery((current) => new Map(current).set(provider, entry));
-    update({ result: previous?.result, request, refreshing: refresh });
-    previous?.request?.abort();
-    const isCurrent = () =>
-      props.client === client && !request.signal.aborted &&
-      discovery().get(provider)?.request === request;
-    try {
-      const result = await (refresh
-        ? client.refreshModels(provider, request.signal)
-        : client.models(provider, request.signal));
-      if (!isCurrent()) return;
-      if (!isAiProviderModels(result, provider)) {
-        update({ result: previous?.result, failed: true });
-        return;
-      }
-      update({ result });
-    } catch {
-      if (isCurrent()) update({ result: previous?.result, failed: true });
-    }
-  };
-
-  createEffect(on(sharedModels, (next, prev) => {
-    if (prev !== undefined && next === undefined) {
-      const pending = [...requestedProviders.entries()];
-      requestedProviders.clear();
-      for (const [provider, refresh] of pending) {
-        if (
-          providerCounts().has(provider) ||
-          eligibleProviderSet().has(provider)
-        ) {
-          void loadModels(provider, refresh);
-        }
-      }
-    }
-  }));
-
-  const addBackRoute = (route: AiModelOverride): AiModelOverride | undefined => {
+  const addBackRoute = (route: AiRoute): AiRoute | undefined => {
     if (!isDisabled(route)) return route;
     const option = discoveryFor(route.provider).result?.models.find((item) => !isDisabled(item));
     return option && { provider: option.provider, model: option.model };
   };
   createEffect(() => {
     for (const route of removed()) {
-      if (isDisabled(route)) untrack(() => void loadModels(route.provider));
+      if (isDisabled(route)) loadModels(route.provider);
     }
   });
 
@@ -497,7 +425,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
     });
   };
 
-  const save = async (routes: readonly AiModelOverride[] | null) => {
+  const save = async (routes: readonly AiRoute[] | null) => {
     const client = props.client;
     if (!client || saving()) return;
     const expectedRevision = base().revision;
@@ -512,7 +440,10 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
     const isCurrent = () => props.client === client && !request.signal.aborted;
     let snapshot: AiSettingsSnapshot;
     try {
-      snapshot = await client.save({ expectedRevision, routes }, request.signal);
+      snapshot = await client.saveLadder(
+        { capability: props.capability, expectedRevision, routes },
+        request.signal,
+      );
       if (!isCurrent()) return;
       if (!isAiSettingsSnapshot(snapshot)) throw new Error("Invalid AI settings response.");
     } catch (cause) {
@@ -528,12 +459,11 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
         if (isCurrent()) setSaving(false);
       }
     }
-    const nextState = props.stateOf ? props.stateOf(snapshot) : snapshot.ladderSettings;
-    resetDraft(nextState ?? props.state);
+    resetDraft(snapshot.capabilities[props.capability]?.ladder ?? props.state);
     props.onSaved?.(snapshot);
   };
 
-  const labelForStep = (step: AiModelOverride) =>
+  const labelForStep = (step: AiRoute) =>
     (providerCounts().get(step.provider) ?? 0) > 1
       ? `${providerName(step.provider)} ${step.model}`
       : providerName(step.provider);
@@ -779,8 +709,6 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
 
   const titleLabel = () => props.labels?.title ?? t().fallbackLadderTitle;
   const routesListLabel = () => props.labels?.routesList ?? t().fallbackRoutesList;
-  const pinnedNoticeText = (model: string) =>
-    props.labels?.pinnedNotice ? props.labels.pinnedNotice(model) : t().pinnedNotice(model);
   const addStepButtonLabel = () => props.labels?.addStepButton ?? t().addFallbackStep;
   const addStepGroupLabel = () => props.labels?.addStepGroup ?? addStepButtonLabel();
   const saveButtonLabel = () => props.labels?.saveButton ?? t().saveLadder;
@@ -789,13 +717,6 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
 
   const renderBody = (): JSX.Element => (
     <>
-        <Show when={props.activeOverride}>
-          {(pin) => (
-            <p class="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
-              {pinnedNoticeText(pin().model)}
-            </p>
-          )}
-        </Show>
         <Show when={props.state.invalid}>
           <p class="rounded-md border border-warning/50 px-3 py-2 text-sm text-foreground">
             {t().invalidLadderBase}
@@ -860,9 +781,9 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                   return undefined;
                 };
                 const info = () => discoveryFor(provider());
-                const models = () => info().result?.models ?? [];
+                const discovered = () => info().result?.models ?? [];
                 const selectedSource = (): AiProviderModelSource | undefined =>
-                  models().find((option) => option.model === model())?.source ??
+                  discovered().find((option) => option.model === model())?.source ??
                   (savedModels().has(model())
                     ? "saved"
                     : deploymentModels().has(model())
@@ -879,7 +800,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                 const options = createMemo<SelectOption[]>(() => {
                   const messages = t();
                   const usedByOthers = siblingModels();
-                  const items = models()
+                  const items = discovered()
                     .filter(
                       (option) =>
                         !usedByOthers.has(option.model) &&
@@ -1065,7 +986,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                       <div
                         data-no-drag=""
                         class="col-start-1 row-start-2 min-w-0 @2xl:col-start-2 @2xl:row-start-1"
-                        onFocusIn={() => void loadModels(provider())}
+                        onFocusIn={() => loadModels(provider())}
                       >
                         <Select
                           class="w-full"
@@ -1076,7 +997,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                           value={model()}
                           disabled={saving()}
                           allowDuplicateSelectionEvents={false}
-                          onOpenChange={(open) => { if (open) void loadModels(provider()); }}
+                          onOpenChange={(open) => { if (open) loadModels(provider()); }}
                           onChange={(value) => {
                             flushPendingDrag();
                             if (value === model()) return;
@@ -1107,7 +1028,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
                           title={t().refreshModels}
                           loading={info().refreshing}
                           disabled={saving()}
-                          onClick={() => void loadModels(provider(), true)}
+                          onClick={() => loadModels(provider(), true)}
                         >
                           <Show when={!info().refreshing}>
                             <IconRefresh size={14} />
@@ -1344,7 +1265,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
 }
 
 /**
- * Displays the Route Ladder and lets users configure a Ladder Override with a Ladder client.
+ * Displays the Route Ladder of one AI Capability and, with a `client`, lets users edit it.
  *
  * @remarks Eligible Models load on interaction, and changes stay in the draft until saved.
  * @example
@@ -1353,7 +1274,7 @@ export function LadderEditorCore(props: LadderEditorCoreProps): JSX.Element {
  * import type { AiLadderState } from "@pelen/kit/chat";
  *
  * declare const state: AiLadderState;
- * const view = <FallbackLadderEditor state={state} providers={[]} activeOverride={null} />;
+ * const view = <FallbackLadderEditor capability="chat" state={state} providers={[]} />;
  * ```
  */
 export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Element {

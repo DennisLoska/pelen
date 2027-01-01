@@ -22,12 +22,6 @@ describe("feature factory validation", () => {
     expect(() => chatFeature({ maxBodyBytes: value as number })).toThrow(TypeError);
   });
 
-  it("rejects a settings feature with only one override callback", () => {
-    expect(() => aiSettingsFeature({ getOverride: () => null } as never)).toThrow(TypeError);
-    expect(() => aiSettingsFeature({ setOverride: () => undefined } as never)).toThrow(TypeError);
-    expect(() => aiSettingsFeature({ getOverride: "x", setOverride: "y" } as never)).toThrow(TypeError);
-  });
-
   it("rejects a system feature without a sampler", () => {
     expect(() => systemFeature(undefined as never)).toThrow(TypeError);
     expect(() => systemFeature({ sampler: {} } as never)).toThrow(TypeError);
@@ -49,18 +43,16 @@ describe("feature factory validation", () => {
     expect((await pelen(new Request(url("/api/ai/settings")))).status).toBe(200);
   });
 
-  // Pinning `defaults` would disable the Router's fallback ladder for every principal that never
-  // picked a model, so chat pins only an explicit Model Override.
-  it("never pins the settings defaults on router-mode chat when no override is set", async () => {
+  it("pins no route and no ladder on chat when nothing is saved", async () => {
     const { adapter, calls } = fakeAdapter([{ text: "ok", reasoning: "", toolCalls: [], finish: "stop" }]);
-    const defaults = { provider: "offline", model: "offline-1" };
     const pelen = createPelenServer({
       router: offlineRouter(),
-      settings: aiSettingsFeature({ defaults }),
+      settings: aiSettingsFeature(),
       chat: chatFeature({ streamAdapter: adapter }),
     });
     await (await pelen(chatPost())).text();
     expect(calls[0]!.route).toBeUndefined();
+    expect(calls[0]!.ladder).toBeUndefined();
   });
 
   it("mounts under a root Base Path", async () => {

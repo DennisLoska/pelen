@@ -76,37 +76,6 @@ describe("feature ctx threading", () => {
     expect(foreign.status).toBe(404);
   });
 
-  it("passes the principal to settings override callbacks", async () => {
-    const seen: unknown[] = [];
-    const pelen = createPelenServer<UserCtx>({
-      authorize,
-      router: offlineRouter(),
-      settings: aiSettingsFeature<UserCtx>({
-        getOverride: (ctx) => {
-          seen.push(ctx);
-          return null;
-        },
-        setOverride: (ctx, override) => {
-          seen.push([ctx, override]);
-        },
-      }),
-    });
-
-    const get = await pelen(new Request(url("/api/ai/settings"), { headers: { "x-user": "u1" } }));
-    expect(get.status).toBe(200);
-    expect(seen).toEqual([{ userId: "u1" }]);
-
-    const put = await pelen(
-      new Request(url("/api/ai/settings"), {
-        method: "PUT",
-        headers: { "content-type": "application/json", "x-user": "u1" },
-        body: JSON.stringify({ provider: "offline", model: "offline-1" }),
-      }),
-    );
-    expect(put.status).toBe(200);
-    expect(seen[1]).toEqual([{ userId: "u1" }, { provider: "offline", model: "offline-1" }]);
-  });
-
   it("reaches the system sampler only with a principal", async () => {
     const sampler = fakeSampler();
     const pelen = createPelenServer<UserCtx>({
@@ -212,6 +181,6 @@ describe("open Pelen Server", () => {
 
     const settings = await pelen(new Request(url("/api/ai/settings")));
     expect(settings.status).toBe(200);
-    expect((await settings.json()) as { source?: string }).toMatchObject({ source: "defaults" });
+    expect(await settings.json()).toMatchObject({ capabilities: { chat: { ladder: { saved: null } } } });
   });
 });

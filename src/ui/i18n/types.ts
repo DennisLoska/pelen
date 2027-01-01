@@ -1,5 +1,5 @@
 import type { JSX } from "solid-js";
-import type { AiCapability, AiLadderCapability } from "../../chat/index.js";
+import type { AiCapability } from "../../chat/index.js";
 import type { ThemePreference } from "../../themes/index.js";
 
 /** Built-in locale identifiers with bundled `@pelen/kit/ui` dictionaries. */
@@ -270,50 +270,20 @@ export interface PelenUiChatMessages {
 
 /** Localized copy for AI Settings panels, fallback ladder editor, model picker/manager, and provider status list. */
 export interface PelenUiAiSettingsMessages {
-  /** Alert title when saving or resetting AI settings fails. */
+  /** Alert title when saving AI settings fails. */
   readonly updateErrorTitle: string;
-  /** Alert description when saving or resetting AI settings fails. */
-  readonly updateErrorDescription: string;
   /** Alert title when loading AI settings fails. */
   readonly loadErrorTitle: string;
   /** Alert description when loading AI settings fails. */
   readonly loadErrorDescription: string;
   /** Retry button label in AI settings error alerts. */
   readonly tryAgain: string;
-  /** Card title for the active model summary in {@link AiSettingsPanel}. */
-  readonly activeModelTitle: string;
-  /** Card description for the active model summary in {@link AiSettingsPanel}. */
-  readonly activeModelDescription: string;
-  /** Badge label when an explicit Model Override is active. */
-  readonly sourceOverride: string;
   /** Badge label when Deployment Defaults are active. */
   readonly sourceDefaults: string;
-  /** Placeholder text when no active model is configured. */
-  readonly noActiveModel: string;
-  /** Prefix label shown before the fallback ladder summary in {@link AiSettingsPanel}. */
-  readonly fallbackLadderPrefix: string;
-  /** Alert title when the active model is unavailable. */
-  readonly activeModelUnavailableTitle: string;
-  /** Alert description when no active model is configured and the route is unavailable. */
-  readonly activeModelUnconfigured: string;
-  /** Alert description when the active model is unavailable without a known cooldown timestamp. */
-  readonly activeModelUnavailable: string;
-  /** Prefix placed before the `<time>` cooldown element in the unavailable active-model alert. */
-  readonly activeModelUnavailableUntilPrefix: string;
-  /** Suffix placed after the `<time>` cooldown element in the unavailable active-model alert. */
-  readonly activeModelUnavailableUntilSuffix: string;
-  /** Card title for the model selector when ladder editing is not enabled. */
-  readonly chooseModelTitle: string;
-  /** Card title for the model override selector when ladder editing is enabled. */
-  readonly modelOverrideTitle: string;
-  /** Card description for the model override selector. */
-  readonly modelOverrideDescription: string;
   /** Card title for the provider status section in {@link AiSettingsPanel}. */
   readonly providersTitle: string;
   /** Card description for the provider status section in {@link AiSettingsPanel}. */
   readonly providersDescription: string;
-  /** Heading and radiogroup label for Quick Picks in {@link ModelPicker}. */
-  readonly quickPicks: string;
   /** Search field label in {@link ModelPicker} and {@link ModelManager}. */
   readonly searchModels: string;
   /** Search placeholder in {@link ModelPicker}. */
@@ -323,7 +293,7 @@ export interface PelenUiAiSettingsMessages {
   /** Progress text shown while discovering new models in {@link ModelPicker}. */
   readonly checkingNewModels: string;
   /** Save button label in {@link ModelPicker}. */
-  readonly saveOverride: string;
+  readonly saveModel: string;
   /** Reset button label in {@link ModelPicker}. */
   readonly resetToDefaults: string;
   /** Capability badge label for `"vision"`. */
@@ -374,13 +344,11 @@ export interface PelenUiAiSettingsMessages {
   readonly lastChecked: string;
   /** Status text shown while loading a provider's models. */
   readonly loadingModels: string;
-  /** Badge shown on models currently referenced by the override or ladder. */
+  /** Badge shown on models that are steps of a ladder. */
   readonly inUseBadge: string;
   /** Badge shown on disabled models in {@link ModelManager}. */
   readonly disabledBadge: string;
-  /** Reason shown when a model cannot be disabled because of the active Model Override. */
-  readonly usedByOverride: string;
-  /** Reason shown when a model cannot be disabled because of the fallback ladder. */
+  /** Reason shown when a model cannot be disabled because a ladder uses it. */
   readonly usedByLadder: string;
   /** Formats the switch `aria-label` for enabling or disabling a model. */
   readonly enableModelAria: (model: string, provider: string) => string;
@@ -398,8 +366,6 @@ export interface PelenUiAiSettingsMessages {
   readonly fallbackLadderTitle: string;
   /** Accessible label for the ordered route list in {@link FallbackLadderEditor}. */
   readonly fallbackRoutesList: string;
-  /** Formats the notice shown when a Model Override supersedes the fallback ladder. */
-  readonly pinnedNotice: (model: string) => string;
   /** Base notice shown when the saved ladder is no longer valid under policy. */
   readonly invalidLadderBase: string;
   /** Action suffix for the invalid-ladder notice in editable mode. */
@@ -963,16 +929,6 @@ export interface PelenUiVoiceMessages {
   readonly providerNotConfiguredTitle: string;
   /** Empty-state description when server-side voice settings are absent. */
   readonly providerNotConfiguredDescription: string;
-  /** Heading for active server-side transcription route in Option 2. */
-  readonly activeVoiceRouteLabel: string;
-  /** Fallback text when no server-side transcription route is ready. */
-  readonly noReadyVoiceRoute: string;
-  /** Badge label when a persisted server-side Voice Override is active. */
-  readonly voiceSourceOverride: string;
-  /** Badge label when server-side transcription follows Deployment Defaults. */
-  readonly voiceSourceDefaults: string;
-  /** Section heading for STT-capable providers list in Option 2. */
-  readonly sttProvidersLabel: string;
   /** Status badge when a server STT provider has credentials configured. */
   readonly configuredBadge: string;
   /** Status badge when a server STT provider lacks credentials. */
@@ -981,32 +937,8 @@ export interface PelenUiVoiceMessages {
   readonly unsupportedProvidersNote: string;
   /** Badge shown on chat providers without a speech-to-text API. */
   readonly unsupportedSttBadge: string;
-  /** Section heading for the server STT model selector in Option 2. */
-  readonly sttModelsLabel: string;
-  /** Accessible label for the STT provider tab list in Option 2. */
-  readonly sttProvidersTabsLabel: string;
-  /** Search field label for filtering server STT models in Option 2. */
-  readonly searchSttModels: string;
-  /** Search field placeholder for filtering server STT models in Option 2. */
-  readonly filterSttModelsPlaceholder: string;
-  /** Empty-state text when no server STT models match the current search filter. */
-  readonly noSttModelsMatch: string;
-  /** Formats the model count summary shown for a provider tab in Option 2. */
-  readonly sttModelsCount: (count: number) => string;
   /** Badge marking a provider's default STT model. */
   readonly defaultModelBadge: string;
-  /** Empty-state text when no server STT models exist in the catalog. */
-  readonly noSttModels: string;
-  /** Save button label for server-side Voice Override in Option 2. */
-  readonly saveVoiceOverride: string;
-  /** Reset button label for server-side Voice Override in Option 2. */
-  readonly resetVoiceOverride: string;
-  /** Helper note when `voiceSettings.editable` is `false`. */
-  readonly readOnlyVoiceNotice: string;
-  /** Error alert title when saving or resetting server voice settings fails. */
-  readonly voiceUpdateErrorTitle: string;
-  /** Error alert description when saving or resetting server voice settings fails. */
-  readonly voiceUpdateErrorDescription: string;
   /** Section heading for WebGPU/WASM runtime readiness in Option 3. */
   readonly runtimeStatusLabel: string;
   /** Status text while probing browser WebGPU support. */
@@ -1147,23 +1079,19 @@ export interface PelenUiAiCapabilityMessages {
   /** Formats the explanation shown when the server does not expose the capability. */
   readonly unavailableDescription: (capability: AiCapability) => string;
   /** Formats the heading of the embedded ladder section. */
-  readonly ladderTitle: (capability: AiLadderCapability) => string;
+  readonly ladderTitle: (capability: AiCapability) => string;
   /** Formats the accessible label of the route list. */
-  readonly ladderRoutes: (capability: AiLadderCapability) => string;
-  /** Ladder summary shown while a pinned model bypasses the ladder. */
-  readonly ladderPaused: string;
+  readonly ladderRoutes: (capability: AiCapability) => string;
   /** Ladder summary shown when the ladder has no active steps. */
   readonly ladderEmpty: string;
-  /** Formats the notice inside the transcription ladder while a Voice Override bypasses it. */
-  readonly voicePinnedNotice: (model: string) => string;
   /** Formats the label of the button that opens the add-step form. */
-  readonly addStep: (capability: AiLadderCapability) => string;
+  readonly addStep: (capability: AiCapability) => string;
   /** Formats the label of the button that saves the ladder. */
-  readonly saveLadder: (capability: AiLadderCapability) => string;
+  readonly saveLadder: (capability: AiCapability) => string;
   /** Formats the label of the button that discards ladder changes. */
-  readonly discardLadder: (capability: AiLadderCapability) => string;
+  readonly discardLadder: (capability: AiCapability) => string;
   /** Formats the label of the button that resets the ladder. */
-  readonly resetLadder: (capability: AiLadderCapability) => string;
+  readonly resetLadder: (capability: AiCapability) => string;
 }
 
 /** Complete `@pelen/kit/ui` localization message catalog grouped by UI domain. */

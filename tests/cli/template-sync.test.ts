@@ -54,7 +54,7 @@ describe("Starter App template", () => {
 
     expect(serverApp).toContain("memoryAttachmentStore");
     expect(serverApp).toContain("attachments:");
-    expect(serverApp).toContain("ladder: true");
+    expect(serverApp).toContain("settings: aiSettingsFeature()");
 
     expect(app).toContain('href: "/"');
     expect(app).toContain('href: "/chat"');

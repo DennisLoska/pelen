@@ -1,15 +1,11 @@
 import type { AnyTRPCRouter, inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { z } from "zod";
 import type {
-  AiCapabilityLadderWrite,
-  AiCapabilityModels,
-  AiLadderCapability,
   AiLadderWrite,
   AiModelEnabledWrite,
-  AiModelOverride,
+  AiModelsQuery,
   AiProviderModels,
   AiSettingsSnapshot,
-  AiVoiceOverride,
   ChatRequest,
   UsageSnapshot,
   UsageSnapshotQuery,
@@ -95,88 +91,20 @@ export interface AiSettingsTrpcClientLike {
       /** Resolves to the current {@link AiSettingsSnapshot}. */
       query(input?: void, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
     };
-    /** Mutation procedure saving a Model Override. */
-    setOverride: {
-      /** Saves the Model Override and resolves to the updated snapshot. */
-      mutate(input: AiModelOverride, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+    /** Mutation procedure saving or resetting the ladder of one AI Capability. */
+    saveLadder: {
+      /** Saves the ladder and resolves to the updated snapshot. */
+      mutate(input: AiLadderWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
     };
-    /** Mutation procedure clearing the Model Override. */
-    resetOverride: {
-      /** Clears the Model Override and resolves to the updated snapshot. */
-      mutate(input?: void, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+    /** Query procedure listing or refreshing one provider's models for an AI Capability. */
+    models: {
+      /** Resolves to the models and discovery metadata. */
+      query(input: AiModelsQuery, opts?: TrpcCallOptions): Promise<AiProviderModels>;
     };
-    /** Optional nested Ladder sub-client for editing the Route Ladder and listing Eligible Models. */
-    ladder?: {
-      /** Mutation procedure saving or clearing the principal Ladder Override. */
-      save: {
-        /** Saves or clears the Ladder Override and resolves to the updated {@link AiSettingsSnapshot}. */
-        mutate(input: AiLadderWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
-      };
-      /** Query procedure listing Eligible Models for one provider. */
-      models: {
-        /** Resolves to the Eligible Models and discovery metadata for `input.provider`. */
-        query(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
-      };
-      /** Mutation procedure refreshing Eligible Models for one provider. */
-      refreshModels: {
-        /** Refreshes live model discovery for `input.provider` and resolves to {@link AiProviderModels}. */
-        mutate(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
-      };
-    };
-    /** Optional nested sub-client for discovering Eligible Models and changing Disabled Models. */
-    models?: {
-      /** Query procedure listing Eligible Models for one provider. */
-      list: {
-        /** Resolves to the Eligible Models and discovery metadata for `input.provider`. */
-        query(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
-      };
-      /** Mutation procedure refreshing Eligible Models for one provider. */
-      refresh: {
-        /** Refreshes live model discovery for `input.provider`. */
-        mutate(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
-      };
-      /** Mutation procedure enabling or disabling one model. */
-      setEnabled: {
-        /** Saves the change and resolves to the updated {@link AiSettingsSnapshot}. */
-        mutate(input: AiModelEnabledWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
-      };
-    };
-    /** Optional nested sub-client for saving and resetting server-side voice transcription overrides. */
-    voice?: {
-      /** Mutation procedure saving a server-side voice transcription override. */
-      setOverride: {
-        /** Saves the voice override and resolves to the updated {@link AiSettingsSnapshot}. */
-        mutate(input: AiVoiceOverride, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
-      };
-      /** Mutation procedure clearing the server-side voice transcription override. */
-      resetOverride: {
-        /** Clears the voice override and resolves to the updated {@link AiSettingsSnapshot}. */
-        mutate(input?: void, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
-      };
-    };
-    /** Optional nested sub-client for editing the embedding, image and transcription ladders. */
-    capabilities?: {
-      /** Mutation procedure saving or clearing one Capability Ladder. */
-      save: {
-        /** Saves the ladder and resolves to the updated {@link AiSettingsSnapshot}. */
-        mutate(input: AiCapabilityLadderWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
-      };
-      /** Query procedure listing one provider's models for a capability. */
-      models: {
-        /** Resolves to the models and discovery metadata. */
-        query(
-          input: { capability: AiLadderCapability; provider: string },
-          opts?: TrpcCallOptions,
-        ): Promise<AiCapabilityModels>;
-      };
-      /** Mutation procedure refreshing one provider's models for a capability. */
-      refreshModels: {
-        /** Refreshes live discovery and resolves to {@link AiCapabilityModels}. */
-        mutate(
-          input: { capability: AiLadderCapability; provider: string },
-          opts?: TrpcCallOptions,
-        ): Promise<AiCapabilityModels>;
-      };
+    /** Mutation procedure enabling or disabling one model. */
+    setModelEnabled: {
+      /** Saves the change and resolves to the updated snapshot. */
+      mutate(input: AiModelEnabledWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
     };
   };
 }

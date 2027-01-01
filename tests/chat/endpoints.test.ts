@@ -1,24 +1,24 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
-  aiSettingsLadderEndpoints,
-  aiSettingsCapabilitiesEndpoint,
-  aiSettingsModelsEndpoint,
+  aiSettingsEndpoints,
   chatEndpoints,
   sseTransport,
-  type AiCatalogModel,
-  type AiLadderClient,
+  type AiCapability,
+  type AiCapabilityModel,
+  type AiCapabilityState,
   type AiLadderState,
   type AiLadderWrite,
-  type AiModelOverride,
-  type AiModelsClient,
+  type AiModelEnabledWrite,
+  type AiModelsQuery,
   type AiModelSettings,
   type AiProviderModelDiscoveryIssue,
-  type AiProviderModels,
   type AiProviderModelOption,
+  type AiProviderModels,
   type AiProviderModelSource,
+  type AiRoute,
   type AiSettingsClient,
-  type AiSettingsLadderEndpoints,
+  type AiSettingsEndpoints,
   type AiSettingsSnapshot,
 } from "../../src/chat/index.js";
 
@@ -120,131 +120,55 @@ describe("chatEndpoints", () => {
   });
 });
 
-describe("aiSettingsLadderEndpoints", () => {
+describe("aiSettingsEndpoints", () => {
   it.each([
-    [
-      "/api/ai/settings",
-      { ladder: "/api/ai/settings/ladder", models: "/api/ai/settings/ladder/models" },
-    ],
-    [
-      "/custom/ai/settings/",
-      { ladder: "/custom/ai/settings/ladder", models: "/custom/ai/settings/ladder/models" },
-    ],
-    [
-      "https://example.test/ai/settings/",
-      {
-        ladder: "https://example.test/ai/settings/ladder",
-        models: "https://example.test/ai/settings/ladder/models",
-      },
-    ],
-  ])("derives ladder endpoints from settingsEndpoint %j", (settingsEndpoint, expected) => {
-    expect(aiSettingsLadderEndpoints(settingsEndpoint)).toEqual(expected);
-  });
-
-  it("rejects a query, fragment or blank settingsEndpoint with TypeError", () => {
-    expect(aiSettingsLadderEndpoints("/api/ai/settings")).toEqual({
-      ladder: "/api/ai/settings/ladder",
-      models: "/api/ai/settings/ladder/models",
-    });
-
-    for (const settingsEndpoint of ["/api/ai/settings?x=1", "/api/ai/settings#frag", "", "   "]) {
-      expect(() => aiSettingsLadderEndpoints(settingsEndpoint)).toThrow(TypeError);
-    }
-  });
-});
-
-describe("aiSettingsModelsEndpoint", () => {
-  it.each([
-    ["/api/ai/settings", "/api/ai/settings/models"],
-    ["/custom/ai/settings//", "/custom/ai/settings/models"],
-    ["https://example.test/ai/settings/", "https://example.test/ai/settings/models"],
-  ])("derives the models endpoint from %j", (endpoint, expected) => {
-    expect(aiSettingsModelsEndpoint(endpoint)).toBe(expected);
+    ["/api/ai/settings", "/api/ai/settings"],
+    ["/custom/ai/settings//", "/custom/ai/settings"],
+    ["https://example.test/ai/settings/", "https://example.test/ai/settings"],
+  ])("derives the ladder and model endpoints from %j", (endpoint, base) => {
+    expect(aiSettingsEndpoints(endpoint)).toEqual({ ladders: `${base}/ladders`, models: `${base}/models` });
   });
 
   it.each(["", "   ", "/api/ai/settings?x=1", "/api/ai/settings#top"])("rejects %j with TypeError", (endpoint) => {
-    expect(() => aiSettingsModelsEndpoint(endpoint)).toThrow(TypeError);
-    expect(() => aiSettingsModelsEndpoint(endpoint)).toThrow(/settingsEndpoint/);
-  });
-
-  it("keeps the model surfaces optional", () => {
-    expectTypeOf<AiSettingsSnapshot["modelSettings"]>().toEqualTypeOf<AiModelSettings | undefined>();
-    expectTypeOf<AiSettingsClient["models"]>().toEqualTypeOf<AiModelsClient | undefined>();
+    expect(() => aiSettingsEndpoints(endpoint)).toThrow(TypeError);
+    expect(() => aiSettingsEndpoints(endpoint)).toThrow(/settingsEndpoint/);
   });
 });
 
-describe("aiSettingsCapabilitiesEndpoint", () => {
-  it("derives the capabilities endpoint and rejects invalid input", () => {
-    expect(aiSettingsCapabilitiesEndpoint("/api/ai/settings/")).toBe("/api/ai/settings/capabilities");
-    expect(() => aiSettingsCapabilitiesEndpoint("/api/ai/settings?x=1")).toThrow(TypeError);
+describe("AI Settings contract types", () => {
+  it("keeps one shape for every capability", () => {
+    expectTypeOf<AiCapability>().toEqualTypeOf<"chat" | "embedding" | "image" | "transcription">();
+    expectTypeOf<AiSettingsSnapshot["capabilities"]>().toEqualTypeOf<Partial<Record<AiCapability, AiCapabilityState>>>();
+    expectTypeOf<AiSettingsSnapshot["models"]>().toEqualTypeOf<AiModelSettings>();
+    expectTypeOf<AiCapabilityState["ladder"]>().toEqualTypeOf<AiLadderState | undefined>();
+    expectTypeOf<AiLadderState["deployment"]>().toEqualTypeOf<readonly AiRoute[]>();
+    expectTypeOf<AiLadderState["saved"]>().toEqualTypeOf<readonly AiRoute[] | null>();
+    expectTypeOf<AiLadderWrite["routes"]>().toEqualTypeOf<readonly AiRoute[] | null>();
   });
-});
 
-describe("AI Settings ladder contract types", () => {
-  it("exposes the documented Ladder Override literals and nullability", () => {
+  it("describes provider models and their issues", () => {
     expectTypeOf<AiProviderModelSource>().toEqualTypeOf<"live" | "stale" | "catalog" | "saved">();
     expectTypeOf<AiProviderModelDiscoveryIssue>().toEqualTypeOf<
       "unconfigured" | "unsupported" | "unauthorized" | "rate_limited" | "timeout" | "unavailable"
     >();
-
-    expectTypeOf<AiLadderState["revision"]>().toEqualTypeOf<string>();
-    expectTypeOf<AiLadderState["deployment"]>().toEqualTypeOf<readonly AiModelOverride[]>();
-    expectTypeOf<AiLadderState["saved"]>().toEqualTypeOf<readonly AiModelOverride[] | null>();
-    expectTypeOf<AiLadderState["invalid"]>().toEqualTypeOf<boolean>();
-
-    expectTypeOf<AiLadderWrite["expectedRevision"]>().toEqualTypeOf<string>();
-    expectTypeOf<AiLadderWrite["routes"]>().toEqualTypeOf<readonly AiModelOverride[] | null>();
-
-    expectTypeOf<AiProviderModelOption>().toExtend<AiCatalogModel>();
+    expectTypeOf<AiProviderModelOption>().toExtend<AiCapabilityModel>();
     expectTypeOf<AiProviderModelOption["source"]>().toEqualTypeOf<AiProviderModelSource>();
-    expectTypeOf<AiProviderModels["provider"]>().toEqualTypeOf<string>();
     expectTypeOf<AiProviderModels["models"]>().toEqualTypeOf<readonly AiProviderModelOption[]>();
-    expectTypeOf<AiProviderModels["issues"]>().toEqualTypeOf<
-      readonly AiProviderModelDiscoveryIssue[]
-    >();
     expectTypeOf<AiProviderModels["checkedAt"]>().toEqualTypeOf<string | null>();
   });
 
-  it("accepts the documented values at runtime", () => {
-    const state = {
-      revision: "rev-1",
-      deployment: [{ provider: "openai", model: "gpt-6.2-sol" }],
-      saved: null,
-      invalid: false,
-    } satisfies AiLadderState;
-    const write = { expectedRevision: state.revision, routes: null } satisfies AiLadderWrite;
-    const models = {
-      provider: "openai",
-      models: [{ provider: "openai", model: "gpt-6.2-sol", capabilities: [], source: "live" }],
-      issues: [],
-      checkedAt: null,
-    } satisfies AiProviderModels;
-
-    expect(write.routes).toBeNull();
-    expect(state.deployment).toHaveLength(1);
-    expect(models.models[0]?.source).toBe("live");
-    expect(models.checkedAt).toBeNull();
-  });
-
-  it("adds optional ladder members without breaking the existing snapshot and client", () => {
-    expectTypeOf<AiSettingsSnapshot["ladderSettings"]>().toEqualTypeOf<
-      AiLadderState | undefined
-    >();
-    expectTypeOf<AiSettingsClient["ladder"]>().toEqualTypeOf<AiLadderClient | undefined>();
-    expectTypeOf<AiSettingsLadderEndpoints>().toEqualTypeOf<{
-      readonly ladder: string;
-      readonly models: string;
-    }>();
-
-    expectTypeOf<AiLadderClient["save"]>().toEqualTypeOf<
+  it("gives the client four methods that accept a signal", () => {
+    expectTypeOf<keyof AiSettingsClient>().toEqualTypeOf<"get" | "saveLadder" | "models" | "setModelEnabled">();
+    expectTypeOf<AiSettingsClient["saveLadder"]>().toEqualTypeOf<
       (input: AiLadderWrite, signal?: AbortSignal) => Promise<AiSettingsSnapshot>
     >();
-    expectTypeOf<AiLadderClient["models"]>().toEqualTypeOf<
-      (provider: string, signal?: AbortSignal) => Promise<AiProviderModels>
+    expectTypeOf<AiSettingsClient["models"]>().toEqualTypeOf<
+      (query: AiModelsQuery, signal?: AbortSignal) => Promise<AiProviderModels>
     >();
-    expectTypeOf<AiLadderClient["refreshModels"]>().toEqualTypeOf<
-      (provider: string, signal?: AbortSignal) => Promise<AiProviderModels>
+    expectTypeOf<AiSettingsClient["setModelEnabled"]>().toEqualTypeOf<
+      (input: AiModelEnabledWrite, signal?: AbortSignal) => Promise<AiSettingsSnapshot>
     >();
+    expectTypeOf<keyof AiSettingsEndpoints>().toEqualTypeOf<"ladders" | "models">();
   });
 });
 

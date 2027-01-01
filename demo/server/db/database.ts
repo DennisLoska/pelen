@@ -52,15 +52,10 @@ const schema = `
     sessionId TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
     position INTEGER NOT NULL, message TEXT NOT NULL, PRIMARY KEY (sessionId, position)
   );
-  CREATE TABLE IF NOT EXISTS ai_ladders (
-    principal TEXT PRIMARY KEY, revision TEXT NOT NULL, routes TEXT
-  );
   CREATE TABLE IF NOT EXISTS ai_capability_ladders (
     principal TEXT NOT NULL, capability TEXT NOT NULL, revision TEXT NOT NULL, routes TEXT,
     PRIMARY KEY (principal, capability)
   );
-  CREATE TABLE IF NOT EXISTS ai_overrides (principal TEXT PRIMARY KEY, modelOverride TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS ai_voice_overrides (principal TEXT PRIMARY KEY, voiceOverride TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ai_disabled_models (
     principal TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
     PRIMARY KEY (principal, provider, model)
@@ -89,12 +84,24 @@ const schema = `
   );
 `;
 
+/** Moves the chat ladder of an older database next to the other ladders and drops the tables it replaces. */
+function mergeLadders(db: SqliteDatabase): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_ladders'").get()) {
+    db.exec(`INSERT OR IGNORE INTO ai_capability_ladders (principal,capability,revision,routes)
+      SELECT principal,'chat',revision,routes FROM ai_ladders`);
+  }
+  db.exec(`DROP TABLE IF EXISTS ai_ladders;
+    DROP TABLE IF EXISTS ai_overrides;
+    DROP TABLE IF EXISTS ai_voice_overrides;`);
+}
+
 export async function openDatabase(dbPath?: string): Promise<SqliteDatabase> {
   const resolvedPath = dbPath?.trim() || DEFAULT_DB_PATH;
   const db = await openSqlite(resolvedPath);
   try {
     db.transaction(() => {
       db.exec(schema);
+      mergeLadders(db);
       // A deliberately emptied workspace must stay empty across restarts.
       const version = db.prepare<{ user_version: number }>("PRAGMA user_version").get();
       if ((version?.user_version ?? 0) === 0) {

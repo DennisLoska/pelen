@@ -8,11 +8,8 @@
  * @module
  */
 import type { Router } from "../ai/types.js";
-import type { AiModelOverride, AiVoiceOverride } from "../chat/protocol.js";
-import type { AiChatRouting } from "../chat/server/ai-settings-service.js";
+import type { AiCapability, AiRoute } from "../chat/protocol.js";
 import type { PelenErrorInfo, PelenFeatureName, PelenHttpMethod, PelenRouteContext } from "./types.js";
-
-type MaybePromise<T> = T | Promise<T>;
 
 /** @internal Key of the mount function on every Pelen Feature object. */
 export const MOUNT: unique symbol = Symbol("pelen.server.mount");
@@ -67,18 +64,13 @@ export interface MountEnv {
   /** Reports an error to the server `onError` (throws swallowed). */
   report: (err: unknown, info: PelenErrorInfo<unknown>) => void;
   /**
-   * Set by the settings feature (mounted first) so chat can follow the settings routing: the Router
-   * the settings describe (chat only inherits when it uses the same Router instance), a reader for
-   * the principal's explicit Model Override (`null` when none; never the settings `defaults`), an
-   * optional Ladder-aware routing resolver when Ladder editing is enabled, and the principal's Voice
-   * Override and saved transcription ladder when those are enabled.
+   * Set by the settings feature (mounted first) so chat and transcription can follow saved ladders:
+   * the Router the settings describe (chat only inherits when it uses the same Router instance) and a
+   * reader for the principal's saved ladder (`undefined` means the deployment ladder).
    */
   settings?: {
     router: Router;
-    getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null>;
-    resolveRouting?: (ctx: unknown) => Promise<AiChatRouting>;
-    getVoiceOverride?: (ctx: unknown) => Promise<AiVoiceOverride | null>;
-    getTranscriptionRoutes?: (ctx: unknown) => Promise<readonly AiModelOverride[] | undefined>;
+    routes: (ctx: unknown, capability: AiCapability) => Promise<readonly AiRoute[] | undefined>;
   };
 }
 

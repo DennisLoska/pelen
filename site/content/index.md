@@ -27,7 +27,7 @@ The package publishes 19 Entry Points: 15 Web-standard Core entries (including `
 ## Design principles
 
 - **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`, UI code never imports the router, and host-only APIs stay isolated in four Host Entry Points.
-- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `EvalStore`, and AI Settings override callbacks) with in-memory and file defaults.
+- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiSettingsStore`, and `EvalStore`) with in-memory and file defaults.
 - **No secret leaks.** API keys resolve only on the server from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, or Workers `env` bindings), or a Credential Source such as `openCodeAuthFile()`. Keys never enter client bundles, and raw provider errors never reach clients.
 - **Themeable by default.** Components style against Semantic Tokens (`bg-card`, `text-muted-foreground`), so all 20 built-in themes work with no extra CSS.
 

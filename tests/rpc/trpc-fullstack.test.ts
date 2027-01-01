@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { StructuredSchema } from "../../src/ai/types.js";
 import type {
-  AiModelOverride,
   AiSettingsClient,
   ChatEvent,
   ChatTransport,
@@ -13,7 +12,7 @@ import {
   memorySessionStore,
 } from "../../src/chat/server/index.js";
 import {
-  AiModelOverrideSchema,
+  AiRouteSchema,
   ChatRequestSchema,
   createPelenClient,
   MediaPartSchema,
@@ -132,14 +131,7 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     const store = memorySessionStore<TestCtx>({ principal: (ctx) => ctx.userId });
     const engine = createChatEngine<TestCtx>({ router, store, tools: [tool] });
 
-    let currentOverride: AiModelOverride | null = null;
-    const aiService = createAiSettingsService<TestCtx>({
-      router,
-      getOverride: () => currentOverride,
-      setOverride: (_ctx, next) => {
-        currentOverride = next;
-      },
-    });
+    const aiService = createAiSettingsService<TestCtx>({ router });
 
     let sampleCount = 0;
     const sampler = createSystemSampler({
@@ -234,21 +226,16 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     // 3. trpcAiSettingsClient: get, save, reset
     const aiClient: AiSettingsClient = trpcAiSettingsClient(client);
     const initialAi = await aiClient.get();
-    expect(initialAi.source).toBe("defaults");
-    expect(initialAi.override).toBeNull();
     expect(initialAi.providers[0]?.id).toBe("mock");
+    expect(initialAi.capabilities.chat?.ladder).toMatchObject({ revision: "0", saved: null });
 
-    const savedAi = await aiClient.save({ provider: "mock", model: "mock-2" });
-    expect(savedAi.source).toBe("override");
-    expect(savedAi.override).toEqual({ provider: "mock", model: "mock-2" });
-    expect(savedAi.effective).toEqual({ provider: "mock", model: "mock-2" });
+    const second = { provider: "mock", model: "mock-2" };
+    const savedAi = await aiClient.saveLadder({ capability: "chat", expectedRevision: "0", routes: [second] });
+    expect(savedAi.capabilities.chat).toMatchObject({ effective: second, ladder: { saved: [second] } });
+    expect((await aiClient.get()).capabilities).toEqual(savedAi.capabilities);
 
-    const reloadedAi = await aiClient.get();
-    expect(reloadedAi.override).toEqual({ provider: "mock", model: "mock-2" });
-
-    const resetAi = await aiClient.reset();
-    expect(resetAi.source).toBe("defaults");
-    expect(resetAi.override).toBeNull();
+    const resetAi = await aiClient.saveLadder({ capability: "chat", expectedRevision: "1", routes: null });
+    expect(resetAi.capabilities.chat?.ladder).toMatchObject({ revision: "2", saved: null });
 
     // 4. trpcSystemTelemetryClient: snapshot + stream with clean AbortController cancellation
     const sysClient: SystemTelemetryClient = trpcSystemTelemetryClient(client);
@@ -376,11 +363,7 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     });
 
     const router = makeMockRouter(makeIdleTransport());
-    const aiService = createAiSettingsService<TestCtx>({
-      router,
-      getOverride: () => null,
-      setOverride: () => {},
-    });
+    const aiService = createAiSettingsService<TestCtx>({ router });
 
     const appRouter = createPelenRouter({
       aiSettings: createAiSettingsTrpcRouter({ service: aiService }),
@@ -403,7 +386,7 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
 
     // 413 Payload Too Large guard (both with Content-Length and chunked ReadableStream)
     const tooBig = await handler(
-      new Request("http://local/api/trpc/aiSettings.setOverride", {
+      new Request("http://local/api/trpc/aiSettings.saveLadder", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: "x".repeat(2048),
@@ -414,9 +397,10 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
 
     // BAD_REQUEST: exposes Zod validation issues, strips stack traces
     await expect(
-      client.aiSettings.setOverride.mutate({
-        provider: 123 as unknown as string,
-        model: null as unknown as string,
+      client.aiSettings.saveLadder.mutate({
+        capability: "chat",
+        expectedRevision: 123 as unknown as string,
+        routes: null,
       }),
     ).rejects.toThrow();
 
@@ -521,9 +505,9 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     ).toBe(false);
 
     expect(
-      AiModelOverrideSchema.safeParse({ provider: "mock", model: "mock-1" }).success,
+      AiRouteSchema.safeParse({ provider: "mock", model: "mock-1" }).success,
     ).toBe(true);
-    expect(AiModelOverrideSchema.safeParse({ provider: "", model: "" }).success).toBe(false);
+    expect(AiRouteSchema.safeParse({ provider: "", model: "" }).success).toBe(false);
   });
 });
 

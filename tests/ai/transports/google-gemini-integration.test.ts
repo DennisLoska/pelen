@@ -10,7 +10,7 @@ import {
   pelen,
 } from "../../../src/ai/index.js";
 import { PelenError } from "../../../src/ai/errors.js";
-import { createAiSettingsService, memoryLadderStore } from "../../../src/chat/server/index.js";
+import { createAiSettingsService } from "../../../src/chat/server/index.js";
 import {
   createTestRouter,
   expectRoutes,
@@ -1082,7 +1082,7 @@ describe("Google Gemini Router integration", () => {
       recording.assertExhausted();
     });
 
-    it("reflects a saved ladder override on a discovered Gemini model and routes with it", async () => {
+    it("reflects a saved ladder with a discovered Gemini model and routes with it", async () => {
       const livePayload = {
         models: [
           {
@@ -1096,10 +1096,7 @@ describe("Google Gemini Router integration", () => {
         { json: livePayload },
         { json: completionJson("carbon ok") },
       ]);
-      const service = createAiSettingsService({
-        router,
-        ladderStore: memoryLadderStore(),
-      });
+      const service = createAiSettingsService({ router });
 
       const before = await service.get(undefined);
       expect(before.providers.find((provider) => provider.id === GEMINI_PROVIDER_ID)).toMatchObject({
@@ -1107,41 +1104,36 @@ describe("Google Gemini Router integration", () => {
         state: "ready",
       });
       expect(
-        before.catalog.some(
+        before.capabilities.chat?.catalog.some(
           (model) => model.provider === GEMINI_PROVIDER_ID && model.model === MODEL,
         ),
       ).toBe(true);
 
-      const ladder = service.ladder;
-      if (ladder === undefined) throw new Error("expected ladder operations");
-
-      const discovered = await ladder.models(undefined, GEMINI_PROVIDER_ID);
+      const discovered = await service.models(undefined, { capability: "chat", provider: GEMINI_PROVIDER_ID });
       expect(discovered.provider).toBe(GEMINI_PROVIDER_ID);
       expect(discovered.models.map((model) => model.model)).toContain("gemini-4-carbon");
       expect(discovered.models.every((model) => model.source === "live")).toBe(true);
 
-      const saved = await ladder.save(undefined, {
+      const saved = await service.saveLadder(undefined, {
+        capability: "chat",
         expectedRevision: "0",
         routes: [{ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" }],
       });
-      expect(saved.effective).toEqual({ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" });
-      expect(saved.ladderSettings?.saved).toEqual([
+      expect(saved.capabilities.chat?.effective).toEqual({ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" });
+      expect(saved.capabilities.chat?.ladder?.saved).toEqual([
         { provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" },
       ]);
 
       const after = await service.get(undefined);
-      expect(after.effective).toEqual({ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" });
-      expect(after.ladderSettings?.saved).toEqual([
+      expect(after.capabilities.chat?.effective).toEqual({ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" });
+      expect(after.capabilities.chat?.ladder?.saved).toEqual([
         { provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" },
       ]);
 
-      const routing = await ladder.resolveRouting(undefined);
-      expect(routing).toEqual({
-        ladder: [{ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" }],
-      });
-      if (routing.ladder === undefined) throw new Error("expected a resolved ladder");
+      const ladder = await service.routes(undefined, "chat");
+      expect(ladder).toEqual([{ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" }]);
 
-      const completion = await router.complete({ ladder: routing.ladder, messages: MESSAGES });
+      const completion = await router.complete({ ladder, messages: MESSAGES });
       expect(completion.route).toEqual({ provider: GEMINI_PROVIDER_ID, model: "gemini-4-carbon" });
       expect(completion.text).toBe("carbon ok");
       expect(recording.requests.at(-1)?.url).toBe(

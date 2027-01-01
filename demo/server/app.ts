@@ -12,6 +12,7 @@ import {
   evalFeature,
   systemFeature,
   usageFeature,
+  type AiSettingsFeatureOptions,
 } from "@pelen/kit/server";
 import { createNativeSystemSampler } from "@pelen/kit/system/native";
 import type { SystemSampler } from "@pelen/kit/system/server";
@@ -20,14 +21,7 @@ import { createPelenlothAgent } from "./ai/agent.ts";
 import { createPelenlothRouter, type AppEnv } from "./ai/router.ts";
 import { renderVelocityPng } from "./artifacts/velocity-png.ts";
 import { openDatabase } from "./db/database.ts";
-import {
-  createSqliteCapabilityLadderStore,
-  createSqliteChatSessionStore,
-  createSqliteDisabledModelStore,
-  createSqliteLadderStore,
-  createSqliteOverrideStore,
-  createSqliteVoiceOverrideStore,
-} from "./db/pelen-stores.ts";
+import { createSqliteAiSettingsStore, createSqliteChatSessionStore } from "./db/pelen-stores.ts";
 import { createTodoRepo } from "./db/todo-repo.ts";
 import { createPelenlothEval } from "./eval/setup.ts";
 import {
@@ -79,35 +73,22 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
     await evalCtx.seedEvalWorkspace();
 
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
-    const ladderStore = createSqliteLadderStore<undefined>(db);
-    const embeddingLadderStore = createSqliteCapabilityLadderStore<undefined>(db, "embedding");
-    const imageLadderStore = createSqliteCapabilityLadderStore<undefined>(db, "image");
-    const transcriptionLadderStore = createSqliteCapabilityLadderStore<undefined>(db, "transcription");
-    const overrideStore = createSqliteOverrideStore<undefined>(db);
-    const voiceOverrideStore = createSqliteVoiceOverrideStore<undefined>(db);
-    const disabledModelStore = createSqliteDisabledModelStore<undefined>(db);
     const attachmentStore = fileAttachmentStore({
       directory: env.PELENLOTH_ATTACHMENTS_DIR?.trim() || DEFAULT_ATTACHMENTS_DIR,
     });
     const systemSampler = createNativeSystemSampler();
 
-    const aiSettingsService = createAiSettingsService({
+    // The demo shows every capability, although only chat and transcription follow their saved ladder.
+    const aiSettings = {
       router,
-      getOverride: overrideStore.getOverride,
-      setOverride: overrideStore.setOverride,
-      getVoiceOverride: voiceOverrideStore.getOverride,
-      setVoiceOverride: voiceOverrideStore.setOverride,
-      ladderStore,
-      disabledModelStore,
-      capabilityLadders: {
-        embedding: embeddingLadderStore,
-        image: imageLadderStore,
-        transcription: transcriptionLadderStore,
-      },
+      store: createSqliteAiSettingsStore<undefined>(db),
+      capabilities: ["chat", "embedding", "image", "transcription"],
+    } satisfies AiSettingsFeatureOptions;
+    const aiSettingsService = createAiSettingsService({
+      ...aiSettings,
       onCapabilityError: (err) => redactor.logError("pelen:settings", err),
     });
     const usageService = createUsageService({ router });
-    const ladderService = aiSettingsService.ladder;
 
     const chatEngine = createChatEngine<undefined>({
       router,
@@ -115,12 +96,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       attachments: { store: attachmentStore, principal: () => "local", basePath: "/api/chat/attachments" },
       agent,
       maxToolSteps: 6,
-      resolveRouting: ladderService
-        ? (ctx) => ladderService.resolveRouting(ctx)
-        : async (ctx) => {
-            const override = await overrideStore.getOverride(ctx);
-            return override ? { override } : {};
-          },
+      resolveLadder: (ctx) => aiSettingsService.routes(ctx, "chat"),
       onTurnStart({ emitCustomPart }) {
         emitCustomPart({
           type: "custom",
@@ -169,21 +145,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       },
       onError: (err, info) => redactor.logError(`pelen:${info.feature}`, err),
       chat: chatFeature({ engine: chatEngine, voice: true }),
-      settings: aiSettingsFeature({
-        ladder: { store: ladderStore },
-        models: { store: disabledModelStore },
-        capabilities: {
-          embedding: { store: embeddingLadderStore },
-          image: { store: imageLadderStore },
-          transcription: { store: transcriptionLadderStore },
-        },
-        voice: {
-          getOverride: voiceOverrideStore.getOverride,
-          setOverride: voiceOverrideStore.setOverride,
-        },
-        getOverride: overrideStore.getOverride,
-        setOverride: overrideStore.setOverride,
-      }),
+      settings: aiSettingsFeature(aiSettings),
       usage: usageFeature({ service: usageService }),
       system: systemFeature({ sampler: systemSampler }),
       eval: evalFeature({ engine: evalCtx.engine }),

@@ -134,7 +134,7 @@ describe("createPelenServer applies its Origin Guard once", () => {
         streamAdapter: fakeAdapter([{ text: "hi", reasoning: "", toolCalls: [], finish: "stop" }]).adapter,
       }),
     }),
-    settings: aiSettingsFeature({ ladder: true, models: true, voice: true }),
+    settings: aiSettingsFeature(),
     eval: evalFeature({ engine: createEvalEngine({ store: memoryEvalStore() }) }),
     routes: [
       {
@@ -148,11 +148,9 @@ describe("createPelenServer applies its Origin Guard once", () => {
   it.each([
     ["chat", "POST", "/chat", { message: { content: "Hi" } }, 200],
     ["chat sessions", "PATCH", "/chat/sessions/missing", { title: "New" }, 404],
-    ["settings", "PUT", "/ai/settings", { provider: 1 }, 400],
-    ["the settings ladder", "PUT", "/ai/settings/ladder", { provider: 1 }, 400],
-    ["the settings ladder models", "POST", "/ai/settings/ladder/models", { provider: 1 }, 400],
+    ["the settings ladders", "PUT", "/ai/settings/ladders", { provider: 1 }, 400],
+    ["the settings model refresh", "POST", "/ai/settings/models", { provider: 1 }, 400],
     ["the settings models", "PUT", "/ai/settings/models", { provider: 1 }, 400],
-    ["the settings voice", "PUT", "/ai/settings/voice", { provider: 1 }, 400],
     ["eval", "POST", "/eval/datasets", { name: "Support" }, 201],
     ["a tRPC Custom Route", "POST", "/trpc/counter.bump", {}, 200],
   ])("lets an allowedOrigins entry reach %s", async (_name, method, path, body, status) => {

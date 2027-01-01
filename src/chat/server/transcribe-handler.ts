@@ -96,15 +96,14 @@ export interface CreateChatTranscribeHandlerOptions<Ctx = undefined> {
    */
   allowedMimeTypes?: readonly string[];
   /**
-   * Resolves an explicit transcription route for the request principal (for example from a
-   * persisted voice override). Return `null` or `undefined` to use the transcriber's default ladder.
+   * Resolves an explicit transcription route for the request principal. Return `null` or `undefined` to use the transcriber's default ladder.
    * @default undefined
    */
   route?: (ctx: Ctx) => MaybePromise<TranscriptionRoute | null | undefined>;
   /**
    * Resolves the principal's transcription ladder, used with Fallback when `route` pins nothing (for
-   * example from `service.capabilities.resolveRoutes(ctx, "transcription")`). Return `null` or
-   * `undefined` to use the transcriber's default ladder.
+   * example from `service.routes(ctx, "transcription")`). Return `null` or `undefined` to use the
+   * transcriber's default ladder.
    * @default undefined
    */
   routes?: (ctx: Ctx) => MaybePromise<readonly TranscriptionRoute[] | null | undefined>;
@@ -697,7 +696,7 @@ export function validateTranscribeLimits(options: {
  * `{ error: { code, message, retryable } }` JSON errors with `cache-control: no-store`.
  *
  * @typeParam Ctx - Request context resolved by `authorize`.
- * @param options - Transcriber, authorization, size/MIME limits, route override, Origin Guard, and error hook.
+ * @param options - Transcriber, authorization, size/MIME limits, route resolvers, Origin Guard, and error hook.
  * @returns A {@link ChatTranscribeHandler}.
  * @remarks Server-only. Throws a `TypeError` at construction when `transcriber` lacks a callable
  * `transcribe`, or when `maxBytes`, `allowedMimeTypes`, `timeoutMs`, `allowedOrigins`, `authorize`,

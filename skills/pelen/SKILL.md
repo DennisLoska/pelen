@@ -53,9 +53,9 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit` / `@pelen/kit/ai` | Server (Node, Bun, Deno) | Quota-aware LLM router (`pelen()`, providers, `memoryCooldownStore`, `UsageLedger`, `defineTool`, `defineAgent`, prompts, guardrails, `readEnv`, `credentialSource`) |
 | `@pelen/kit/ai/fs` | Host (Node / Bun / Deno) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` |
 | `@pelen/kit/themes` | Browser / SSR / CSS | 20 themes (core, Omarchy, editorial), Semantic/Chart/Syntax/elevation/motion tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
-| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature` (`models: true \| { store }`, `ladder: true \| { store }` auto-wired to `chatFeature` on the same Router), `usageFeature` (`GET {basePath}/ai/usage`), `systemFeature`, `evalFeature`, `chatRoute` |
+| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature` (`store`, `capabilities`; saved ladders auto-wired to `chatFeature` on the same Router), `usageFeature` (`GET {basePath}/ai/usage`), `systemFeature`, `evalFeature`, `chatRoute` |
 | `@pelen/kit/chat` | Isomorphic (Browser / Server) | Chat Protocol SSE framing (`MediaPart`, `CustomPart`), `tokenizeCode`, `safeMediaUrl`, `reduceChat`, `sseTransport`, `scriptedTransport`, `uploadChatAttachment`, `deleteChatAttachment`, `usageEndpoints`, `createUsageClient`, `isUsageSnapshot` |
-| `@pelen/kit/chat/server` | Server (Node, Bun, Deno) | `createChatEngine`, `createChatHandler` (`onTurnStart`), `toolCustomResult`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `createAiSettingsModelsHandler`, `createUsageService`, `createUsageHandler`, `memorySessionStore`, `memoryAttachmentStore`, `memoryDisabledModelStore` |
+| `@pelen/kit/chat/server` | Server (Node, Bun, Deno) | `createChatEngine`, `createChatHandler` (`onTurnStart`), `toolCustomResult`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `createUsageService`, `createUsageHandler`, `memorySessionStore`, `memoryAttachmentStore`, `memoryAiSettingsStore` |
 | `@pelen/kit/chat/fs` | Host (Node / Bun / Deno) | `fileAttachmentStore` |
 | `@pelen/kit/system` | Isomorphic (Browser / Server) | Hardware telemetry types (`SystemSnapshot`), formatters (`formatGib`, `formatBytesPerSec`), `createTelemetryHistory`, `sseSystemTelemetryClient` |
 | `@pelen/kit/system/server` | Server (Node, Bun, Deno) | `createSystemSampler` (requires a `probe`), `createSystemHandler`, `createSystemSSEHandler` |
@@ -106,12 +106,12 @@ const router = pelen()
 export const server = createPelenServer({
   router,
   chat: chatFeature(),
-  settings: aiSettingsFeature({ ladder: true }),
+  settings: aiSettingsFeature(),
   usage: usageFeature(),
 });
 ```
 
-Mount `server.fetch` under `/api`. When `chatFeature()` and `aiSettingsFeature({ ladder: true | { store } })` share one Router, `chatFeature` honors Model Overrides and saved Ladder Overrides unless `route`, `resolveRouting`, or `agent.route` is set. `usageFeature()` mounts `GET /api/ai/usage` independently (pass `resolveQuery` for tenant scoping). Add `authorize` and per-user storage (`getOverride`, `setOverride`, `ladder: { store }`) for production. See [low-level handlers](https://pelen.dev/chat).
+Mount `server.fetch` under `/api`. When `chatFeature()` and `aiSettingsFeature()` share one Router, chat and voice follow the ladders saved in AI settings unless `route`, `resolveLadder`, or `agent.route` is set. `usageFeature()` mounts `GET /api/ai/usage` independently (pass `resolveQuery` for tenant scoping). Add `authorize` and per-user storage (`aiSettingsFeature({ store })`) for production. See [low-level handlers](https://pelen.dev/chat).
 
 ```tsx
 // app.tsx
@@ -133,7 +133,7 @@ export function UsageOverview() {
 - Keep Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) out of edge bundles. Pass Workers bindings with `pelen({ env, providers })` and check your deployment against the local test coverage. Use the Node.js runtime on Vercel. On Bun, serve chat with `Bun.serve({ idleTimeout: 30, fetch })` (the 15 s heartbeat outlasts Bun's 10 s default). See https://pelen.dev/runtimes.
 - Keep server code on `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, and `@pelen/kit/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
 - Keep `@trpc/*` and `zod` optional: non-RPC entrypoints never import them, and `@pelen/kit/rpc` client never imports `@trpc/server` at runtime.
-- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `AiDisabledModelStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your DB stays decoupled.
+- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiSettingsStore`, `SystemProbe`, and `EvalStore` so your DB stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `@pelen/kit/themes/tailwind.css` before `@pelen/kit/ui/tailwind.css`.
 - Resolve provider API keys on the server only: an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, Workers `env` bindings) or a Credential Source (`credentialSource`, such as `openCodeAuthFile()` from `@pelen/kit/ai/fs`); never commit keys or expose them to browser bundles.
 - Contributing to pelen itself: run `npm run build && npm run docs:check` so snippets, model IDs, Entry Point lists and skills stay in sync with the code.

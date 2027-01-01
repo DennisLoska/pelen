@@ -402,6 +402,7 @@ export const PATH_RULES = Object.freeze([
       "src/chat/highlight/code.ts",
       "src/chat/highlight/jsx.ts",
       "src/chat/highlight/markup.ts",
+      "src/ui/ai/model-picker.tsx",
       "src/ui/chat/tool-call-pill.tsx",
       "src/ui/i18n/de.ts",
       "src/ui/i18n/merge.ts",
@@ -420,6 +421,7 @@ export const PATH_RULES = Object.freeze([
     {
       overrides: [
         "code blocks",
+        "src/ui/ai/",
         "src/ui/chat/",
         "shared UI",
         "shared UI on chat",
@@ -502,7 +504,7 @@ export const PATH_RULES = Object.freeze([
     [],
     { except: DEMO_KIT_STORES },
   ),
-  // They also own the tables for the model override and the ladder.
+  // They also own the tables for the saved ladders and Disabled Models.
   rule(
     "demo database",
     ["demo/server/db/database.ts", "demo/server/db/sqlite.ts"],
@@ -556,7 +558,7 @@ export const PATH_RULES = Object.freeze([
       "src/ai/fs/home.ts",
       "src/ai/usage/memory-ledger.ts",
       "src/chat/server/error-map.ts",
-      "src/chat/server/ladder-store.ts",
+      "src/chat/server/ai-settings-store.ts",
       "src/chat/server/sessions-handler.ts",
       "src/chat/server/stores/memory-attachments.ts",
       "src/chat/transports/scripted.ts",
@@ -581,6 +583,7 @@ export const PATH_RULES = Object.freeze([
         "demo server wiring",
         "src/ai/",
         "src/chat/",
+        "AI settings and usage",
         "src/eval/",
         "src/rpc/",
         "src/system/",

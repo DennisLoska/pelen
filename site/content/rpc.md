@@ -24,7 +24,6 @@ import {
   createAiSettingsService,
   createChatEngine,
   createUsageService,
-  memoryLadderStore,
   memorySessionStore,
 } from "@pelen/kit/chat/server";
 import { createEvalEngine, memoryEvalStore } from "@pelen/kit/eval/server";
@@ -47,12 +46,12 @@ const router = pelen()
   .usage(memoryUsageLedger())
   .build();
 
-const aiSettingsService = createAiSettingsService({ router, ladderStore: memoryLadderStore() });
+const aiSettingsService = createAiSettingsService({ router });
 const usageService = createUsageService({ router });
 const chatEngine = createChatEngine({
   router,
   store: memorySessionStore(),
-  resolveRouting: aiSettingsService.ladder!.resolveRouting,
+  resolveLadder: (ctx) => aiSettingsService.routes(ctx, "chat"),
 });
 const systemSampler = createNativeSystemSampler();
 const evalEngine = createEvalEngine({ store: memoryEvalStore(), router });
@@ -117,23 +116,19 @@ void usageSnapshot;
 
 Every adapter (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient(trpc.eval)`) implements the exact same interface as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>`, `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
-### AI settings voice procedures
+### AI settings procedures
 
-`createAiSettingsTrpcRouter` preserves `voiceSettings` on every returned `AiSettingsSnapshot` and exposes nested server-side voice transcription override procedures:
+`createAiSettingsTrpcRouter({ service })` has four procedures, and `trpcAiSettingsClient(trpc)` exposes each one under the same name:
 
-- `aiSettings.voice.setOverride` (mutation): validates `{ provider, model }` with `AiVoiceOverrideWriteSchema`, persists the override via `createAiSettingsService({ getVoiceOverride, setVoiceOverride })`, and returns the updated `AiSettingsSnapshot`.
-- `aiSettings.voice.resetOverride` (mutation): clears the persisted voice override back to the default STT fallback routes and returns the updated `AiSettingsSnapshot`.
-- `trpcAiSettingsClient(trpc)` adapts these procedures onto `aiSettingsClient.voice.save(override, signal)` and `aiSettingsClient.voice.reset(signal)` when `aiSettings.voice` is present on the client.
-- When the service has no editable voice settings (`setVoiceOverride` omitted or the Router has no `transcriptionSettings`), both procedures fail with `NOT_FOUND`; selecting a provider or model without STT support (such as Anthropic) fails `aiSettings.voice.setOverride` with `BAD_REQUEST`. Binary audio uploads for transcription (`/api/chat/transcribe`) stay on Fetch HTTP alongside chat attachments.
+| Procedure | Input | Result |
+| --- | --- | --- |
+| `aiSettings.get` (query) | none | `AiSettingsSnapshot` |
+| `aiSettings.saveLadder` (mutation) | `{ capability, expectedRevision, routes }`, with `routes: null` to reset | Updated `AiSettingsSnapshot` |
+| `aiSettings.models` (query) | `{ capability, provider, refresh? }` | `AiProviderModels` |
+| `aiSettings.setModelEnabled` (mutation) | `{ provider, model, enabled }` | Updated `AiSettingsSnapshot` |
 
-### AI settings capability procedures
-
-With `createAiSettingsService({ capabilityLadders })`, the router also edits the embedding, image and transcription ladders:
-
-- `aiSettings.capabilities.save` (mutation): validates `{ capability, expectedRevision, routes }` with `AiCapabilityLadderWriteSchema` and returns the updated `AiSettingsSnapshot`. A stale revision fails with `CONFLICT`, mixed Embedding Spaces and unknown models with `BAD_REQUEST`.
-- `aiSettings.capabilities.models` (query) and `aiSettings.capabilities.refreshModels` (mutation): return the `AiCapabilityModels` of `{ capability, provider }`.
-- `trpcAiSettingsClient(trpc)` exposes them as `aiSettingsClient.capabilities.save(input, signal)`, `.models(capability, provider, signal)` and `.refreshModels(capability, provider, signal)`.
-- A capability without a store fails with `NOT_FOUND`. Chat keeps its own `aiSettings.ladder` procedures.
+- **Errors:** a stale revision or a model in use fails with `CONFLICT`, an unknown model or mixed Embedding Spaces with `BAD_REQUEST`, and a capability that the service does not expose with `NOT_FOUND`.
+- **Audio uploads:** transcription (`/api/chat/transcribe`) stays on Fetch HTTP alongside chat attachments.
 
 ## Chat attachments with tRPC
 
@@ -224,7 +219,7 @@ const ReleaseNotes = zodStructuredSchema(
 | Domain | Representative schemas |
 | --- | --- |
 | Chat | `ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `ChatAttachmentRefSchema`, `UiMessageSchema`, `MediaPartSchema` |
-| AI Settings | `AiSettingsSnapshotSchema`, `AiModelSettingsSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsSchema`, `AiVoiceSettingsSnapshotSchema`, `AiVoiceOverrideWriteSchema`, `AiCapabilityStateSchema`, `AiCapabilityLadderWriteSchema` |
+| AI Settings | `AiSettingsSnapshotSchema`, `AiCapabilityStateSchema`, `AiLadderWriteSchema`, `AiModelsQuerySchema`, `AiProviderModelsSchema`, `AiModelEnabledWriteSchema` |
 | Usage | `UsageSnapshotQuerySchema`, `UsageSnapshotSchema`, `UsageSnapshotTotalsSchema`, `UsageSnapshotBudgetSchema` |
 | System | `SystemSnapshotSchema` |
 | Evaluation | `EvalDatasetSchema`, `EvalCaseSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalUsageMetricsSchema`, `EvalEventSchema` |

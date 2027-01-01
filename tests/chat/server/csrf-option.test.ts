@@ -2,9 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createAiSettingsService } from "../../../src/chat/server/ai-settings-service.js";
 import {
   createAiSettingsHandler,
-  createAiSettingsLadderHandlers,
-  createAiSettingsModelsHandler,
-  createAiSettingsVoiceHandler,
   createChatEngine,
   createChatHandler,
   createChatSessionsHandler,
@@ -23,11 +20,7 @@ interface Options {
 const ORIGIN = "http://app.local";
 const PARTNER = "https://partner.example";
 const engine = createChatEngine({ router: fakeRouter, store: memorySessionStore() });
-const service = createAiSettingsService({
-  router: fakeRouter,
-  getOverride: () => null,
-  setOverride: () => {},
-});
+const service = createAiSettingsService({ router: fakeRouter });
 
 // `authorize` returns null, so 401 proves that a request got past the Origin Guard.
 const handlers: [name: string, method: string, path: string, create: (options: Options) => Handler][] = [
@@ -44,17 +37,9 @@ const handlers: [name: string, method: string, path: string, create: (options: O
   ],
   ["createChatSessionsHandler PATCH", "PATCH", "/s1", (o) => createChatSessionsHandler({ engine, ...o })],
   ["createChatSessionsHandler DELETE", "DELETE", "/s1", (o) => createChatSessionsHandler({ engine, ...o })],
-  [
-    "createAiSettingsHandler (callbacks)",
-    "PUT",
-    "/",
-    (o) => createAiSettingsHandler({ router: fakeRouter, getOverride: () => null, setOverride: () => {}, ...o }),
-  ],
-  ["createAiSettingsHandler (service)", "DELETE", "/", (o) => createAiSettingsHandler({ service, ...o })],
-  ["createAiSettingsLadderHandlers().ladder", "PUT", "/", (o) => createAiSettingsLadderHandlers({ service, ...o }).ladder],
-  ["createAiSettingsLadderHandlers().models", "POST", "/", (o) => createAiSettingsLadderHandlers({ service, ...o }).models],
-  ["createAiSettingsModelsHandler", "PUT", "/", (o) => createAiSettingsModelsHandler({ service, ...o })],
-  ["createAiSettingsVoiceHandler", "PUT", "/", (o) => createAiSettingsVoiceHandler({ service, ...o })],
+  ["createAiSettingsHandler ladders", "PUT", "/ladders", (o) => createAiSettingsHandler({ service, basePath: "/", ...o })],
+  ["createAiSettingsHandler model refresh", "POST", "/models", (o) => createAiSettingsHandler({ service, basePath: "/", ...o })],
+  ["createAiSettingsHandler model settings", "PUT", "/models", (o) => createAiSettingsHandler({ service, basePath: "/", ...o })],
 ];
 
 const send = (method: string, path: string, headers: Record<string, string> = {}): Request =>
@@ -128,7 +113,7 @@ describe.each(handlers)("csrf option of %s", (_name, method, path, create) => {
 describe("csrf.allowedHosts on safe methods", () => {
   it.each([
     ["createChatSessionsHandler", (o: Options) => createChatSessionsHandler({ engine, ...o })],
-    ["createAiSettingsHandler", (o: Options) => createAiSettingsHandler({ service, ...o })],
+    ["createAiSettingsHandler", (o: Options) => createAiSettingsHandler({ service, basePath: "/", ...o })],
   ])("%s rejects a GET for another host", async (_name, create) => {
     const authorize = vi.fn(() => null);
     const get = () => send("GET", "/");

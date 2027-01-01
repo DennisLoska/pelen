@@ -7,27 +7,10 @@ import {
   untrack,
   type JSX,
 } from "solid-js";
-import type {
-  AiCapabilitiesClient,
-  AiProviderStatus,
-  AiSettingsSnapshot,
-  AiVoiceSettingsClient,
-  AiVoiceSettingsSnapshot,
-} from "../../chat/index.js";
-import { createAiSettings, type AiSettingsController } from "../ai/create-ai-settings.js";
-import { usePelenApi } from "../api/pelen-api.js";
+import { createSettingsTarget } from "../ai/settings-target.js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { IconAlert } from "../icons.js";
-import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
-import { Button } from "../primitives/button.js";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-} from "../primitives/card.js";
 import { SettingsCard, type SettingsCardConfig } from "../ai/settings-card.js";
-import { Skeleton } from "../primitives/skeleton.js";
 import { Switch } from "../primitives/switch.js";
 import type { VoiceController } from "../voice/create-voice-controller.js";
 import {
@@ -71,31 +54,20 @@ export interface ChatSettingsPanelProps {
   sections?: ChatSettingsPanelSections;
   /** Shared {@link VoiceController} forwarded to the embedded {@link VoiceSettingsCard} and cancelled when STT is turned off. */
   voiceController?: VoiceController;
-  /** Controlled server-side STT provider availability, catalog, and override snapshot forwarded to {@link VoiceSettingsCard}. */
-  voiceSettings?: AiVoiceSettingsSnapshot;
-  /** Full provider status list forwarded to {@link VoiceSettingsCard} to mark non-STT providers as unsupported. */
-  allProviders?: readonly AiProviderStatus[];
   /**
-   * Client used to save or reset server-side voice overrides in {@link VoiceSettingsCard}.
-   * Pass `null` to disable automatic `PelenApiProvider` fallback.
+   * Optional extra props forwarded to the embedded {@link VoiceSettingsCard}. Pass `settings` to share
+   * an AI Settings controller with other components.
    */
-  voiceClient?: AiVoiceSettingsClient | null;
-  /** Called with the updated {@link AiSettingsSnapshot} after saving or resetting a server voice override. */
-  onVoiceSettingsSaved?: (snapshot: AiSettingsSnapshot) => void;
-  /** Optional extra props forwarded to the embedded {@link VoiceSettingsCard}. */
-  voiceCardProps?: Omit<
-    VoiceSettingsCardProps,
-    "controller" | "voiceSettings" | "allProviders" | "voiceClient" | "onVoiceSettingsSaved"
-  >;
-  /** AI Settings endpoint URL used to auto-load server voice settings when `voiceSettings` is omitted. */
+  voiceCardProps?: Omit<VoiceSettingsCardProps, "controller">;
+  /** AI Settings endpoint URL of the speech-to-text settings unless `voiceCardProps.settings` is set. */
   endpoint?: string;
   /**
-   * API Base used to auto-load server voice settings when `voiceSettings` and `endpoint` are omitted.
+   * API Base of the speech-to-text settings when `endpoint` is omitted.
    * @default undefined
    * Falls back to the nearest {@link PelenApiProvider} when present.
    */
   apiBase?: string;
-  /** Custom `fetch` implementation passed to {@link createAiSettings} when auto-loading server voice settings. */
+  /** Custom `fetch` implementation for the speech-to-text settings. */
   fetch?: typeof fetch;
   /**
    * Enables collapsible disclosure headers on the Chat and Voice cards unless overridden in `cards` or `voiceCardProps`.
@@ -150,9 +122,9 @@ function isFullVoiceController(
  * speech-to-text is enabled.
  *
  * Connects automatically to the nearest {@link ChatSettingsProvider} or operates standalone
- * with an internal {@link createChatSettings} controller. When `voiceSettings` is omitted,
- * server-side voice settings auto-load via {@link createAiSettings} using the target precedence
- * `endpoint` > `apiBase` > nearest {@link PelenApiProvider}.
+ * with an internal {@link createChatSettings} controller. The server-side speech-to-text settings load
+ * once the user opens them, with the target precedence `voiceCardProps.settings` > `endpoint` >
+ * `apiBase` > nearest {@link PelenApiProvider}.
  *
  * @example
  * ```tsx
@@ -170,11 +142,9 @@ function isFullVoiceController(
  * ```
  */
 export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
-  const api = usePelenApi();
   const ui = usePelenUi();
   const contextSettings = useChatSettings();
   const t = () => ui.messages().chatSettings;
-  const aiT = () => ui.messages().aiSettings;
 
   const explicitSettings = createMemo(() => props.settings);
   let standaloneSettings: ChatSettingsController | undefined;
@@ -225,105 +195,28 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
     ),
   );
 
-  const aiController = createMemo<AiSettingsController | undefined>(() => {
-    if (props.voiceSettings !== undefined) {
-      return undefined;
-    }
-    const fetchFn = props.fetch;
-    const fetchOpt = fetchFn !== undefined ? { fetch: fetchFn } : {};
-    const endpoint = props.endpoint;
-    const apiBase = props.apiBase ?? api?.apiBase;
-    const target =
-      endpoint !== undefined
-        ? { endpoint, ...fetchOpt }
-        : apiBase !== undefined
-          ? { apiBase, ...fetchOpt }
-          : undefined;
-    if (target === undefined) {
-      return undefined;
-    }
-    return untrack(() => createAiSettings(target));
-  });
-
-  const refreshedControllers = new WeakSet<AiSettingsController>();
-  createEffect(() => {
-    if (!showVoiceCard()) {
-      return;
-    }
-    const ctrl = aiController();
-    if (ctrl === undefined || refreshedControllers.has(ctrl)) {
-      return;
-    }
-    refreshedControllers.add(ctrl);
-    untrack(() => {
-      void ctrl.refresh();
-    });
-  });
-
-  const isAutoLoading = (): boolean => {
-    const ctrl = aiController();
-    return ctrl !== undefined && ctrl.snapshot() === undefined && !ctrl.error();
-  };
-
-  const autoLoadErrorController = (): AiSettingsController | undefined => {
-    const ctrl = aiController();
-    return ctrl !== undefined && ctrl.snapshot() === undefined && ctrl.error() ? ctrl : undefined;
-  };
-
-  const resolvedVoiceSettings = (): AiVoiceSettingsSnapshot | undefined =>
-    props.voiceSettings ?? aiController()?.snapshot()?.voiceSettings;
-
-  const resolvedAllProviders = (): readonly AiProviderStatus[] | undefined =>
-    props.allProviders ?? aiController()?.snapshot()?.providers;
-
   const cards = createMemo(() => props.cards);
   const chatCard = createMemo(() => cards()?.chat);
   const voiceCard = createMemo(() => cards()?.voice);
   const voiceCardExtra = createMemo(() => props.voiceCardProps);
-
-  const resolvedVoiceClient = (): AiVoiceSettingsClient | null | undefined => {
-    if (props.voiceClient !== undefined) {
-      return props.voiceClient;
-    }
-    const ctrl = aiController();
-    if (ctrl !== undefined) {
-      return ctrl.voice ?? null;
-    }
-    const extra = voiceCardExtra();
-    if (extra?.voiceEndpoint !== undefined || extra?.apiBase !== undefined) {
-      return undefined;
-    }
-    return null;
-  };
-
-  const resolvedCapabilitiesClient = (): AiCapabilitiesClient | null | undefined => {
-    const extra = voiceCardExtra();
-    if (extra?.capabilitiesClient !== undefined) return extra.capabilitiesClient;
-    // A custom (or disabled) voice client also decides where the ladder may be written.
-    if (props.voiceClient !== undefined) return null;
-    const ctrl = aiController();
-    if (ctrl !== undefined) return ctrl.capabilities ?? null;
-    // Like the voice client, a controlled card talks only to a target it was given.
-    return extra?.apiBase !== undefined ? undefined : null;
-  };
-
-  const resolvedOnReload = (): (() => void | Promise<void>) | undefined =>
-    voiceCardExtra()?.onReloadVoiceSettings ?? aiController()?.refresh;
-
-  const resolvedOnVoiceSettingsSaved = createMemo<
-    ((snapshot: AiSettingsSnapshot) => void) | undefined
-  >(() => {
-    const ctrl = aiController();
-    if (ctrl !== undefined) {
-      return (next) => {
-        if (aiController() === ctrl) {
-          ctrl.applySnapshot(next);
-          props.onVoiceSettingsSaved?.(next);
-        }
-      };
-    }
-    return props.onVoiceSettingsSaved;
-  });
+  // Lives here, so switching speech-to-text off and on keeps the loaded settings. The card loads them.
+  const voiceSettings = createSettingsTarget(
+    {
+      get controller() {
+        return voiceCardExtra()?.settings;
+      },
+      get endpoint() {
+        return props.endpoint;
+      },
+      get apiBase() {
+        return props.apiBase ?? voiceCardExtra()?.apiBase;
+      },
+      get fetch() {
+        return props.fetch ?? voiceCardExtra()?.fetch;
+      },
+    },
+    () => false,
+  );
 
   const chatCardDefaultOpen = (): boolean | undefined =>
     chatCard()?.defaultOpen ??
@@ -437,99 +330,54 @@ export function ChatSettingsPanel(props: ChatSettingsPanelProps): JSX.Element {
       </Show>
 
       <Show when={showVoiceCard()}>
-        <Show
-          when={isAutoLoading()}
-          fallback={
-            <>
-              <Show when={autoLoadErrorController()}>
-                {(ctrl) => (
-                  <Alert variant="destructive">
-                    <IconAlert size={16} />
-                    <AlertTitle>{aiT().loadErrorTitle}</AlertTitle>
-                    <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
-                      <span>{aiT().loadErrorDescription}</span>
-                      <Button variant="outline" size="sm" onClick={() => void ctrl().refresh()}>
-                        {aiT().tryAgain}
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
-                )}
-              </Show>
-              <VoiceSettingsCard
-                {...(voiceCardExtra() ?? {})}
-                vadEnabled={voiceCardExtra()?.vadEnabled ?? activeSettings().vadEnabled()}
-                onVadEnabledChange={(enabled) => {
-                  if (voiceCardExtra()?.vadEnabled === undefined) {
-                    activeSettings().setVadEnabled(enabled);
-                  }
-                  voiceCardExtra()?.onVadEnabledChange?.(enabled);
-                }}
-                showFloatingVadButton={
-                  voiceCardExtra()?.showFloatingVadButton ?? activeSettings().showFloatingVadButton()
-                }
-                onShowFloatingVadButtonChange={(enabled) => {
-                  if (voiceCardExtra()?.showFloatingVadButton === undefined) {
-                    activeSettings().setShowFloatingVadButton(enabled);
-                  }
-                  voiceCardExtra()?.onShowFloatingVadButtonChange?.(enabled);
-                }}
-                floatingVadPosition={
-                  voiceCardExtra()?.floatingVadPosition ?? activeSettings().floatingVadPosition()
-                }
-                onFloatingVadPositionChange={(position) => {
-                  if (voiceCardExtra()?.floatingVadPosition === undefined) {
-                    activeSettings().setFloatingVadPosition(position);
-                  }
-                  voiceCardExtra()?.onFloatingVadPositionChange?.(position);
-                }}
-                vadShortcut={voiceCardExtra()?.vadShortcut ?? activeSettings().vadShortcut()}
-                onVadShortcutChange={(shortcut) => {
-                  if (voiceCardExtra()?.vadShortcut === undefined) {
-                    activeSettings().setVadShortcut(shortcut);
-                  }
-                  voiceCardExtra()?.onVadShortcutChange?.(shortcut);
-                }}
-                collapsible={voiceCardCollapsible()}
-                defaultOpen={voiceCardDefaultOpen()}
-                open={voiceCardOpen()}
-                onOpenChange={voiceCardOnOpenChange()}
-                title={voiceCardTitle()}
-                description={voiceCardDescription()}
-                headerActions={voiceCardHeaderActions()}
-                class={voiceCardClass()}
-                contentClass={voiceCardContentClass()}
-                {...(isFullVoiceController(props.voiceController)
-                  ? { controller: props.voiceController }
-                  : {})}
-                {...(resolvedVoiceSettings() !== undefined
-                  ? { voiceSettings: resolvedVoiceSettings() }
-                  : {})}
-                {...(resolvedAllProviders() !== undefined
-                  ? { allProviders: resolvedAllProviders() }
-                  : {})}
-                {...(resolvedVoiceClient() !== undefined
-                  ? { voiceClient: resolvedVoiceClient()! }
-                  : {})}
-                capabilitiesClient={resolvedCapabilitiesClient()}
-                onReloadVoiceSettings={resolvedOnReload()}
-                {...(resolvedOnVoiceSettingsSaved() !== undefined
-                  ? { onVoiceSettingsSaved: resolvedOnVoiceSettingsSaved()! }
-                  : {})}
-              />
-            </>
+        <VoiceSettingsCard
+          {...(voiceCardExtra() ?? {})}
+          vadEnabled={voiceCardExtra()?.vadEnabled ?? activeSettings().vadEnabled()}
+          onVadEnabledChange={(enabled) => {
+            if (voiceCardExtra()?.vadEnabled === undefined) {
+              activeSettings().setVadEnabled(enabled);
+            }
+            voiceCardExtra()?.onVadEnabledChange?.(enabled);
+          }}
+          showFloatingVadButton={
+            voiceCardExtra()?.showFloatingVadButton ?? activeSettings().showFloatingVadButton()
           }
-        >
-          <Card>
-            <CardHeader>
-              <Skeleton data-slot="skeleton" class="h-5 w-40" />
-              <Skeleton data-slot="skeleton" class="h-4 w-64" />
-            </CardHeader>
-            <CardContent class="flex flex-col gap-3">
-              <Skeleton data-slot="skeleton" class="h-9 w-full" />
-              <Skeleton data-slot="skeleton" class="h-20 w-full" />
-            </CardContent>
-          </Card>
-        </Show>
+          onShowFloatingVadButtonChange={(enabled) => {
+            if (voiceCardExtra()?.showFloatingVadButton === undefined) {
+              activeSettings().setShowFloatingVadButton(enabled);
+            }
+            voiceCardExtra()?.onShowFloatingVadButtonChange?.(enabled);
+          }}
+          floatingVadPosition={
+            voiceCardExtra()?.floatingVadPosition ?? activeSettings().floatingVadPosition()
+          }
+          onFloatingVadPositionChange={(position) => {
+            if (voiceCardExtra()?.floatingVadPosition === undefined) {
+              activeSettings().setFloatingVadPosition(position);
+            }
+            voiceCardExtra()?.onFloatingVadPositionChange?.(position);
+          }}
+          vadShortcut={voiceCardExtra()?.vadShortcut ?? activeSettings().vadShortcut()}
+          onVadShortcutChange={(shortcut) => {
+            if (voiceCardExtra()?.vadShortcut === undefined) {
+              activeSettings().setVadShortcut(shortcut);
+            }
+            voiceCardExtra()?.onVadShortcutChange?.(shortcut);
+          }}
+          collapsible={voiceCardCollapsible()}
+          defaultOpen={voiceCardDefaultOpen()}
+          open={voiceCardOpen()}
+          onOpenChange={voiceCardOnOpenChange()}
+          title={voiceCardTitle()}
+          description={voiceCardDescription()}
+          headerActions={voiceCardHeaderActions()}
+          class={voiceCardClass()}
+          contentClass={voiceCardContentClass()}
+          {...(isFullVoiceController(props.voiceController)
+            ? { controller: props.voiceController }
+            : {})}
+          settings={voiceSettings()}
+        />
       </Show>
     </div>
   );

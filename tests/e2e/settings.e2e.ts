@@ -1,23 +1,43 @@
 import { chooseOption } from "../../src/testing/ui-controls.js";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixture.js";
 
 test.use({ scenario: "default" });
-test("pins a model, keeps it and resets it", async ({ page, open, restart, checkA11y }) => {
-  const pinned = page.getByText("Chat is pinned to pelenloth-fast-v1");
+
+/** Opens the chat ladder, which starts collapsed. */
+const expandChatLadder = (page: Page) => page.getByRole("button", { name: "Fallback ladder", exact: true }).click();
+
+test("makes a picked chat model the first ladder step, answers from it and resets", async ({ page, open, restart, checkA11y }) => {
+  const route = page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true });
+  const steps = page.getByRole("list", { name: "Fallback routes" }).getByRole("listitem");
+  const saved = page.getByText("Saved ladder", { exact: true });
   await open("settings");
 
-  await page.getByRole("button", { name: /pelenloth-fast-v1/ }).click();
-  await page.getByRole("button", { name: "Save Override" }).click();
-  await expect(pinned).toBeVisible();
+  await page.getByRole("radiogroup", { name: "Chat models" }).getByRole("radio", { name: /pelenloth-fast-v1/ }).click();
+  await page.getByRole("button", { name: "Save chat model" }).click();
+  await expect(route).toBeVisible();
+  await expect(saved).toBeVisible();
   await page.reload();
-  await expect(pinned).toBeVisible();
+  await expect(route).toBeVisible();
   // A reload alone passes with an in-memory store. Only a restart proves persistence.
   await restart("settings");
-  await expect(pinned).toBeVisible();
+  await expect(route).toBeVisible();
+  await expandChatLadder(page);
+  await expect(steps).toHaveCount(1);
+  await expect(steps.first().getByRole("combobox")).toHaveAttribute("data-value", "pelenloth-fast-v1");
   await checkA11y("settings");
 
-  await page.getByRole("button", { name: "Reset to Defaults", exact: true }).click();
-  await expect(pinned).toHaveCount(0);
+  await open("chat");
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Which model answers?");
+  await page.getByRole("button", { name: "Send message" }).click();
+  // The answer names the model that wrote it.
+  await expect(page.getByText("pelenloth-fast-v1", { exact: true })).toBeVisible();
+
+  await open("settings");
+  await expandChatLadder(page);
+  await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
+  await expect(route).toHaveCount(0);
+  await expect(saved).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Usage & Cost" }).click();
   await expect(page.getByRole("heading", { name: "Usage & cost" })).toBeVisible();
@@ -35,24 +55,24 @@ test("shows the prompts and the packaged skills", async ({ page, open, checkA11y
   await checkA11y("settings");
 });
 
-test("pins a live model, then disables and re-enables it", async ({ page, open, restart, checkA11y }) => {
-  const row = page.getByRole("button", { name: /pelenloth-reasoning-v1/ });
-  const providerTabs = page.getByRole("tablist", { name: "Provider" });
+test("picks a live model, then disables and re-enables it", async ({ page, open, restart, checkA11y }) => {
+  const row = page.getByRole("radiogroup", { name: "Chat models" }).getByRole("radio", { name: /pelenloth-reasoning-v1/ });
+  const sources = page.getByRole("tablist", { name: "Chat model sources" });
   const control = page.getByRole("switch", { name: "Enable pelenloth-reasoning-v1 from pelenloth-local" });
-  const pinned = page.getByText("Chat is pinned to pelenloth-reasoning-v1");
+  const route = page.getByText("pelenloth-local / pelenloth-reasoning-v1", { exact: true });
   await open("settings");
 
-  await expect(providerTabs.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
+  await expect(sources.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
   await row.click();
-  await page.getByRole("button", { name: "Save Override" }).click();
-  await expect(pinned).toBeVisible();
-  await expect(page.getByText("Active model unavailable")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save chat model" }).click();
+  await expect(route).toBeVisible();
   await expect(control).toHaveAttribute("aria-disabled", "true");
-  await expect(control).toHaveAccessibleDescription("Used by the active model override.");
+  await expect(control).toHaveAccessibleDescription("Used by the fallback ladder. Change the ladder first.");
   await checkA11y("settings");
 
-  await page.getByRole("button", { name: "Reset to Defaults", exact: true }).click();
-  await expect(pinned).toHaveCount(0);
+  await expandChatLadder(page);
+  await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
+  await expect(route).toHaveCount(0);
   await control.click();
   await expect(page.getByText("pelenloth-reasoning-v1 disabled.")).toBeAttached();
   await expect(row).toHaveCount(0);
@@ -100,6 +120,7 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   const summary = page.getByText("pelenloth-local/pelenloth-fast-v1 → pelenloth-local/pelenloth-smart-v1");
 
   await open("settings");
+  await expandChatLadder(page);
   await expect(steps).toHaveCount(1);
 
   await addToggle.click();
@@ -171,6 +192,7 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await expect(summary).toBeVisible();
 
   await restart("settings");
+  await expandChatLadder(page);
   await expect(steps).toHaveCount(2);
   await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 down" })).toBeVisible();
   await checkA11y("settings");
@@ -187,6 +209,7 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await expect(reasoningSummary).toBeVisible();
   await restart("settings");
   await expect(reasoningSummary).toBeVisible();
+  await expandChatLadder(page);
 
   // Switch back to Pelenloth Local Fast via the same dropdown before drag-and-drop check
   const restoredRowSelect = steps.first().getByRole("combobox");
@@ -198,6 +221,8 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
 
   // Reorder back via pointer drag-and-drop on the drag handle and verify persistence
   const firstHandle = steps.first().locator('[data-drag-handle="true"]');
+  // The save above can scroll the first step out of view, where the pointer cannot reach it.
+  await firstHandle.scrollIntoViewIfNeeded();
   const firstBox = await firstHandle.boundingBox();
   const secondBox = await steps.nth(1).boundingBox();
   expect(firstBox).not.toBeNull();
@@ -251,19 +276,19 @@ test("aligns the Providers refresh button with the card header and refreshes", a
   await checkA11y("settings");
 });
 
-test("configures voice settings in the Chat tab across all 3 modes and persists the server voice override across a restart", async ({ page, open, restart, checkA11y }) => {
+test("configures voice settings in the Chat tab across all 3 modes and keeps the transcription model across a restart", async ({ page, open, restart, checkA11y }) => {
   await open("settings");
 
-  // Voice settings no longer live inside AI Providers & Ladder
+  // Voice settings live in the Chat tab, not with the AI models
   await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Voice & Speech-to-Text" })).toBeVisible();
 
-  // Option 2: Provider API (Server) is default in demo; verify provider tabs + search filter, then save override
+  // Option 2: Provider API (Server) is default in demo; verify provider tabs + search filter, then save a model
   const providerTab = page.getByRole("tab", { name: "Provider API (Server)" });
   await expect(providerTab).toHaveAttribute("aria-selected", "true");
-  const sttProviderTabs = page.getByRole("tablist", { name: "Transcription providers" });
+  const sttProviderTabs = page.getByRole("tablist", { name: "Transcription model sources" });
   await expect(sttProviderTabs.getByRole("tab", { name: "pelenloth-local" })).toHaveAttribute("aria-selected", "true");
   const sttSearch = page.getByLabel("Search transcription models");
   await sttSearch.fill("accurate");
@@ -272,19 +297,20 @@ test("configures voice settings in the Chat tab across all 3 modes and persists 
   await sttSearch.clear();
 
   await page.getByRole("radio", { name: /Pelenloth Local STT Accurate/ }).click();
-  await page.getByRole("button", { name: "Save Voice Override" }).click();
-  await expect(page.getByText("Voice Override", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save transcription model" }).click();
+  await expect(page.getByText("Saved ladder", { exact: true })).toBeVisible();
   await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
 
   await restart("settings");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await expect(page.getByText("Voice Override", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved ladder", { exact: true })).toBeVisible();
   await expect(page.getByText("pelenloth-local / pelenloth-stt-accurate").first()).toBeVisible();
   await checkA11y("settings");
 
-  // Reset server voice override back to defaults
-  await page.getByRole("button", { name: "Reset Voice Override" }).click();
-  await expect(page.getByText("Voice Override", { exact: true })).toHaveCount(0);
+  // Return to the deployment ladder
+  await page.getByRole("button", { name: "Transcription fallback ladder" }).click();
+  await page.getByRole("button", { name: "Reset transcription ladder to defaults" }).click();
+  await expect(page.getByText("Saved ladder", { exact: true })).toHaveCount(0);
 
   // Option 1: Browser (Web Speech API)
   await page.getByRole("tab", { name: "Browser (Web Speech API)" }).click();
@@ -371,10 +397,10 @@ test("toggles Chat settings and propagates them to the floating launcher, voice 
   await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
 });
 
-test("collapses and expands settings cards across AI Providers & Ladder and Chat tabs", async ({ page, open, checkA11y }) => {
+test("collapses and expands settings cards across the AI Models and Chat tabs", async ({ page, open, checkA11y }) => {
   await open("settings");
 
-  // AI Providers & Ladder tab: verify cards start expanded and can collapse/expand
+  // AI Models tab: verify cards start expanded and can collapse/expand
   const providersTrigger = page.getByRole("button", { name: "Providers", exact: true });
   const modelsTrigger = page.getByRole("button", { name: "Models", exact: true });
   await expect(providersTrigger).toHaveAttribute("aria-expanded", "true");
@@ -411,13 +437,11 @@ test("collapses and expands settings cards across AI Providers & Ladder and Chat
 });
 
 test("confirms a new Embedding Space and keeps the embedding and image ladders across a restart", async ({ page, open, restart, checkA11y }) => {
-  const capabilities = page.getByRole("tab", { name: "Capabilities", exact: true });
   const embeddingRoute = page.getByText("pelenloth-local / pelenloth-embed-large", { exact: true });
   const imageRoute = page.getByText("pelenloth-local / pelenloth-image-detailed", { exact: true });
   const saveEmbedding = page.getByRole("button", { name: "Save embedding model" });
   const dialog = page.getByRole("dialog", { name: "Re-index required" });
   await open("settings");
-  await capabilities.click();
 
   await expect(page.getByRole("tablist", { name: "Embedding model sources" })).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Image model sources" })).toBeVisible();
@@ -442,25 +466,23 @@ test("confirms a new Embedding Space and keeps the embedding and image ladders a
   await expect(dialog).toHaveCount(0);
 
   await restart("settings");
-  await capabilities.click();
   await expect(embeddingRoute).toBeVisible();
   await expect(imageRoute).toBeVisible();
   await checkA11y("settings");
 });
 
-test("edits the embedding ladder without touching a pinned chat model or its ladder", async ({ page, open, restart, checkA11y, guard }) => {
-  const capabilities = page.getByRole("tab", { name: "Capabilities", exact: true });
+test("edits the embedding ladder without touching the chat ladder", async ({ page, open, restart, checkA11y, guard }) => {
   // The refused save below is a deliberate 400.
-  guard.expectFailure("/api/ai/settings/capabilities");
+  guard.expectFailure("/api/ai/settings/ladders");
+  const chatRoute = page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true });
   const trigger = page.getByRole("button", { name: "Embedding fallback ladder" });
   const steps = page.getByRole("list", { name: "Embedding fallback routes" }).getByRole("listitem");
   const summary = page.getByText("pelenloth-local/pelenloth-embed-small → pelenloth-local/pelenloth-embed-small-q8");
   await open("settings");
-  await capabilities.click();
 
-  await page.getByRole("button", { name: /pelenloth-fast-v1/ }).click();
-  await page.getByRole("button", { name: "Save Override" }).click();
-  await expect(page.getByText("Paused while a model is pinned")).toBeVisible();
+  await page.getByRole("radiogroup", { name: "Chat models" }).getByRole("radio", { name: /pelenloth-fast-v1/ }).click();
+  await page.getByRole("button", { name: "Save chat model" }).click();
+  await expect(chatRoute).toBeVisible();
 
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await trigger.click();
@@ -481,18 +503,16 @@ test("edits the embedding ladder without touching a pinned chat model or its lad
 
   await add("pelenloth-embed-small-q8");
   await expect(summary).toBeVisible();
-  await expect(page.getByText("pelenloth-local / pelenloth-fast-v1", { exact: true })).toBeVisible();
+  await expect(chatRoute).toBeVisible();
   await checkA11y("settings");
 
   await restart("settings");
-  await capabilities.click();
   await expect(summary).toBeVisible();
   await trigger.click();
   await page.getByRole("button", { name: "Reset embedding ladder to defaults" }).click();
   await expect(steps).toHaveCount(1);
   await expect(steps.first()).toContainText("pelenloth-local");
-  await page.getByRole("button", { name: "Reset to Defaults", exact: true }).click();
-  await expect(page.getByText("Paused while a model is pinned")).toHaveCount(0);
+  await expect(chatRoute).toBeVisible();
 });
 
 test("saves a speech-to-text ladder in the voice card", async ({ page, open, restart, checkA11y }) => {

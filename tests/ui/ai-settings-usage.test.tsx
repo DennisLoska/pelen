@@ -1,15 +1,14 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createRoot, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
-import type { AiSettingsClient, AiSettingsSnapshot } from "../../src/chat/index.js";
+import type { AiSettingsSnapshot } from "../../src/chat/index.js";
 import {
   AiSettingsPanel,
   ProviderStatusList,
-  createAiSettings,
 } from "../../src/ui/index.js";
-import { defaultsSnapshot } from "./fixtures/ai-settings.js";
+import { defaultsSnapshot, fakeSettingsClient } from "./fixtures/ai-settings.js";
 
 const usageSnapshot: AiSettingsSnapshot = {
   ...defaultsSnapshot,
@@ -18,7 +17,6 @@ const usageSnapshot: AiSettingsSnapshot = {
       id: "anthropic",
       label: "Anthropic",
       state: "ready",
-      ladderIndex: 0,
       usage: {
         requests: 14,
         inputTokens: 50_000,
@@ -41,7 +39,6 @@ const usageSnapshot: AiSettingsSnapshot = {
       label: "OpenAI",
       state: "cooldown",
       cooldownUntil: "2026-12-06T21:00:00.000Z",
-      ladderIndex: 1,
       usage: {
         requests: 40,
         inputTokens: 200_000,
@@ -59,145 +56,15 @@ const usageSnapshot: AiSettingsSnapshot = {
       id: "opencode-go",
       label: "OpenCode Go",
       state: "unconfigured",
-      ladderIndex: 2,
     },
   ],
 };
-
-describe("createAiSettings client seam", () => {
-  it("supports an AiSettingsClient for refresh, save, and reset without fetch/endpoint", async () => {
-    const updatedSnapshot: AiSettingsSnapshot = {
-      ...usageSnapshot,
-      source: "override",
-      effective: { provider: "openai", model: "gpt-mini" },
-      override: { provider: "openai", model: "gpt-mini" },
-    };
-
-    const client: AiSettingsClient = {
-      get: vi.fn(async () => usageSnapshot),
-      save: vi.fn(async () => updatedSnapshot),
-      reset: vi.fn(async () => usageSnapshot),
-    };
-
-    await createRoot(async (dispose) => {
-      const ctrl = createAiSettings({ client });
-
-      await ctrl.refresh();
-      expect(client.get).toHaveBeenCalledTimes(1);
-      expect(ctrl.snapshot()).toEqual(usageSnapshot);
-      expect(ctrl.error()).toBe(false);
-
-      await ctrl.save({ provider: "openai", model: "gpt-mini" });
-      expect(client.save).toHaveBeenCalledWith(
-        { provider: "openai", model: "gpt-mini" },
-        expect.any(AbortSignal),
-      );
-      expect(ctrl.snapshot()?.override).toEqual({ provider: "openai", model: "gpt-mini" });
-
-      await ctrl.reset();
-      expect(client.reset).toHaveBeenCalledTimes(1);
-      expect(ctrl.snapshot()?.override).toBeNull();
-
-      dispose();
-    });
-  });
-
-  it("sets error state when client.get rejects without leaking raw error text", async () => {
-    const client: AiSettingsClient = {
-      get: vi.fn(async () => {
-        throw new Error("SECRET_INTERNAL_STACK_TRACE");
-      }),
-      save: vi.fn(async () => usageSnapshot),
-      reset: vi.fn(async () => usageSnapshot),
-    };
-
-    render(() => <AiSettingsPanel client={client} />);
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Could not load AI settings.");
-    expect(document.body.textContent).not.toContain("SECRET_INTERNAL_STACK_TRACE");
-  });
-
-  it("handles client.save and client.reset failures without leaking raw error text", async () => {
-    const user = userEvent.setup();
-    const overrideSnapshot: AiSettingsSnapshot = {
-      ...usageSnapshot,
-      source: "override",
-      effective: { provider: "anthropic", model: "claude-x" },
-      override: { provider: "anthropic", model: "claude-x" },
-    };
-
-    const client: AiSettingsClient = {
-      get: vi.fn(async () => overrideSnapshot),
-      save: vi.fn(async () => {
-        throw new Error("SECRET_SAVE_FAILURE");
-      }),
-      reset: vi.fn(async () => {
-        throw new Error("SECRET_RESET_FAILURE");
-      }),
-    };
-
-    render(() => <AiSettingsPanel client={client} />);
-    await screen.findByText("Model Override");
-
-    await user.click(screen.getByText("gpt-mini"));
-    await user.click(screen.getByRole("button", { name: "Save Override" }));
-    await waitFor(() => expect(client.save).toHaveBeenCalledTimes(1));
-    const saveAlert = await screen.findByRole("alert");
-    expect(saveAlert).toHaveTextContent("Could not update AI settings.");
-    expect(document.body.textContent).not.toContain("SECRET_SAVE_FAILURE");
-
-    await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
-    await waitFor(() => expect(client.reset).toHaveBeenCalledTimes(1));
-    const resetAlert = await screen.findByRole("alert");
-    expect(resetAlert).toHaveTextContent("Could not update AI settings.");
-    expect(document.body.textContent).not.toContain("SECRET_RESET_FAILURE");
-  });
-
-  it("sets error state and preserves valid snapshot on malformed payloads from client", async () => {
-    const malformed = { notASnapshot: true } as unknown as AiSettingsSnapshot;
-    let getCalls = 0;
-
-    const client: AiSettingsClient = {
-      get: vi.fn(async () => {
-        getCalls += 1;
-        return getCalls === 1 ? malformed : usageSnapshot;
-      }),
-      save: vi.fn(async () => malformed),
-      reset: vi.fn(async () => malformed),
-    };
-
-    await createRoot(async (dispose) => {
-      const ctrl = createAiSettings({ client });
-
-      await ctrl.refresh();
-      expect(ctrl.error()).toBe(true);
-      expect(ctrl.snapshot()).toBeUndefined();
-
-      await ctrl.refresh();
-      expect(ctrl.error()).toBe(false);
-      expect(ctrl.snapshot()).toEqual(usageSnapshot);
-
-      await ctrl.save({ provider: "openai", model: "gpt-mini" });
-      expect(ctrl.error()).toBe(true);
-      expect(ctrl.saving()).toBe(false);
-      expect(ctrl.snapshot()).toEqual(usageSnapshot);
-
-      await ctrl.reset();
-      expect(ctrl.error()).toBe(true);
-      expect(ctrl.saving()).toBe(false);
-      expect(ctrl.snapshot()).toEqual(usageSnapshot);
-
-      dispose();
-    });
-  });
-});
 
 describe("ProviderStatusList usage, budget progress, rate limits, and cooldown badges", () => {
   it("renders estimated spend, budget cap progressbar, remaining request/token/credit chips, and cooldown badges", async () => {
     const { container } = render(() => (
       <main>
-        <ProviderStatusList providers={usageSnapshot.providers} ladder={usageSnapshot.ladder} />
+        <ProviderStatusList providers={usageSnapshot.providers} ladder={["anthropic", "openai"]} />
       </main>
     ));
 
@@ -303,21 +170,9 @@ describe("ProviderStatusList usage, budget progress, rate limits, and cooldown b
 });
 
 describe("AiSettingsPanel client mode end-to-end", () => {
-  it("loads via AiSettingsClient, displays usage/budget/credits, and saves/resets overrides", async () => {
+  it("loads via AiSettingsClient, displays usage, budget and credits, and saves a picked model", async () => {
     const user = userEvent.setup();
-    const savedSnapshot: AiSettingsSnapshot = {
-      ...usageSnapshot,
-      source: "override",
-      effective: { provider: "openai", model: "gpt-mini" },
-      override: { provider: "openai", model: "gpt-mini" },
-    };
-
-    const client: AiSettingsClient = {
-      get: vi.fn(async () => usageSnapshot),
-      save: vi.fn(async () => savedSnapshot),
-      reset: vi.fn(async () => usageSnapshot),
-    };
-
+    const client = fakeSettingsClient(usageSnapshot);
     const { container } = render(() => (
       <main>
         <AiSettingsPanel client={client} />
@@ -328,25 +183,27 @@ describe("AiSettingsPanel client mode end-to-end", () => {
     expect(screen.getByText(/480\/500 req/i)).toBeInTheDocument();
     expect(screen.getAllByRole("progressbar")).toHaveLength(2);
     expect(client.get).toHaveBeenCalledTimes(1);
-
     expect(await axe(container)).toHaveNoViolations();
 
-    await user.click(screen.getByText("gpt-mini"));
-    await user.click(screen.getByRole("button", { name: "Save Override" }));
-    await waitFor(() => expect(client.save).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("Model Override")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
-    await waitFor(() => expect(client.reset).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("Deployment Defaults")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /Claude Sonnet/ }));
+    await user.click(screen.getByRole("button", { name: "Save chat model" }));
+    expect(await screen.findByText("Saved ladder")).toBeInTheDocument();
+    expect(client.saveLadder).toHaveBeenCalledWith(
+      {
+        capability: "chat",
+        expectedRevision: "r1",
+        routes: [
+          { provider: "anthropic", model: "claude-sonnet" },
+          { provider: "openai", model: "gpt-x" },
+          { provider: "opencode-go", model: "deepseek-v4" },
+        ],
+      },
+      expect.any(AbortSignal),
+    );
   });
 
   it("does not recreate the client controller when unused endpoint or fetch props change", async () => {
-    const client: AiSettingsClient = {
-      get: vi.fn(async () => usageSnapshot),
-      save: vi.fn(async () => usageSnapshot),
-      reset: vi.fn(async () => usageSnapshot),
-    };
+    const client = fakeSettingsClient(usageSnapshot);
     const [endpoint, setEndpoint] = createSignal("/api/ai-1");
     const fetchA = vi.fn() as unknown as typeof fetch;
     const fetchB = vi.fn() as unknown as typeof fetch;

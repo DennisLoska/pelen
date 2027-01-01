@@ -9,21 +9,16 @@ import {
   parseCustomPart,
   safeMediaUrl,
   type AiCapability,
-  type AiCapabilityLadderWrite,
   type AiCapabilityModel,
-  type AiCapabilityModelOption,
-  type AiCapabilityModels,
   type AiCapabilityProviderStatus,
   type AiCapabilityState,
-  type AiCatalogModel,
-  type AiLadderCapability,
   type AiLadderRouteStatus,
   type AiLadderState,
   type AiLadderWrite,
   type AiModelEnabledWrite,
   type AiModelInUse,
-  type AiModelOverride,
   type AiModelSettings,
+  type AiModelsQuery,
   type AiProviderModelDiscoveryIssue,
   type AiProviderModelOption,
   type AiProviderModels,
@@ -31,12 +26,8 @@ import {
   type AiProviderRateLimits,
   type AiProviderStatus,
   type AiProviderUsage,
-  type AiQuickPick,
+  type AiRoute,
   type AiSettingsSnapshot,
-  type AiVoiceCatalogModel,
-  type AiVoiceOverride,
-  type AiVoiceProviderStatus,
-  type AiVoiceSettingsSnapshot,
   type ChatAttachmentRef,
   type ChatEvent,
   type ChatRequest,
@@ -439,11 +430,19 @@ export const StoredChatMessageSchema = z.object({
   readonly shape: Record<keyof StoredChatMessage, z.ZodType>;
 };
 
-/** Zod v4 schema for an {@link AiModelOverride} with trimmed, non-empty `provider` and `model`. */
-export const AiModelOverrideSchema = z.object({
+/** Zod v4 schema for an {@link AiRoute} with trimmed, non-empty `provider` and `model`. */
+export const AiRouteSchema = z.object({
   provider: z.string().trim().min(1).max(MAX_ID_LEN),
   model: z.string().trim().min(1).max(MAX_ID_LEN),
-}) satisfies z.ZodType<AiModelOverride>;
+}) satisfies z.ZodType<AiRoute>;
+
+/** Zod v4 schema for an {@link AiCapability}. */
+export const AiCapabilitySchema = z.enum([
+  "chat",
+  "embedding",
+  "image",
+  "transcription",
+]) satisfies z.ZodType<AiCapability>;
 
 const trimmedLadderId = z
   .string()
@@ -479,8 +478,8 @@ export const AiProviderModelDiscoveryIssueSchema = z.enum([
 /** Zod v4 schema for an {@link AiLadderState}. */
 export const AiLadderStateSchema = z.object({
   revision: z.string(),
-  deployment: z.array(AiModelOverrideSchema).readonly(),
-  saved: z.array(AiModelOverrideSchema).readonly().nullable(),
+  deployment: z.array(AiRouteSchema).readonly(),
+  saved: z.array(AiRouteSchema).readonly().nullable(),
   invalid: z.boolean(),
 }) satisfies z.ZodType<AiLadderState, AiLadderState>;
 
@@ -489,6 +488,7 @@ export const AiLadderStateSchema = z.object({
  * provider and model pairs and the Ladder step limit.
  */
 export const AiLadderWriteSchema = z.strictObject({
+  capability: AiCapabilitySchema,
   expectedRevision: trimmedLadderId,
   routes: z
     .array(StrictLadderRouteSchema)
@@ -503,21 +503,23 @@ export const AiLadderWriteSchema = z.strictObject({
     .nullable(),
 }) satisfies z.ZodType<AiLadderWrite, AiLadderWrite>;
 
-/** Zod v4 schema for the input to provider model discovery procedures. */
-export const AiProviderModelsInputSchema = z.strictObject({
+/** Zod v4 schema for an {@link AiModelsQuery} with strict keys and a trimmed provider ID. */
+export const AiModelsQuerySchema = z.strictObject({
+  capability: AiCapabilitySchema,
   provider: trimmedLadderId,
-});
+  refresh: z.boolean().optional(),
+}) satisfies z.ZodType<AiModelsQuery, AiModelsQuery>;
 
 /** Zod v4 schema for an {@link AiModelInUse}. */
-export const AiModelInUseSchema = AiModelOverrideSchema.extend({
-  usedBy: z.enum(["override", "ladder"]),
+export const AiModelInUseSchema = AiRouteSchema.extend({
+  capability: AiCapabilitySchema,
 }) satisfies z.ZodType<AiModelInUse>;
 
 /** Zod v4 schema for {@link AiModelSettings}. */
 export const AiModelSettingsSchema = z.object({
   editable: z.boolean(),
-  disabled: z.array(AiModelOverrideSchema).readonly(),
-  inUse: z.array(AiModelInUseSchema).readonly(),
+  disabled: z.array(AiRouteSchema),
+  inUse: z.array(AiModelInUseSchema),
 }) satisfies z.ZodType<AiModelSettings, AiModelSettings>;
 
 /** Zod v4 schema for an {@link AiModelEnabledWrite} payload with strict keys and trimmed IDs. */
@@ -552,134 +554,23 @@ const AiProviderRateLimitsSchema = z.object({
   updatedAt: z.string().max(MAX_ID_LEN).optional(),
 }) satisfies z.ZodType<AiProviderRateLimits>;
 
-const AiProviderStatusSchema = z.object({
-  id: boundedId,
-  label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
+const AiRouteStateSchema = z.object({
   state: z.enum(["ready", "cooldown", "unconfigured"]),
   cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
-  ladderIndex: z.number().int().nonnegative().optional(),
+});
+
+const AiProviderStatusSchema = AiRouteStateSchema.extend({
+  id: boundedId,
+  label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
   usage: AiProviderUsageSchema.optional(),
   rateLimits: AiProviderRateLimitsSchema.optional(),
 }) satisfies z.ZodType<AiProviderStatus>;
 
 /** Zod v4 schema for an {@link AiLadderRouteStatus}. */
-export const AiLadderRouteStatusSchema = AiModelOverrideSchema.extend({
-  state: z.enum(["ready", "cooldown", "unconfigured"]),
-  cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+export const AiLadderRouteStatusSchema = AiRouteSchema.extend({
+  ...AiRouteStateSchema.shape,
   loaded: z.boolean().optional(),
 }) satisfies z.ZodType<AiLadderRouteStatus>;
-
-const AiCatalogModelSchema = z.object({
-  provider: boundedId,
-  model: boundedId,
-  label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
-  capabilities: z.array(AiCapabilityTagSchema),
-}) satisfies z.ZodType<AiCatalogModel>;
-
-/** Zod v4 schema for an {@link AiProviderModelOption}. */
-export const AiProviderModelOptionSchema = AiCatalogModelSchema.extend({
-  source: AiProviderModelSourceSchema,
-}) satisfies z.ZodType<AiProviderModelOption>;
-
-/** Zod v4 schema for an {@link AiProviderModels} discovery response. */
-export const AiProviderModelsSchema = z.object({
-  provider: z.string(),
-  models: z.array(AiProviderModelOptionSchema).readonly(),
-  issues: z.array(AiProviderModelDiscoveryIssueSchema).readonly(),
-  checkedAt: z.string().nullable(),
-}) satisfies z.ZodType<AiProviderModels, AiProviderModels>;
-
-const AiQuickPickSchema = z.object({
-  id: boundedId,
-  label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
-  description: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
-  provider: boundedId,
-  model: boundedId,
-  capabilities: z.array(AiCapabilityTagSchema).optional(),
-}) satisfies z.ZodType<AiQuickPick>;
-
-const nonBlankString = z.string().refine((value) => value.trim().length > 0, {
-  message: "Must not be blank.",
-});
-
-/** Zod v4 schema for an {@link AiVoiceOverride} with non-blank `provider` and `model`. */
-export const AiVoiceOverrideSchema = z.object({
-  provider: nonBlankString,
-  model: nonBlankString,
-}) satisfies z.ZodType<AiVoiceOverride> & {
-  readonly shape: Record<keyof AiVoiceOverride, z.ZodType>;
-};
-
-/**
- * Zod v4 schema for a strict {@link AiVoiceOverride} write payload that rejects extra keys and
- * IDs with surrounding whitespace.
- */
-export const AiVoiceOverrideWriteSchema = z.strictObject({
-  provider: trimmedLadderId,
-  model: trimmedLadderId,
-}) satisfies z.ZodType<AiVoiceOverride, AiVoiceOverride> & {
-  readonly shape: Record<keyof AiVoiceOverride, z.ZodType>;
-};
-
-/** Zod v4 schema for an {@link AiVoiceProviderStatus}. */
-export const AiVoiceProviderStatusSchema = z.object({
-  id: z.string().min(1),
-  kind: z.string().min(1),
-  configured: z.boolean(),
-  state: z.enum(["ready", "cooldown", "unconfigured"]),
-  cooldownUntil: z.string().optional(),
-  defaultModel: z.string().min(1),
-}) satisfies z.ZodType<AiVoiceProviderStatus> & {
-  readonly shape: Record<keyof AiVoiceProviderStatus, z.ZodType>;
-};
-
-/** Zod v4 schema for an {@link AiVoiceCatalogModel}. */
-export const AiVoiceCatalogModelSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  label: z.string(),
-  description: z.string().optional(),
-  default: z.boolean().optional(),
-}) satisfies z.ZodType<AiVoiceCatalogModel> & {
-  readonly shape: Record<keyof AiVoiceCatalogModel, z.ZodType>;
-};
-
-/** Zod v4 schema for an {@link AiVoiceSettingsSnapshot}. */
-export const AiVoiceSettingsSnapshotSchema = z.object({
-  source: z.enum(["override", "defaults"]),
-  editable: z.boolean(),
-  effective: AiVoiceOverrideSchema.nullable(),
-  effectiveStatus: z
-    .object({
-      state: z.enum(["ready", "cooldown", "unconfigured"]),
-      cooldownUntil: z.string().optional(),
-    })
-    .optional(),
-  override: AiVoiceOverrideSchema.nullable(),
-  providers: z.array(AiVoiceProviderStatusSchema),
-  catalog: z.array(AiVoiceCatalogModelSchema),
-  routes: z.array(AiVoiceOverrideSchema),
-  ladderRoutes: z.array(AiLadderRouteStatusSchema).optional(),
-  ladderSettings: AiLadderStateSchema.optional(),
-}) satisfies z.ZodType<AiVoiceSettingsSnapshot> & {
-  readonly shape: Record<keyof AiVoiceSettingsSnapshot, z.ZodType>;
-};
-
-/** Zod v4 schema for an {@link AiCapability}. */
-export const AiCapabilitySchema = z.enum([
-  "chat",
-  "embedding",
-  "image",
-  "transcription",
-]) satisfies z.ZodType<AiCapability>;
-
-/** Zod v4 schema for an {@link AiLadderCapability}. */
-export const AiLadderCapabilitySchema = AiCapabilitySchema.exclude(["chat"]) satisfies z.ZodType<AiLadderCapability>;
-
-const AiRouteStateSchema = z.object({
-  state: z.enum(["ready", "cooldown", "unconfigured"]),
-  cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
-});
 
 /** Zod v4 schema for an {@link AiCapabilityProviderStatus}. */
 export const AiCapabilityProviderStatusSchema = AiRouteStateSchema.extend({
@@ -693,7 +584,11 @@ export const AiCapabilityProviderStatusSchema = AiRouteStateSchema.extend({
 };
 
 /** Zod v4 schema for an {@link AiCapabilityModel}. */
-export const AiCapabilityModelSchema = AiCatalogModelSchema.extend({
+export const AiCapabilityModelSchema = z.object({
+  provider: boundedId,
+  model: boundedId,
+  label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
+  capabilities: z.array(AiCapabilityTagSchema),
   description: z.string().optional(),
   default: z.boolean().optional(),
   source: AiProviderModelSourceSchema.optional(),
@@ -704,41 +599,28 @@ export const AiCapabilityModelSchema = AiCatalogModelSchema.extend({
   readonly shape: Record<keyof AiCapabilityModel, z.ZodType>;
 };
 
-/** Zod v4 schema for an {@link AiCapabilityModelOption}. */
-export const AiCapabilityModelOptionSchema = AiCapabilityModelSchema.extend({
+/** Zod v4 schema for an {@link AiProviderModelOption}. */
+export const AiProviderModelOptionSchema = AiCapabilityModelSchema.extend({
   source: AiProviderModelSourceSchema,
-}) satisfies z.ZodType<AiCapabilityModelOption>;
+}) satisfies z.ZodType<AiProviderModelOption>;
 
-/** Zod v4 schema for {@link AiCapabilityModels}. */
-export const AiCapabilityModelsSchema = z.object({
-  capability: AiLadderCapabilitySchema,
+/** Zod v4 schema for an {@link AiProviderModels} discovery response. */
+export const AiProviderModelsSchema = z.object({
+  capability: AiCapabilitySchema,
   provider: boundedId,
-  models: z.array(AiCapabilityModelOptionSchema).readonly(),
+  models: z.array(AiProviderModelOptionSchema).readonly(),
   issues: z.array(AiProviderModelDiscoveryIssueSchema).readonly(),
   checkedAt: z.string().max(MAX_ID_LEN).nullable(),
-}) satisfies z.ZodType<AiCapabilityModels> & {
-  readonly shape: Record<keyof AiCapabilityModels, z.ZodType>;
-};
-
-/** Zod v4 schema for the input to the capability model discovery procedures. */
-export const AiCapabilityModelsInputSchema = z.strictObject({
-  capability: AiLadderCapabilitySchema,
-  provider: trimmedLadderId,
-});
-
-/** Zod v4 schema for an {@link AiCapabilityLadderWrite} payload with the same strict ladder rules as chat. */
-export const AiCapabilityLadderWriteSchema = AiLadderWriteSchema.extend({
-  capability: AiLadderCapabilitySchema,
-}) satisfies z.ZodType<AiCapabilityLadderWrite, AiCapabilityLadderWrite> & {
-  readonly shape: Record<keyof AiCapabilityLadderWrite, z.ZodType>;
+}) satisfies z.ZodType<AiProviderModels, AiProviderModels> & {
+  readonly shape: Record<keyof AiProviderModels, z.ZodType>;
 };
 
 /** Zod v4 schema for an {@link AiCapabilityState}. */
 export const AiCapabilityStateSchema = z.object({
+  capability: AiCapabilitySchema,
   editable: z.boolean(),
-  effective: AiModelOverrideSchema.nullable(),
+  effective: AiRouteSchema.nullable(),
   effectiveStatus: AiRouteStateSchema.optional(),
-  override: AiModelOverrideSchema.nullable(),
   providers: z.array(AiCapabilityProviderStatusSchema),
   catalog: z.array(AiCapabilityModelSchema),
   routes: z.array(AiLadderRouteStatusSchema),
@@ -749,29 +631,9 @@ export const AiCapabilityStateSchema = z.object({
 
 /** Zod v4 schema for an {@link AiSettingsSnapshot}. */
 export const AiSettingsSnapshotSchema = z.object({
-  source: z.enum(["override", "defaults"]),
-  effective: AiModelOverrideSchema.nullable(),
-  effectiveStatus: z
-    .object({
-      state: z.enum(["ready", "cooldown", "unconfigured"]),
-      cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
-    })
-    .optional(),
-  override: AiModelOverrideSchema.nullable(),
-  ladder: z.array(boundedId),
-  ladderRoutes: z.array(AiLadderRouteStatusSchema).optional(),
+  capabilities: z.partialRecord(AiCapabilitySchema, AiCapabilityStateSchema),
   providers: z.array(AiProviderStatusSchema),
-  catalog: z.array(AiCatalogModelSchema),
-  quickPicks: z.array(AiQuickPickSchema),
-  ladderSettings: AiLadderStateSchema.optional(),
-  modelSettings: AiModelSettingsSchema.optional(),
-  voiceSettings: AiVoiceSettingsSnapshotSchema.optional(),
-  capabilities: z
-    .object({
-      embedding: AiCapabilityStateSchema.optional(),
-      image: AiCapabilityStateSchema.optional(),
-    })
-    .optional(),
+  models: AiModelSettingsSchema,
   updatedAt: z.string().max(MAX_ID_LEN),
 }) satisfies z.ZodType<AiSettingsSnapshot> & {
   readonly shape: Record<keyof AiSettingsSnapshot, z.ZodType>;

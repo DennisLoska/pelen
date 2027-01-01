@@ -2,25 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ALLOWED_TRANSCRIPTION_MIME_TYPES,
   ChatTranscribeError,
-  aiSettingsVoiceEndpoint,
-  chatEndpoints,
   chatTranscribeEndpoint,
-  createVoiceSettingsClient,
   transcribeChatAudio,
-  type AiSettingsSnapshot,
 } from "../../src/chat/index.js";
 
 const SAMPLE_AUDIO = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00]);
 
-describe("chat voice endpoint helpers", () => {
-  it("derives transcribe and ai settings voice endpoints cleanly", () => {
+describe("chatTranscribeEndpoint", () => {
+  it("derives the transcription endpoint", () => {
     expect(chatTranscribeEndpoint()).toBe("/api/chat/transcribe");
     expect(chatTranscribeEndpoint("/")).toBe("/chat/transcribe");
     expect(chatTranscribeEndpoint("/v1/")).toBe("/v1/chat/transcribe");
-    expect(aiSettingsVoiceEndpoint(chatEndpoints("/api").aiSettings)).toBe("/api/ai/settings/voice");
-    expect(aiSettingsVoiceEndpoint("/api/ai/settings/")).toBe("/api/ai/settings/voice");
     expect(() => chatTranscribeEndpoint("/api?x=1")).toThrow(TypeError);
-    expect(() => aiSettingsVoiceEndpoint("   ")).toThrow(TypeError);
     expect(ALLOWED_TRANSCRIPTION_MIME_TYPES).toContain("audio/webm");
     expect(ALLOWED_TRANSCRIPTION_MIME_TYPES).toContain("audio/wav");
   });
@@ -142,88 +135,5 @@ describe("transcribeChatAudio", () => {
     await expect(
       transcribeChatAudio(SAMPLE_AUDIO, { mimeType: "audio/wav", signal: controller.signal, fetch: fakeFetch }),
     ).rejects.toMatchObject({ name: "AbortError" });
-  });
-});
-
-describe("createVoiceSettingsClient", () => {
-  const sampleSnapshot: AiSettingsSnapshot = {
-    source: "defaults",
-    effective: { provider: "openai", model: "gpt-6-luna" },
-    override: null,
-    ladder: ["openai"],
-    providers: [{ id: "openai", state: "ready", ladderIndex: 0 }],
-    catalog: [{ provider: "openai", model: "gpt-6-luna", capabilities: [] }],
-    quickPicks: [],
-    voiceSettings: {
-      source: "override",
-      editable: true,
-      effective: { provider: "openai", model: "gpt-4o-transcribe" },
-      override: { provider: "openai", model: "gpt-4o-transcribe" },
-      providers: [
-        {
-          id: "openai",
-          kind: "openai",
-          configured: true,
-          state: "ready",
-          defaultModel: "gpt-4o-mini-transcribe",
-        },
-      ],
-      catalog: [
-        {
-          provider: "openai",
-          model: "gpt-4o-transcribe",
-          label: "GPT-4o Transcribe",
-        },
-      ],
-      routes: [{ provider: "openai", model: "gpt-4o-mini-transcribe" }],
-    },
-    updatedAt: "2026-01-01T00:00:00.000Z",
-  };
-
-  it("sends PUT on save() and DELETE on reset() to the voice settings endpoint", async () => {
-    const calls: Array<{ url: string; method: string; body?: string }> = [];
-    const fakeFetch: typeof fetch = async (input, init) => {
-      calls.push({
-        url: String(input),
-        method: init?.method ?? "GET",
-        ...(typeof init?.body === "string" ? { body: init.body } : {}),
-      });
-      return new Response(JSON.stringify(sampleSnapshot), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    };
-
-    const client = createVoiceSettingsClient({ apiBase: "/api", fetch: fakeFetch });
-    const saved = await client.save({ provider: "openai", model: "gpt-4o-transcribe" });
-    expect(saved.voiceSettings?.override).toEqual({ provider: "openai", model: "gpt-4o-transcribe" });
-
-    const reset = await client.reset();
-    expect(reset.updatedAt).toBe(sampleSnapshot.updatedAt);
-
-    expect(calls).toEqual([
-      {
-        url: "/api/ai/settings/voice",
-        method: "PUT",
-        body: JSON.stringify({ provider: "openai", model: "gpt-4o-transcribe" }),
-      },
-      {
-        url: "/api/ai/settings/voice",
-        method: "DELETE",
-      },
-    ]);
-  });
-
-  it("rejects non-2xx responses with sanitized messages without leaking HTML bodies", async () => {
-    const fakeFetch: typeof fetch = async () =>
-      new Response("<html>secret-stack-trace</html>", {
-        status: 500,
-        headers: { "content-type": "text/html" },
-      });
-
-    const client = createVoiceSettingsClient({ fetch: fakeFetch });
-    const err = await client.reset().catch((e) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).not.toContain("secret-stack-trace");
   });
 });

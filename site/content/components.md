@@ -119,7 +119,7 @@ export function ReaderView() {
 
 ## Capability Settings
 
-`<AiCapabilityCard>` configures one AI Capability: `"chat"`, `"embedding"`, `"image"`, or `"transcription"`. Pass `capabilities` to `<AiSettingsPanel>` to render one card per capability in place of its active model, model picker, and ladder cards. Cards inside one panel, or cards that share a `controller`, load the settings only once.
+`<AiCapabilityCard>` configures one AI Capability: `"chat"`, `"embedding"`, `"image"`, or `"transcription"`. `<AiSettingsPanel>` renders one card for every capability that the server exposes, or only those in `capabilities`, and then the model manager and the providers. Cards inside one panel, or cards that share a `controller`, load the settings only once.
 
 ```tsx
 import { AiSettingsPanel } from "@pelen/kit/ui";
@@ -135,10 +135,10 @@ export function ModelSettings() {
 }
 ```
 
-- **Picking a model:** a chat or transcription pick becomes an override and pauses that ladder. An embedding or image pick becomes the first step of the capability's ladder.
+- **Picking a model:** the picked model becomes the first step of the capability's ladder. Resetting returns to the deployment ladder.
 - **Re-indexing:** vectors from different Embedding Spaces cannot be compared. Picking an embedding model from another space opens a "Re-index required" confirmation and then replaces the whole ladder. Rebuild your index afterwards, for example from `onSaved`.
 - **Not loaded:** local models that LM Studio reports as downloaded but not in memory carry a "Not loaded" badge.
-- **Server:** enable the stores with `aiSettingsFeature({ capabilities })`. See [Chat](chat.md#embedding-image-and-transcription-ladders).
+- **Server:** `aiSettingsFeature()` exposes chat and transcription. Add embedding and image with `capabilities`. See [Chat](chat.md#embedding-image-and-transcription-ladders).
 
 ## Chat Settings & Voice Controls
 

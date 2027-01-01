@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { custom, memoryCooldownStore, pelen as createRouter, type Router } from "../../src/ai/index.js";
-import type { AiModelOverride } from "../../src/chat/protocol.js";
 import { memorySessionStore } from "../../src/chat/server/stores/memory.js";
 import type { EvalEvent } from "../../src/eval/types.js";
-import { aiSettingsFeature, chatFeature, createPelenServer, evalFeature } from "../../src/server/index.js";
+import { chatFeature, createPelenServer, evalFeature } from "../../src/server/index.js";
 import { fakeAdapter } from "../chat/server/fakes.js";
 import { fakeEvalEngine, readChunks } from "./feature-helpers.js";
 import { chatHeaders, chatPost, offlineRouter, url } from "./helpers.js";
@@ -16,14 +14,6 @@ const authorize = (req: Request): UserCtx | null => {
 };
 
 const turn = { text: "ok", reasoning: "", toolCalls: [], finish: "stop" as const };
-const override = { provider: "offline", model: "offline-1" };
-
-const putOverride = (body: AiModelOverride, user?: string) =>
-  new Request(url("/api/ai/settings"), {
-    method: "PUT",
-    headers: { "content-type": "application/json", ...(user !== undefined ? { "x-user": user } : {}) },
-    body: JSON.stringify(body),
-  });
 
 const asUser = (user: string, body: Record<string, unknown> = { message: { content: "hi" } }) =>
   chatPost("/api/chat", { headers: { ...chatHeaders, "x-user": user }, body: JSON.stringify(body) });
@@ -42,88 +32,7 @@ const streamedRequest = (path: string, headers: Record<string, string>, size: nu
     duplex: "half",
   } as RequestInit & { duplex: "half" });
 
-/** An offline Router whose catalog has two models, so two principals can pin different routes. */
-const twoModelRouter = (): Router =>
-  createRouter({
-    providers: [
-      custom({
-        id: "offline",
-        defaultModel: "offline-1",
-        models: [
-          { id: "offline-1", name: "Offline 1" },
-          { id: "offline-2", name: "Offline 2" },
-        ],
-        transport: {
-          async complete(req) {
-            return { route: req.route, text: "ok", toolCalls: [], finishReason: "stop" };
-          },
-          async *stream(req) {
-            yield { type: "finish", route: req.route, reason: "stop" };
-          },
-        },
-      }),
-    ],
-    fallback: ["offline"],
-    cooldowns: memoryCooldownStore(),
-  });
-
 const tooLarge = { error: { code: "bad_request", message: "Request body is too large.", retryable: false } };
-
-describe("chat auto-pin of the settings Model Override", () => {
-  it("auto-pins when chat and settings resolve to the same Router instance", async () => {
-    const router = offlineRouter();
-    const { adapter, calls } = fakeAdapter([turn]);
-    const pelen = createPelenServer({
-      settings: aiSettingsFeature({ router }),
-      chat: chatFeature({ router, streamAdapter: adapter }),
-    });
-    expect((await pelen(putOverride(override))).status).toBe(200);
-    await (await pelen(chatPost())).text();
-    expect(calls[0]!.route).toEqual(override);
-  });
-
-  it("does not auto-pin when chat uses a different Router than settings", async () => {
-    const { adapter, calls } = fakeAdapter([turn]);
-    const pelen = createPelenServer({
-      router: offlineRouter(),
-      settings: aiSettingsFeature(),
-      chat: chatFeature({ router: offlineRouter(), streamAdapter: adapter }),
-    });
-    expect((await pelen(putOverride(override))).status).toBe(200);
-    await (await pelen(chatPost())).text();
-    expect(calls[0]!.route).toBeUndefined();
-  });
-
-  it("pins each principal's own ctx-keyed Model Override", async () => {
-    const overrides = new Map<string, AiModelOverride>();
-    const { adapter, calls } = fakeAdapter(() => turn);
-    const pelen = createPelenServer<UserCtx>({
-      authorize,
-      router: twoModelRouter(),
-      settings: aiSettingsFeature<UserCtx>({
-        getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
-        setOverride: (ctx, value) => {
-          if (value === null) overrides.delete(ctx.userId);
-          else overrides.set(ctx.userId, value);
-        },
-      }),
-      chat: chatFeature<UserCtx>({
-        streamAdapter: adapter,
-        store: memorySessionStore<UserCtx>({ principal: (ctx) => ctx.userId }),
-      }),
-    });
-    const u1Route = { provider: "offline", model: "offline-1" };
-    const u2Route = { provider: "offline", model: "offline-2" };
-    expect((await pelen(putOverride(u1Route, "u1"))).status).toBe(200);
-    expect((await pelen(putOverride(u2Route, "u2"))).status).toBe(200);
-
-    await (await pelen(asUser("u1"))).text();
-    await (await pelen(asUser("u2"))).text();
-    await (await pelen(asUser("u1"))).text();
-
-    expect(calls.map((call) => call.route)).toEqual([u1Route, u2Route, u1Route]);
-  });
-});
 
 describe("cross-principal chat session isolation", () => {
   const setup = () => {
