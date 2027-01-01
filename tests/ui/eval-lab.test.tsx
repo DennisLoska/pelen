@@ -1196,6 +1196,36 @@ describe("EvalRunWorkspace", () => {
     expect(screen.queryByText(/no case selected/i)).toBeNull();
   });
 
+  it("prefills the review form with the caller's own review, not a colleague's", async () => {
+    const review = (reviewerId: string, notes: string): EvalHumanReview => ({
+      id: `review-${reviewerId}`,
+      runId: "run-base",
+      caseId: "case-1",
+      reviewerId,
+      verdict: "fail",
+      notes,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    });
+    const detail = (reviewerId: string): EvalRunDetail => ({
+      run: SAMPLE_RUNS[0]!,
+      results: [...SAMPLE_CASE_RESULTS_BASE],
+      reviews: [review("alice", "Alice's notes"), review("bob", "Bob's notes")],
+      reviewerId,
+    });
+    let caller = "bob";
+    const client = createMockEvalClient({ getRun: vi.fn(async () => detail(caller)) });
+    const lab = await loadLab({ client, initialDatasetId: "ds-music" });
+    await lab.selectRun("run-base");
+    render(() => <EvalRunWorkspace controller={lab} />);
+    const notes = () => (screen.getByLabelText(/notes/i) as HTMLTextAreaElement).value;
+    expect(notes()).toBe("Bob's notes");
+
+    caller = "carol";
+    await lab.selectRun("run-base");
+    await waitFor(() => expect(notes()).toBe(""));
+  });
+
   it("resets human review draft notes and verdict when switching runs with the same unreviewed caseId selected", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();

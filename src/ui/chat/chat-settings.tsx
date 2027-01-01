@@ -73,6 +73,8 @@ export interface ChatSettingsController {
   readonly vadShortcut: Accessor<string>;
   /** Reactive getter returning a snapshot of all {@link ChatSettingsState} flags. */
   readonly settings: Accessor<ChatSettingsState>;
+  /** Reactive getter returning the values that apply while the user has not changed a setting. */
+  readonly defaults: Accessor<ChatSettingsState>;
   /** Updates whether the floating {@link ChatLauncher} button is visible. */
   readonly setShowFloatingButton: (enabled: boolean) => void;
   /** Updates whether file attachment uploads are enabled in chat. */
@@ -216,6 +218,7 @@ export function createChatSettings(options?: CreateChatSettingsOptions): ChatSet
     floatingVadPosition: () => state.floatingVadPosition,
     vadShortcut: () => state.vadShortcut,
     settings: getOwner() ? createMemo(snapshot) : snapshot,
+    defaults: () => ({ ...defaults }),
     setShowFloatingButton: (enabled) => update({ showFloatingButton: enabled }),
     setAllowAttachments: (enabled) => update({ allowAttachments: enabled }),
     setSttEnabled: (enabled) => update({ sttEnabled: enabled }),
@@ -283,6 +286,7 @@ export function ChatSettingsProvider(props: ChatSettingsProviderProps): JSX.Elem
     floatingVadPosition: () => activeSettings().floatingVadPosition(),
     vadShortcut: () => activeSettings().vadShortcut(),
     settings: () => activeSettings().settings(),
+    defaults: () => activeSettings().defaults(),
     setShowFloatingButton: (enabled) => untrack(activeSettings).setShowFloatingButton(enabled),
     setAllowAttachments: (enabled) => untrack(activeSettings).setAllowAttachments(enabled),
     setSttEnabled: (enabled) => untrack(activeSettings).setSttEnabled(enabled),

@@ -5,7 +5,6 @@ import {
   formatGib,
   formatPercent,
   formatTempC,
-  type GpuTelemetry,
   type SystemSnapshot,
 } from "../../system/index.js";
 import { cn } from "../cn.js";
@@ -16,6 +15,7 @@ import { Badge } from "../primitives/badge.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
+  busiestGpu,
   clampPercent,
   ratioPercent,
   resolveThresholdTone,
@@ -44,14 +44,6 @@ export interface SystemMetricCardProps {
 }
 
 const MIB = 1024 ** 2;
-
-function busiestGpu(snapshot: SystemSnapshot): GpuTelemetry | undefined {
-  let busiest: GpuTelemetry | undefined;
-  for (const gpu of snapshot.gpus) {
-    if (!busiest || clampPercent(gpu.utilizationPercent) > clampPercent(busiest.utilizationPercent)) busiest = gpu;
-  }
-  return busiest;
-}
 
 function fullestDisk(snapshot: SystemSnapshot) {
   let fullest: SystemSnapshot["disks"][number] | undefined;
@@ -373,17 +365,16 @@ const METRICS: Record<SystemMetric, MetricDefinition> = {
     title: (t) => t.gpu,
     empty: (t) => t.noGpuDetected,
     read: (s) => {
-      const gpu = busiestGpu(s);
+      const gpu = busiestGpu(s.gpus);
       if (!gpu) return undefined;
-      const hottest = s.gpus.map((g) => g.temperatureC).filter((v): v is number => v !== undefined);
       return {
         headline: gpu.utilizationPercent,
         caption: <span class="uppercase">{gpu.vendor}</span>,
         subtitle: gpu.name,
-        ...temperature(hottest.length > 0 ? Math.max(...hottest) : undefined),
+        ...temperature(gpu.temperatureC),
       };
     },
-    sample: (s) => busiestGpu(s)?.utilizationPercent,
+    sample: (s) => busiestGpu(s.gpus)?.utilizationPercent,
     details: GpuDetails,
   },
   ram: {

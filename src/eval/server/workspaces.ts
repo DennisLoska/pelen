@@ -44,7 +44,8 @@ export interface CreateEvalWorkspacesOptions<Ctx = undefined>
    * Prepares a workspace each time it is opened, before its first request is answered.
    *
    * Check the store first, because a workspace is opened again after a restart and after it was closed as idle.
-   * When it rejects, the request fails and the next one runs it again.
+   * When it rejects, the request fails and the next one runs it again. Runs it starts count against
+   * `maxActiveRunsTotal`, so a full server rejects them with `rate_limited`: start them last, or not at all.
    *
    * @default undefined
    * New workspaces are empty.
@@ -75,7 +76,8 @@ export interface EvalWorkspaces<Ctx = undefined> {
    * Returns the Eval Engine of the principal's workspace.
    *
    * It stays valid while the workspace is closed and opened again. It throws an {@link EvalEngineError} with code
-   * `unauthorized` when the principal has no scope or no reviewer id.
+   * `unauthorized` when the principal is missing or has no scope or reviewer id. Its `getRun` names the
+   * reviewer id of the principal in {@link EvalRunDetail.reviewerId}.
    */
   readonly for: (ctx: Ctx) => EvalEngine;
 }
@@ -106,6 +108,16 @@ function requireId(value: unknown): string {
     throw new EvalEngineError({ code: "unauthorized", status: 401, message: "Unauthorized." });
   }
   return value;
+}
+
+/** A missing principal is unauthorized, not a crash in a host callback that reads it. */
+function principalId<Ctx>(read: (ctx: Ctx) => string, ctx: Ctx): string {
+  try {
+    return requireId(read(ctx));
+  } catch (err) {
+    if (ctx === undefined || ctx === null) return requireId(undefined);
+    throw err;
+  }
 }
 
 /**
@@ -218,8 +230,8 @@ export function createEvalWorkspaces<Ctx = undefined>(
 
   return {
     for(ctx) {
-      const scope = requireId(scopeOf(ctx));
-      const reviewerId = reviewerIdOf === undefined ? scope : requireId(reviewerIdOf(ctx));
+      const scope = principalId(scopeOf, ctx);
+      const reviewerId = reviewerIdOf === undefined ? scope : principalId(reviewerIdOf, ctx);
       // Looks the workspace up on every call: a kept engine could miss runs started after a reopen.
       const call = <K extends AsyncMethod>(method: K): EvalEngine[K] =>
         ((...args: unknown[]) =>
@@ -245,7 +257,7 @@ export function createEvalWorkspaces<Ctx = undefined>(
         previewScorer: call("previewScorer"),
         getScorerSource: call("getScorerSource"),
         listRuns: call("listRuns"),
-        getRun: call("getRun"),
+        getRun: (runId) => use(scope, async (engine) => ({ ...(await engine.getRun(runId)), reviewerId })),
         startRun: call("startRun"),
         cancelRun: call("cancelRun"),
         deleteRun: call("deleteRun"),

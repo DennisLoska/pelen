@@ -350,7 +350,8 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
         opts.onError?.(error);
       }
     } finally {
-      starting = false;
+      // After cancel() the flag belongs to a newer start().
+      if (token === sessionToken) starting = false;
     }
   };
 
@@ -455,6 +456,8 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
 
   const cancel = (): void => {
     sessionToken += 1;
+    // A start() that still waits for the permission prompt is void, so the next one must not be ignored.
+    starting = false;
     pendingStop = null;
     const activeRecorder = mediaRecorder;
     if (activeRecorder) {

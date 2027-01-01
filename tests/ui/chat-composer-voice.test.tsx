@@ -356,6 +356,41 @@ describe("createVoiceRecorder", () => {
     });
   });
 
+  it("starts again after cancel() while the microphone prompt is still open", async () => {
+    const prompts: Array<{ grant: (s: MediaStream) => void; deny: (e: unknown) => void }> = [];
+    const getUserMedia = vi.fn(
+      () => new Promise<MediaStream>((grant, deny) => prompts.push({ grant, deny })),
+    );
+    const media = installMediaGlobals({ getUserMedia, mediaRecorder: class {}, audioContext: undefined });
+    try {
+      await runInRoot(async () => {
+        const onError = vi.fn();
+        const recorder = createVoiceRecorder({ onError });
+        const first = recorder.start();
+        recorder.cancel();
+
+        const second = recorder.start();
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+
+        // The cancelled request settles late and must not release the guard of the new one.
+        const stopStale = vi.fn();
+        prompts[0]!.grant({ getTracks: () => [{ stop: stopStale }] } as unknown as MediaStream);
+        await first;
+        expect(stopStale).toHaveBeenCalled();
+        void recorder.start();
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+
+        const denied = new Error("denied");
+        prompts[1]!.deny(denied);
+        await second;
+        expect(onError).toHaveBeenCalledWith(denied);
+        expect(recorder.state()).toBe("idle");
+      });
+    } finally {
+      media.restore();
+    }
+  });
+
   it("uses MediaRecorder + AudioContext/AnalyserNode when available and disposes tracks and context on cancel/cleanup", async () => {
     const closeAudioContext = vi.fn().mockResolvedValue(undefined);
     const recorderStop = vi.fn();

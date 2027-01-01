@@ -1,4 +1,5 @@
 import { createMemo, Show, type JSX } from "solid-js";
+import type { GpuTelemetry } from "../../system/index.js";
 import { cn } from "../cn.js";
 
 /** Semantic threshold tone for hardware telemetry components. */
@@ -27,6 +28,15 @@ export function resolveThresholdTone(percent: number): HardwareTone {
 }
 
 /** Returns the highest severity tone among the provided candidates. */
+/** The GPU that the system card and the status strip headline. */
+export function busiestGpu(gpus: readonly GpuTelemetry[]): GpuTelemetry | undefined {
+  let busiest: GpuTelemetry | undefined;
+  for (const gpu of gpus) {
+    if (!busiest || clampPercent(gpu.utilizationPercent) > clampPercent(busiest.utilizationPercent)) busiest = gpu;
+  }
+  return busiest;
+}
+
 export function maxHardwareTone(...tones: readonly HardwareTone[]): HardwareTone {
   if (tones.includes("critical")) return "critical";
   if (tones.includes("warning")) return "warning";

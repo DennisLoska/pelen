@@ -324,6 +324,24 @@ describe("LocalVoiceModels", () => {
   });
 });
 
+describe("VadSettings shortcut reset", () => {
+  it("returns to the shortcut of the app, not the built-in one", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <ChatSettingsProvider persist={false} defaults={{ vadEnabled: true, vadShortcut: "Alt+Space" }}>
+        <VadSettings fields={["shortcut"]} />
+      </ChatSettingsProvider>
+    ));
+    // Untouched, there is nothing to reset.
+    expect(screen.getByText("Alt+Space")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^reset$/i })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /deactivate|turn off|clear|disable/i }));
+    await user.click(screen.getByRole("button", { name: /^reset$/i }));
+    expect(screen.getByText("Alt+Space")).toBeInTheDocument();
+  });
+});
+
 describe("a voice page", () => {
   const openVoicePage = () => {
     const store = createMemoryModelStore();

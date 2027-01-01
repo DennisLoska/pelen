@@ -12,6 +12,7 @@ import { IconCpu, IconGpu, IconHardDrive, IconMemory } from "../icons.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
+  busiestGpu,
   maxHardwareTone,
   ratioPercent,
   resolveThresholdTone,
@@ -43,6 +44,7 @@ export interface SystemStatusStripProps {
 
 /**
  * Renders a live compact or full-bar hardware telemetry strip showing CPU, RAM, optional GPU, and Disk I/O, in any order and subset.
+ * With several GPUs it shows the busiest one, like {@link SystemMetricCard}.
  *
  * @example
  * ```tsx
@@ -67,7 +69,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
     if (!s) return undefined;
     const cpuPct = s.cpu.usagePercent;
     const ramPct = ratioPercent(s.memory.usedBytes, s.memory.totalBytes);
-    const primaryGpu = s.gpus[0];
+    const primaryGpu = busiestGpu(s.gpus);
     const cpuTone = resolveThresholdTone(cpuPct);
     const ramTone = resolveThresholdTone(ramPct);
     const gpuTone: HardwareTone = primaryGpu
@@ -108,8 +110,9 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
       variant() === "compact"
         ? "inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-card/90 px-2.5 py-1 text-xs text-card-foreground"
         : "flex w-full flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs text-card-foreground shadow-xs",
-      tone === "critical" && "border-destructive/50 bg-destructive/5",
-      tone === "warning" && "border-warning/50 bg-warning/5",
+      // No tinted background: it takes the small threshold text below the contrast minimum in light themes.
+      tone === "critical" && "border-destructive/50",
+      tone === "warning" && "border-warning/50",
       local.onClick &&
         "cursor-pointer text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       local.class,

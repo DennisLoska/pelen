@@ -84,6 +84,8 @@ export interface EvalLabController {
   concordance: Accessor<EvalConcordanceMetrics | undefined>;
   /** Identifiers of Eval Scorers whose source changed since the selected run. */
   changedScorerIds: Accessor<readonly string[]>;
+  /** Reviewer id of the caller on the selected run, when the server reports it. */
+  reviewerId: Accessor<string | undefined>;
   /** Selected baseline run ID for side-by-side comparison. */
   baselineRunId: Accessor<string | undefined>;
   /** Sets the baseline run ID for comparison. */
@@ -260,6 +262,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   const [reviews, setReviews] = createSignal<readonly EvalHumanReview[]>([]);
   const [concordance, setConcordance] = createSignal<EvalConcordanceMetrics | undefined>(undefined);
   const [changedScorerIds, setChangedScorerIds] = createSignal<readonly string[]>([]);
+  const [reviewerId, setReviewerId] = createSignal<string | undefined>(undefined);
   const [baselineRunId, setBaselineRunId] = createSignal<string | undefined>(undefined);
   const [candidateRunId, setCandidateRunId] = createSignal<string | undefined>(undefined);
   const [comparison, setComparison] = createSignal<EvalBaselineComparison | undefined>(undefined);
@@ -313,6 +316,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setReviews([]);
     setConcordance(undefined);
     setChangedScorerIds([]);
+    setReviewerId(undefined);
   };
 
   const patchRun = (runId: string, patch: Partial<EvalRun>): void => {
@@ -397,6 +401,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       setReviews(detail.reviews ? [...detail.reviews] : []);
       setConcordance(detail.concordance);
       setChangedScorerIds(detail.changedScorerIds ?? []);
+      setReviewerId(detail.reviewerId);
       setSelectedCaseId((prev) =>
         prev && detail.results.some((r) => r.caseId === prev)
           ? prev
@@ -583,6 +588,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setReviews([]);
     setConcordance(undefined);
     setChangedScorerIds([]);
+    setReviewerId(undefined);
     setStreamState({
       ...initialEvalRunStreamState(createdRun.id),
       datasetId: createdRun.datasetId,
@@ -937,6 +943,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     reviews,
     concordance,
     changedScorerIds,
+    reviewerId,
     baselineRunId,
     setBaselineRunId,
     candidateRunId,
