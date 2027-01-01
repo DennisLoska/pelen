@@ -64,6 +64,13 @@ describe("CostBadge", () => {
     expect(container.firstElementChild).toHaveClass("custom-badge");
   });
 
+  it("stays unfilled so its muted text is readable on tinted rows", () => {
+    const { container } = render(() => <CostBadge costUsd={0.5} />);
+    const badge = container.querySelector("span");
+    expect(badge).toHaveClass("bg-transparent", "text-muted-foreground");
+    expect(badge).not.toHaveClass("bg-foreground/8");
+  });
+
   it("is exported from the ui entry point", () => {
     expect(typeof kitUi.CostBadge).toBe("function");
     expect(screen).toBeDefined();
