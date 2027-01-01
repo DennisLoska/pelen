@@ -474,6 +474,37 @@ describe("capability ladder", () => {
     expect([text.dirty(), text.stale()]).toEqual([true, false]);
   });
 
+  it("does not take its own write for a change by somebody else", async () => {
+    const saved = deferred<AiSettingsSnapshot>();
+    const wasReset = deferred<AiSettingsSnapshot>();
+    const saveLadder = vi.fn<AiSettingsClient["saveLadder"]>(() => wasReset.promise)
+      .mockImplementationOnce(() => saved.promise);
+    let server = defaultsSnapshot;
+    const { settings, text } = await setup(defaultsSnapshot, { get: async () => server, saveLadder });
+
+    text.move(text.steps()[1]!.id, 0);
+    const saving = text.save();
+    await vi.waitFor(() => expect(saveLadder).toHaveBeenCalledOnce());
+    // The server saved the ladder, and a refresh shows that before the save is answered.
+    server = withSavedLadder(server, "chat", [gpt, claude, deepseek]);
+    await settings.refresh();
+    expect(text.stale()).toBe(false);
+    text.add(mini);
+    expect(text.stale()).toBe(false);
+    saved.resolve(server);
+    expect(await saving).toBe("saved");
+    expect([text.dirty(), text.stale()]).toEqual([true, false]);
+
+    const resetting = text.reset();
+    await vi.waitFor(() => expect(saveLadder).toHaveBeenCalledTimes(2));
+    server = withSavedLadder(server, "chat", null);
+    await settings.refresh();
+    expect(text.stale()).toBe(false);
+    wasReset.resolve(server);
+    expect(await resetting).toBe("saved");
+    expect([text.dirty(), text.stale()]).toEqual([false, false]);
+  });
+
   it("is clean when the save of a change that was undone fails", async () => {
     const answer = deferred<AiSettingsSnapshot>();
     const { client, text } = await setup(defaultsSnapshot, { saveLadder: () => answer.promise });

@@ -166,7 +166,9 @@ export function createCapabilitySettings(
 ): InternalCapabilityController {
   const [draft, setDraft] = createSignal<Draft>();
   const [failure, setFailure] = createSignal<AiLadderFailure>();
-  const [saving, setSaving] = createSignal(false);
+  /** Steps of the running write, or `null` for the deployment ladder. */
+  const [writing, setWriting] = createSignal<readonly AiRoute[] | null>();
+  const saving = (): boolean => writing() !== undefined;
   const discovery = createModelDiscovery((provider, refresh, signal) =>
     host.models({ capability, provider, ...(refresh ? { refresh } : {}) }, signal));
   let nextId = 0;
@@ -185,6 +187,8 @@ export function createCapabilitySettings(
       })),
     };
   });
+  // Blocks start over when this changes, so it must not notify them about every new snapshot.
+  const available = createMemo(() => state() !== undefined);
   const ladder = () => state()?.ladder;
   const catalog = createMemo<readonly AiCapabilityModel[]>(() => {
     const snapshot = host.snapshot();
@@ -200,6 +204,15 @@ export function createCapabilitySettings(
     return activeDraft()?.steps ??
       toSteps(current === undefined ? state()?.routes ?? [] : editableSteps(current), previous, createId);
   }, []);
+
+  const stale = (): boolean => {
+    const current = ladder();
+    const pending = activeDraft();
+    if (current === undefined || pending === undefined || pending.revision === current.revision) return false;
+    // A refresh can show the ladder of a running write before that write is answered.
+    const own = writing();
+    return own === undefined || !sameRoutes(own ?? current.deployment, editableSteps(current));
+  };
 
   /** Drops a draft that equals `current`. */
   const dropUnchanged = (current: AiLadderState | undefined): void => {
@@ -236,7 +249,7 @@ export function createCapabilitySettings(
   ): Promise<AiLadderWriteResult> => {
     const run = generation;
     batch(() => {
-      setSaving(true);
+      setWriting(routes);
       setFailure(undefined);
     });
     let result: AiLadderWriteResult = "saved";
@@ -253,7 +266,7 @@ export function createCapabilitySettings(
       result = ladderFailure(cause);
     }
     if (run !== generation) return "aborted";
-    setSaving(false);
+    setWriting(undefined);
     // The caller decides with the current ladder in view.
     if (result === "conflict") await host.refresh();
     if (run === generation) dropUnchanged(untrack(ladder));
@@ -291,16 +304,13 @@ export function createCapabilitySettings(
   };
   return {
     capability,
-    available: () => state() !== undefined,
+    available,
     editable: () => ladder() !== undefined,
     state,
     catalog,
     steps,
     dirty: () => activeDraft() !== undefined,
-    stale: () => {
-      const current = activeDraft();
-      return current !== undefined && current.revision !== ladder()?.revision;
-    },
+    stale,
     saving,
     failure,
 
@@ -380,7 +390,7 @@ export function createCapabilitySettings(
         discovery.reset();
         setDraft(undefined);
         setFailure(undefined);
-        setSaving(false);
+        setWriting(undefined);
       });
     },
   };

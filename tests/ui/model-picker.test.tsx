@@ -128,6 +128,46 @@ describe("ModelPicker", () => {
     expect(trigger()).toHaveTextContent("Claude X");
   });
 
+  it("keeps its messages when the settings are loaded again", async () => {
+    const { settings, user } = await setup(defaultsSnapshot, {}, {
+      get: async () => structuredClone(defaultsSnapshot),
+      saveLadder: async () => { throw httpError(500); },
+    });
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /GPT Mini/ }));
+    await screen.findByRole("alert");
+    await settings.refresh();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not update the fallback ladder.");
+
+    const text = settings.capability("chat");
+    text.remove(text.steps()[2]!.id);
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /GPT Mini/ }));
+    await screen.findByText(/Save the ladder to use this model/);
+    await settings.refresh();
+    expect(screen.getByText(/Save the ladder to use this model/)).toBeInTheDocument();
+  });
+
+  it("keeps its messages when the settings are loaded again", async () => {
+    const { settings, user } = await setup(defaultsSnapshot, {}, {
+      get: async () => structuredClone(defaultsSnapshot),
+      saveLadder: async () => { throw httpError(500); },
+    });
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /GPT Mini/ }));
+    await screen.findByRole("alert");
+    await settings.refresh();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not update the fallback ladder.");
+
+    const text = settings.capability("chat");
+    text.remove(text.steps()[2]!.id);
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /GPT Mini/ }));
+    await screen.findByText(/Save the ladder to use this model/);
+    await settings.refresh();
+    expect(screen.getByText(/Save the ladder to use this model/)).toBeInTheDocument();
+  });
+
   it("says nothing about a draft when the choice leads back to the saved ladder", async () => {
     const { settings, user } = await setup();
     const text = settings.capability("chat");
@@ -170,6 +210,30 @@ describe("ModelPicker", () => {
     await user.click(await screen.findByRole("button", { name: "Replace ladder" }));
     await waitFor(() => expect(trigger()).toHaveTextContent("Nomic Embed"));
     expect(client.saveLadder.mock.calls[0]![0].routes).toEqual([{ provider: "lmstudio", model: "nomic-embed" }]);
+  });
+
+  it("keeps an open confirmation when another capability is saved", async () => {
+    const { client, settings, user } = await setup(
+      withCapability(defaultsSnapshot, "embedding", embeddingState), { capability: "embedding" });
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /Nomic Embed/ }));
+    await screen.findByRole("dialog", { name: "Re-index required" });
+    await settings.capability("chat").use({ provider: "openai", model: "gpt-x" });
+    await user.click(screen.getByRole("button", { name: "Replace ladder" }));
+    await waitFor(() => expect(trigger()).toHaveTextContent("Nomic Embed"));
+    expect(client.saveLadder).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an open confirmation when another capability is saved", async () => {
+    const { client, settings, user } = await setup(
+      withCapability(defaultsSnapshot, "embedding", embeddingState), { capability: "embedding" });
+    await user.click(trigger());
+    await user.click(await screen.findByRole("option", { name: /Nomic Embed/ }));
+    await screen.findByRole("dialog", { name: "Re-index required" });
+    await settings.capability("chat").use({ provider: "openai", model: "gpt-x" });
+    await user.click(screen.getByRole("button", { name: "Replace ladder" }));
+    await waitFor(() => expect(trigger()).toHaveTextContent("Nomic Embed"));
+    expect(client.saveLadder).toHaveBeenCalledTimes(2);
   });
 
   it("forgets a confirmation that belongs to another capability", async () => {

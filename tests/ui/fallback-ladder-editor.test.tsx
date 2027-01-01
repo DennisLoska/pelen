@@ -267,6 +267,34 @@ describe("FallbackLadderEditor failures", () => {
     expect(client.saveLadder).toHaveBeenCalledOnce();
   });
 
+  it("keeps an open confirmation when the settings are loaded again", async () => {
+    const { user, client, settings } = await setup(embeddingSnapshot, {
+      capability: "embedding",
+      client: { get: async () => structuredClone(embeddingSnapshot) },
+    });
+    await user.click(button(/^Embedding model for step 1/));
+    await user.click(await screen.findByRole("option", { name: /Nomic Embed/ }));
+    await user.click(button("Save embedding ladder"));
+    await screen.findByRole("dialog", { name: "Re-index required" });
+    await settings.refresh();
+    await user.click(screen.getByRole("button", { name: "Replace ladder" }));
+    await waitFor(() => expect(client.saveLadder).toHaveBeenCalledOnce());
+  });
+
+  it("keeps an open confirmation when the settings are loaded again", async () => {
+    const { user, client, settings } = await setup(embeddingSnapshot, {
+      capability: "embedding",
+      client: { get: async () => structuredClone(embeddingSnapshot) },
+    });
+    await user.click(button(/^Embedding model for step 1/));
+    await user.click(await screen.findByRole("option", { name: /Nomic Embed/ }));
+    await user.click(button("Save embedding ladder"));
+    await screen.findByRole("dialog", { name: "Re-index required" });
+    await settings.refresh();
+    await user.click(screen.getByRole("button", { name: "Replace ladder" }));
+    await waitFor(() => expect(client.saveLadder).toHaveBeenCalledOnce());
+  });
+
   it("stays usable while a save is running", async () => {
     const answer = deferred<AiSettingsSnapshot>();
     const { user } = await setup(defaultsSnapshot, { client: { saveLadder: () => answer.promise } });
@@ -353,6 +381,28 @@ describe("FallbackLadderEditor reordering", () => {
     expect(rows()[2]).toBe(items[0]);
     expect(items[0]!.style.transform).toBe("");
     expect(screen.getByText("Moved Claude X to position 3 of 3")).toBeInTheDocument();
+  });
+
+  it("goes on with a drag when the settings are loaded again", async () => {
+    const { settings } = await setup(defaultsSnapshot, { client: { get: async () => structuredClone(defaultsSnapshot) } });
+    const items = rows();
+    mockRowRects(items);
+    drag(handleOf(items[0]!), 26, 100);
+    await settings.refresh();
+    expect(items[0]).toHaveAttribute("data-dragging", "true");
+    drop(100);
+    await waitFor(() => expect(order()).toEqual(["gpt-x", "claude-x", "deepseek-v4"]));
+  });
+
+  it("goes on with a drag when the settings are loaded again", async () => {
+    const { settings } = await setup(defaultsSnapshot, { client: { get: async () => structuredClone(defaultsSnapshot) } });
+    const items = rows();
+    mockRowRects(items);
+    drag(handleOf(items[0]!), 26, 100);
+    await settings.refresh();
+    expect(items[0]).toHaveAttribute("data-dragging", "true");
+    drop(100);
+    await waitFor(() => expect(order()).toEqual(["gpt-x", "claude-x", "deepseek-v4"]));
   });
 
   it("drops at once with reduced motion", async () => {
