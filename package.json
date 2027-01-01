@@ -118,6 +118,10 @@
       "types": "./dist/eval/fs/index.d.ts",
       "import": "./dist/eval/fs/index.js"
     },
+    "./media": {
+      "types": "./dist/media/index.d.ts",
+      "import": "./dist/media/index.js"
+    },
     "./server": {
       "types": "./dist/server/index.d.ts",
       "import": "./dist/server/index.js"

@@ -246,7 +246,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`), classified as `web` or `host` by the Entry Point Manifest.
+A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/media`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`), classified as `web` or `host` by the Entry Point Manifest.
 
 _Considered_: Module, subpackage.
 
@@ -1254,3 +1254,33 @@ _Considered_: Publish tripwire, bundle canary, leak marker.
 A synthetic, non-secret placeholder string (such as `pelen-canary-...`) injected into provider API key environment variables during CI builds so `npm run guard:bundle` and scaffold smoke checks prove secret env values never leak into compiled client assets or SSE responses.
 
 _Considered_: Honeypot key, leak probe, test token.
+
+### Asset Metadata
+
+The versioned description of one media asset (`AssetMetadata` in `@pelen/kit/media`): a core that all kinds share, plus a `media` block for its kind (`image`, `sticker`, `backdrop`, `video`, `audio` or `text`).
+
+_Considered_: Media record, asset manifest.
+
+### Sidecar
+
+The JSON file that holds the Asset Metadata next to its asset, named `<filename>.meta.json`.
+
+_Considered_: Metadata file, companion file.
+
+### Asset Provenance
+
+The origin of an asset in its Asset Metadata: `generated` by a model, `collected` from elsewhere, `derived` from other assets by software, or `unknown`. A fact that is not known is `null`, never a guess.
+
+_Considered_: Source, lineage.
+
+### Asset Writer
+
+The model, person, program or source that wrote a field of the Asset Metadata, recorded in `writers` together with its fields.
+
+_Considered_: Author (the maker of a collected work), annotator.
+
+### Asset Embedding Text
+
+The text that `assetEmbeddingText` builds from Asset Metadata and an embedding model turns into a vector. Its version is stored with each vector.
+
+_Considered_: Search document, embedding document.

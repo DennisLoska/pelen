@@ -8,6 +8,7 @@ import {
   IconCode,
   IconCopy,
   IconCpu,
+  IconFile,
   IconExternalLink,
   IconGitBranch,
   IconLink,
@@ -76,7 +77,7 @@ const pillars = [
     index: "01",
     title: "Use only what you need",
     description:
-      "Import the router, Fetch server, zero-dep themes, or SolidJS UI on its own. Non-RPC apps never install Zod or tRPC.",
+      "Import the router, Fetch server, zero-dep themes, or SolidJS UI on its own. Zod and tRPC stay optional.",
   },
   {
     index: "02",
@@ -100,6 +101,7 @@ const modules = [
   { title: "App server", entry: "server", path: "/server", icon: IconServer, description: "Serve chat, settings, telemetry, evaluations, and custom routes behind one Fetch handler." },
   { title: "Evaluation Lab", entry: "eval", path: "/eval", icon: IconShield, description: "Score multimodal datasets, fail fast on deterministic checks, and diff against baselines." },
   { title: "System telemetry", entry: "system", path: "/system", icon: IconCpu, description: "Stream host CPU, memory, GPU, and disk metrics with rolling history and sparklines." },
+  { title: "Media metadata", entry: "media", path: "/media", icon: IconFile, description: "Describe images, stickers, backdrops, video, audio, and text in one versioned Zod schema." },
   { title: "Typed RPC", entry: "rpc", path: "/rpc", icon: IconLink, description: "Optional tRPC v11 + Zod v4 router factories and typed clients when you want RPC." },
   { title: "Testing kit", entry: "testing", path: "/testing", icon: IconCheck, description: "Test fallback ladders, cooldown expiry, and chat turns deterministically with a virtual clock." },
   { title: "Agent skills", entry: "skills", path: "/skills", icon: IconWrench, description: "Seven packaged agent skills that keep Claude Code, Codex, and OpenCode aligned with Pelen APIs." },
@@ -329,7 +331,7 @@ function RuntimeBand() {
           </ul>
         </div>
         <div class="landing-runtime-meta">
-          <span class="landing-runtime-note">15 Web-standard Entry Points · 4 Host Entry Points</span>
+          <span class="landing-runtime-note">16 Web-standard Entry Points · 4 Host Entry Points</span>
           <A href="/runtimes" class="landing-runtime-guide">
             Runtime guide <IconArrowRight size={15} />
           </A>
@@ -545,7 +547,7 @@ export function Home() {
           <div class="landing-modules-intro" data-reveal>
             <span class="landing-chapter">05 / Modular surface</span>
             <h2 id="landing-modules-title">Explore the kit.</h2>
-            <p>19 Entry Points organized by domain. Start with one module or combine them all.</p>
+            <p>20 Entry Points organized by domain. Start with one module or combine them all.</p>
             <A href="/api" class="landing-text-link">
               API reference <IconArrowRight size={16} />
             </A>
@@ -586,7 +588,7 @@ export function Home() {
           </div>
           <details class="landing-overview">
             <summary>
-              Package overview &amp; 19 Entry Points <IconChevronDown size={20} />
+              Package overview &amp; 20 Entry Points <IconChevronDown size={20} />
             </summary>
             <div class="landing-overview-content">
               <CopyMarkdownButton docPath="docs/index.md" />

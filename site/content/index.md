@@ -4,7 +4,7 @@ Build full-stack AI web apps in TypeScript and SolidJS from one modular package:
 
 ## Entry Points
 
-The package publishes 19 Entry Points: 15 Web-standard Core entries (including `@pelen/kit/ui` for SolidJS browser apps) and 4 Host Entry Points for Node, Bun, and Deno. See [Runtimes](runtimes.md) for runtime and edge-bundle checks.
+The package publishes 20 Entry Points: 16 Web-standard Core entries (including `@pelen/kit/ui` for SolidJS browser apps) and 4 Host Entry Points for Node, Bun, and Deno. See [Runtimes](runtimes.md) for runtime and edge-bundle checks.
 
 | Entry Point | Runs on | What you get |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ The package publishes 19 Entry Points: 15 Web-standard Core entries (including `
 | `@pelen/kit/system/native` | Host (Node, Bun, Deno) | Native System Probe (`createNativeSystemProbe`) and `createNativeSystemSampler`. |
 | `@pelen/kit/eval` / `@pelen/kit/eval/server` | Web Core (browser & server) | Multimodal evaluation datasets, 15 deterministic/technical/LLM-judge scorers, Hard-Fail Invariant, live Eval Protocol SSE, baseline comparison, Human Review concordance, and AI Curation Copilot. |
 | `@pelen/kit/eval/fs` | Host (Node, Bun, Deno) | JSON-on-disk `fileEvalStore({ dir })`. |
+| `@pelen/kit/media` | Web Core (browser & server) | One versioned Zod v4 schema for the metadata of images, stickers, backdrops, video, audio, and text, with lossless import, embedding text, and sidecar names. |
 | `@pelen/kit/rpc` / `@pelen/kit/rpc/server` | Web Core (browser & server) | Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, `zodChatTool`, `zodStructuredSchema`, and drop-in client adapters (including `trpcEvalClient`). |
 | `@pelen/kit/ui` | Web Core (SolidJS browser) | 80+ accessible components built on `@kobalte/core` and Tailwind v4, 68 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, `AiSettingsPanel`, and `EvalLab`. |
 | `@pelen/kit/skills` | Web Core (anywhere) | Packaged agent skills (`PELEN_SKILLS`, `listSkills`, `getSkill`). |
@@ -34,4 +35,4 @@ The package publishes 19 Entry Points: 15 Web-standard Core entries (including `
 ## Where to go next
 
 - **Learn:** [Getting started](getting-started.md), [Why Pelen](why-pelen.md), [Architecture](architecture.md), [Recipes](recipes.md), [Agent skills](skills.md).
-- **Reference:** [AI router](ai.md), [Agents & tools](agents.md), [Chat](chat.md), [Server](server.md), [Themes](themes.md), [Icons](icons.md), [System telemetry](system.md), [Evaluation Lab](eval.md), [RPC](rpc.md), [Testing kit](testing.md), [Runtimes](runtimes.md), [Components](components.md).
+- **Reference:** [AI router](ai.md), [Agents & tools](agents.md), [Chat](chat.md), [Server](server.md), [Themes](themes.md), [Icons](icons.md), [System telemetry](system.md), [Evaluation Lab](eval.md), [Media metadata](media.md), [RPC](rpc.md), [Testing kit](testing.md), [Runtimes](runtimes.md), [Components](components.md).

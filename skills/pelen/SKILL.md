@@ -9,10 +9,10 @@ description: Use when installing, scaffolding, or composing a full-stack TypeScr
 
 ## When to use
 
-Use this skill when adding `@pelen/kit` to a project, choosing which of the 19 Entry Points to import (15 Web-standard, 4 Host Entry Points), wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
+Use this skill when adding `@pelen/kit` to a project, choosing which of the 20 Entry Points to import (16 Web-standard, 4 Host Entry Points), wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
 
 - API reference: `https://pelen.dev/docs/api/index.md` (`https://pelen.dev/docs/api/<entry>.md`, e.g. `chat-server`).
-- Host API references (Node, Bun, Deno): `https://pelen.dev/docs/api/ai-fs.md`, `https://pelen.dev/docs/api/chat-fs.md`, `https://pelen.dev/docs/api/eval-fs.md`, `https://pelen.dev/docs/api/system-native.md`.
+- Host API references: `https://pelen.dev/docs/api/system-native.md`, likewise `ai-fs`, `chat-fs` and `eval-fs`.
 
 Load specialized skills for details:
 - `pelen-themes` — 20 themes (3 core + 10 Omarchy + 7 editorial), Semantic/`--syn-*`/elevation/motion tokens, FOUC-free script
@@ -63,6 +63,7 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit/eval` | Isomorphic (Browser / Server) | Eval types, `safeArtifactUrl`, Eval Protocol SSE (`x-pelen-eval: 1`), `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `createEvalClient` |
 | `@pelen/kit/eval/server` | Server (Node, Bun, Deno) | `memoryEvalStore`, `EvalTarget` helpers, `EvalIngestionAdapter`, 15 scorers (`createDefaultScorerRegistry`), `createEvalEngine`, `createEvalHandler`, `createEvalCopilotAgent` |
 | `@pelen/kit/eval/fs` | Host (Node / Bun / Deno) | `fileEvalStore` |
+| `@pelen/kit/media` | Isomorphic (optional `zod`) | Asset metadata schema: `parseAssetMetadata`, `writeAssetFields`, `importLegacyMetadata`, `assetEmbeddingText`, `sidecarFilename` |
 | `@pelen/kit/rpc` | Isomorphic (optional `zod` + `@trpc/client`) | Zod v4 schemas (`ChatRequestSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`, `EvalRunSchema`), `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema` |
 | `@pelen/kit/rpc/server` | Server (Node, Bun, Deno; optional `zod` + `@trpc/server`) | `createPelenTrpc`, `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createUsageTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool` |
 | `@pelen/kit/ui` | SolidJS Browser | 65+ UI components, 68 icons (`ICON_CATALOG`), `<AppShell>`, rich chat with a Chat Renderer Registry, media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<AiCapabilityCard>`, `<ModelManager>`, `<UsageCostPanel>`, `<CostBadge>` |
@@ -129,10 +130,11 @@ export function UsageOverview() {
 
 ## Composition rules
 
-- Always import from public subpath specifiers (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`).
+- Always import from public subpath specifiers (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/media`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`).
 - Keep Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) out of edge bundles. Pass Workers bindings with `pelen({ env, providers })` and check your deployment against the local test coverage. Use the Node.js runtime on Vercel. On Bun, serve chat with `Bun.serve({ idleTimeout: 30, fetch })` (the 15 s heartbeat outlasts Bun's 10 s default). See https://pelen.dev/runtimes.
 - Keep server code on `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, and `@pelen/kit/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
-- Keep `@trpc/*` and `zod` optional: non-RPC entrypoints never import them, and `@pelen/kit/rpc` client never imports `@trpc/server` at runtime.
+- Keep `@trpc/*` and `zod` optional: only `rpc` imports `@trpc/*`, only `rpc` and `media` import `zod`, and `@pelen/kit/rpc` client never imports `@trpc/server` at runtime.
+- Asset metadata: `null` states an unknown fact, every description needs a `writers` entry.
 - Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `AiDisabledModelStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your DB stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `@pelen/kit/themes/tailwind.css` before `@pelen/kit/ui/tailwind.css`.
 - Resolve provider API keys on the server only: an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, Workers `env` bindings) or a Credential Source (`credentialSource`, such as `openCodeAuthFile()` from `@pelen/kit/ai/fs`); never commit keys or expose them to browser bundles.
@@ -140,9 +142,9 @@ export function UsageOverview() {
 
 ## Anti-patterns
 
-- Importing `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, or `@pelen/kit/rpc/server` inside browser components.
-- Importing a Host Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) from edge or browser bundles.
-- Importing host APIs (`fileCooldownStore`, prompt loaders, `fileAttachmentStore`, `fileEvalStore`, native system probes) from Web Entry Points instead of Host Entry Points.
+- Importing `@pelen/kit/ai`, `@pelen/kit/server` or a `*/server` Entry Point inside browser components.
+- Importing a Host Entry Point from edge or browser bundles.
+- Importing host APIs (`fileCooldownStore`, `fileAttachmentStore`, `fileEvalStore`, native probes) from Web Entry Points.
 - Importing `@pelen/kit/ui` in server-only or React bundles that do not install SolidJS optional `peerDependencies`.
 - Deep-importing internal paths inside `@pelen/kit/dist/*` instead of documented Entry Points.
 - Hardcoding hex color values in UI components instead of using `@pelen/kit/themes` Semantic Tokens and `--syn-*` syntax tokens.

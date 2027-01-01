@@ -6,6 +6,7 @@ import {
   IconCode,
   IconCpu,
   IconDatabase,
+  IconFile,
   IconGitBranch,
   IconImage,
   IconLink,
@@ -47,6 +48,7 @@ import { Eval } from "./routes/eval";
 import { GettingStarted } from "./routes/getting-started";
 import { Home } from "./routes/home";
 import { Icons } from "./routes/icons";
+import { Media } from "./routes/media";
 import { NotFound } from "./routes/not-found";
 import { Recipes } from "./routes/recipes";
 import { Rpc } from "./routes/rpc";
@@ -87,6 +89,7 @@ const nav: NavSection[] = [
       { href: "/icons", label: DOC_PAGE_TITLES["/icons"], icon: IconImage },
       { href: "/system", label: DOC_PAGE_TITLES["/system"], icon: IconCpu },
       { href: "/eval", label: DOC_PAGE_TITLES["/eval"], icon: IconShield },
+      { href: "/media", label: DOC_PAGE_TITLES["/media"], icon: IconFile },
       { href: "/rpc", label: DOC_PAGE_TITLES["/rpc"], icon: IconLink },
       { href: "/testing", label: DOC_PAGE_TITLES["/testing"], icon: IconCheck },
       { href: "/runtimes", label: DOC_PAGE_TITLES["/runtimes"], icon: IconMonitor },
@@ -144,6 +147,7 @@ const KNOWN_PATHS = new Set<string>([
   "/chat",
   "/system",
   "/eval",
+  "/media",
   "/rpc",
   "/testing",
   "/components",
@@ -262,6 +266,7 @@ export function App() {
       <Route path="/chat" component={Chat} />
       <Route path="/system" component={System} />
       <Route path="/eval" component={Eval} />
+      <Route path="/media" component={Media} />
       <Route path="/rpc" component={Rpc} />
       <Route path="/testing" component={Testing} />
       <Route path="/components" component={ComponentsIndex} />

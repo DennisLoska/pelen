@@ -1,6 +1,6 @@
 # Skills
 
-`@pelen/kit` ships seven `SKILL.md` guides so coding agents compose all 19 Entry Points without inventing deprecated model IDs or leaking `node:*` imports.
+`@pelen/kit` ships seven `SKILL.md` guides so coding agents compose all 20 Entry Points without inventing deprecated model IDs or leaking `node:*` imports.
 
 Each guide uses standard YAML frontmatter (`name`, `description`) so Claude Code, Codex, OpenCode, Gemini, and Cursor can load only the relevant skill on demand. CI checks every skill against package exports, model IDs, tokens, and components.
 

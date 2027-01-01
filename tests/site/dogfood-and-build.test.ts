@@ -330,7 +330,7 @@ describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () =>
     const expected: Record<string, string[]> = {
       "ai.tsx": ["ai", "ai-fs"], "agents.tsx": ["ai"], "chat.tsx": ["chat", "chat-server"], "system.tsx": ["system", "system-server", "system-native"],
       "eval.tsx": ["eval", "eval-server", "eval-fs"], "rpc.tsx": ["rpc", "rpc-server"], "themes.tsx": ["themes"], "icons.tsx": ["ui"],
-      "components-index.tsx": ["ui"], "skills.tsx": ["skills"], "testing.tsx": ["testing"],
+      "components-index.tsx": ["ui"], "skills.tsx": ["skills"], "testing.tsx": ["testing"], "media.tsx": ["media"],
       "server.tsx": ["server"],
     };
     for (const [file, slugs] of Object.entries(expected)) {

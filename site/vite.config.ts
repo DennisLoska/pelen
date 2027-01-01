@@ -74,7 +74,7 @@ export default defineConfig({
       { find: /^@pelen\/kit\/ui$/, replacement: `${dist}ui/index.jsx` },
       { find: /^@pelen\/kit\/ui\/tailwind\.css$/, replacement: `${dist}ui/tailwind.css` },
       { find: /^@pelen\/kit\/themes\/(themes|tailwind)\.css$/, replacement: `${dist}themes/$1.css` },
-      { find: /^@pelen\/kit\/(ai|themes|chat|system|eval|rpc|skills|testing)$/, replacement: `${dist}$1/index.js` },
+      { find: /^@pelen\/kit\/(ai|themes|chat|system|eval|media|rpc|skills|testing)$/, replacement: `${dist}$1/index.js` },
       { find: /^@pelen\/kit\/ai\/fs$/, replacement: `${dist}ai/fs/index.js` },
       { find: /^@pelen\/kit\/eval\/fs$/, replacement: `${dist}eval/fs/index.js` },
       { find: /^@pelen\/kit\/system\/native$/, replacement: `${dist}system/native/index.js` },

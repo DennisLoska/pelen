@@ -39,6 +39,7 @@ const DOC_ORDER = [
   "chat",
   "system",
   "eval",
+  "media",
   "rpc",
   "testing",
   "components",

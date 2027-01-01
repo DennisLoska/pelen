@@ -68,6 +68,7 @@ describe("public package API", () => {
       skills,
       testing,
       server,
+      media,
     ] = await Promise.all([
       import("../dist/index.js"),
       import("../dist/ai/index.js"),
@@ -83,6 +84,7 @@ describe("public package API", () => {
       import("../dist/skills/index.js"),
       import("../dist/testing/index.js"),
       import("../dist/server/index.js"),
+      import("../dist/media/index.js"),
     ]);
     for (const mod of [
       root,
@@ -99,6 +101,7 @@ describe("public package API", () => {
       skills,
       testing,
       server,
+      media,
     ]) {
       expect(Object.keys(mod).sort()).toMatchSnapshot();
     }

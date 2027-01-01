@@ -1,6 +1,6 @@
 # RPC (tRPC + Zod)
 
-`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat, AI settings, usage, telemetry, and evaluation services. Core packages stay completely free of tRPC and Zod dependencies.
+`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat, AI settings, usage, telemetry, and evaluation services. Core packages stay free of tRPC and Zod; only [`@pelen/kit/media`](media.md) also uses Zod.
 
 ## When to use RPC
 

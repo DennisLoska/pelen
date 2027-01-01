@@ -18,6 +18,7 @@ const GUIDE_LINKS: Record<string, { href: string; label: string }> = {
   eval: { href: "/eval", label: "Eval guide" },
   "eval-server": { href: "/eval", label: "Eval guide" },
   "eval-fs": { href: "/eval", label: "Eval guide" },
+  media: { href: "/media", label: "Media metadata guide" },
   rpc: { href: "/rpc", label: "RPC guide" },
   "rpc-server": { href: "/rpc", label: "RPC guide" },
   ui: { href: "/components", label: "Components" },

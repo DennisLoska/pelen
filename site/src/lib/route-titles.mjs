@@ -17,6 +17,7 @@ export const DOC_PAGE_TITLES = Object.freeze({
   "/chat": "Chat",
   "/system": "System telemetry",
   "/eval": "Evaluation Lab",
+  "/media": "Media metadata",
   "/rpc": "RPC (tRPC + Zod)",
   "/testing": "Testing kit",
   "/components": "Components",

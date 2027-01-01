@@ -493,6 +493,25 @@ exports[`public package API > exports stable entrypoint surfaces 14`] = `
 ]
 `;
 
+exports[`public package API > exports stable entrypoint surfaces 15`] = `
+[
+  "ASSET_EMBEDDING_DIMENSIONS",
+  "ASSET_EMBEDDING_TEXT_VERSION",
+  "ASSET_METADATA_SCHEMA_ID",
+  "ASSET_METADATA_VERSION",
+  "AssetMetadataError",
+  "AssetMetadataSchema",
+  "assetEmbeddingText",
+  "assetFilename",
+  "importLegacyMetadata",
+  "parseAssetMetadata",
+  "serializeAssetMetadata",
+  "sidecarFilename",
+  "unknownAssetFields",
+  "writeAssetFields",
+]
+`;
+
 exports[`public package API > exports the managed Chat Attachment runtime surfaces 1`] = `
 [
   "fileAttachmentStore",

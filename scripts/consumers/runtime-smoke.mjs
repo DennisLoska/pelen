@@ -5,6 +5,7 @@
 import { createRouter, custom, memoryCooldownStore, openai, readEnv } from "@pelen/kit/ai";
 import { createChatEngine, createChatHandler, memoryAttachmentStore, memorySessionStore } from "@pelen/kit/chat/server";
 import { createEvalEngine, createEvalHandler, memoryEvalStore } from "@pelen/kit/eval/server";
+import { assetEmbeddingText, parseAssetMetadata, serializeAssetMetadata } from "@pelen/kit/media";
 import { createPelenServer, evalFeature } from "@pelen/kit/server";
 import { createSystemHandler, createSystemSampler } from "@pelen/kit/system/server";
 import { createTestRouter, expectRoutes, reply, scriptedProvider } from "@pelen/kit/testing";
@@ -96,6 +97,26 @@ export async function runRuntimeSmoke({ label, env = { OPENAI_API_KEY: CANARY_KE
   expectRoutes(result).toHaveSucceededOn("openai");
   rig.verify();
   checks.push("testing");
+
+  const sidecar = serializeAssetMetadata({
+    schema: "pelen/media",
+    version: 1,
+    kind: "image",
+    file: { name: "fox.png", mediaType: "image/png", bytes: 1, sha256: null },
+    createdAt: null,
+    content: { title: "Fox" },
+    provenance: { type: "unknown" },
+    rights: { license: null, statement: null },
+    quality: { verdict: "unreviewed" },
+    media: { width: 1, height: 1, transparent: null, animated: false },
+    writers: [{ kind: "unknown", name: null, fields: ["content.title"] }],
+    extensions: { smoke: { kept: true } },
+  });
+  const asset = parseAssetMetadata(JSON.parse(sidecar));
+  if (asset.extensions?.smoke?.kept !== true || assetEmbeddingText(asset) !== "Fox") {
+    throw new Error(`${label}: media metadata round-trip failed`);
+  }
+  checks.push("media");
 
   await assertChatResponse(
     await createSmokeChatHandler({ env })(new Request("http://127.0.0.1/api/chat", chatRequestInit())),

@@ -148,9 +148,10 @@ bun add @pelen/kit
 ```
 
 - **SolidJS + Tailwind v4 UI (`@pelen/kit/ui`):** `npm install solid-js @kobalte/core clsx tailwind-merge class-variance-authority`
+- **Media metadata (`@pelen/kit/media`):** `npm install zod@^4`
 - **tRPC v11 + Zod v4 RPC (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`):** `npm install zod@^4 @trpc/server@^11 @trpc/client@^11`
 
-`openai` is the sole hard dependency. Server-only, React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and non-RPC consumers do **not** need `zod` or `@trpc/*`.
+`openai` is the sole hard dependency. Server-only, React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and only `@pelen/kit/rpc` needs `@trpc/*`. `zod` is needed by `@pelen/kit/rpc` and `@pelen/kit/media`.
 
 </details>
 
@@ -218,6 +219,7 @@ export const handleChat = createChatHandler(chatOptions);
 | **SolidJS UI & Themes** (`@pelen/kit/ui`, `@pelen/kit/themes`) | Accessible primitives, `<AppShell>`, chat and AI settings panels, per-capability model cards (`<AiCapabilityCard>`), `<EvalLab>`, 20 built-in themes, and Tailwind v4 integration. |
 | **System Telemetry** (`@pelen/kit/system`, `@pelen/kit/system/server`) | Probe-driven samplers, HTTP/SSE handlers, isomorphic clients, and rolling metric history. |
 | **Evaluation Lab** (`@pelen/kit/eval`, `@pelen/kit/eval/server`) | Multimodal datasets, deterministic/LLM/VLM scorers, a concurrent run engine, SSE streaming, and comparison statistics. |
+| **Media Metadata** (`@pelen/kit/media`) | One versioned Zod v4 schema for images, stickers, backdrops, video, audio, and text, with provenance, lossless import, and embedding text. |
 | **Typed RPC** (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`) | Shared Zod v4 schemas, tRPC v11 router factories (`createEvalTrpcRouter`, `createPelenRouter`), typed clients, and Fetch/Hono adapters. |
 | **Testing & Skills** (`@pelen/kit/testing`, `@pelen/kit/skills`) | Drive the real router with scripted providers and a test clock, plus seven packaged Agent Skills (`pelen-eval`, `pelen-ui`, and more). |
 
@@ -227,7 +229,7 @@ export const handleChat = createChatHandler(chatOptions);
 
 ## Entry Points
 
-`@pelen/kit` publishes **19 TypeScript/ESM Entry Points** (plus 3 CSS subpaths): 15 Web-standard modules and 4 Host Entry Points for Node, Bun, and Deno.
+`@pelen/kit` publishes **20 TypeScript/ESM Entry Points** (plus 3 CSS subpaths): 16 Web-standard modules and 4 Host Entry Points for Node, Bun, and Deno.
 
 | Specifier | Purpose | Peers |
 | --- | --- | --- |
@@ -246,6 +248,7 @@ export const handleChat = createChatHandler(chatOptions);
 | `@pelen/kit/eval` | Eval types, SSE reducer, Wilson CI & concordance stats, JSONL codec, client | None |
 | `@pelen/kit/eval/server` | Eval stores, deterministic/LLM/VLM scorers, run engine, Copilot tools, handlers | None |
 | `@pelen/kit/eval/fs` | Host (`fs`): JSON-on-disk `fileEvalStore` | None |
+| `@pelen/kit/media` | Versioned asset metadata schema, lossless legacy import, embedding text, sidecar names | `zod@^4` |
 | `@pelen/kit/rpc` | Shared Zod v4 schemas, `createPelenClient`, tRPC client adapters | `zod@^4`, `@trpc/client@^11` |
 | `@pelen/kit/rpc/server` | tRPC v11 routers (`createPelenRouter`, `createEvalTrpcRouter`), Fetch/Hono adapters | `zod@^4`, `@trpc/server@^11` |
 | `@pelen/kit/ui` | SolidJS + `@kobalte/core` primitives, `<AppShell>`, chat, AI settings, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
@@ -427,7 +430,7 @@ npm run guard          # Static guardrails (secrets, key-less .env.example, zero
 npm run guard:bundle   # Scan a built client bundle for leaked secrets, Canary Keys, and SQLite imports
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run test:deno      # Build + node Vitest project under Deno (bun --bun run test:bun for Bun)
-npm run build          # Build dist/ (all 19 TypeScript/ESM Entry Points, CSS subpaths, and CLI)
+npm run build          # Build dist/ (all 20 TypeScript/ESM Entry Points, CSS subpaths, and CLI)
 npm run docs:coverage  # TSDoc gate over dist/*.d.ts (after npm run build)
 npm run verify:package # Pack tarball and verify Node/Bun, React/plain, Solid/TW4, site, and Runtime consumers
                        # (Bun-only, Deno, edge bundle + node:vm simulation)

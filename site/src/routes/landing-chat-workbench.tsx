@@ -125,7 +125,7 @@ function createInitialSessions(): SeededSession[] {
     {
       summary: {
         id: "s-boundaries",
-        title: "Why 19 Entry Points?",
+        title: "Why 20 Entry Points?",
         updatedAt: now - 2 * hour,
         messageCount: 4,
       },
@@ -150,7 +150,7 @@ function createInitialSessions(): SeededSession[] {
           parts: [
             {
               type: "text",
-              text: "Never. **Boundary trivia:** Pelen publishes **15 Web-standard Core** Entry Points (Node, Bun, Deno, Cloudflare Workers, Vercel Edge) and **4 Host** Entry Points (`ai/fs`, `chat/fs`, `eval/fs`, `system/native`). Automated boundary tests verify server imports never pull `solid-js`, and non-RPC apps never install `zod` or `@trpc/*`.",
+              text: "Never. **Boundary trivia:** Pelen publishes **16 Web-standard Core** Entry Points (Node, Bun, Deno, Cloudflare Workers, Vercel Edge) and **4 Host** Entry Points (`ai/fs`, `chat/fs`, `eval/fs`, `system/native`). Automated boundary tests verify server imports never pull `solid-js`, and only `rpc` and `media` ever import `zod`.",
             },
           ],
         },

@@ -144,7 +144,7 @@ For Python, Go, or plain HTML backends, download `pelen-themes.css` from the Git
 ## Next steps
 
 - [Why Pelen](why-pelen.md): design principles and what the kit replaces.
-- [Architecture](architecture.md): how the 19 Entry Points and database-agnostic store seams fit together.
+- [Architecture](architecture.md): how the 20 Entry Points and database-agnostic store seams fit together.
 - [Recipes](recipes.md): copy-paste patterns for common AI app workflows.
 - [AI router](ai.md): provider fallback ladders, quota cooldowns, and structured output.
 - [Chat](chat.md): SSE protocol, sessions, attachments, and low-level handlers.

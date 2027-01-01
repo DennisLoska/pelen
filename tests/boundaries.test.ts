@@ -120,6 +120,7 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
     ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority", "onnxruntime-web"].some(
       (allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`)),
     ),
+  media: (name) => name === "zod",
   skills: NONE,
   testing: NONE,
   server: NONE,
@@ -142,6 +143,7 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   rpc: ["rpc", "chat", "system", "eval", "themes"],
   "rpc/server": ["rpc", "rpc/server", "chat", "chat/server", "ai", "system", "system/server", "eval", "eval/server"],
   ui: ["ui", "themes", "chat", "system", "eval"],
+  media: ["media"],
   skills: ["skills"],
   testing: ["testing", "ai", "chat", "chat/server", "system", "system/server", "eval", "eval/server"],
   server: ["server", "chat", "chat/server", "ai", "system", "system/server", "eval", "eval/server"],
@@ -826,7 +828,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     expect("system/index.js").not.toMatch(FORBIDDEN_RPC_CLIENT_REL);
   });
 
-  it("keeps dist/rpc client free of server/ai/node/openai imports and keeps @trpc/zod confined to dist/rpc", () => {
+  it("keeps dist/rpc client free of server/ai/node/openai imports and keeps @trpc confined to dist/rpc and zod to dist/rpc and dist/media", () => {
     const distRoot = resolve(root, "dist");
     const allDistFiles = collect(distRoot, [".js", ".d.ts"]);
     let checkedRpcClientJs = 0;
@@ -854,7 +856,9 @@ describe("module boundaries", { timeout: 60_000 }, () => {
       if (!isRpc) {
         checkedNonRpcFiles += 1;
         for (const specifier of importsOf(file)) {
-          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(/^(?:@trpc|zod)(?:\/|$)/);
+          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(
+            rel.startsWith("media/") ? /^(?!\.\.?\/|zod$)/ : /^(?:@trpc|zod)(?:\/|$)/,
+          );
         }
       }
     }

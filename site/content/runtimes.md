@@ -4,30 +4,31 @@
 
 ## Runtime matrix
 
-Fifteen **Web Entry Points** rely strictly on Web-standard APIs (`fetch`, Web Streams, `AbortSignal`), keeping them portable across Node, Bun, Deno, and edge bundles without Node built-ins.
+Sixteen **Web Entry Points** rely strictly on Web-standard APIs (`fetch`, Web Streams, `AbortSignal`), keeping them portable across Node, Bun, Deno, and edge bundles without Node built-ins.
 Four **Host Entry Points** (`ai/fs`, `chat/fs`, `eval/fs`, `system/native`) add filesystem, OS, and subprocess features for Node, Bun, and Deno.
 
 | Entry Point | Kind | Needs | Node | Bun | Deno | Edge bundle |
 | --- | --- | --- | --- | --- | --- | --- |
-| `@pelen/kit` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ai` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ai/fs` | host | `fs` | ✓ | ✓ | ✓ | — |
-| `@pelen/kit/themes` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/chat` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/chat/server` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/chat/fs` | host | `fs` | ✓ | ✓ | ✓ | — |
-| `@pelen/kit/system` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/system/server` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/system/native` | host | `os`, `fs`, `child_process` | ✓ | ✓ | ✓ | — |
-| `@pelen/kit/eval` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/eval/server` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/eval/fs` | host | `fs` | ✓ | ✓ | ✓ | — |
-| `@pelen/kit/server` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/rpc` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/rpc/server` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ui` | web | — | — | — | — | — |
-| `@pelen/kit/skills` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/testing` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ai` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ai/fs` | host | `fs` | ✓ | ✓ | ✓ | - |
+| `@pelen/kit/themes` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat/server` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat/fs` | host | `fs` | ✓ | ✓ | ✓ | - |
+| `@pelen/kit/system` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system/server` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system/native` | host | `os`, `fs`, `child_process` | ✓ | ✓ | ✓ | - |
+| `@pelen/kit/eval` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/eval/server` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/eval/fs` | host | `fs` | ✓ | ✓ | ✓ | - |
+| `@pelen/kit/media` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/server` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/rpc` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/rpc/server` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ui` | web | - | - | - | - | - |
+| `@pelen/kit/skills` | web | - | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/testing` | web | - | ✓ | ✓ | ✓ | ✓ |
 
 The **Edge bundle** column records bundling without host built-ins. Execution depends on the destination runtime's Web APIs. Keep every Host Entry Point out of edge bundles.
 

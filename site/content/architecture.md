@@ -6,12 +6,12 @@ In a full Pelen app, browser components stream over SSE or tRPC into `createPele
 
 ## Layer boundaries
 
-`@pelen/kit` publishes 19 Entry Points split between **15 Web-standard Core** entry points and **4 Host** entry points. Every arrow flows one way so bundlers never drag server or UI code across the wrong boundary:
+`@pelen/kit` publishes 20 Entry Points split between **16 Web-standard Core** entry points and **4 Host** entry points. Every arrow flows one way so bundlers never drag server or UI code across the wrong boundary:
 
 | Layer | Entry Points | Boundary guarantee |
 | --- | --- | --- |
 | **Browser UI & Themes** | `@pelen/kit/ui`, `@pelen/kit/themes` | Never imports `@pelen/kit/ai`, server handlers, or Node built-ins. Zero runtime dependencies in `themes`. |
-| **Isomorphic Protocols** | `@pelen/kit/chat`, `@pelen/kit/system`, `@pelen/kit/eval`, `@pelen/kit/rpc` | Pure types, SSE codecs, reducers, and Fetch/tRPC clients that run in both browser and server. |
+| **Isomorphic Protocols** | `@pelen/kit/chat`, `@pelen/kit/system`, `@pelen/kit/eval`, `@pelen/kit/media`, `@pelen/kit/rpc` | Pure types, schemas, SSE codecs, reducers, and Fetch/tRPC clients that run in both browser and server. |
 | **Web-Standard Server** | `@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, `@pelen/kit/rpc/server` | Built on Fetch `Request`, `Response`, and `ReadableStream`. Never pulls `solid-js`, `@kobalte/core`, or `node:*`. |
 | **Host Entry Points** | `@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native` | Node, Bun, and Deno helpers for disk persistence, local credential files, and OS telemetry probes. Keep these out of edge bundles. |
 | **Tooling & Testing** | `@pelen/kit/testing`, `@pelen/kit/skills` | Framework-free router test harness and packaged coding-agent skills. |
@@ -38,4 +38,4 @@ In a full Pelen app, browser components stream over SSE or tRPC into `createPele
 ## Next steps
 
 - Try copy-paste setups in [Recipes](recipes.md).
-- Read [Server](server.md) for the request lifecycle and security defaults, or [Runtimes](runtimes.md) for the full 19-Entry-Point compatibility matrix.
+- Read [Server](server.md) for the request lifecycle and security defaults, or [Runtimes](runtimes.md) for the full 20-Entry-Point compatibility matrix.

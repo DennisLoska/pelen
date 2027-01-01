@@ -4,6 +4,10 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+### Added
+
+- **Shared asset metadata schema (`@pelen/kit/media`) (#552):** Added one versioned Zod v4 schema for the metadata of images, stickers, backdrops, video, audio, and text, with generated, collected, derived, or unknown provenance, a recorded writer for every description, lossless import of other formats, one text for embeddings, and one sidecar name. `zod` is its only peer, and the package now has 20 Entry Points. See [ADR-0032](docs/adr/0032-media-metadata-entry-point.md).
+
 ## 0.4.0 (2026-12-25)
 
 ### Added

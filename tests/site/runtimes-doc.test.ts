@@ -46,10 +46,10 @@ describe("Runtimes docs matrix", () => {
     for (const entry of ENTRY_POINTS) {
       const cells = rows.get(publicSpecifier(entry))!;
       expect(cells[1], entry.specifier).toBe(entry.runtime);
-      expect(cells[2], entry.specifier).toBe(entry.runtime === "host" ? entry.capabilities!.map((c) => `\`${c}\``).join(", ") : "—");
-      const runtimeMark = entry.srcDir === "ui" ? "—" : "✓";
+      expect(cells[2], entry.specifier).toBe(entry.runtime === "host" ? entry.capabilities!.map((c) => `\`${c}\``).join(", ") : "-");
+      const runtimeMark = entry.srcDir === "ui" ? "-" : "✓";
       expect(cells.slice(3, 6), entry.specifier).toEqual([runtimeMark, runtimeMark, runtimeMark]);
-      expect(cells.slice(6), entry.specifier).toEqual([edgeImports.has(publicSpecifier(entry)) ? "✓" : "—"]);
+      expect(cells.slice(6), entry.specifier).toEqual([edgeImports.has(publicSpecifier(entry)) ? "✓" : "-"]);
     }
     expect(doc, "the Edge bundle column must be explained as bundling, not hosted support").toMatch(/edge bundle[^.\n]*bundl|bundl[^.\n]*edge bundle/i);
     expect(doc, "Host Entry Points must stay out of edge bundles").toMatch(/Host Entry Point[^.\n]*edge bundle/i);

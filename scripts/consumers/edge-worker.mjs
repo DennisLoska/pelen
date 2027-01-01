@@ -10,6 +10,7 @@ import * as system from "@pelen/kit/system";
 import * as systemServer from "@pelen/kit/system/server";
 import * as evalClient from "@pelen/kit/eval";
 import * as evalServer from "@pelen/kit/eval/server";
+import * as media from "@pelen/kit/media";
 import * as server from "@pelen/kit/server";
 import * as rpc from "@pelen/kit/rpc";
 import * as rpcServer from "@pelen/kit/rpc/server";
@@ -17,7 +18,7 @@ import * as skills from "@pelen/kit/skills";
 import * as testing from "@pelen/kit/testing";
 import { createSmokeChatHandler, runRuntimeSmoke } from "./runtime-smoke.mjs";
 
-const MODULES = [root, ai, themes, chat, chatServer, system, systemServer, evalClient, evalServer, server, rpc, rpcServer, skills, testing];
+const MODULES = [root, ai, themes, chat, chatServer, system, systemServer, evalClient, evalServer, media, server, rpc, rpcServer, skills, testing];
 
 export default {
   async fetch(request, env) {

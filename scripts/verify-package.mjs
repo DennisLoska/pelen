@@ -74,6 +74,10 @@ const REQUIRED_FILES = [
   "dist/eval/fs/index.d.ts",
   "dist/eval/fs/index.js.map",
   "dist/eval/fs/index.d.ts.map",
+  "dist/media/index.js",
+  "dist/media/index.d.ts",
+  "dist/media/index.js.map",
+  "dist/media/index.d.ts.map",
   "dist/rpc/index.js",
   "dist/rpc/index.d.ts",
   "dist/rpc/index.js.map",
@@ -127,6 +131,7 @@ const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 
 const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
 const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
+const ZOD_SPECIFIER = /^zod(?:\/|$)/;
 const TRPC_SERVER_SPECIFIER = /^@trpc\/server(?:\/|$)/;
 // The RPC client must not reach `*/server`, `ai`, `node:*` or any Host Entry Point (derived from the manifest).
 const HOST_IMPORT_GUARD = hostImportGuard();
@@ -256,6 +261,7 @@ async function verifyDistBoundaries() {
   const distDir = join(repoRoot, "dist");
   const uiPeerOffenders = [];
   const rpcPeerOffenders = [];
+  const mediaOffenders = [];
   const rpcClientOffenders = [];
   const testingOffenders = [];
   let testingFiles = 0;
@@ -288,7 +294,15 @@ async function verifyDistBoundaries() {
       }
     }
 
-    if (!rel.startsWith("rpc/")) {
+    // dist/media stands alone: zod and its own modules, nothing else.
+    if (rel.startsWith("media/")) {
+      for (const { specifier } of entries) {
+        const target = relative(distDir, resolve(dirname(file), specifier)).replace(/\\/g, "/");
+        if (specifier.startsWith(".") ? !target.startsWith("media/") : !ZOD_SPECIFIER.test(specifier)) {
+          mediaOffenders.push(`dist/${rel} -> ${specifier}`);
+        }
+      }
+    } else if (!rel.startsWith("rpc/")) {
       for (const { specifier } of entries) {
         if (RPC_OPTIONAL_PEER_SPECIFIER.test(specifier)) {
           rpcPeerOffenders.push(`dist/${rel} -> ${specifier}`);
@@ -341,8 +355,11 @@ async function verifyDistBoundaries() {
   }
   if (rpcPeerOffenders.length > 0) {
     throw new Error(
-      `Non-RPC dist files must not reference @trpc or zod: ${rpcPeerOffenders.join(", ")}`,
+      `dist files outside rpc and media must not reference @trpc or zod: ${rpcPeerOffenders.join(", ")}`,
     );
+  }
+  if (mediaOffenders.length > 0) {
+    throw new Error(`dist/media must import only zod and its own modules: ${mediaOffenders.join(", ")}`);
   }
   if (rpcClientOffenders.length > 0) {
     throw new Error(
@@ -382,7 +399,7 @@ async function verifyDistBoundaries() {
   }
 
   console.log(
-    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts, runtime-agnostic dist/server).",
+    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc confined to dist/rpc, zod to dist/rpc and dist/media, clean dist/rpc client JS+d.ts, runtime-agnostic dist/server).",
   );
 
   await verifyWebDistGraphs();
@@ -611,7 +628,17 @@ import {
 } from "@pelen/kit/rpc/server";
 import { THEME_INLINE_SCRIPT, THEMES } from "@pelen/kit/themes";
 import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
+import { AssetMetadataError, parseAssetMetadata, sidecarFilename } from "@pelen/kit/media";
 
+if (sidecarFilename("a.png") !== "a.png.meta.json") {
+  throw new Error("Installed package @pelen/kit/media smoke failed");
+}
+try {
+  parseAssetMetadata({});
+  throw new Error("Installed package @pelen/kit/media accepted foreign JSON");
+} catch (error) {
+  if (!(error instanceof AssetMetadataError)) throw error;
+}
 if (typeof pelen !== "function") {
   throw new Error("pelen export must be a function");
 }
@@ -2392,6 +2419,7 @@ async function verifySiteBuild() {
     "site/dist/getting-started.html",
     "site/dist/eval.html",
     "site/dist/testing.html",
+    "site/dist/media.html",
     "site/dist/components/chat-sidebar.html",
     "site/dist/components/eval-lab.html",
     "site/dist/components.html",
