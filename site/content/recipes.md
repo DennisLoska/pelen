@@ -1,6 +1,6 @@
 # Recipes
 
-Copy-paste patterns for multi-provider routing, authenticated servers, SolidJS chat drawers, and framework-free themes.
+Copy-paste patterns for multi-provider routing, authenticated servers, SolidJS chat drawers, settings pages, per-user evaluation labs, and framework-free themes.
 
 ## Multi-provider fallback with persistent cooldowns
 
@@ -99,6 +99,148 @@ function Workspace() {
   );
 }
 ```
+
+## One-column settings page
+
+AI settings, chat and voice, usage and host telemetry are blocks, so one narrow column holds all of them. Blocks draw no card: you decide the headings and the order. The server mounts one feature per group:
+
+```ts
+import { anthropic, pelen } from "@pelen/kit/ai";
+import { aiSettingsFeature, chatFeature, createPelenServer, systemFeature, usageFeature } from "@pelen/kit/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
+
+const router = pelen().use(anthropic({ defaultModel: "claude-sonnet-5-5" })).build();
+
+// Open to everyone who can reach it: add `authorize` before you deploy.
+export const api = createPelenServer({
+  router,
+  chat: chatFeature({ voice: true }),
+  settings: aiSettingsFeature(),
+  usage: usageFeature(),
+  system: systemFeature({ sampler: createNativeSystemSampler() }),
+});
+```
+
+```tsx
+import { Match, Show, Switch } from "solid-js";
+import {
+  ActiveRoute, AiSettingsAlert, AiSettingsProvider, BrowserSpeechSettings, CapabilityLabel, ChatPreferences,
+  ChatSettingsProvider, FallbackLadderEditor, LocalVoiceModels, ModelPicker, ProviderStatusList, SystemMetricCard,
+  SystemStatusStrip, UsageAlert, UsageRangeSelect, UsageSummary, VadSettings, VoiceModeSelect,
+  createSystemTelemetry, createUsageCost, createVoiceController, useAiSettings, useChatSettings,
+} from "@pelen/kit/ui";
+
+function ServerSpeech() {
+  const settings = useAiSettings();
+  return (
+    <>
+      <ActiveRoute capability="transcription" />
+      {/* Without speech-to-text on the server, the block above says so once. */}
+      <Show when={settings.capability("transcription").available()}>
+        <ModelPicker capability="transcription" />
+        <FallbackLadderEditor capability="transcription" />
+      </Show>
+    </>
+  );
+}
+
+function Column() {
+  // Created below both providers, so that turning speech-to-text off releases the microphone.
+  const voice = createVoiceController({ apiBase: "/api" });
+  const chat = useChatSettings();
+  const usage = createUsageCost({ apiBase: "/api" });
+  const telemetry = createSystemTelemetry({ sseEndpoint: "/api/system/stream", endpoint: "/api/system" });
+  return (
+    <div class="mx-auto grid max-w-xl gap-10 p-4">
+      <section class="grid gap-4">
+        <CapabilityLabel capability="chat" as="h2" description />
+        <AiSettingsAlert />
+        <ActiveRoute capability="chat" />
+        <ModelPicker capability="chat" />
+        <FallbackLadderEditor capability="chat" />
+        <ProviderStatusList capability="chat" fields={["state", "limits"]} />
+      </section>
+      <section class="grid gap-4">
+        <h2 class="font-semibold">Chat and voice</h2>
+        <ChatPreferences />
+        <Show when={chat?.sttEnabled()}>
+          <VoiceModeSelect controller={voice} />
+          <Switch>
+            <Match when={voice.requestedMode() === "browser"}><BrowserSpeechSettings controller={voice} /></Match>
+            <Match when={voice.requestedMode() === "provider"}><ServerSpeech /></Match>
+            <Match when={voice.requestedMode() === "local"}><LocalVoiceModels controller={voice} /></Match>
+          </Switch>
+          <VadSettings />
+        </Show>
+      </section>
+      <section class="grid gap-4">
+        <h2 class="font-semibold">Usage</h2>
+        <UsageRangeSelect usage={usage} />
+        <UsageAlert usage={usage} />
+        <UsageSummary usage={usage} />
+      </section>
+      <section class="grid gap-4">
+        <h2 class="font-semibold">Host</h2>
+        <SystemStatusStrip telemetry={telemetry} metrics={["gpu", "cpu", "ram"]} />
+        <SystemMetricCard metric="gpu" telemetry={telemetry} />
+      </section>
+    </div>
+  );
+}
+
+export function SettingsColumn() {
+  return (
+    <ChatSettingsProvider>
+      <AiSettingsProvider apiBase="/api">
+        <Column />
+      </AiSettingsProvider>
+    </ChatSettingsProvider>
+  );
+}
+```
+
+Wider layouts with a card per capability are in [Components](components.md#ai-settings-blocks).
+
+## Evaluation lab per user with scorer files
+
+One scorer and one dataset per file, and separate data for each signed-in user. The Eval Lab shows the code of the scorer files read-only:
+
+```ts
+import { fileEvalStore, loadDatasetDir, loadScorerDir } from "@pelen/kit/eval/fs";
+import { createDefaultScorerRegistry, createEvalWorkspaces, createFunctionTarget } from "@pelen/kit/eval/server";
+import { createPelenServer, evalFeature } from "@pelen/kit/server";
+
+type User = { userId: string };
+declare function verifySession(request: Request): Promise<User | null>;
+
+const { scorers, sources } = await loadScorerDir({ dir: new URL("./eval/scorers/", import.meta.url), exposeSource: true });
+const datasets = await loadDatasetDir({ dir: new URL("./eval/datasets/", import.meta.url) });
+
+const workspaces = createEvalWorkspaces<User>({
+  scopeOf: (user) => user.userId,
+  store: (scope) => fileEvalStore({ dir: "./data/evals", scope }),
+  scorerRegistry: createDefaultScorerRegistry({ customScorers: scorers, sources }),
+  // The id your dataset files name as `targetId`.
+  targets: [createFunctionTarget({ id: "reply", name: "Reply", execute: ({ input }) => ({ text: input.prompt ?? "" }) })],
+  async seed(engine) {
+    if ((await engine.listDatasets()).length > 0) return;
+    // A scorer spec with the file name as its id runs that file.
+    for (const id of Object.keys(scorers)) {
+      await engine.saveScorer({
+        id, name: id, kind: "custom", weight: 1, threshold: 0.7, hardFail: false, enabled: true, config: {},
+      });
+    }
+    for (const { key, targetId, cases, ...input } of datasets) {
+      const dataset = await engine.createDataset({ ...input, metadata: { key, targetId } });
+      await engine.upsertCases(dataset.id, cases);
+    }
+  },
+});
+
+export const api = createPelenServer<User>({ authorize: verifySession, eval: evalFeature({ workspaces }) });
+```
+
+Render `<EvalLab>` as shown in [Eval](eval.md#client-stats-and-evallab). The rules for scorer files are in [Scorer and dataset files](eval.md#scorer-and-dataset-files), and for users and teams in [Separate data per user](eval.md#separate-data-per-user).
 
 ## Themes in React or plain HTML
 

@@ -268,7 +268,7 @@ export interface PelenUiChatMessages {
   readonly cancel: string;
 }
 
-/** Localized copy for AI Settings panels, fallback ladder editor, model picker/manager, and provider status list. */
+/** Localized copy for the AI Settings blocks: fallback ladder editor, model picker and manager, and provider status list. */
 export interface PelenUiAiSettingsMessages {
   /** Alert title when loading AI settings fails. */
   readonly loadErrorTitle: string;

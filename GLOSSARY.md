@@ -738,6 +738,12 @@ A point-in-time `SystemSnapshot` payload describing host CPU, GPU, memory, and d
 
 _Considered_: Hardware stats, host metrics, telemetry frame.
 
+### System Metric
+
+One host resource shown by system telemetry UI (`SystemMetric`: `cpu`, `ram`, `gpu` or `disk`). `<SystemMetricCard>` shows one, and `<SystemStatusStrip metrics>` picks and orders several. With several GPUs, both headline the busiest one.
+
+_Considered_: Resource type, hardware kind, gauge.
+
 ### System Probe
 
 The server-side interface (`SystemProbe`) responsible for sampling host hardware metrics behind a replaceable seam.
@@ -919,6 +925,12 @@ The real, read-only source code of one Eval Scorer (`EvalScorerSource`) with its
 
 _Considered_: Source excerpt, code snippet, scorer file.
 
+### Eval Dataset Definition
+
+The default export of one dataset file (`EvalDatasetDefinition`, written with `defineEvalDataset`): name, `targetId`, `scorerIds` and cases. `loadDatasetDir` reads a directory of them and returns each as an Eval Dataset Seed (`EvalDatasetSeed`), a definition with the file name as its `key`, which the host writes to an Eval Engine.
+
+_Considered_: Dataset fixture, dataset module.
+
 ### Scorer Rule
 
 A named, weighted criterion (`EvalScorerRule`) declared by a Custom Scorer, optionally marked `required` to force the scorer's own score to `0` on failure without invoking a case-level Hard Fail.
@@ -981,7 +993,7 @@ _Considered_: Eval repository, eval database, storage backend.
 
 ### Eval Workspace
 
-The Eval Engine and Eval Store of one scope, for example one user or team. `createEvalWorkspaces` opens it on demand and selects it by the principal of each request, so records of another scope answer `not_found`.
+The Eval Engine and Eval Store of one scope, for example one user or team. `createEvalWorkspaces` opens it on demand and selects it by the principal of each request, so records of another scope answer `not_found`. In a workspace shared by a team, `EvalRunDetail.reviewerId` names the caller, so the Eval Lab edits only their own Human Review.
 
 _Considered_: Eval tenant, eval namespace, per-user engine.
 
@@ -1023,7 +1035,7 @@ _Considered_: Eval endpoint, eval HTTP controller, eval API handler.
 
 ### Eval Lab
 
-The reactive SolidJS evaluation workspace (`<EvalLab>` and its `createEvalLab` state controller in `@pelen/kit/ui`) connecting to an Eval Client across Overview, Datasets, Scorers, Runs, and Compare tabs. It coordinates dataset and scorer curation, live Eval Run streaming, multimodal Eval Artifact inspection, Human Review annotation, and Eval Baseline comparison.
+The reactive SolidJS evaluation UI (`<EvalLab>` and its `createEvalLab` state controller in `@pelen/kit/ui`) connecting to an Eval Client across Overview, Datasets, Scorers, Runs, and Compare tabs. It coordinates dataset and scorer curation, live Eval Run streaming, multimodal Eval Artifact inspection, Human Review annotation, and Eval Baseline comparison.
 
 _Considered_: Evaluation workbench, eval studio, eval console.
 

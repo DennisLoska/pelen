@@ -440,7 +440,7 @@ function ConfirmReset() {
         <PreviewPortalTheme>
           <DialogHeader>
             <DialogTitle>Reset to defaults?</DialogTitle>
-            <DialogDescription>The model override will be removed.</DialogDescription>
+            <DialogDescription>The fallback order returns to the default.</DialogDescription>
           </DialogHeader>
           <DialogFooter>Changes apply immediately.</DialogFooter>
         </PreviewPortalTheme>
@@ -586,7 +586,7 @@ function EmailField() {
 function SaveButton() {
   const showToast = usePreviewToast();
   // The site mounts one global Toaster; duplicate regions would repeat announcements.
-  return <Button onClick={() => showToast({ title: "Saved", description: "Model override updated.", variant: "success" })}>Save</Button>;
+  return <Button onClick={() => showToast({ title: "Saved", description: "Fallback order updated.", variant: "success" })}>Save</Button>;
 }
 
 const SAMPLE_CODE = `import { anthropic, openai, pelen } from "@pelen/kit/ai";

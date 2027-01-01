@@ -157,7 +157,7 @@ export const server = createPelenServer<string>({
   routes: [chatRoute({ path: "/eval/copilot", engine: copilotEngine })],
 });
 
-// Standalone alternatives need their own `authorize`, plus `csrf: {}` to opt in to the Origin Guard.
+// Standalone handlers need their own `authorize`; `csrf: {}` opts in to the Origin Guard.
 export const handleEval = createEvalHandler({
   engine,
   basePath: "/api/eval",
@@ -197,7 +197,7 @@ export const workspaces = createEvalWorkspaces<{ userId: string }>({
 
 ### Browser Client, Stats & `<EvalLab>` (`@pelen/kit/eval` + `@pelen/kit/ui`)
 
-`@pelen/kit/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `mergeEvalUsage`, `computeCaseUsage`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `@pelen/kit/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`.
+`@pelen/kit/eval` exports (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `mergeEvalUsage`, `computeCaseUsage`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `@pelen/kit/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`.
 
 ```tsx
 import { createEvalClient } from "@pelen/kit/eval";
@@ -223,7 +223,7 @@ export function EvalPage() {
 - Keep `@pelen/kit/eval` on isomorphic code (client/server); keep `@pelen/kit/eval/server` strictly on the server (never imported by browser bundles or `@pelen/kit/ui`).
 - Use `safeArtifactUrl` for every rendered media URL to block `javascript:`, `vbscript:` and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
-- Use `allowPersist: false` on `createEvalCopilotAgent` for draft-only proposals that need human approval.
+- Restrict the copilot route like the lab, above all with `allowPersist: true`; `false` only drafts.
 - Pass `client={client}` directly to `<EvalLab />` for mount refresh, Compare diffs, and default run hydration (selects `baselineRunId` or latest completed run and fetches `getRun`). External `controller={controller}` (`createEvalLab({ client })`) callers must call `controller.refresh()` and `controller.selectRun(...)` themselves. Without initial ids it opens on the first dataset that has at least one run. Pass `headingLevel={2}` (or `3`) under an existing `<h1>`.
 
 ## Anti-patterns
