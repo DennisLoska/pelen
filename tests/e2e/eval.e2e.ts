@@ -93,7 +93,7 @@ test("syncs tasks and works over tRPC", async ({ page, open, checkA11y }) => {
   expect((await download).suggestedFilename()).toMatch(/\.jsonl$/);
 
   await page.getByRole("tab", { name: "Scorers" }).click();
-  await page.getByRole("button", { name: /Structured response/ }).click();
+  await page.getByRole("button", { name: /^Structured response/ }).click();
   await expect(page.getByText("Live Scorer Preview")).toBeVisible();
   await checkA11y("eval");
 });

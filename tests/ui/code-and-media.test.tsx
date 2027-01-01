@@ -58,6 +58,15 @@ describe("CodeBlock", () => {
     expect(container.querySelectorAll("[data-line-number]")).toHaveLength(0);
   });
 
+  it("lets the keyboard reach and name the scrollable code", () => {
+    render(() => <CodeBlock code="const value = 1;" filename="value.ts" showLineNumbers maxHeight={40} />);
+    const code = screen.getByRole("group", { name: "value.ts" });
+    expect(code.tagName).toBe("PRE");
+    expect(code).toHaveAttribute("tabindex", "0");
+    // A faded line number drops below the AA contrast ratio.
+    expect(code.querySelector("[data-line-number]")).toHaveClass("text-muted-foreground");
+  });
+
   it("supports a custom highlight override callback", () => {
     const highlight = vi.fn(
       (code: string): readonly CodeToken[] => [

@@ -165,7 +165,11 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
       </div>
 
       <pre
-        class="m-0 overflow-auto p-3.5 font-mono text-xs leading-relaxed"
+        // The code can overflow in both directions, so the keyboard must be able to scroll it.
+        tabindex={0}
+        role="group"
+        aria-label={headerTitle()}
+        class="m-0 overflow-auto p-3.5 font-mono text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         style={maxHeightCss() ? { "max-height": maxHeightCss() } : undefined}
       >
         <Show
@@ -189,7 +193,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
                   <span
                     data-line-number={index() + 1}
                     aria-hidden="true"
-                    class="table-cell select-none pr-4 text-right text-muted-foreground/70 tabular-nums"
+                    class="table-cell select-none pr-4 text-right text-muted-foreground tabular-nums"
                   >
                     {index() + 1}
                   </span>
