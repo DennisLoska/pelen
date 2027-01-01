@@ -96,10 +96,10 @@ export interface AiSettingsTrpcClientLike {
       /** Saves the ladder and resolves to the updated snapshot. */
       mutate(input: AiLadderWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
     };
-    /** Query procedure listing or refreshing one provider's models for an AI Capability. */
+    /** Mutation procedure listing or refreshing one provider's models for an AI Capability. */
     models: {
       /** Resolves to the models and discovery metadata. */
-      query(input: AiModelsQuery, opts?: TrpcCallOptions): Promise<AiProviderModels>;
+      mutate(input: AiModelsQuery, opts?: TrpcCallOptions): Promise<AiProviderModels>;
     };
     /** Mutation procedure enabling or disabling one model. */
     setModelEnabled: {

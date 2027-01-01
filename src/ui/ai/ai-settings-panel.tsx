@@ -130,14 +130,17 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const modelManagerCard = createMemo(() => cardConfig("modelManager"));
   const providersCard = createMemo(() => cardConfig("providers"));
 
-  /** Chat models that users can disable, and the providers that offer them. */
+  /** Models that users can disable, from chat providers and from providers with a Disabled Model. */
   const managed = createMemo(() => {
     const current = snapshot();
     const chat = current?.capabilities.chat;
     if (props.sections?.modelManager === false || !current?.models.editable || chat === undefined) {
       return undefined;
     }
-    const ids = new Set(chat.providers.map((provider) => provider.id));
+    const ids = new Set([
+      ...chat.providers.map((provider) => provider.id),
+      ...current.models.disabled.map((route) => route.provider),
+    ]);
     return {
       providers: current.providers.filter((provider) => ids.has(provider.id)),
       catalog: chat.catalog,

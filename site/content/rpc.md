@@ -124,7 +124,7 @@ Every adapter (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `
 | --- | --- | --- |
 | `aiSettings.get` (query) | none | `AiSettingsSnapshot` |
 | `aiSettings.saveLadder` (mutation) | `{ capability, expectedRevision, routes }`, with `routes: null` to reset | Updated `AiSettingsSnapshot` |
-| `aiSettings.models` (query) | `{ capability, provider, refresh? }` | `AiProviderModels` |
+| `aiSettings.models` (mutation, so the Origin Guard covers refreshes) | `{ capability, provider, refresh? }` | `AiProviderModels` |
 | `aiSettings.setModelEnabled` (mutation) | `{ provider, model, enabled }` | Updated `AiSettingsSnapshot` |
 
 - **Errors:** a stale revision or a model in use fails with `CONFLICT`, an unknown model or mixed Embedding Spaces with `BAD_REQUEST`, and a capability that the service does not expose with `NOT_FOUND`.

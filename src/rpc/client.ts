@@ -345,7 +345,7 @@ export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettin
   return {
     get: (signal) => aiSettings.get.query(undefined, options(signal)),
     saveLadder: (input, signal) => aiSettings.saveLadder.mutate(input, options(signal)),
-    models: (query, signal) => aiSettings.models.query(query, options(signal)),
+    models: (query, signal) => aiSettings.models.mutate(query, options(signal)),
     setModelEnabled: (input, signal) => aiSettings.setModelEnabled.mutate(input, options(signal)),
   };
 }

@@ -25,9 +25,9 @@ const DESCRIPTIONS: Readonly<Record<AiCapability, string>> = {
 const UNAVAILABLE: Readonly<Record<AiCapability, string>> = {
   chat: "Enable aiSettingsFeature() on your Pelen Server to choose a chat model.",
   embedding:
-    "Enable aiSettingsFeature({ capabilities: ['embedding'] }) on your Pelen Server to choose an embedding model.",
+    "Enable aiSettingsFeature({ capabilities: ['chat', 'transcription', 'embedding'] }) on your Pelen Server to choose an embedding model.",
   image:
-    "Enable aiSettingsFeature({ capabilities: ['image'] }) on your Pelen Server to choose an image model.",
+    "Enable aiSettingsFeature({ capabilities: ['chat', 'transcription', 'image'] }) on your Pelen Server to choose an image model.",
   transcription:
     "Enable chatFeature({ voice: true }) and aiSettingsFeature() on your Pelen Server to choose a transcription model.",
 };

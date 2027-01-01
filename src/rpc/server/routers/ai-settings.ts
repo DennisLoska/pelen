@@ -102,10 +102,11 @@ export function createAiSettingsTrpcRouter<Ctx extends object | undefined = unde
       .output(AiSettingsSnapshotSchema)
       .mutation(({ ctx, input, signal }) => run(() => service.saveLadder(resolveServiceContext<Ctx>(ctx), input, signal))),
 
+    // A mutation, because a refresh calls the provider and the Origin Guard lets every GET pass.
     models: t.procedure
       .input(AiModelsQuerySchema)
       .output(AiProviderModelsSchema)
-      .query(({ ctx, input, signal }) => run(() => service.models(resolveServiceContext<Ctx>(ctx), input, signal))),
+      .mutation(({ ctx, input, signal }) => run(() => service.models(resolveServiceContext<Ctx>(ctx), input, signal))),
 
     setModelEnabled: t.procedure
       .input(AiModelEnabledWriteSchema)

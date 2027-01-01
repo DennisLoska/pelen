@@ -261,6 +261,20 @@ describe("AiSettingsPanel", () => {
     expect(screen.queryByRole("heading", { name: "Models" })).not.toBeInTheDocument();
   });
 
+  it("lets users enable a model again after its provider left the chat ladder", async () => {
+    const off = { provider: "gemini", model: "gemini-stt" };
+    const client = fakeSettingsClient({
+      ...defaultsSnapshot,
+      providers: [...defaultsSnapshot.providers, { id: "gemini", label: "Gemini", state: "ready" }],
+      models: { ...defaultsSnapshot.models, disabled: [off] },
+    });
+    render(() => <AiSettingsPanel client={client} />);
+    const tabs = within(await screen.findByRole("tablist", { name: "Provider" }));
+    await userEvent.click(tabs.getByRole("tab", { name: /Gemini/ }));
+    await userEvent.click(await screen.findByRole("switch", { name: /gemini-stt/ }));
+    await waitFor(() => expect(client.setModelEnabled.mock.calls[0]?.[0]).toEqual({ ...off, enabled: true }));
+  });
+
   it("loads again when the endpoint changes and ignores the old answer", async () => {
     const server = manualFetch();
     const [endpoint, setEndpoint] = createSignal("/one");

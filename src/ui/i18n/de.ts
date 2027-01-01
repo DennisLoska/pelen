@@ -25,9 +25,9 @@ const DESCRIPTIONS: Readonly<Record<AiCapability, string>> = {
 const UNAVAILABLE: Readonly<Record<AiCapability, string>> = {
   chat: "Aktivieren Sie aiSettingsFeature() auf dem Pelen-Server, um ein Chat-Modell auszuwählen.",
   embedding:
-    "Aktivieren Sie aiSettingsFeature({ capabilities: ['embedding'] }) auf dem Pelen-Server, um ein Embedding-Modell auszuwählen.",
+    "Aktivieren Sie aiSettingsFeature({ capabilities: ['chat', 'transcription', 'embedding'] }) auf dem Pelen-Server, um ein Embedding-Modell auszuwählen.",
   image:
-    "Aktivieren Sie aiSettingsFeature({ capabilities: ['image'] }) auf dem Pelen-Server, um ein Bild-Modell auszuwählen.",
+    "Aktivieren Sie aiSettingsFeature({ capabilities: ['chat', 'transcription', 'image'] }) auf dem Pelen-Server, um ein Bild-Modell auszuwählen.",
   transcription:
     "Aktivieren Sie chatFeature({ voice: true }) und aiSettingsFeature() auf dem Pelen-Server, um ein Transkriptions-Modell auszuwählen.",
 };

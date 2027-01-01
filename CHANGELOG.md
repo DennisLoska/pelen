@@ -21,7 +21,7 @@ AI settings now have one mechanism: every AI Capability (chat, embedding, image,
 | `service.ladder.resolveRouting`, chat option `resolveRouting` | `resolveLadder: (ctx) => service.routes(ctx, "chat")` |
 | `service.capabilities.resolveRoutes(ctx, capability)` | `service.routes(ctx, capability)` |
 | `service.setOverride`, `service.resetOverride`, and the nested `ladder`, `models`, `voice`, `capabilities` services | `service.saveLadder`, `service.models`, `service.setModelEnabled` |
-| `createAiSettingsLadderHandlers`, `createAiSettingsModelsHandler`, `createAiSettingsVoiceHandler`, `createAiSettingsCapabilitiesHandler` | `createAiSettingsHandler({ service })` serves every route |
+| `createAiSettingsLadderHandlers`, `createAiSettingsModelsHandler`, `createAiSettingsVoiceHandler`, `createAiSettingsCapabilitiesHandler` | `createAiSettingsHandler({ service })` serves every route; pass `basePath` when it is not mounted at `/api/ai/settings`, because other paths get a 404 |
 | `buildAiSettingsSnapshot` | `service.get(ctx)` |
 
 **Routes (below `/api/ai/settings`)**

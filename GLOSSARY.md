@@ -654,7 +654,7 @@ _Considered_: Dictation manager, STT controller.
 
 ### Chat Settings Panel
 
-A dedicated SolidJS preferences panel (`<ChatSettingsPanel>` in `@pelen/kit/ui`) exposing toggles for the floating chat button (`showFloatingButton`), file attachment uploads (`allowAttachments`), and speech-to-text (`sttEnabled`), and conditionally embedding `<VoiceSettingsCard>` while speech-to-text is enabled. Connects automatically to the nearest `<ChatSettingsProvider>` or operates standalone via `createChatSettings`, and loads the server transcription settings through `<PelenApiProvider>` unless `settings` is passed.
+A dedicated SolidJS preferences panel (`<ChatSettingsPanel>` in `@pelen/kit/ui`) exposing toggles for the floating chat button (`showFloatingButton`), file attachment uploads (`allowAttachments`), and speech-to-text (`sttEnabled`), and conditionally embedding `<VoiceSettingsCard>` while speech-to-text is enabled. Connects automatically to the nearest `<ChatSettingsProvider>` or operates standalone via `createChatSettings`, and loads the server transcription settings through `<PelenApiProvider>` unless `voiceCardProps.settings` is passed.
 
 _Considered_: Chat preferences card, assistant settings panel.
 

@@ -12,7 +12,7 @@ import {
   trpcAiSettingsClient,
   type AiSettingsTrpcClientLike,
 } from "../../src/rpc/index.js";
-import { createAiSettingsTrpcRouter, createPelenRouter } from "../../src/rpc/server/index.js";
+import { createAiSettingsTrpcRouter, createPelenFetchHandler, createPelenRouter } from "../../src/rpc/server/index.js";
 import {
   alice, ALL_CAPABILITIES, bob, brokenStore, capabilityService, chatB, LADDERS, large, listen, live, liveRouter,
   principalStore, readOnlyStore, sketch, small, transport, type UserCtx,
@@ -252,9 +252,22 @@ describe("aiSettings errors", () => {
     for (const input of [{ ...write, capability: "video" }, { ...write, routes: [] }, { ...write, routes: [sketch, sketch] }, { ...write, extra: 1 }]) {
       await expect(client.aiSettings.saveLadder.mutate(input as AiLadderWrite)).rejects.toMatchObject(badRequest);
     }
-    await expect(client.aiSettings.models.query({ ...query, provider: " alpha" })).rejects.toMatchObject(badRequest);
+    await expect(client.aiSettings.models.mutate({ ...query, provider: " alpha" })).rejects.toMatchObject(badRequest);
     await expect(client.aiSettings.setModelEnabled.mutate({ ...toggle, enabled: "no" } as never)).rejects.toMatchObject(badRequest);
     for (const method of [service.saveLadder, service.models, service.setModelEnabled]) expect(method).not.toHaveBeenCalled();
+  });
+
+  it("never discover models for another site", async () => {
+    const service = spyService();
+    const router = createPelenRouter({ aiSettings: createAiSettingsTrpcRouter({ service }) });
+    const handler = createPelenFetchHandler({ router, createContext: () => alice, csrf: {} });
+    const headers = { origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "application/json" };
+    const input = JSON.stringify({ ...query, refresh: true });
+    const url = "http://app.local/api/trpc/aiSettings.models";
+    const get = await handler(new Request(`${url}?input=${encodeURIComponent(input)}`, { headers }));
+    const post = await handler(new Request(url, { method: "POST", headers, body: input }));
+    expect([get.status, post.status]).toEqual([405, 403]);
+    expect(service.models).not.toHaveBeenCalled();
   });
 
   it("do not write for a client that has already left", async () => {
@@ -269,7 +282,7 @@ it("trpcAiSettingsClient forwards inputs and signals", async () => {
   const procedures = {
     get: { query: vi.fn(async () => SNAPSHOT) },
     saveLadder: { mutate: vi.fn(async () => SNAPSHOT) },
-    models: { query: vi.fn(async () => INVENTORY) },
+    models: { mutate: vi.fn(async () => INVENTORY) },
     setModelEnabled: { mutate: vi.fn(async () => SNAPSHOT) },
   };
   const ai = trpcAiSettingsClient({ aiSettings: procedures } satisfies AiSettingsTrpcClientLike);
@@ -280,7 +293,7 @@ it("trpcAiSettingsClient forwards inputs and signals", async () => {
     await ai.saveLadder(write, options?.signal);
     expect(procedures.saveLadder.mutate).toHaveBeenLastCalledWith(write, options);
     await ai.models(query, options?.signal);
-    expect(procedures.models.query).toHaveBeenLastCalledWith(query, options);
+    expect(procedures.models.mutate).toHaveBeenLastCalledWith(query, options);
     await ai.setModelEnabled(toggle, options?.signal);
     expect(procedures.setModelEnabled.mutate).toHaveBeenLastCalledWith(toggle, options);
   }

@@ -841,6 +841,13 @@ describe("Chat components live localization", () => {
 });
 
 describe("AI Settings and Usage live localization", () => {
+  it.each(["en", "de"] as const)("keeps the default capabilities in the %s setup hints", (locale) => {
+    const { unavailableDescription } = getPelenUiMessages(locale).aiCapabilities;
+    for (const capability of ["embedding", "image"] as const) {
+      expect(unavailableDescription(capability)).toContain(`capabilities: ['chat', 'transcription', '${capability}']`);
+    }
+  });
+
   it("switches AiSettingsPanel live across en -> de -> en", async () => {
     const [locale, setLocale] = createSignal<PelenUiLocale>("en");
     render(() => (
