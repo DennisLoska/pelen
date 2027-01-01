@@ -137,6 +137,23 @@ describe("parseAssetMetadata", () => {
     expect(paths(parsing({ media }, "sticker"))).toEqual(["media.animated"]);
   });
 
+  it("asks for animated only where the schema knows an animation", () => {
+    const video = asset("video");
+    const foreign = { ...video, media: { ...video.media, animation: { loop: true } } };
+    expect(parseAssetMetadata(foreign)).toEqual(foreign);
+    expect(unknownAssetFields(foreign as AssetMetadata)).toEqual(["media.animation"]);
+  });
+
+  it.each(["audio", "text"] as const)("takes only well-formed BCP 47 tags as the language of %s", (kind) => {
+    const spoken = (language: string) => asset(kind, { media: { ...asset(kind).media, language } });
+    for (const tag of ["en", "en-GB", "gsw", "und", "zh-Hant-TW", "zh-cmn-Hans-CN", "es-419", "sl-rozaj-biske", "de-1996", "de-DE-u-co-phonebk", "en-x-pirate", "x-klingon", "FR-ca"]) {
+      expect(() => parseAssetMetadata(spoken(tag)), tag).not.toThrow();
+    }
+    for (const tag of ["fr_CA", "French", "French, maybe", "e", "en-", "-en", "en--GB", "en-GB-", "en-u", "en ", "x-", "en-GB-US"]) {
+      expect(paths(() => parseAssetMetadata(spoken(tag))), tag).toEqual(["media.language"]);
+    }
+  });
+
   it("can be published as JSON Schema", () => {
     expect(z.toJSONSchema(AssetMetadataSchema)).toMatchObject({ oneOf: expect.any(Array) });
   });
@@ -168,6 +185,29 @@ describe("writers", () => {
   });
 });
 
+describe("writers of provenance and relations", () => {
+  const model = { kind: "model", name: "example-vision-1" } as const;
+  const collected = {
+    type: "collected", source: "museum", sourceId: null, pageUrl: null, fileUrl: null, author: null, date: null,
+    period: "baroque", medium: "oil on panel", collection: null,
+  };
+
+  it("can be recorded, but need not be", () => {
+    const base = asset("image", { provenance: collected, relations: [{ relation: "duplicate-of", name: "b.png" }] });
+    expect(parseAssetMetadata(base)).toEqual(base);
+    const fields: AssetField[] = ["provenance.period", "provenance.medium", "relations"];
+    const attributed = { ...base, writers: [...base.writers, { ...model, fields }] };
+    expect(parseAssetMetadata(attributed)).toEqual(attributed);
+  });
+
+  it("must name a field that is there", () => {
+    const fields: AssetField[] = ["provenance.period", "relations"];
+    const base = asset();
+    const wrong = { ...base, writers: [...base.writers, { ...model, fields }] };
+    expect(paths(() => parseAssetMetadata(wrong))).toEqual(["writers.2.fields.0", "writers.2.fields.1"]);
+  });
+});
+
 describe("writeAssetFields", () => {
   const model = { kind: "model", name: "example-vision-2" } as const;
 
@@ -194,6 +234,18 @@ describe("writeAssetFields", () => {
     expect(twice.writers.map(({ name, fields }) => [name, fields])).toEqual([
       ["example-vision-1", ["content.summary", "content.subjects"]],
       ["example-vision-2", ["content.title", "content.style"]],
+    ]);
+  });
+
+  it("keeps writers apart that differ only in a key the schema does not know", () => {
+    const first = { kind: "person", name: "Ann", editor: { id: 1 } } as const;
+    const second = { ...first, editor: { id: 2 } };
+    const once = writeAssetFields(asset(), first, { content: { style: "engraving" } });
+    const twice = writeAssetFields(once, second, { content: { mood: ["calm"] } });
+    const again = writeAssetFields(twice, { ...second, at: undefined }, { content: { setting: "harbour" } });
+    expect(again.writers.slice(2)).toEqual([
+      { ...first, fields: ["content.style"] },
+      { ...second, fields: ["content.mood", "content.setting"] },
     ]);
   });
 

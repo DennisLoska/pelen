@@ -63,7 +63,9 @@ Values such as `pageUrl` come from outside. Check them before you render them as
 
 ## Record who wrote it
 
-Each field in `content` and each judgement in `quality` needs a writer, or validation fails. `writeAssetFields` sets both together:
+Each field in `content` and each judgement in `quality` needs a writer, or validation fails. Fields of `media` and `provenance`, `role`, `rights` and `relations` can name a writer too, for example when a model wrote the period of a painting.
+
+`writeAssetFields` sets values and writer together:
 
 ```ts
 import { writeAssetFields, type AssetMetadata } from "@pelen/kit/media";

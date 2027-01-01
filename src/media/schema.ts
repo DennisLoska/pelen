@@ -22,9 +22,16 @@ const json = z.record(z.string(), z.unknown());
 const field = z
   .string()
   .regex(
-    /^(?:(?:content|quality|media)\.[A-Za-z]\w*|role|rights)$/,
+    /^(?:(?:content|quality|media|provenance)\.[A-Za-z]\w*|role|rights|relations)$/,
     "is no field that has a writer",
   ) as unknown as z.ZodType<AssetField>;
+/** Well-formed tags of RFC 5646. No language has a subtag of more than three letters, so `French` is refused. */
+const language = z
+  .string()
+  .regex(
+    /^(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|\d{3}))?(?:-(?:[a-z\d]{5,8}|\d[a-z\d]{3}))*(?:-[a-wyz\d](?:-[a-z\d]{2,8})+)*(?:-x(?:-[a-z\d]{1,8})+)?|x(?:-[a-z\d]{1,8})+)$/i,
+    "must be a BCP 47 language tag",
+  );
 const box = z
   .tuple([share, share, share, share])
   .refine(([x0, y0, x1, y1]) => x1 > x0 && y1 > y0, "must satisfy x1 > x0 and y1 > y0");
@@ -254,8 +261,8 @@ function build(object: typeof z.looseObject) {
         codec: text.optional(),
       }),
     ),
-    kind("audio", object({ ...sound, durationS: seconds.nullable(), language: text.optional() })),
-    kind("text", object({ characters: count.nullable(), language: text.optional() })),
+    kind("audio", object({ ...sound, durationS: seconds.nullable(), language: language.optional() })),
+    kind("text", object({ characters: count.nullable(), language: language.optional() })),
   ]);
 }
 
@@ -298,9 +305,12 @@ function checkWhole(metadata: AssetMetadata, report: (path: (string | number)[],
       report(field.split("."), "has no entry in writers: name who wrote it, or the kind unknown");
     }
   }
-  const { media } = metadata;
-  if ("animation" in media && media.animation && media.animated !== true) {
-    report(["media", "animated"], "must be true when animation is given");
+  // In the other kinds `animation` is a key that the schema does not know, and those stay as they are.
+  if (metadata.kind === "image" || metadata.kind === "sticker" || metadata.kind === "backdrop") {
+    const { animation, animated } = metadata.media;
+    if (animation && animated !== true) {
+      report(["media", "animated"], "must be true when animation is given");
+    }
   }
 }
 

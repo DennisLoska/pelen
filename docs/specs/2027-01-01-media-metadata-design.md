@@ -82,12 +82,12 @@ A describing model sometimes writes a prompt that could recreate a collected pic
 
 ### D4. `writers` records who wrote each field
 
-An entry names a model, person, program or source and the fields it wrote. Every known field in `content` and every judgement in `quality` must appear in exactly one entry, and validation fails without it. A legacy value of unknown authorship gets `{ "kind": "unknown", "name": null }`. Fields of `media`, `role` and `rights` can be listed too, but need not be.
+An entry names a model, person, program or source and the fields it wrote. Every known field in `content` and every judgement in `quality` must appear in exactly one entry, and validation fails without it. A legacy value of unknown authorship gets `{ "kind": "unknown", "name": null }`. Fields of `media` and `provenance`, `role`, `rights` and `relations` can be listed too, but need not be: most of them are measured or copied. When a model wrote one, such as the period of a painting, it is listed.
 
 - *An object per value (`{ "value": …, "by": … }`):* doubles the size of the file and makes every read longer.
 - *One model for the whole file:* wrong as soon as a person corrects one title.
 
-`sawSha256` is the hash of the file that the writer looked at. When it differs from `file.sha256`, the description is stale. `writeAssetFields` sets values and authorship together.
+`sawSha256` is the hash of the file that the writer looked at. When it differs from `file.sha256`, the description is stale. `writeAssetFields` sets values and authorship together. It adds to an existing entry only when everything that entry says about its writer is equal, unknown keys included.
 
 ### D5. Zod, as an Optional Peer
 

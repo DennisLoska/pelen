@@ -170,7 +170,13 @@ export interface AssetFieldValues {
   quality?: Partial<AssetQuality>;
 }
 
-const WRITER_KEYS = ["kind", "name", "at", "sawSha256"] as const;
+/** Everything that an entry says about its writer, keys the schema does not know included. */
+const writerIdentity = (writer: AssetWriter): string =>
+  JSON.stringify(
+    Object.entries(writer)
+      .filter(([key, value]) => key !== "fields" && value !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
 
 /**
  * Sets field values together with who wrote them, which replaces the earlier writer of those fields.
@@ -214,7 +220,8 @@ export function writeAssetFields(
       fields: entry.fields.filter((field) => !replaced.has(field)),
     }))
     .filter(({ fields }) => fields.length > 0);
-  const same = writers.find((entry) => WRITER_KEYS.every((key) => entry[key] === writer[key]));
+  const identity = writerIdentity(writer);
+  const same = writers.find((entry) => writerIdentity(entry) === identity);
   if (same) same.fields.push(...written);
   else if (written.length > 0) writers.push({ ...writer, fields: written });
 

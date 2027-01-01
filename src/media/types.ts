@@ -197,8 +197,10 @@ export type AssetField =
   | `content.${keyof AssetContent}`
   | `quality.${keyof AssetQuality}`
   | `media.${string}`
+  | `provenance.${string}`
   | "role"
-  | "rights";
+  | "rights"
+  | "relations";
 
 /** Author of field values. */
 export interface AssetWriter {
