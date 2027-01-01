@@ -102,14 +102,17 @@ function Workspace() {
 
 ## One-column settings page
 
-AI settings, chat and voice, usage and host telemetry are blocks, so one narrow column holds all of them. Blocks draw no card: you decide the headings and the order. The server mounts one feature per group:
+AI settings, chat and voice, usage and host telemetry are blocks, so one narrow column holds all of them. Blocks draw no card: you decide the headings and the order. The server mounts one feature per group. Server speech-to-text needs a provider that transcribes, which Anthropic does not, so the router adds OpenAI:
 
 ```ts
-import { anthropic, pelen } from "@pelen/kit/ai";
+import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import { aiSettingsFeature, chatFeature, createPelenServer, systemFeature, usageFeature } from "@pelen/kit/server";
 import { createNativeSystemSampler } from "@pelen/kit/system/native";
 
-const router = pelen().use(anthropic({ defaultModel: "claude-sonnet-5-5" })).build();
+const router = pelen()
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .build();
 
 // Open to everyone who can reach it: add `authorize` before you deploy.
 export const api = createPelenServer({
@@ -135,7 +138,7 @@ function ServerSpeech() {
   return (
     <>
       <ActiveRoute capability="transcription" />
-      {/* Without speech-to-text on the server, the block above says so once. */}
+      {/* When the settings leave out `transcription`, the block above says so once. */}
       <Show when={settings.capability("transcription").available()}>
         <ModelPicker capability="transcription" />
         <FallbackLadderEditor capability="transcription" />

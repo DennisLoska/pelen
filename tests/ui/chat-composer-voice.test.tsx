@@ -391,6 +391,53 @@ describe("createVoiceRecorder", () => {
     }
   });
 
+  it("keeps the new recording when a cancelled microphone request is rejected late", async () => {
+    class FakeMediaRecorder {
+      state: RecordingState = "inactive";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start(): void {
+        this.state = "recording";
+      }
+      stop(): void {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["speech"]) });
+        this.onstop?.();
+      }
+    }
+    const prompts: Array<{ grant: (s: MediaStream) => void; deny: (e: unknown) => void }> = [];
+    const getUserMedia = vi.fn(
+      () => new Promise<MediaStream>((grant, deny) => prompts.push({ grant, deny })),
+    );
+    const media = installMediaGlobals({
+      getUserMedia,
+      mediaRecorder: FakeMediaRecorder,
+      audioContext: undefined,
+    });
+    try {
+      await runInRoot(async () => {
+        const onError = vi.fn();
+        const recorder = createVoiceRecorder({ onError });
+        const first = recorder.start();
+        recorder.cancel();
+
+        const second = recorder.start();
+        const stopTrack = vi.fn();
+        prompts[1]!.grant({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream);
+        await second;
+        expect(recorder.state()).toBe("recording");
+
+        prompts[0]!.deny(new Error("denied"));
+        await first;
+        expect(stopTrack).not.toHaveBeenCalled();
+        expect(onError).not.toHaveBeenCalled();
+        await expect(recorder.stop()).resolves.toBeInstanceOf(Blob);
+      });
+    } finally {
+      media.restore();
+    }
+  });
+
   it("uses MediaRecorder + AudioContext/AnalyserNode when available and disposes tracks and context on cancel/cleanup", async () => {
     const closeAudioContext = vi.fn().mockResolvedValue(undefined);
     const recorderStop = vi.fn();

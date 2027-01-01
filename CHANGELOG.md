@@ -8,7 +8,7 @@ Upgrading from 0.15. Removed names have no aliases, so TypeScript reports every 
 
 ### Before you upgrade
 
-- **Saved model choices:** AI settings no longer read saved model or voice overrides. Each user chooses the model again, as the first step of a fallback ladder. To keep the choices, save each override once as the first step of that user's ladder, followed by your deployment steps.
+- **Saved model choices:** AI settings no longer read saved model or voice overrides. Each user chooses the model again, as the first step of a fallback ladder. To keep the choices, save each override once as the first step of that user's ladder, followed by your other deployment steps. Do not repeat a model: a ladder with the same step twice is refused.
 - **Saved chat settings:** they are stored under the new key `pelen-chat-preferences`. Users start from your `defaults` again; nothing reads `pelen-chat-settings`.
 - **Settings screens:** the ready-made panels are gone. Build each screen from blocks, as in the [recipes](https://pelen.dev/recipes).
 - **Node before 22.18:** importing `.ts` scorer files needs `--experimental-strip-types`.
@@ -22,7 +22,7 @@ AI settings now have one mechanism: every AI Capability (chat, embedding, image,
 | Removed | Replacement |
 | --- | --- |
 | `aiSettingsFeature({ ladder, models, voice })` | `aiSettingsFeature()`; all three are on by default |
-| `capabilities: { embedding: true \| { store } }` | `capabilities: ["chat", "embedding"]` with one shared `store` (default `["chat", "transcription"]`) |
+| `capabilities: { embedding: true \| { store } }` | `capabilities: ["chat", "transcription", "embedding"]` with one shared `store`. The list replaces the default `["chat", "transcription"]`, so keep `transcription` for voice |
 | `getOverride`, `setOverride`, `getVoiceOverride`, `setVoiceOverride` | `store: AiSettingsStore` |
 | `AiLadderStore`, `AiDisabledModelStore`, `ladderStore`, `disabledModelStore`, `capabilityLadders` | `AiSettingsStore` |
 | `memoryLadderStore()`, `memoryDisabledModelStore()` | `memoryAiSettingsStore()` |
@@ -58,6 +58,7 @@ AI settings now have one mechanism: every AI Capability (chat, embedding, image,
 | `AiCapabilityLadderWrite` | `AiLadderWrite`, which now names its `capability` |
 | `AiCatalogModel`, `AiVoiceCatalogModel`, `AiCapabilityModelOption` | `AiCapabilityModel`, `AiProviderModelOption` |
 | `AiCapabilityModels` | `AiProviderModels` |
+| `AiModelInUse.usedBy` | `AiModelInUse.capability` |
 | `AiLadderCapability` | `AiCapability` |
 | `AiVoiceProviderStatus` | `AiCapabilityProviderStatus` |
 | `AiVoiceSettingsSnapshot` | `AiCapabilityState` |
@@ -106,11 +107,11 @@ AI settings now have one mechanism: every AI Capability (chat, embedding, image,
 | `VoiceSettingsCard`, `VoiceSettingsCardProps` | `VoiceModeSelect`, `BrowserSpeechSettings`, `LocalVoiceModels`, `VadSettings` |
 | Card props `defaultMode`, `storageKey`, `persistMode`, `language`, `processLocally`, `browserEnv` | The same `createVoiceController()` options |
 | Card props `mode`, `onModeChange`, `localModelId`, `onLocalModelChange`, `onLanguageChange`, `onProcessLocallyChange` | `requestedMode()`, `setMode()`, `localModelId()`, `setLocalModelId()`, `language()`, `processLocally()` on the controller |
-| Card props `localModels`, `modelStore`, `downloadModel`, `detectLocalRuntime` | `createVoiceController({ localModels: { models, store, download }, localEngine: createLocalWebGpuEngine({ detectRuntime }) })` |
+| Card props `localModels`, `modelStore`, `downloadModel`, `detectLocalRuntime` | `createVoiceController({ localModels: { models, store, download } })`. For `detectLocalRuntime` add `localEngine: createLocalWebGpuEngine({ store, detectRuntime })`; an engine of your own must get the same `store` |
 | Card prop `languages` | `BrowserSpeechSettings` prop `languages` |
 | Card props `showVadSettings`, `vadEnabled`, `onVadEnabledChange`, `showFloatingVadButton`, `onShowFloatingVadButtonChange` and the other VAD props | `<VadSettings fields={...}>` and the chat settings controller |
 | Card and panel server props (`voiceSettings`, `allProviders`, `voiceClient`, `voiceEndpoint`, `capabilitiesClient`, override callbacks) | `ActiveRoute`, `ModelPicker` and `FallbackLadderEditor` with `capability="transcription"` |
-| Message keys of `voice` for server models and providers, and `chatSettings.description` | The `aiSettings` and `aiCapabilities` messages |
+| Message keys `voice.title`, `voice.description` and the `voice` keys for server models and providers, and `chatSettings.description` | The `aiSettings` and `aiCapabilities` messages |
 
 **Usage, system telemetry, media and charts.**
 

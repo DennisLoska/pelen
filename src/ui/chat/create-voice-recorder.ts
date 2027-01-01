@@ -342,8 +342,10 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
         rafId = requestAnimationFrame(sampleFrame);
       }
     } catch (error) {
+      // After cancel() the media resources belong to a newer start().
+      if (token !== sessionToken) return;
       cleanupMediaResources();
-      if (!disposed && token === sessionToken) {
+      if (!disposed) {
         setState("idle");
         setElapsedMs(0);
         setLevels([]);
