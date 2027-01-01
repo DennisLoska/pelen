@@ -105,7 +105,7 @@ describe("UI public API", () => {
     expectTypeOf<ModelPickerProps>().toExtend<CapabilityBlockProps>();
     expectTypeOf<FallbackLadderEditorProps>().toExtend<CapabilityBlockProps>();
     expectTypeOf<CapabilityBlockProps["capability"]>().toEqualTypeOf<AiCapability>();
-    expectTypeOf<CapabilityLabelProps>().toHaveProperty("variant");
+    expectTypeOf<CapabilityLabelProps>().toHaveProperty("as");
     expectTypeOf<AiSettingsProviderProps>().toHaveProperty("apiBase");
     expectTypeOf<NonNullable<ProviderStatusListProps["fields"]>>().toEqualTypeOf<readonly ProviderStatusField[]>();
     expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("aiCapabilities");
