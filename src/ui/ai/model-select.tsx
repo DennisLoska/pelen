@@ -280,6 +280,12 @@ export function ModelSelect(props: ModelSelectProps): JSX.Element {
   const noteId = createUniqueId();
   let trigger: HTMLElement | null = null;
 
+  // The list stays visible while it fades out: it keeps its rows although the choice changes them.
+  const choices = createMemo<Pick<ModelSelectProps, "value" | "exclude">>(
+    (shown) => (open() ? { value: props.value, exclude: props.exclude } : shown),
+    { value: null },
+  );
+
   const toggle = (next: boolean): void => {
     setOpen(next);
     if (!next) return;
@@ -336,8 +342,8 @@ export function ModelSelect(props: ModelSelectProps): JSX.Element {
           settings={props.current}
           providerName={props.settings.providerName}
           label={props.label}
-          value={props.value}
-          exclude={props.exclude}
+          value={choices().value}
+          exclude={choices().exclude}
           searchable={props.searchable !== false}
           onSelect={(route) => {
             setOpen(false);

@@ -151,6 +151,34 @@ describe("FallbackLadderEditor", () => {
     },
   );
 
+  it("keeps the list as it was while it closes after the last model was added", async () => {
+    // jsdom runs no CSS animations: without these names the list would be gone at once.
+    const computed = window.getComputedStyle.bind(window);
+    const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      const name = element.hasAttribute("data-closed") ? "fade-out" : element.hasAttribute("data-expanded") ? "fade-in" : "none";
+      return new Proxy(style, {
+        get: (target, key) => {
+          if (key === "animationName") return name;
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
+    try {
+      const { user } = await setup();
+      await user.click(button("Remove DeepSeek V4"));
+      await user.click(button("Add step to the text ladder"));
+      await user.type(screen.getByRole("combobox"), "deepseek");
+      const option = screen.getByRole("option", { name: /DeepSeek V4/ });
+      await user.click(option);
+      expect(order()).toEqual(["claude-x", "gpt-x", "deepseek-v4"]);
+      expect(screen.getByRole("dialog")).toContainElement(option);
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
   it("offers to repair a saved ladder that is no longer valid", async () => {
     const snapshot = withCapability(defaultsSnapshot, "chat", {
       ladder: { revision: "r1", deployment: [CLAUDE], saved: [{ provider: "gone", model: "old" }, CLAUDE], invalid: true },

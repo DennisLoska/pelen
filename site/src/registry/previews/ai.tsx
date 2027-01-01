@@ -34,7 +34,7 @@ function AiSettingsRecipe(props: { capabilities: readonly AiCapability[] }) {
   return (
     <AiSettingsProvider settings={createDemoSettings(props.capabilities)}>
       <div class="grid w-full gap-8">
-        <div class="grid gap-4 md:grid-cols-2">
+        <div class="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
           <For each={props.capabilities}>{(capability) => (
             <Card>
               <CardHeader>
@@ -47,7 +47,7 @@ function AiSettingsRecipe(props: { capabilities: readonly AiCapability[] }) {
             </Card>
           )}</For>
         </div>
-        <div class="grid gap-8 md:grid-cols-2">
+        <div class="grid gap-8 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
           <For each={props.capabilities}>{(capability) => <FallbackLadderEditor capability={capability} />}</For>
         </div>
       </div>
@@ -268,7 +268,7 @@ export const aiPreviews: Record<string, Component> = {
   "voice-settings-card": VoiceSettingsCardPreview,
   "cost-badge": CostBadgePreview,
   "fallback-ladder-editor": withSettings(["chat", "embedding"], () => (
-    <div class="grid gap-8 md:grid-cols-2">
+    <div class="grid gap-8 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
       <FallbackLadderEditor capability="chat" />
       <FallbackLadderEditor capability="embedding" />
     </div>
