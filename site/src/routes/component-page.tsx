@@ -7,7 +7,7 @@ import { CopyMarkdownButton } from "../docs/copy-markdown-button";
 import { PropsTable } from "../docs/props-table";
 import { ThemeStrip } from "../docs/theme-strip";
 import { CATEGORIES, findComponent, propsFor } from "../registry/content";
-import { previews } from "../registry/previews";
+import { previews } from "../registry/previews/index";
 import { NotFound } from "./not-found";
 
 export function ComponentPage() {

@@ -7,7 +7,7 @@ import { userEvent } from "@testing-library/user-event";
 import type { Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extractRouterExample } from "../../site/src/lib/router-example.js";
-import { DemoChatPanel } from "../../site/src/registry/previews.js";
+import { DemoChatPanel } from "../../site/src/registry/previews/index.js";
 
 // Vite loads the site routes. Their TypeScript imports use the site's Bundler config.
 const [App] = Object.values(import.meta.glob<Component>("../../site/src/app.tsx", { eager: true, import: "App" }));

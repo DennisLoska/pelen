@@ -1,6 +1,6 @@
 import markdown from "../../content/chat.md?raw";
 import { DocPage } from "../docs/doc-page";
-import { DemoChatPanel } from "../registry/previews";
+import { DemoChatPanel } from "../registry/previews/index";
 
 export function Chat() {
   return (

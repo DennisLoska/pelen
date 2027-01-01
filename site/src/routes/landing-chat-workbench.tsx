@@ -3,7 +3,7 @@ import { ChatSessionList, clampChatWidth, CodeBlock, IconGrip } from "@pelen/kit
 import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import chatExample from "../examples/assistant.tsx?raw";
 import { assetUrl } from "../lib/site";
-import { DemoChatPanel } from "../registry/previews";
+import { DemoChatPanel } from "../registry/previews/index";
 
 interface SeededSession {
   readonly summary: ChatSessionSummary;

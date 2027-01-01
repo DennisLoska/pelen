@@ -1,11 +1,11 @@
 ---
 name: pelen-ui
-description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in icons, rich chat/media/voice panels, CodeBlock, DataTable, SequenceCard, hardware telemetry cards, or AI settings screens with @pelen/kit/ui.
+description: Use when building SolidJS interfaces, AppShell layouts, 70 built-in icons, rich chat/media/voice panels, CodeBlock, DataTable, SequenceCard, hardware telemetry cards, or AI settings screens with @pelen/kit/ui.
 ---
 
 # @pelen/kit/ui
 
-`@pelen/kit/ui`: SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (65+ components, 68 icons).
+`@pelen/kit/ui`: SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (65+ components, 70 icons).
 
 ## When to use
 
@@ -27,13 +27,13 @@ Import Tailwind v4 bridges in your app CSS:
 
 ## Core API
 
-### Core UI Primitives & 68 Icons
+### Core UI Primitives & 70 Icons
 
 - Actions & status: `Button`, `IconButton` (requires `label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner` (`label=""` hides `sr-only`), `Divider`, `Kbd`, `ProgressBar` (`valuePosition="header" | "center"`, `valueFormat="percent" | "fraction"`, `size="sm" | "md" | "lg"`), `Toast` (`Toaster` + `toast`).
 - Forms: `Input`, `Textarea`, `Label`, `Field`, `Select` (`open`, `size`, `variant="pill"`, `formatUnknownValue`), `Combobox`, `LanguagePicker` (`DEFAULT_LANGUAGES`), `Switch`, `Checkbox` (`hideLabel`, `labelClass`, or `aria-label`), `RadioGroup` (`RadioGroupItem`, `RadioInput`), `Slider` (`RangeInput`), `ColorInput`, `FileInput`, `FileDropzone`.
 - Touch targets: `Input`, `Button`, `IconButton`, `Select`, `Checkbox`, `Switch`, `TabsTrigger` are >=44px below `md`; use `touchTarget="compact"` in dense rows (`IconButton size="xs"` defaults compact).
 - Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Collapsible` (`CollapsibleTrigger`, `CollapsibleContent`), `ScrollArea` (`ScrollBar`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog` (`DialogClose`), `Sheet` (`SheetClose`), `Popover`, `DropdownMenu`, `Tooltip`.
-- Icons (68 geometric SolidJS icons): `IconCpu`, `IconSparkles`, `IconMic`, etc., `ICON_CATALOG`, `createIcon`.
+- Icons (70 geometric SolidJS icons): `IconCpu`, `IconSparkles`, `IconMic`, etc., `ICON_CATALOG`, `createIcon`.
 
 ### Shell, Rich Chat, Media, Data, Telemetry, Usage & Eval Lab
 

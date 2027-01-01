@@ -271,7 +271,7 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
         </Badge>
       }
     >
-      <Badge variant="outline" class="border-warning/50 text-warning">
+      <Badge variant="outline" class="border-warning/50 bg-transparent text-warning">
         {ui.messages().aiCapabilities.notLoaded}
       </Badge>
     </Show>
@@ -386,13 +386,13 @@ export function CapabilityBody(props: CapabilityBodyProps): JSX.Element {
                             </Show>
                             <Show when={info() !== undefined && !isConfigured(providerId)}>
                               {" "}
-                              <Badge variant="outline" class="border-warning/50 text-warning">
+                              <Badge variant="outline" class="border-warning/50 bg-transparent text-warning">
                                 {props.labels.notConfigured}
                               </Badge>
                             </Show>
                             <Show when={entry().loaded === false}>
                               {" "}
-                              <Badge variant="outline" class="border-warning/50 text-warning">
+                              <Badge variant="outline" class="border-warning/50 bg-transparent text-warning">
                                 {ui.messages().aiCapabilities.notLoaded}
                               </Badge>
                             </Show>

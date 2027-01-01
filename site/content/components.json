@@ -5,7 +5,7 @@
     "export": "Button",
     "category": "primitives",
     "description": "Themed native button with six variants, four sizes, responsive touch targets, and a built-in loading state that shows a spinner and sets aria-busy.",
-    "usage": "import { Button } from \"@pelen/kit/ui\";\n\nexport function Actions() {\n  return (\n    <div class=\"flex flex-wrap gap-2\">\n      <Button>Save changes</Button>\n      <Button variant=\"outline\">Cancel</Button>\n      <Button variant=\"destructive\" size=\"sm\">Delete</Button>\n      <Button loading>Saving…</Button>\n    </div>\n  );\n}",
+    "usage": "import { Button } from \"@pelen/kit/ui\";\n\nexport function Actions() {\n  return (\n    <div class=\"flex flex-wrap gap-2\">\n      <Button>Save changes</Button>\n      <Button variant=\"outline\">Cancel</Button>\n      <Button variant=\"destructive\">Delete</Button>\n      <Button loading>Saving…</Button>\n    </div>\n  );\n}",
     "propsInterface": "ButtonProps"
   },
   {
@@ -230,7 +230,7 @@
     "export": "Sheet",
     "category": "primitives",
     "description": "Drawer anchored to the left, right, or bottom edge of the viewport with opener focus restore, composed from SheetTrigger, SheetContent, SheetTitle, and SheetClose.",
-    "usage": "import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from \"@pelen/kit/ui\";\n\nexport function FiltersDrawer() {\n  return (\n    <Sheet>\n      <SheetTrigger>Open filters</SheetTrigger>\n      <SheetContent side=\"right\">\n        <SheetTitle>Filters</SheetTitle>\n        <SheetClose>Done</SheetClose>\n      </SheetContent>\n    </Sheet>\n  );\n}",
+    "usage": "import { Checkbox, Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from \"@pelen/kit/ui\";\n\nexport function FiltersDrawer() {\n  return (\n    <Sheet>\n      <SheetTrigger>Open filters</SheetTrigger>\n      <SheetContent side=\"right\">\n        <SheetTitle>Filters</SheetTitle>\n        <Checkbox label=\"Vision\" defaultChecked />\n        <Checkbox label=\"Tool calls\" defaultChecked />\n        <Checkbox label=\"JSON output\" />\n        <SheetClose>Done</SheetClose>\n      </SheetContent>\n    </Sheet>\n  );\n}",
     "propsInterface": "SheetProps"
   },
   {

@@ -388,14 +388,14 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
                 <Badge
                   variant="outline"
                   title={scorer.scorerName}
-                  class="max-w-full overflow-hidden border-destructive/50 text-[11px] text-destructive"
+                  class="max-w-full overflow-hidden border-destructive/50 bg-transparent text-[11px] text-destructive"
                 >
                   <span class="truncate">{scorer.scorerName}</span>
                 </Badge>
               )}
             </For>
             <Show when={failedScorers().length > 3}>
-              <Badge variant="outline" class="border-destructive/50 text-[11px] text-destructive">
+              <Badge variant="outline" class="border-destructive/50 bg-transparent text-[11px] text-destructive">
                 {`+${failedScorers().length - 3}`}
               </Badge>
             </Show>

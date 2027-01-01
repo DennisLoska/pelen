@@ -85,7 +85,7 @@ export function CostBadge(props: CostBadgeProps): JSX.Element {
         variant="outline"
         title={accessibleLabel()}
         aria-label={accessibleLabel()}
-        class={cn("font-mono tabular-nums text-muted-foreground", props.class)}
+        class={cn("bg-transparent font-mono tabular-nums text-muted-foreground", props.class)}
       >
         {visibleLabel()}
       </Badge>

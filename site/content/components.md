@@ -40,7 +40,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
 | **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints`, `PelenUiProvider`, `usePelenUi`, `getPelenUiMessages`, `PELEN_UI_MESSAGES_EN`, `PELEN_UI_MESSAGES_DE` |
 
-Shared utilities exported alongside components: `cn()` (`clsx` + `tailwind-merge`), `createTheme()`, `buttonVariants`, `badgeVariants`, and 68 geometric icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, and more).
+Shared utilities exported alongside components: `cn()` (`clsx` + `tailwind-merge`), `createTheme()`, `buttonVariants`, `badgeVariants`, and 70 geometric icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, and more).
 
 ## Composition
 

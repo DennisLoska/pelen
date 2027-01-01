@@ -37,7 +37,7 @@ import { StarterShowcase } from "../docs/starter-showcase";
 import { extractRouterExample } from "../lib/router-example";
 import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/site";
 import { SiteBrand } from "../lib/site-brand";
-import { DemoAiSettings } from "../registry/previews";
+import { DemoAiSettings } from "../registry/previews/index";
 import { LandingChatWorkbench } from "./landing-chat-workbench";
 import {
   HeroConstellationPelen,
@@ -95,7 +95,7 @@ const pillars = [
 const modules = [
   { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route across OpenAI, Anthropic, Gemini, and OpenCode Go with cooldowns, agents, and tools." },
   { title: "Streaming chat", entry: "chat", path: "/chat", icon: IconMessage, description: "Stream replies over SSE with a Fetch handler, attachments, custom cards, and pure reducer." },
-  { title: "UI components", entry: "ui", path: "/components", icon: IconCode, description: "80+ accessible SolidJS components, chat panels, AI settings, and 68 geometric icons." },
+  { title: "UI components", entry: "ui", path: "/components", icon: IconCode, description: "80+ accessible SolidJS components, chat panels, AI settings, and 70 geometric icons." },
   { title: "Themes", entry: "themes", path: "/themes", icon: IconSun, description: "20 built-in dark and light themes with syntax tokens and Tailwind v4 integration." },
   { title: "App server", entry: "server", path: "/server", icon: IconServer, description: "Serve chat, settings, telemetry, evaluations, and custom routes behind one Fetch handler." },
   { title: "Evaluation Lab", entry: "eval", path: "/eval", icon: IconShield, description: "Score multimodal datasets, fail fast on deterministic checks, and diff against baselines." },
@@ -358,7 +358,7 @@ function LandingPreview() {
       <div class="landing-preview-frame" data-reveal>
         <Tabs defaultValue="chat" class="landing-preview gap-0">
           <div class="landing-preview-bar">
-            <TabsList class="landing-demo-tabs h-auto gap-1 overflow-visible rounded-none bg-transparent p-0">
+            <TabsList class="landing-demo-tabs h-auto self-center gap-1 overflow-visible rounded-none bg-transparent p-0">
               <TabsTrigger value="chat"><IconMessage size={15} /> Streaming chat</TabsTrigger>
               <TabsTrigger value="settings"><IconSliders size={15} /> AI settings</TabsTrigger>
               <TabsTrigger value="router"><IconGitBranch size={15} /> AI router</TabsTrigger>

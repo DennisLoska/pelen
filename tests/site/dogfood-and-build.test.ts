@@ -89,14 +89,17 @@ function importsOf(filePath: string): Array<{ specifier: string; named: string[]
   return results;
 }
 
-function extractPreviewKeys(filePath: string): Set<string> {
-  const source = parseSource(filePath);
+const previewsDir = resolve(siteSrcDir, "registry/previews");
+
+/** Keys of the `<category>Previews` map declared in `registry/previews/<category>.tsx`. */
+function extractPreviewKeys(category: string): Set<string> {
+  const source = parseSource(resolve(previewsDir, `${category}.tsx`));
   const keys = new Set<string>();
   const visit = (node: ts.Node) => {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      node.name.text === "previews" &&
+      node.name.text === `${category}Previews` &&
       node.initializer &&
       ts.isObjectLiteralExpression(node.initializer)
     ) {
@@ -162,20 +165,19 @@ function containsJsxTag(node: ts.Node, source: ts.SourceFile, tagName: string): 
 const loadDocProseRenderMarkdown = () => loadDocProseModule().renderMarkdown;
 
 describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () => {
-  it("lists all 14 new first-class UI components in site/content/components.json with interactive previews in site/src/registry/previews.tsx", () => {
+  it("lists all 14 new first-class UI components in site/content/components.json with interactive previews in site/src/registry/previews/", () => {
     const components = JSON.parse(
       readFileSync(resolve(siteContentDir, "components.json"), "utf8"),
     ) as ComponentDocEntry[];
     const byName = new Map(components.map((entry) => [entry.name, entry]));
-    const previewKeys = extractPreviewKeys(resolve(siteSrcDir, "registry/previews.tsx"));
 
     for (const { name, defaultSlug } of NEW_COMPONENTS) {
       const entry = byName.get(name);
       expect(entry, `missing ${name} in site/content/components.json`).toBeDefined();
       const slug = entry?.slug ?? defaultSlug;
       expect(
-        previewKeys.has(slug),
-        `missing interactive preview entry "${slug}" for ${name} in site/src/registry/previews.tsx`,
+        entry !== undefined && extractPreviewKeys(entry.category).has(slug),
+        `missing interactive preview entry "${slug}" for ${name} in site/src/registry/previews/`,
       ).toBe(true);
     }
   });
@@ -347,14 +349,15 @@ describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () =>
     expect(readFileSync(resolve(siteDir, "vite.config.ts"), "utf8")).toMatch(/docs\\\/api\\\//);
   });
 
-  it("registers a live preview in site/src/registry/previews.tsx for every component in components.json", () => {
+  it("registers every component's live preview in the previews module of its category", () => {
     const componentsJson = JSON.parse(
       readFileSync(resolve(siteDir, "content/components.json"), "utf8"),
-    ) as Array<{ slug: string }>;
-    const previewsSource = readFileSync(resolve(siteSrcDir, "registry/previews.tsx"), "utf8");
-    const missing = componentsJson
-      .map((entry) => entry.slug)
-      .filter((slug) => !previewsSource.includes(`"${slug}":`) && !new RegExp(`\\b${slug}:`).test(previewsSource));
-    expect(missing, "every component page must have a registered preview").toEqual([]);
+    ) as Array<{ slug: string; category: string }>;
+    const index = readFileSync(resolve(previewsDir, "index.tsx"), "utf8");
+    for (const category of new Set(componentsJson.map((entry) => entry.category))) {
+      const slugs = componentsJson.filter((entry) => entry.category === category).map((entry) => entry.slug);
+      expect([...extractPreviewKeys(category)].sort(), `previews/${category}.tsx`).toEqual(slugs.sort());
+      expect(index, `previews/index.tsx must spread ${category}Previews`).toContain(`...${category}Previews,`);
+    }
   });
 });

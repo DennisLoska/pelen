@@ -63,3 +63,13 @@ export const IconPin = createIcon("IconPin", () => (
     <path d="M7 4h10l-1.5 5.5L18 13v2.5H6V13l2.5-3.5L7 4Z" />
   </>
 ));
+
+/** Geometric brain icon for language models and reasoning. */
+export const IconBrain = createIcon("IconBrain", () => (
+  <>
+    <path d="M12 5.5a3 3 0 0 0-5.5-1A3.25 3.25 0 0 0 4.75 9.5a3.5 3.5 0 0 0 .5 6 3.5 3.5 0 0 0 4 4.5A2.75 2.75 0 0 0 12 18Z" />
+    <path d="M12 5.5a3 3 0 0 1 5.5-1 3.25 3.25 0 0 1 1.75 5 3.5 3.5 0 0 1-.5 6 3.5 3.5 0 0 1-4 4.5A2.75 2.75 0 0 1 12 18" />
+    <path d="M12 10a3 3 0 0 1-3 2.5" />
+    <path d="M12 13.5a3 3 0 0 0 3 2.5" />
+  </>
+));

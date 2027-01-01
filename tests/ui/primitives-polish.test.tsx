@@ -1,12 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal, onMount, Show } from "solid-js";
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UiMessage } from "../../src/chat/index.js";
 import { initTheme } from "../../src/themes/index.js";
 import {
   AppShell,
+  Badge,
   Button,
   ChatLauncher,
   ChatSidebar,
@@ -257,6 +260,36 @@ describe("Dialog & Sheet polish", () => {
   });
 });
 
+describe("Sheet spacing", () => {
+  async function openSheet(contentClass?: string) {
+    const user = userEvent.setup();
+    render(() => (
+      <Sheet>
+        <SheetTrigger>Open sheet</SheetTrigger>
+        <SheetContent class={contentClass}>
+          <SheetTitle>Panel</SheetTitle>
+          Sheet body
+        </SheetContent>
+      </Sheet>
+    ));
+    await user.click(screen.getByRole("button", { name: "Open sheet" }));
+    return screen.findByRole("dialog", { name: "Panel" });
+  }
+
+  it("spaces its children and keeps the title clear of the close button", async () => {
+    const dialog = await openSheet();
+    expect(dialog).toHaveClass("gap-4");
+    expect(screen.getByText("Panel").parentElement).toHaveClass("gap-[inherit]");
+    expect(screen.getByText("Panel")).toHaveClass("pr-8");
+  });
+
+  it("lets the caller override the gap", async () => {
+    const dialog = await openSheet("gap-0");
+    expect(dialog).toHaveClass("gap-0");
+    expect(dialog).not.toHaveClass("gap-4");
+  });
+});
+
 describe("Toast & ChatLauncher inset coordination", () => {
   it("sets --pelen-launcher-inset on documentElement while ChatLauncher is visible and removes it on hide or unmount", () => {
     const [open, setOpen] = createSignal(false);
@@ -363,6 +396,43 @@ describe("Button, IconButton & Tabs polish", () => {
     const tablist = screen.getByRole("tablist");
     expect(tablist).toHaveClass("overflow-x-auto", "justify-start");
     expect(tablist).not.toHaveClass("justify-center");
+  });
+
+  it("sizes TabsList to its triggers unless the caller widens it", () => {
+    render(() => (
+      <Tabs defaultValue="one">
+        <TabsList aria-label="Hugging">
+          <TabsTrigger value="one">One</TabsTrigger>
+        </TabsList>
+        <TabsList aria-label="Widened" class="w-full">
+          <TabsTrigger value="two">Two</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    ));
+
+    expect(screen.getByRole("tablist", { name: "Hugging" })).toHaveClass("w-fit", "self-start");
+    const widened = screen.getByRole("tablist", { name: "Widened" });
+    expect(widened).toHaveClass("w-full");
+    expect(widened).not.toHaveClass("w-fit");
+  });
+
+  it("fills the outline Badge so it reads as large as the other variants", () => {
+    render(() => <Badge variant="outline">Draft</Badge>);
+    expect(screen.getByText("Draft")).toHaveClass("bg-foreground/8", "border-border");
+  });
+
+  it("keeps coloured outline Badges unfilled so their small text stays readable", () => {
+    const root = resolve("src/ui");
+    const coloured = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".tsx"))
+      .flatMap((file) => readFileSync(resolve(root, file), "utf8").match(/<Badge\b[^<]*?>/g) ?? [])
+      .filter((tag) => tag.includes('variant="outline"') && /\btext-(warning|destructive)\b/.test(tag));
+
+    expect(coloured).toHaveLength(6);
+    for (const tag of coloured) expect(tag).toContain("bg-transparent");
+
+    render(() => <Badge variant="outline" class="bg-transparent text-warning">Not loaded</Badge>);
+    expect(screen.getByText("Not loaded")).not.toHaveClass("bg-foreground/8");
   });
 
   it("applies compact mobile sizing classes on TabsTrigger", () => {

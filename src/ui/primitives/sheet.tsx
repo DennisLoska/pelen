@@ -23,7 +23,7 @@ import { IconButton } from "./icon-button.js";
 const SheetModalContext = createContext<Accessor<boolean>>(() => true);
 
 const sheetContentVariants = cva(
-  "fixed z-50 flex flex-col bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none",
+  "fixed z-50 flex flex-col gap-4 bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none",
   {
     variants: {
       side: {
@@ -203,7 +203,7 @@ export function SheetContent(props: SheetContentProps): JSX.Element {
         {...behavior}
       >
         <DialogPortalContainerContext.Provider value={portalContainer}>
-          <div class="flex flex-1 flex-col overflow-y-auto">{local.children}</div>
+          <div class="flex flex-1 flex-col gap-[inherit] overflow-y-auto">{local.children}</div>
         </DialogPortalContainerContext.Provider>
         <Show when={!(local.hideCloseButton ?? local.dismissible === false)}>
           <KobalteDialog.CloseButton
@@ -257,7 +257,7 @@ export function SheetTitle(props: SheetTitleProps): JSX.Element {
   return (
     <KobalteDialog.Title<ValidComponent>
       as={local.as ?? "h2"}
-      class={cn("text-base font-semibold leading-none tracking-tight", local.class)}
+      class={cn("pr-8 text-base font-semibold leading-none tracking-tight", local.class)}
       {...rest}
     />
   );
