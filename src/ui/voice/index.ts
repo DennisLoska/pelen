@@ -82,6 +82,10 @@ export {
   type OnnxWorkerScopeLike,
   type OnnxWorkerTensorPayload,
 } from "./onnx-worker.js";
+export type {
+  LocalVoiceModelsController,
+  LocalVoiceModelsOptions,
+} from "./create-local-voice-models.js";
 export {
   DEFAULT_VOICE_MODE_STORAGE_KEY,
   createVoiceController,
