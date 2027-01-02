@@ -307,7 +307,7 @@ function parseLines(
         body.push(text);
         const opened = !open;
         open = openFence(open, text);
-        if (opened && open) cut = indentOf(at(i), 4).columns;
+        if (opened && open) cut = Math.min(4, indentOf(at(i)).columns);
         i += 1;
       }
       const label = footnote[1] ?? "";
@@ -390,7 +390,7 @@ function parseLines(
             body.push(text);
             const opened = !open;
             open = openFence(open, text);
-            if (opened && open) cut = indentOf(at(i), content).columns;
+            if (opened && open) cut = Math.min(content, indentOf(at(i)).columns);
           } else if (open) {
             const end = fenceEnd(lines, next, open, cut, false);
             if (end === null) break;

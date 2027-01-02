@@ -576,3 +576,13 @@ describe("Markdown fences in list items and footnotes", () => {
     },
   );
 });
+
+describe("Markdown tab-indented fences", () => {
+  it.each([
+    "- a\n\t```yaml\n\tk:\n\t  v: 1\n\t```",
+    "1. a\n\t```yaml\n\tk:\n\t  v: 1\n\t```",
+    "[^n]: a\n\n\t```yaml\n\tk:\n\t  v: 1\n\t```\n\nSee[^n]",
+  ])("keeps the indentation of the code: %j", (source) => {
+    expect(texts(md(source), "pre code")).toEqual(["k:\n  v: 1"]);
+  });
+});
