@@ -560,7 +560,7 @@ export interface RoutingPolicy {
   /**
    * Error codes that move the request to the next Route on the Ladder.
    *
-   * @remarks `aborted`, `model_not_allowed`, `routes_exhausted` and `invalid_output` never fall back. Pinned Routes also treat `auth` as terminal and rethrow `PelenError("auth")` directly.
+   * @remarks `aborted`, `model_not_allowed`, `routes_exhausted` and `invalid_output` never fall back. A Provider HTTP 404 (an unknown or retired Model) always falls back. Pinned Routes also treat `auth` as terminal and rethrow `PelenError("auth")` directly.
    * @default ["rate_limited", "provider_unavailable", "timeout", "auth"]
    */
   fallbackOn: readonly ErrorCode[];

@@ -7,7 +7,9 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 ### Fixes after 0.16.0
 
 - `VideoPlayer`: the settings menu now offers a 5 or 10 second skip interval (plus your `skipSeconds`). New `media` messages `skipInterval` and `skipIntervalOption`; custom locale objects need them.
-- `FloatingVadButton` no longer covers the `AppShell` sidebar or a pushed chat sidebar. `AppShell` publishes `--pelen-sidebar-inset`.
+- `FloatingVadButton` no longer covers the `AppShell` sidebar, a pushed chat sidebar or a `ChatComposer` (it moves above it). `AppShell` publishes `--pelen-sidebar-inset`.
+- Gemini speech-to-text defaults to `gemini-3.8-flash`; the retired `gemini-2.5-flash` and `-lite` entries are gone from `KNOWN_TRANSCRIPTION_MODELS`.
+- A Provider HTTP 404 (unknown or retired model) now moves to the next ladder step instead of failing with `invalid_request`. A one-step ladder ends with `routes_exhausted`.
 - `EvalCompareView` names unlabeled runs by date and short ID instead of the full ID.
 - A GPU no longer drops out of system telemetry when `nvidia-smi` or `rocm-smi` is slow on a loaded host: the timeout is 4 s and a recent reading is repeated for up to 30 s.
 - Site prop tables no longer print raw `{@link}` tags.

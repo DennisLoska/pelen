@@ -43,10 +43,9 @@ describe("KNOWN_TRANSCRIPTION_MODELS", () => {
     expect(KNOWN_TRANSCRIPTION_MODELS.openai.find((m) => m.default)?.id).toBe("gpt-4o-mini-transcribe");
 
     expect(KNOWN_TRANSCRIPTION_MODELS.gemini.map((m: TranscriptionModelDefinition) => m.id)).toEqual([
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
+      "gemini-3.8-flash",
     ]);
-    expect(KNOWN_TRANSCRIPTION_MODELS.gemini.find((m) => m.default)?.id).toBe("gemini-2.5-flash");
+    expect(KNOWN_TRANSCRIPTION_MODELS.gemini.find((m) => m.default)?.id).toBe("gemini-3.8-flash");
   });
 });
 
@@ -230,7 +229,7 @@ describe("router.transcribe - Google Gemini adapter", () => {
     });
 
     expect(seenUrl).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
     );
     expect(seenUrl).not.toContain("gm-test-secret");
     expect(seenKey).toBe("gm-test-secret");
@@ -251,7 +250,7 @@ describe("router.transcribe - Google Gemini adapter", () => {
 
     expect(result).toEqual({
       text: "Hallo Welt aus Gemini",
-      route: { provider: "gemini", model: "gemini-2.5-flash" },
+      route: { provider: "gemini", model: "gemini-3.8-flash" },
       usage: { inputTokens: 100, outputTokens: 12, totalTokens: 112 },
     });
   });
@@ -432,7 +431,7 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
     });
 
     const first = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
-    expect(first.route).toEqual({ provider: "gemini", model: "gemini-2.5-flash" });
+    expect(first.route).toEqual({ provider: "gemini", model: "gemini-3.8-flash" });
     expect(first.text).toBe("fallback transcript");
     expect(openaiTranscribeSpy).toHaveBeenCalledTimes(1);
     expect(onFallback).toHaveBeenCalledTimes(1);
@@ -522,7 +521,7 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
       .build();
 
     expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-4o-mini-transcribe" })).toBe(true);
-    expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-2.5-flash" })).toBe(true);
+    expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-3.8-flash" })).toBe(true);
     expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "gemini-2.5-pro" })).toBe(false);
     expect(router.transcriptionSettings!.allows({ provider: "openai", model: "gpt-6-luna" })).toBe(false);
     expect(router.transcriptionSettings!.allows({ provider: "gemini", model: "../../v1/files" })).toBe(false);
@@ -605,7 +604,7 @@ describe("router.transcribe - dedicated mini-ladder, cooldowns & fallback", () =
 
     const result = await router.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
     expect(result.text).toBe("Fallback transcript");
-    expect(result.route).toEqual({ provider: "gemini", model: "gemini-2.5-flash" });
+    expect(result.route).toEqual({ provider: "gemini", model: "gemini-3.8-flash" });
     expect(await cooldowns.list()).toEqual([]);
 
     const pinnedErr = await router

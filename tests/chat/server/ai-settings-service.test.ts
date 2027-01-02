@@ -223,7 +223,7 @@ describe("the snapshot", () => {
     ]);
     const models = catalog.map((entry) => `${entry.provider}/${entry.model}`);
     expect(models).toEqual(expect.arrayContaining([
-      "openai/gpt-4o-mini-transcribe", "groq/whisper-large-v3-turbo", "gemini/gemini-2.5-flash",
+      "openai/gpt-4o-mini-transcribe", "groq/whisper-large-v3-turbo", "gemini/gemini-3.8-flash",
     ]));
     expect(models.filter((model) => /anthropic|lmstudio|llama/.test(model))).toEqual([]);
   });

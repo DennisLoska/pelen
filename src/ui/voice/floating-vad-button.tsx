@@ -1,9 +1,10 @@
-import { createEffect, createMemo, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { useChatSettings } from "../chat/chat-settings.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconAudio } from "../icons.js";
 import { Spinner } from "../primitives/spinner.js";
+import { createComposerLift } from "./create-composer-lift.js";
 import type { VoiceController } from "./create-voice-controller.js";
 import type { FloatingVadPosition, VoiceVadState } from "./types.js";
 import { DEFAULT_VAD_SHORTCUT, matchesVadShortcut, parseVadShortcut } from "./vad-shortcut.js";
@@ -66,7 +67,7 @@ function normalizeOffset(value: string | number | undefined): string | undefined
  *
  * By default renders in the bottom-left corner (or `"above-chat"` stacked above {@link ChatLauncher}). On desktop it
  * stays clear of the {@link AppShell} sidebar (`--pelen-sidebar-inset`) and of a pushed {@link ChatSidebar}
- * (`--pelen-chat-inset`).
+ * (`--pelen-chat-inset`), and moves up instead of covering a mounted {@link ChatComposer}.
  * Inside a {@link ChatSettingsProvider}, it automatically stays inactive unless both speech-to-text
  * and VAD are enabled, hides visually when `showFloatingVadButton` is `false`, and keeps its global
  * keyboard shortcut (`Alt+V` by default) active even while hidden.
@@ -177,11 +178,15 @@ export function FloatingVadButton(props: FloatingVadButtonProps): JSX.Element {
     return shortcut ? `${base} (${shortcut})` : base;
   };
 
+  const [buttonEl, setButtonEl] = createSignal<HTMLButtonElement>();
+  const composerLift = createComposerLift(() => (buttonVisible() ? buttonEl() : undefined));
+
   const bottomStyle = (): string => {
     const extra = normalizeOffset(props.bottomOffset);
     const baseRem = effectivePosition() === "above-chat" ? "5rem" : "1rem";
     const terms = [baseRem, "var(--pelen-bottom-nav-inset, 0px)", "env(safe-area-inset-bottom, 0px)"];
     if (extra) terms.push(extra);
+    if (composerLift()) terms.push(`${composerLift()}px`);
     return `calc(${terms.join(" + ")})`;
   };
 
@@ -190,8 +195,10 @@ export function FloatingVadButton(props: FloatingVadButtonProps): JSX.Element {
   return (
     <Show when={buttonVisible()}>
       <button
+        ref={setButtonEl}
         type="button"
         data-floating-vad-button=""
+        data-vad-lift={composerLift() || undefined}
         data-vad-position={effectivePosition()}
         data-vad-state={vadState()}
         aria-label={accessibleLabel()}
@@ -203,7 +210,7 @@ export function FloatingVadButton(props: FloatingVadButtonProps): JSX.Element {
           "--pelen-vad-level": vadLevel().toFixed(3),
         }}
         class={cn(
-          "fixed z-40 inline-flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+          "fixed z-40 inline-flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
           effectivePosition() === "above-chat"
             ? "right-4 md:right-[calc(1rem+var(--pelen-chat-inset,0px))]"
             : "left-4 md:left-[calc(1rem+var(--pelen-sidebar-inset,0px))]",
