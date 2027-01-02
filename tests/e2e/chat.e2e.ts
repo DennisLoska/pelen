@@ -206,13 +206,15 @@ test("renders a formatted reply", async ({ page, open, checkA11y }) => {
     { type: "done", finishReason: "stop" },
   ];
   await open("chat");
+  // A stored conversation first, so that the list beside the scripted reply is not empty.
+  await sendChat(page, question);
   await page.route("**/api/chat", (route) =>
     route.fulfill({
       headers: { "content-type": "text/event-stream", "x-pelen-chat": "1" },
       body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
     }),
   );
-  await sendChat(page, question);
+  await sendChat(page, "Show every feature", 2);
   const thread = page.getByRole("log");
   await expect(thread.getByRole("table")).toBeVisible();
   await expect(thread.getByRole("group", { name: "Video player: a linked video file" })).toBeVisible();
