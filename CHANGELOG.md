@@ -6,6 +6,11 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ### Fixes after 0.16.0
 
+- `Markdown` renders bare `http:`, `https:` and `mailto:` URLs and `<url>` autolinks as links, without trailing punctuation or an unbalanced `)`. A link or image title is no longer part of the address.
+- `Markdown` now renders what GitHub-flavored Markdown has: `_`/`__` emphasis, `~single~` strikethrough, setext headings, nested and task lists, code and quotes inside list items, indented code, lazy quote lines, `> [!NOTE]` alerts, reference links, footnotes, multi-backtick code spans, escapes of any punctuation, character references and `\` line breaks.
+- `Markdown` plays a video of the page's own site inline, written as `![label](/clip.mp4)` or `[label](/clip.mp4)`. A video on another site stays a link, and no new syntax loads from another site on its own: only `![alt](https://…)` still does.
+- Rendering changes to check: a line of `---` or `===` under text is now a heading, four leading spaces after a blank line are a code block, and an indented list item nests.
+- `Markdown` keeps the elements of unchanged blocks while a reply streams, so a playing video or a "Copied" button is not reset.
 - `VideoPlayer`: the settings menu now offers a 5 or 10 second skip interval (plus your `skipSeconds`). New `media` messages `skipInterval` and `skipIntervalOption`; custom locale objects need them.
 - `FloatingVadButton` no longer covers the `AppShell` sidebar, a pushed chat sidebar or a `ChatComposer` (it moves above it). `AppShell` publishes `--pelen-sidebar-inset`.
 - Gemini speech-to-text defaults to `gemini-3.8-flash`; the retired `gemini-2.5-flash` and `-lite` entries are gone from `KNOWN_TRANSCRIPTION_MODELS`.

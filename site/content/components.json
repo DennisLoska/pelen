@@ -445,7 +445,7 @@
     "name": "Markdown",
     "export": "Markdown",
     "category": "chat",
-    "description": "Safe Markdown renderer used for assistant replies: no innerHTML, raw HTML rendered as text, and only http, https, and mailto links.",
+    "description": "Safe GitHub-flavored Markdown renderer used for assistant replies: tables, nested and task lists, footnotes, alerts, autolinks and inline video of your own site. No innerHTML, raw HTML rendered as text, and only http, https, and mailto links.",
     "usage": "import { Markdown } from \"@pelen/kit/ui\";\n\nexport function Reply() {\n  return <Markdown text={\"**pelen** renders _safe_ Markdown.\\n\\n- lists\\n- `code`\\n- [links](https://example.com)\"} />;\n}",
     "propsInterface": "MarkdownProps"
   },

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
+import { MARKDOWN_FEATURES } from "../ui/fixtures/markdown-features.js";
 import { expect, injectFailure, sendChat, test } from "./fixture.js";
 
 test.use({
@@ -192,6 +193,34 @@ test("renames a conversation, keeps the title after a restart, and exports it", 
   const markdown = await readFile(await download.path(), "utf8");
   expect(markdown).toContain(`# ${renamed}\n\n## You\n\n${question}`);
   expect(markdown).toContain("## Assistant");
+});
+
+test("renders a formatted reply", async ({ page, open, checkA11y }) => {
+  // The shared fixture message, with its own-site media pointed at files that the demo serves.
+  const reply = MARKDOWN_FEATURES.replace("/files/cat.png", "/media/gallery-1.webp")
+    .replace("/files/clip.mp4", "/media/demo-clip.mp4")
+    .replace("/api/file?path=/home/me/demo.webm", "/media/demo-clip.mp4");
+  const events = [
+    { type: "session", sessionId: "formatted", messageId: "formatted-reply" },
+    { type: "delta", text: reply },
+    { type: "done", finishReason: "stop" },
+  ];
+  await open("chat");
+  await page.route("**/api/chat", (route) =>
+    route.fulfill({
+      headers: { "content-type": "text/event-stream", "x-pelen-chat": "1" },
+      body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+    }),
+  );
+  await sendChat(page, question);
+  const thread = page.getByRole("log");
+  await expect(thread.getByRole("table")).toBeVisible();
+  await expect(thread.getByRole("group", { name: "Video player: a linked video file" })).toBeVisible();
+  await expect.poll(() => thread.locator("video").first().evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
+  await expect(thread.getByRole("link", { name: "https://example.com/bare", exact: true })).toBeVisible();
+  await thread.getByRole("link", { name: "1", exact: true }).click();
+  await expect(thread.getByText("The footnote text.")).toBeInViewport();
+  await checkA11y("chat");
 });
 
 test("bulk selects and deletes multiple conversations", async ({ page, open, restart }) => {

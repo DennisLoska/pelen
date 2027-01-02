@@ -1,7 +1,11 @@
-export { parseInline, safeHref, type Inline } from "./markdown-inline.js";
+export { parseInline, safeHref, type Inline, type InlineRefs } from "./markdown-inline.js";
 export {
-  parseBlocks,
+  parseDocument,
   splitTableRow,
+  type AlertKind,
   type Block,
+  type Footnote,
+  type ListItem,
+  type MarkdownDocument,
   type TableAlign,
 } from "./markdown-blocks.js";

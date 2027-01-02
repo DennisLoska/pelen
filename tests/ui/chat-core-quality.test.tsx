@@ -233,7 +233,9 @@ describe("Markdown quality", () => {
     expect(roots[1]!.querySelector("strong")).toHaveTextContent(/^x \*\* y$/);
     expect(roots[2]!.textContent).toBe("\\em");
     expect(roots[2]!.querySelector("em")).toHaveTextContent(/^em$/);
-    expect(roots[3]!.querySelector("code, a")).toBeNull();
+    expect(roots[3]!.querySelector("code")).toBeNull();
+    // The bare URL is a link of its own (GFM autolink), not the target of the escaped bracket.
+    expect(roots[3]!.querySelector("a")).toHaveTextContent(/^https:\/\/x\.dev$/);
     expect(roots[3]!.textContent).toBe("`not code` and [not link](https://x.dev)");
   });
 
