@@ -7,7 +7,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 ### Fixes after 0.16.0
 
 - `Markdown` renders bare `http:`, `https:` and `mailto:` URLs and `<url>` autolinks as links, without trailing punctuation or an unbalanced `)`. A link or image title is no longer part of the address.
-- `Markdown` now renders what GitHub-flavored Markdown has: `_`/`__` emphasis, `~single~` strikethrough, setext headings, nested and task lists, code and quotes inside list items, indented code, lazy quote lines, `> [!NOTE]` alerts, reference links, footnotes, multi-backtick code spans, escapes of any punctuation, character references and `\` line breaks.
+- `Markdown` now renders what GitHub-flavored Markdown has: `_`/`__` emphasis, `~single~` strikethrough, setext headings, nested and task lists, code and quotes inside list items, indented code, lazy quote lines, `> [!NOTE]` alerts, reference links, footnotes, multi-backtick code spans, escapes of any punctuation, character references, `\` line breaks and emphasis next to Chinese or Japanese punctuation.
 - `Markdown` plays a video of the page's own site inline, written as `![label](/clip.mp4)` or `[label](/clip.mp4)`. A video on another site stays a link, and no new syntax loads from another site on its own: only `![alt](https://…)` still does.
 - Rendering changes to check: a line of `---` or `===` under text is now a heading, four leading spaces after a blank line are a code block, and an indented list item nests.
 - `Markdown` keeps the elements of unchanged blocks while a reply streams, so a playing video or a "Copied" button is not reset.

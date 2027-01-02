@@ -27,6 +27,16 @@ describe("Markdown emphasis", () => {
     expect(html(source)).toBe(expected);
   });
 
+  // Chinese and Japanese set no space around emphasis, which T3 Code allows with `remark-cjk-friendly`.
+  it.each([
+    ["**注意：**これ", "<strong>注意：</strong>これ"],
+    ["これは**「重要」**です", "これは<strong>「重要」</strong>です"],
+    ["説明*（任意）*欄", "説明<em>（任意）</em>欄"],
+    ["~~旧。~~新", "<del>旧。</del>新"],
+  ])("renders %s", (source, expected) => {
+    expect(html(source)).toBe(expected);
+  });
+
   // Examples of the CommonMark spec.
   it.each([
     ["*foo**bar*", "<em>foo**bar</em>"],

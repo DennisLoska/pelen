@@ -61,6 +61,7 @@ const MAX_LABEL = 999;
 const ASCII_PUNCTUATION_RE = /[!-/:-@[-`{-~]/;
 const SPACE_RE = /\s/;
 const PUNCTUATION_RE = /[\p{P}\p{S}]/u;
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const VIDEO_RE = /\.(?:mp4|m4v|webm|mov|ogv)$/i;
 const IMAGE_RE = /\.(?:png|jpe?g|gif|webp|avif|svg)$/i;
 
@@ -410,8 +411,14 @@ function flanking(
   const spaceAfter = after === "" || SPACE_RE.test(after);
   const punctuationBefore = PUNCTUATION_RE.test(before);
   const punctuationAfter = PUNCTUATION_RE.test(after);
-  const left = !spaceAfter && (!punctuationAfter || spaceBefore || punctuationBefore);
-  const right = !spaceBefore && (!punctuationBefore || spaceAfter || punctuationAfter);
+  // Chinese, Japanese and Korean text has no space that would let punctuation open or close.
+  const cjk = ch !== "_";
+  const left =
+    !spaceAfter &&
+    (!punctuationAfter || spaceBefore || punctuationBefore || (cjk && CJK_RE.test(before)));
+  const right =
+    !spaceBefore &&
+    (!punctuationBefore || spaceAfter || punctuationAfter || (cjk && CJK_RE.test(after)));
   if (ch === "_") {
     return {
       canOpen: left && (!right || punctuationBefore),
