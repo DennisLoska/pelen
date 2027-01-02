@@ -1000,6 +1000,26 @@ describe("a saved ladder with a step whose provider left the deployment", () => 
       .rejects.toMatchObject({ code: "invalid_request" });
   });
 
+  // The skipped step returns with its provider, so it must still share the index's Embedding Space.
+  it("keeps a skipped embedding step only while a saved step proves its space", async () => {
+    const store = memoryAiSettingsStore();
+    await store.saveLadder(ctx, { capability: "embedding", expectedRevision: "0", routes: [gone, small] });
+    const service = capabilityService({ store });
+    const save = (routes: AiRoute[], expectedRevision: string) =>
+      service.saveLadder(ctx, { capability: "embedding", expectedRevision, routes });
+    await expect(save([gone, large], "1")).rejects.toMatchObject({ code: "invalid_request" });
+    await save([gone, twin], "1");
+    expect(await service.routes(ctx, "embedding")).toEqual([twin]);
+    await save([large], "2");
+    expect(await service.routes(ctx, "embedding")).toEqual([large]);
+  });
+
+  it("rejects a skipped embedding step whose space no usable saved step proves", async () => {
+    const service = capabilityService({ store: storeWith("embedding", { revision: "0", routes: [gone] }) });
+    await expect(service.saveLadder(ctx, { capability: "embedding", expectedRevision: "0", routes: [gone, small] }))
+      .rejects.toMatchObject({ code: "invalid_request" });
+  });
+
   it("uses the deployment ladder when no saved step is usable", async () => {
     const service = capabilityService({ store: storeWith("chat", { revision: "0", routes: [gone] }) });
     expect(await service.routes(ctx, "chat")).toBeUndefined();

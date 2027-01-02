@@ -495,6 +495,12 @@ export function createAiSettingsService<Ctx = undefined>(
         const added = routes.filter((route) => !includesRoute(current.routes ?? [], route) || accepts(source, [route]));
         try {
           source.validate(added);
+          // A skipped step returns with its provider: only a usable saved step proves its Embedding Space.
+          if (capability === "embedding" && added.length < routes.length) {
+            const usable = (current.routes ?? []).filter((route) => accepts(source, [route]));
+            if (usable.length === 0) throw new PelenError("invalid_request", { hint: MIXED_SPACE_HINT });
+            source.validate([...added, ...usable.filter((route) => !includesRoute(added, route))]);
+          }
         } catch (error) {
           if (!(error instanceof PelenError)) throw error;
           throw error.hint === MIXED_SPACE_HINT
