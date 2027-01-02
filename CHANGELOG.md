@@ -14,6 +14,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - A GPU no longer drops out of system telemetry when `nvidia-smi` or `rocm-smi` is slow on a loaded host: the timeout is 4 s and a recent reading is repeated for up to 30 s.
 - Site prop tables no longer print raw `{@link}` tags.
 - Vertical single-series `BarChart` columns are as narrow as their labels allow, so two weeks of days fit a phone.
+- AI settings: a saved ladder is no longer ignored as a whole when one of its providers leaves the deployment (key removed, local endpoint unset). Only that step is skipped: it stays saved, shows as unavailable, and the other steps keep your order. The deployment ladder applies only when no saved step is usable.
 
 ### Upgrading to 0.16
 

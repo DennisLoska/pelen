@@ -503,7 +503,10 @@ export interface AiLadderState {
   deployment: readonly AiRoute[];
   /** Saved ladder of the principal, or `null` when routing uses the deployment ladder. */
   saved: readonly AiRoute[] | null;
-  /** Whether the saved ladder is no longer valid against the current deployment policy. */
+  /**
+   * Whether no saved step is usable, so that the deployment ladder applies. A saved step that
+   * deployment policy rejects is otherwise skipped and listed as `unconfigured`.
+   */
   invalid: boolean;
 }
 

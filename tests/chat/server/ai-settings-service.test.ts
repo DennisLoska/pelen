@@ -513,7 +513,7 @@ describe("saveLadder", () => {
 });
 
 describe("a saved ladder that deployment policy no longer accepts", () => {
-  it("stays visible, yields to the deployment ladder, and can be repaired or reset", async () => {
+  it("skips the rejected step, and can be repaired or reset", async () => {
     const store = memoryAiSettingsStore();
     await createAiSettingsService({ router: liveRouter().router, store }).saveLadder(ctx, saveChat([betaDefault, alphaDefault]));
 
@@ -522,10 +522,10 @@ describe("a saved ladder that deployment policy no longer accepts", () => {
     expect((await service.get(ctx)).capabilities.chat).toMatchObject({
       editable: true,
       effective: alphaDefault,
-      routes: [{ ...alphaDefault, state: "ready" }],
-      ladder: { revision: "1", saved: [betaDefault, alphaDefault], invalid: true },
+      routes: [{ ...betaDefault, state: "unconfigured" }, { ...alphaDefault, state: "ready" }],
+      ladder: { revision: "1", saved: [betaDefault, alphaDefault], invalid: false },
     });
-    expect(await service.routes(ctx, "chat")).toBeUndefined();
+    expect(await service.routes(ctx, "chat")).toEqual([alphaDefault]);
 
     const repaired = await service.saveLadder(ctx, saveChat([alphaDefault], "1"));
     expect(repaired.capabilities.chat!.ladder).toMatchObject({ saved: [alphaDefault], invalid: false });
@@ -973,5 +973,38 @@ describe("ladder rules", () => {
       expect(parseLadderWrite(saveChat(routes))).toEqual(saveChat(routes));
     }
     for (const routes of [[small, small], sameProvider(65), []]) expect(parseLadderWrite(saveChat(routes))).toBeNull();
+  });
+});
+
+describe("a saved ladder with a step whose provider left the deployment", () => {
+  const gone = { provider: "gone", model: "x" };
+
+  it.each(LADDERS)("skips only that step of the $capability ladder, and keeps it saved", async ({ capability, deployment, saved }) => {
+    const stored = [gone, ...saved];
+    const service = capabilityService({ store: storeWith(capability, { revision: "0", routes: stored }) });
+    expect(await service.routes(ctx, capability)).toEqual(saved);
+    expect((await service.get(ctx)).capabilities[capability]).toMatchObject({
+      effective: saved[0],
+      routes: [{ ...gone, state: "unconfigured" }, ...saved.map((route) => ({ ...route, state: "ready" }))],
+      ladder: { deployment, saved: stored, invalid: false },
+    });
+  });
+
+  it("can be saved again with the unavailable step, but not with a new one", async () => {
+    const store = memoryAiSettingsStore();
+    await store.saveLadder(ctx, { capability: "chat", expectedRevision: "0", routes: [gone, chatA] });
+    const service = capabilityService({ store });
+    await service.saveLadder(ctx, saveChat([chatB, gone, chatA], "1"));
+    expect(await service.routes(ctx, "chat")).toEqual([chatB, chatA]);
+    await expect(service.saveLadder(ctx, saveChat([{ provider: "gone", model: "new" }, chatA], "2")))
+      .rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("uses the deployment ladder when no saved step is usable", async () => {
+    const service = capabilityService({ store: storeWith("chat", { revision: "0", routes: [gone] }) });
+    expect(await service.routes(ctx, "chat")).toBeUndefined();
+    expect((await service.get(ctx)).capabilities.chat).toMatchObject({
+      effective: chatA, ladder: { saved: [gone], invalid: true },
+    });
   });
 });
