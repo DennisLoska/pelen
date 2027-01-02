@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   Badge,
   IconCode,
@@ -47,6 +47,10 @@ function collapsibleNav(): NavSection[] {
     },
   ];
 }
+
+// A closed tooltip leaves timers behind (100 ms to close, then 300 ms of skip delay) that read `window`.
+// Let them fire before jsdom is torn down, or the run fails with "window is not defined".
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 500)));
 
 describe("SidebarNav", () => {
   it("returns false from isNavItemActive when href is undefined and true when href matches", () => {
