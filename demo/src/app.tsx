@@ -211,7 +211,8 @@ function Workspace() {
         </Switch>
       </Suspense>
       <ChatLauncher hidden={hideChat()} open={chatOpen()} onOpen={() => setChatOpen(true)} />
-      <FloatingVadButton controller={voice} />
+      {/* The chat page composer has its own toggle; hidden keeps the Alt+V shortcut. */}
+      <FloatingVadButton controller={voice} hidden={path() === "/chat"} />
       <ChatSidebar open={chatOpen() && !hideChat()} mode="push" onClose={closeChat} title="Pelenloth AI"
         expandHref="/chat" link={Link} onNewChat={() => { voice.cancel(); setDraft(""); chat.reset(); }}>
         <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}
