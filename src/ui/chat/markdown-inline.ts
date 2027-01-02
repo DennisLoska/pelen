@@ -62,6 +62,8 @@ const ASCII_PUNCTUATION_RE = /[!-/:-@[-`{-~]/;
 const SPACE_RE = /\s/;
 const PUNCTUATION_RE = /[\p{P}\p{S}]/u;
 const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+// Full-width punctuation ends a Chinese or Japanese phrase with no space around the emphasis.
+const CJK_PUNCTUATION_RE = /[\u3000-\u303f\uff00-\uffef]/;
 const VIDEO_RE = /\.(?:mp4|m4v|webm|mov|ogv)$/i;
 const IMAGE_RE = /\.(?:png|jpe?g|gif|webp|avif|svg)$/i;
 
@@ -438,10 +440,12 @@ function flanking(
   const after = code === undefined ? "" : String.fromCodePoint(code);
   const spaceBefore = before === "" || SPACE_RE.test(before);
   const spaceAfter = after === "" || SPACE_RE.test(after);
-  const punctuationBefore = PUNCTUATION_RE.test(before);
-  const punctuationAfter = PUNCTUATION_RE.test(after);
-  // Chinese, Japanese and Korean text has no space that would let punctuation open or close.
   const cjk = ch !== "_";
+  const counts = (side: string): boolean =>
+    PUNCTUATION_RE.test(side) && !(cjk && CJK_PUNCTUATION_RE.test(side));
+  const punctuationBefore = counts(before);
+  const punctuationAfter = counts(after);
+  // Chinese, Japanese and Korean text has no space that would let other punctuation open or close.
   const left =
     !spaceAfter &&
     (!punctuationAfter || spaceBefore || punctuationBefore || (cjk && CJK_RE.test(before)));
@@ -575,7 +579,8 @@ export function parseInline(src: string, refs: InlineRefs = NO_REFS): Inline[] {
     const titled = title === undefined ? {} : { title };
 
     if (bracket.image) {
-      const alt = textOf(children);
+      // Bounded, or images inside images would copy an ever longer text.
+      const alt = textOf(children).slice(0, MAX_LABEL);
       const safe = safeMediaUrl(url, { allowBlob: false });
       if (safe === null) {
         literal();

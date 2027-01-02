@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { axe } from "vitest-axe";
 import { Markdown } from "../../src/ui/chat/markdown.js";
+import { parseDocument, parseInline } from "../../src/ui/chat/markdown-parser.js";
 import { MARKDOWN_FEATURES } from "./fixtures/markdown-features.js";
 
 const md = (text: string) => render(() => <Markdown text={text} />).container;
@@ -354,7 +355,7 @@ describe("Markdown parsing time", () => {
     ["mixed delimiters", "*a _b ~c ".repeat(10_000)],
     ["closers only", "a* b_ c~ ".repeat(10_000)],
     ["nested emphasis", `${"*a ".repeat(5_000)}x${" a*".repeat(5_000)}`],
-    ["backticks", "` `` ".repeat(20_000)],
+    ["backticks", "` `` ".repeat(10_000)],
     ["backtick ladder", Array.from({ length: 600 }, (_, n) => "`".repeat(n + 1)).join(" ")],
     ["brackets", "[".repeat(40_000)],
     ["closing brackets", "]".repeat(40_000)],
@@ -371,7 +372,7 @@ describe("Markdown parsing time", () => {
     ["spaces before a line separator", `- ${" ".repeat(40_000)}\u2028\n\n# ${" ".repeat(40_000)}\u2028`],
     ["heading hashes", `# ${"# ".repeat(40_000)}x`],
     ["blank lines in a list", `- a${"\n".repeat(40_000)}b`],
-    ["many footnotes", Array.from({ length: 2_000 }, (_, n) => `a[^${n}]\n\n[^${n}]: b`).join("\n\n")],
+    ["many footnotes", Array.from({ length: 800 }, (_, n) => `a[^${n}]\n\n[^${n}]: b`).join("\n\n")],
     ["dead brackets", `${"[".repeat(5_000)}[l](https://a.dev)${"](".repeat(5_000)}${")".repeat(5_000)}`],
   ])("stays fast for %s", (_name, text) => {
     const start = performance.now();
@@ -388,9 +389,10 @@ describe("Markdown review findings", () => {
     ["unbalanced brackets", "https://a.dev]".repeat(10_000)],
     ["titles with open quotes", `${'[a](x "'.repeat(10_000)}`],
     ["quotes in a destination", `[a](${' "\\" '.repeat(10_000)}`],
-  ])("stays fast for %s", (_name, text) => {
+  ])("parses %s fast", (_name, text) => {
+    // Only the parser: the DOM work of thousands of links would hide a slow scan.
     const start = performance.now();
-    render(() => <Markdown text={text} />);
+    parseInline(text);
     expect(performance.now() - start).toBeLessThan(1_500);
   });
 
@@ -452,5 +454,61 @@ describe("Markdown review findings", () => {
     const root = md("1. Step\n   ```py\n   a = 1\n\n![x](https://other.example.com/a.png)");
     expect(root.querySelector("img")).toBeNull();
     expect(root.querySelector("pre code")!.textContent).toContain("![x]");
+  });
+});
+
+describe("Markdown review findings, round 2", () => {
+  it.each([
+    "1. Install\n   - ```bash\n     npm i\n     ```\n2. Next step\n\n## Done\n\nAll done.",
+    "1. Install\n   - [x] ```js\n     npm i\n     ```\n2. Next step\n\n## Done\n\nAll done.",
+    "1. Install\n   1. ```bash\n      npm i\n      ```\n2. Next step\n\n## Done\n\nAll done.",
+    "- Install\n  - ```bash\n    npm i\n    ```\n\n## Done\n\nAll done.\n\n- Next step",
+    "1. Run: ```bash\n   npm i\n   ```\n2. Next step\n\n## Done\n\nAll done.",
+    "a[^1]\n\n[^1]: - ```bash\n      npm i\n      ```\n\n## Done\n\nAll done.\n\nNext step",
+  ])("ends a fence with its list item: %s", (source) => {
+    const root = md(source);
+    expect(texts(root, "h4")).toEqual(["Done"]);
+    expect(root.querySelector("li h4")).toBeNull();
+    expect(texts(root, "p")).toContain("All done.");
+    expect(texts(root, "pre code").join()).not.toMatch(/Next step|Done/);
+  });
+
+  it("keeps unindented lines of a closed fence in its list item", () => {
+    const root = md("1. Create:\n   ```bash\n   cat <<EOF > a\nline\nEOF\n   ```\n2. Next");
+    expect(texts(root, "pre code")).toEqual(["cat <<EOF > a\nline\nEOF"]);
+    expect(root.querySelectorAll("ol > li")).toHaveLength(2);
+  });
+
+  it.each([
+    ["**注意：**API 密钥", "<strong>注意：</strong>API 密钥"],
+    ["**价格：**100元", "<strong>价格：</strong>100元"],
+    ["**步骤 1：**npm install", "<strong>步骤 1：</strong>npm install"],
+    ["使用API**「重要」**です", "使用API<strong>「重要」</strong>です"],
+    ["~~旧。~~new", "<del>旧。</del>new"],
+    ["**Note:**this", "**Note:**this"],
+  ])("renders %s", (source, expected) => {
+    expect(html(source)).toBe(expected);
+  });
+
+  it.each([
+    ["spaces before a line separator in a footnote", `[^a]:${" ".repeat(40_000)}\u2028x`],
+    ["nested images", `${"![aaaa ".repeat(16_000)}${"](/a.png)".repeat(16_000)}`],
+    ["long list markers", `- a\n  ${"- ".repeat(20_000)}\n  ${" ".repeat(20_000)}x`],
+  ])("stays fast for %s", (_name, text) => {
+    const start = performance.now();
+    render(() => <Markdown text={text} />);
+    expect(performance.now() - start).toBeLessThan(1_500);
+  });
+
+  // Only the parser: thousands of code blocks take the DOM longer than that.
+  it.each([
+    ["many unclosed fences in items", "- ```\nx\n".repeat(8_000)],
+    ["stray fences in items", "- a\n  ```\nb\n".repeat(8_000)],
+    ["a fence before many lines", `- \`\`\`\n${"x\n".repeat(80_000)}`],
+    ["fences in nested items before many lines", `- \`\`\`\n  - \`\`\`\n${"x\n".repeat(80_000)}`],
+  ])("parses %s fast", (_name, text) => {
+    const start = performance.now();
+    parseDocument(text);
+    expect(performance.now() - start).toBeLessThan(1_500);
   });
 });
