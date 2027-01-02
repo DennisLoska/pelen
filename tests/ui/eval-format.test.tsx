@@ -3,6 +3,7 @@ import {
   formatLatency,
   formatPercent,
   formatTimestamp,
+  runLabel,
   runStatusVariant,
   shortId,
   stripSharedPrefix,
@@ -81,5 +82,15 @@ describe("eval-format", () => {
     expect(typeof stamp).toBe("string");
     expect(stamp).toMatch(/\d/);
     expect(stamp).not.toContain("Invalid");
+  });
+});
+
+describe("runLabel", () => {
+  const createdAt = "2027-01-02T01:59:00.000Z";
+  const id = "8a5e07dd-8e6e-472f-a195-08dd853d175e";
+  it("keeps an explicit label and otherwise names the run by date and short id", () => {
+    expect(runLabel({ id, label: "Baseline", createdAt })).toBe("Baseline");
+    expect(runLabel({ id, createdAt })).toBe(`${formatTimestamp(createdAt)} · 8a5e07dd`);
+    expect(runLabel({ id, createdAt: "nope" })).toBe("8a5e07dd");
   });
 });

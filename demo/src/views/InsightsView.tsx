@@ -1,5 +1,4 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { safeMediaUrl } from "@pelen/kit/chat";
 import {
   AssetGrid,
   AudioPlayer,
@@ -16,17 +15,14 @@ import {
   Grid,
   HStack,
   IconMoreVertical,
-  IconRefresh,
   IconSparkles,
-  ImageViewer,
-  MediaCard,
   ProgressBar,
   SequenceCard,
   VStack,
   VideoPlayer,
   type MediaCardItem,
 } from "@pelen/kit/ui";
-import type { AiDailyBriefingResponse, TodoStatus } from "../../shared/types.ts";
+import type { AiDailyBriefingResponse, TodoAnalytics, TodoStatus } from "../../shared/types.ts";
 import { ActivityLog, statusLabels } from "../components/TaskDetails.tsx";
 import { attempt, trpc, type Workspace } from "../lib/trpc.ts";
 
@@ -281,22 +277,11 @@ function Briefing(props: Props) {
   );
 }
 
-function Velocity() {
-  const [revision, setRevision] = createSignal(0);
-  const [open, setOpen] = createSignal(false);
-  const image = createMemo(() => ({
-    id: "velocity", kind: "image" as const, title: "Completion velocity",
-    url: safeMediaUrl("/api/artifacts/velocity.png?v=" + revision(), { allowBlob: false })!,
-    alt: "Tasks completed per day over the past 14 days", downloadName: "velocity.png",
-  }));
+function Velocity(props: { days: TodoAnalytics["dailyVelocity"] }) {
   return (
-    <section class="panel grid content-start gap-3">
-      <div class="page-heading">
-        <h2 class="panel-heading">Last 14 days</h2>
-        <Button variant="outline" size="sm" onClick={() => setRevision(value => value + 1)}><IconRefresh size={14} />Refresh</Button>
-      </div>
-      <MediaCard item={image()} onOpen={() => setOpen(true)} />
-      <ImageViewer images={[image()]} open={open()} onOpenChange={setOpen} />
+    <section class="panel">
+      <BarChart title="Last 14 days" ariaLabel="Tasks completed per day over the past 14 days" orientation="vertical"
+        data={props.days.map(day => ({ id: day.date, label: day.date.slice(8), value: day.completed }))} />
     </section>
   );
 }
@@ -353,7 +338,7 @@ export function InsightsView(props: Props) {
               />
             </div>
           </section>
-          <Velocity />
+          <Velocity days={stats().dailyVelocity} />
         </div>
       }</Show>
       <MediaGallery />

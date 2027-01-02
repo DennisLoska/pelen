@@ -490,6 +490,8 @@ export const PELEN_UI_MESSAGES_EN: PelenUiMessages = freezeMessages({
     videoSettings: "Video settings",
     videoSettingsMenu: "Video settings menu",
     playbackSpeed: "Playback speed",
+    skipInterval: "Skip interval",
+    skipIntervalOption: (seconds) => `${seconds} seconds`,
     loopVideo: "Loop video",
     downloadClipAria: (name) => `Download clip: ${name}`,
     downloadClip: "Download clip",

@@ -4,6 +4,16 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+### Fixes after 0.16.0
+
+- `VideoPlayer`: the settings menu now offers a 5 or 10 second skip interval (plus your `skipSeconds`). New `media` messages `skipInterval` and `skipIntervalOption`; custom locale objects need them.
+- `FloatingVadButton` no longer covers the `AppShell` sidebar or a pushed chat sidebar. `AppShell` publishes `--pelen-sidebar-inset`.
+- `EvalCompareView` names unlabeled runs by date and short ID instead of the full ID.
+- A GPU no longer drops out of system telemetry when `nvidia-smi` or `rocm-smi` is slow on a loaded host: the timeout is 4 s and a recent reading is repeated for up to 30 s.
+- Site prop tables no longer print raw `{@link}` tags.
+
+### Upgrading to 0.16
+
 Upgrading from 0.15. Removed names have no aliases, so TypeScript reports every place that needs a change.
 
 ### Before you upgrade

@@ -64,7 +64,9 @@ function normalizeOffset(value: string | number | undefined): string | undefined
 /**
  * Floating Voice Activity Detection (VAD) toggle button with global keyboard shortcut support.
  *
- * By default renders in the bottom-left corner (or `"above-chat"` stacked above {@link ChatLauncher}).
+ * By default renders in the bottom-left corner (or `"above-chat"` stacked above {@link ChatLauncher}). On desktop it
+ * stays clear of the {@link AppShell} sidebar (`--pelen-sidebar-inset`) and of a pushed {@link ChatSidebar}
+ * (`--pelen-chat-inset`).
  * Inside a {@link ChatSettingsProvider}, it automatically stays inactive unless both speech-to-text
  * and VAD are enabled, hides visually when `showFloatingVadButton` is `false`, and keeps its global
  * keyboard shortcut (`Alt+V` by default) active even while hidden.
@@ -202,7 +204,9 @@ export function FloatingVadButton(props: FloatingVadButtonProps): JSX.Element {
         }}
         class={cn(
           "fixed z-40 inline-flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-          effectivePosition() === "above-chat" ? "right-4" : "left-4",
+          effectivePosition() === "above-chat"
+            ? "right-4 md:right-[calc(1rem+var(--pelen-chat-inset,0px))]"
+            : "left-4 md:left-[calc(1rem+var(--pelen-sidebar-inset,0px))]",
           vadState() === "off" &&
             "border border-border bg-card/95 text-foreground hover:bg-accent hover:text-accent-foreground",
           vadState() === "listening" &&

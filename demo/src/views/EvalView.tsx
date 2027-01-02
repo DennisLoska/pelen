@@ -28,7 +28,7 @@ export function EvalView() {
         <div class="controls">
           <Select ariaLabel="Evaluation transport" value={transport()} onChange={setTransport}
             options={[{ value: "rest", label: "Fetch REST" }, { value: "trpc", label: "Typed tRPC" }]} />
-          <Button class="h-auto whitespace-normal" loading={busy()} onClick={sync}><IconRefresh />Sync SQLite Todos → Eval Dataset</Button>
+          <Button class="h-auto min-h-9 whitespace-normal" loading={busy()} onClick={sync}><IconRefresh />Sync SQLite Todos → Eval Dataset</Button>
         </div>
       </header>
       <Show when={transport() + revision()} keyed>

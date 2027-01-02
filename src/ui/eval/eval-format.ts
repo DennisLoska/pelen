@@ -1,4 +1,4 @@
-import type { EvalRunStatus } from "../../eval/index.js";
+import type { EvalRun, EvalRunStatus } from "../../eval/index.js";
 import type { BadgeProps } from "../primitives/badge.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,6 +35,12 @@ export function runStatusVariant(status: EvalRunStatus): BadgeProps["variant"] {
 /** Shortens UUID-shaped identifiers to their first 8 hex characters while leaving other IDs intact. */
 export function shortId(id: string): string {
   return UUID_PATTERN.test(id) ? id.slice(0, 8) : id;
+}
+
+/** Names an evaluation run: its label, otherwise its creation date and short ID. */
+export function runLabel(run: Pick<EvalRun, "id" | "label" | "createdAt">): string {
+  if (run.label) return run.label;
+  return [formatTimestamp(run.createdAt), shortId(run.id)].filter(Boolean).join(" · ");
 }
 
 /** Returns a formatter that strips a shared `:` or `/` prefix of at least 6 characters from a set of IDs. */

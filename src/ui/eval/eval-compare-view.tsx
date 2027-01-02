@@ -24,6 +24,7 @@ import { EmptyState } from "../primitives/empty-state.js";
 import { Select, type SelectOption } from "../primitives/select.js";
 import type { EvalLabController } from "./create-eval-lab.js";
 import { EvalArtifactPreview } from "./eval-artifact-preview.js";
+import { runLabel } from "./eval-format.js";
 
 /** Props for {@link EvalCompareView}. */
 export interface EvalCompareViewProps {
@@ -124,7 +125,7 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
     { value: EMPTY_RUN_OPTION, label: "Select baseline run…" },
     ...props.controller.runs().map((run) => ({
       value: run.id,
-      label: run.label ?? run.id,
+      label: runLabel(run),
     })),
   ]);
 
@@ -132,7 +133,7 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
     { value: EMPTY_RUN_OPTION, label: "Select candidate run…" },
     ...props.controller.runs().map((run) => ({
       value: run.id,
-      label: run.label ?? run.id,
+      label: runLabel(run),
     })),
   ]);
 

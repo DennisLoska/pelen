@@ -341,12 +341,14 @@ describe("FloatingVadButton, ChatComposer, ChatPanel, and VadSettings", () => {
     const button = await screen.findByRole("button", { name: /start voice activity detection/i });
     expect(button.getAttribute("data-vad-position")).toBe("bottom-left");
     expect(button.className).toContain("left-4");
+    expect(button.className).toContain("md:left-[calc(1rem+var(--pelen-sidebar-inset,0px))]");
     expect(await axe(container)).toHaveNoViolations();
 
     // Switch placement to above-chat.
     settings.setFloatingVadPosition("above-chat");
     expect(button.getAttribute("data-vad-position")).toBe("above-chat");
     expect(button.className).toContain("right-4");
+    expect(button.className).toContain("md:right-[calc(1rem+var(--pelen-chat-inset,0px))]");
 
     // Hide the floating button visually -> button disappears, but Alt+V still triggers onToggle!
     settings.setShowFloatingVadButton(false);

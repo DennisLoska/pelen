@@ -55,7 +55,7 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
     expect(gap.bottomGap).toBeLessThanOrEqual(1);
   }
   const velocity = page.getByRole("img", { name: "Tasks completed per day over the past 14 days" });
-  await expect.poll(() => velocity.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(velocity).toBeVisible();
 
   const gallery = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Media Gallery" }) });
   await expect(gallery).toBeVisible();
