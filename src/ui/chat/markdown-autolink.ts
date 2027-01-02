@@ -4,8 +4,11 @@ const ANGLE_RE = /<([^<>\s]+)>/y;
 const ANGLE_SCHEME_RE = /^(?:https?|mailto):/i;
 const EMAIL_RE =
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-const BARE_RE = /(?:https?:\/\/|mailto:)[^\s<`。，！？；：、「」『』（）【】]*/iy;
-const WORD_RE = /[\p{L}\p{N}]/u;
+const BARE_START_RE = /(?:https?:\/\/|mailto:)/iy;
+// Where a bare URL ends: space, the ends of an HTML tag or attribute, code and full-width punctuation.
+const BARE_STOP_RE = /[\s<>"`。，！？；：、「」『』（）【】]/;
+// Only these make a URL part of a word; Chinese and Japanese text has no space before it.
+const WORD_BEFORE_RE = /[a-z0-9]/i;
 const ENTITY_NAME_CHAR_RE = /[a-z0-9#]/i;
 const TRAILING_PUNCTUATION = "?!.,:*_~'\";";
 const ENTITY_RE = /&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});/y;
@@ -93,18 +96,12 @@ export function matchAngleAutolink(src: string, index: number): Autolink | null 
 function bareLength(url: string): number {
   let open = 0;
   let close = 0;
-  let square = 0;
-  let end = 0;
-  while (end < url.length) {
-    const ch = url.charAt(end);
-    if (ch === "[") square += 1;
-    else if (ch === "]") {
-      if (square === 0) break;
-      square -= 1;
-    } else if (ch === "(") open += 1;
+  for (let i = 0; i < url.length; i += 1) {
+    const ch = url.charAt(i);
+    if (ch === "(") open += 1;
     else if (ch === ")") close += 1;
-    end += 1;
   }
+  let end = url.length;
   while (end > 0) {
     const last = url.charAt(end - 1);
     if (last === ")" && close > open) {
@@ -124,12 +121,30 @@ function bareLength(url: string): number {
   return end;
 }
 
+export interface BareAutolink {
+  /** `null` when what starts here is no address. */
+  link: Autolink | null;
+  /** Up to where the source was read. No other bare URL starts before it if `link` is not used. */
+  scanned: number;
+}
+
 /** A bare `http:`, `https:` or `mailto:` URL that starts at `index`, not inside a word. */
-export function matchBareAutolink(src: string, index: number): Autolink | null {
-  BARE_RE.lastIndex = index;
-  const found = BARE_RE.exec(src)?.[0];
-  if (found === undefined || WORD_RE.test(src.charAt(index - 1))) return null;
+export function matchBareAutolink(src: string, index: number): BareAutolink | null {
+  if (WORD_BEFORE_RE.test(src.charAt(index - 1))) return null;
+  BARE_START_RE.lastIndex = index;
+  if (!BARE_START_RE.test(src)) return null;
+  let scanned = BARE_START_RE.lastIndex;
+  /** Square brackets open inside the URL. The first `]` too many ends it. */
+  let square = 0;
+  while (scanned < src.length) {
+    const ch = src.charAt(scanned);
+    if (BARE_STOP_RE.test(ch) || (ch === "]" && square === 0)) break;
+    if (ch === "[") square += 1;
+    else if (ch === "]") square -= 1;
+    scanned += 1;
+  }
+  const found = src.slice(index, scanned);
   const text = found.slice(0, bareLength(found));
-  if (/^mailto:/i.test(text) && !text.includes("@")) return null;
-  return { text, url: text, end: index + text.length };
+  const noAddress = /^mailto:/i.test(text) && !text.includes("@");
+  return { link: noAddress ? null : { text, url: text, end: index + text.length }, scanned };
 }

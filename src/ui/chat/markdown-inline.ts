@@ -77,11 +77,28 @@ export function isEscaped(src: string, index: number): boolean {
   return count % 2 === 1;
 }
 
+/** The closing quote of a link title that starts at `open`, or -1 when no title starts there. */
+function titleEnd(src: string, open: number): number {
+  const quote = src.charAt(open);
+  let close = src.indexOf(quote, open + 1);
+  while (close !== -1 && isEscaped(src, close)) close = src.indexOf(quote, close + 1);
+  if (close === -1) return -1;
+  let next = close + 1;
+  while (SPACE_RE.test(src.charAt(next))) next += 1;
+  return src.charAt(next) === ")" ? close : -1;
+}
+
 /**
  * Pairs every unescaped `openCh` with its nesting-aware `closeCh` in one pass,
  * so link and image detection stays linear even for thousands of unmatched brackets.
+ * With `titles`, brackets inside the quoted title of a link destination do not count.
  */
-function matchPairs(src: string, openCh: string, closeCh: string): Map<number, number> {
+function matchPairs(
+  src: string,
+  openCh: string,
+  closeCh: string,
+  titles = false,
+): Map<number, number> {
   const pairs = new Map<number, number>();
   const stack: number[] = [];
   for (let i = 0; i < src.length; i += 1) {
@@ -94,6 +111,12 @@ function matchPairs(src: string, openCh: string, closeCh: string): Map<number, n
       const open = stack.pop();
       if (open !== undefined) {
         pairs.set(open, i);
+      }
+    } else if (titles && (ch === '"' || ch === "'") && SPACE_RE.test(src.charAt(i - 1))) {
+      const destination = stack[stack.length - 1];
+      if (destination !== undefined && src.charAt(destination - 1) === "]") {
+        const end = titleEnd(src, i);
+        if (end !== -1) i = end;
       }
     }
   }
@@ -140,6 +163,12 @@ function isVideo(url: string): boolean {
 export function isUsableTarget(url: string): boolean {
   if (safeHref(url) !== null) return true;
   return ownSiteUrl(url) !== null && (isVideo(url) || hasExtension(url, IMAGE_RE));
+}
+
+/** Whether the address as written names the same site as the decoded one. */
+function namesSameSite(written: string, decoded: string): boolean {
+  const safe = safeMediaUrl(written, { allowBlob: false });
+  return safe !== null && !safe.startsWith("/") && new URL(safe).origin === new URL(decoded).origin;
 }
 
 /** The address when it is on the page's own site, the only kind a player loads by itself. */
@@ -471,8 +500,10 @@ export function parseInline(src: string, refs: InlineRefs = NO_REFS): Inline[] {
   const brackets: Bracket[] = [];
   /** Open brackets below this index are inside a finished link, so they cannot start one. */
   let inactive = 0;
+  /** No bare URL starts before this index: a rejected one was already read up to here. */
+  let bareFrom = 0;
   const pairs = matchPairs(src, "[", "]");
-  const parens = matchPairs(src, "(", ")");
+  const parens = matchPairs(src, "(", ")", true);
   const closeCode = createCodeCloser(src);
   let buffer = "";
   const flush = (): void => {
@@ -551,11 +582,11 @@ export function parseInline(src: string, refs: InlineRefs = NO_REFS): Inline[] {
         return end;
       }
       const ownSite = safe.startsWith("/");
-      // Only `![alt](https://…)` loads from another site by itself, as it always did.
-      const written = inline && raw === url;
       if (isVideo(safe) && ownSite) {
         replace(bracket, { type: "video", src: safe, label: alt });
-      } else if (!isVideo(safe) && (ownSite || written)) {
+        // Only `![alt](https://…)` loads from another site by itself, as it always did. An escape or
+        // character reference may not choose that site.
+      } else if (!isVideo(safe) && (ownSite || (inline && namesSameSite(raw, safe)))) {
         replace(bracket, { type: "image", src: safe, alt, ...titled });
       } else {
         const href = safeHref(safe);
@@ -640,13 +671,13 @@ export function parseInline(src: string, refs: InlineRefs = NO_REFS): Inline[] {
       buffer += entity ? entity.text : ch;
       i = entity ? entity.end : i + 1;
     } else {
-      const link =
-        ch === "<"
-          ? matchAngleAutolink(src, i)
-          : ch === "h" || ch === "H" || ch === "m" || ch === "M"
-            ? matchBareAutolink(src, i)
-            : null;
+      const bare =
+        i >= bareFrom && (ch === "h" || ch === "H" || ch === "m" || ch === "M")
+          ? matchBareAutolink(src, i)
+          : null;
+      const link = ch === "<" ? matchAngleAutolink(src, i) : (bare?.link ?? null);
       const href = link ? safeHref(link.url) : null;
+      if (bare && href === null) bareFrom = bare.scanned;
       if (link && href !== null) {
         add({ type: "link", href, children: [{ type: "text", text: link.text }] });
         i = link.end;

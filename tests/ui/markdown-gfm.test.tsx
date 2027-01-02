@@ -379,3 +379,78 @@ describe("Markdown parsing time", () => {
     expect(performance.now() - start).toBeLessThan(1_500);
   });
 });
+
+describe("Markdown review findings", () => {
+  it.each([
+    ["rejected mailto", "mailto:".repeat(20_000)],
+    ["rejected host", "http://^".repeat(20_000)],
+    ["URL inside a word", "xhttps://".repeat(20_000)],
+    ["unbalanced brackets", "https://a.dev]".repeat(10_000)],
+    ["titles with open quotes", `${'[a](x "'.repeat(10_000)}`],
+    ["quotes in a destination", `[a](${' "\\" '.repeat(10_000)}`],
+  ])("stays fast for %s", (_name, text) => {
+    const start = performance.now();
+    render(() => <Markdown text={text} />);
+    expect(performance.now() - start).toBeLessThan(1_500);
+  });
+
+  it.each([
+    ["请见https://example.com/docs", "https://example.com/docs"],
+    ["詳細はhttps://example.com/docs を参照", "https://example.com/docs"],
+    ['<a href="https://example.com/docs">docs</a>', "https://example.com/docs"],
+    ["a>https://example.com/x>b", "https://example.com/x"],
+    ['[a](https://example.com/p "Intro :)") end', "https://example.com/p"],
+    ['[a](https://example.com/p "1) Intro") end', "https://example.com/p"],
+    ["[a](https://example.com/p 'a ) ( b') end", "https://example.com/p"],
+  ])("links %s", (source, href) => {
+    expect(hrefs(md(source))).toEqual([href]);
+  });
+
+  it("keeps a title with parentheses whole", () => {
+    const root = md('[a](https://example.com "Intro :)") end ![b](/c.png "1) x")');
+    expect(root.querySelector("a")).toHaveAttribute("title", "Intro :)");
+    expect(root.querySelector("img")).toHaveAttribute("title", "1) x");
+    expect(root.textContent).toBe("a end ");
+  });
+
+  it.each([
+    "x[^1] y[^2]\n\n**Sources:**\n[^1]: One\n[^2]: Two",
+    "Text[^1] and[^2]\n[^1]: One\n[^2]: Two",
+    "- a[^1]\n- b[^2]\n[^1]: One\n[^2]: Two",
+    "> a[^1] b[^2]\n[^1]: One\n[^2]: Two",
+  ])("finds footnote definitions right under text: %s", (source) => {
+    const root = md(source);
+    expect(texts(root, "sup")).toEqual(["1", "2"]);
+    expect(texts(root, "section[data-footnotes] li")).toEqual(["One↩", "Two↩"]);
+  });
+
+  it("loads an external image with a character reference in its address, as before", () => {
+    const img = md("![a](https://example.com/a.png?x=1&amp;y=2)").querySelector("img")!;
+    expect(img).toHaveAttribute("src", "https://example.com/a.png?x=1&y=2");
+  });
+
+  it.each([
+    "![a](https://x&#46;other.example.com/a.png)",
+    "![a](https&#58;//other.example.com/a.png)",
+    "![a](https:\\/\\/other.example.com/a.png)",
+  ])("does not let a character reference choose the site of an image: %s", (source) => {
+    expect(md(source).querySelector("img")).toBeNull();
+  });
+
+  it.each([
+    ["1. Step\n   ```bash\n   npm i\n```\n2. Next\n\nafter", "npm i"],
+    ["- item\n  ```\n  a\n\nb\n  ```\n\nafter", "a\n\nb"],
+    ["1. ```bash\n   npm i\n```\n\nafter", "npm i"],
+    ["a[^1]\n\n[^1]: note\n\n  ```\n  npm i\n```\n\nafter", "npm i"],
+  ])("closes a fence of a list item at any indent: %s", (source, code) => {
+    const root = md(source);
+    expect(texts(root, "pre code")).toEqual([code]);
+    expect(texts(root, "p")).toContain("after");
+  });
+
+  it("keeps an image inside an unclosed fence of a list item as code", () => {
+    const root = md("1. Step\n   ```py\n   a = 1\n\n![x](https://other.example.com/a.png)");
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector("pre code")!.textContent).toContain("![x]");
+  });
+});

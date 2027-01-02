@@ -90,13 +90,21 @@ function startsBlock(line: string): boolean {
     HEADING_RE.test(line) ||
     HR_RE.test(line) ||
     QUOTE_RE.test(line) ||
-    LIST_RE.test(line)
+    LIST_RE.test(line) ||
+    FOOTNOTE_DEFINITION_RE.test(line)
   );
 }
 
 export function isClosingFence(line: string, marker: string): boolean {
   const trimmed = line.trim();
   return trimmed.length >= marker.length && trimmed === marker.charAt(0).repeat(trimmed.length);
+}
+
+/** The marker of the fence that is open after `line`, given the one open before it. */
+function openFence(open: string | undefined, line: string): string | undefined {
+  if (open) return isClosingFence(line, open) ? undefined : open;
+  const fence = FENCE_RE.exec(line);
+  return fence?.[1] ?? fence?.[3];
 }
 
 /** Splits a GFM table row into trimmed cells, preserving `\\` pairs before `\|` escapes. */
@@ -249,13 +257,23 @@ function parseLines(
     const footnote = FOOTNOTE_DEFINITION_RE.exec(line);
     if (footnote && nested) {
       const body = [footnote[2] ?? ""];
+      let open = openFence(undefined, body[0] ?? "");
       i += 1;
       while (i < lines.length) {
+        if (open) {
+          const code = stripColumns(at(i), 4);
+          body.push(code);
+          open = openFence(open, code);
+          i += 1;
+          continue;
+        }
         let next = i;
         while (next < lines.length && isBlank(at(next))) next += 1;
         if (next === lines.length || indentOf(at(next)).columns < 2) break;
         for (; i < next; i += 1) body.push("");
-        body.push(stripColumns(at(i), 4));
+        const text = stripColumns(at(i), 4);
+        body.push(text);
+        open = openFence(open, text);
         i += 1;
       }
       const label = footnote[1] ?? "";
@@ -296,9 +314,7 @@ function parseLines(
           if (open || isBlank(text) || isBlank(previous) || startsBlock(previous)) break;
           if (startsBlock(at(i))) break;
         }
-        const marker = FENCE_RE.exec(text);
-        if (open && isClosingFence(text, open)) open = undefined;
-        else if (!open && marker) open = marker[1] ?? marker[3];
+        open = openFence(open, text);
         inner.push(text);
         i += 1;
       }
@@ -323,15 +339,26 @@ function parseLines(
         const content = column + bullet.length + (space.length <= 4 ? space.length : 1);
         const task = TASK_RE.exec(first);
         const body = [task ? first.slice(task[0].length) : first];
+        let open = openFence(undefined, body[0] ?? "");
         i += 1;
         while (i < lines.length) {
+          // A fence runs to its closing line, however that is indented.
+          if (open) {
+            const code = stripColumns(at(i), content);
+            body.push(code);
+            open = openFence(open, code);
+            i += 1;
+            continue;
+          }
           let next = i;
           while (next < lines.length && isBlank(at(next))) next += 1;
           if (next === lines.length) break;
           // Lenient, as agents often indent a nested list less than CommonMark asks for.
           if (indentOf(at(next)).columns >= Math.min(content, column + 2)) {
             for (; i < next; i += 1) body.push("");
-            body.push(stripColumns(at(i), content));
+            const text = stripColumns(at(i), content);
+            body.push(text);
+            open = openFence(open, text);
           } else {
             const previous = body[body.length - 1] ?? "";
             if (next !== i || isBlank(previous) || startsBlock(previous) || startsBlock(at(i))) break;
