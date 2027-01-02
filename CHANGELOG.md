@@ -11,6 +11,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - `EvalCompareView` names unlabeled runs by date and short ID instead of the full ID.
 - A GPU no longer drops out of system telemetry when `nvidia-smi` or `rocm-smi` is slow on a loaded host: the timeout is 4 s and a recent reading is repeated for up to 30 s.
 - Site prop tables no longer print raw `{@link}` tags.
+- Vertical single-series `BarChart` columns are as narrow as their labels allow, so two weeks of days fit a phone.
 
 ### Upgrading to 0.16
 
