@@ -586,3 +586,23 @@ describe("Markdown tab-indented fences", () => {
     expect(texts(md(source), "pre code")).toEqual(["k:\n  v: 1"]);
   });
 });
+
+describe("Markdown fences indented less than their container, with unindented code", () => {
+  it.each([
+    ["1. Patch:\n  ```diff\n- old\n+ new\n  ```\n2. Next", "- old\n+ new"],
+    ["10. Create config:\n   ```yaml\nitems:\n- one\n   ```\n11. Next", "items:\n- one"],
+    ["1. Create config:\n  ```yaml\nitems:\n- one\n\nname: x\n  ```\n2. Next", "items:\n- one\n\nname: x"],
+    ["1. Patch:\n\n  ```\n1. not an item\n[^a]: not a note\n  ```\n2. Next", "1. not an item\n[^a]: not a note"],
+    ["[^n]: Config:\n\n  ```yaml\nitems:\n- one\n  ```\n\nSee[^n]", "items:\n- one"],
+  ])("keeps the block whole: %j", (source, code) => {
+    const root = md(`${source}\n\n## Done`);
+    expect(texts(root, "pre code")).toEqual([code]);
+    expect(texts(root, "h4")).toEqual(["Done"]);
+  });
+
+  it("keeps the numbers of the list around such a fence", () => {
+    const root = md("1. a\n  ```\n- x\n  ```\n2. b");
+    expect([...root.querySelectorAll("ol")].map((list) => list.getAttribute("start") ?? "1")).toEqual(["1", "2"]);
+    expect(root.querySelector("ul")).toBeNull();
+  });
+});

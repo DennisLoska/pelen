@@ -112,6 +112,14 @@ function openFence(open: string | undefined, line: string): string | undefined {
 }
 
 /**
+ * Whether `line` is a fence indented less than the content of a list item or footnote. As in CommonMark
+ * it is then not part of it, and runs to its own closer whatever lines the code holds.
+ */
+function fenceOutside(line: string, content: number): boolean {
+  return FENCE_RE.test(line) && indentOf(line).columns < content;
+}
+
+/**
  * The closing line of a fence that runs on in lines indented less than the fence itself, as agents
  * write them. `null` ends the list item or footnote before such a line, as in CommonMark: when the
  * next one starts first, when another fence with a language does, or when the fence never closes.
@@ -294,7 +302,7 @@ function parseLines(
       while (i < lines.length) {
         let next = i;
         while (next < lines.length && isBlank(at(next))) next += 1;
-        if (next === lines.length) break;
+        if (next === lines.length || (!open && fenceOutside(at(next), 4))) break;
         if (indentOf(at(next)).columns < 2) {
           const end = open ? fenceEnd(lines, next, open, 2, true) : null;
           if (end === null) break;
@@ -380,7 +388,7 @@ function parseLines(
         while (i < lines.length) {
           let next = i;
           while (next < lines.length && isBlank(at(next))) next += 1;
-          if (next === lines.length) break;
+          if (next === lines.length || (!open && fenceOutside(at(next), content))) break;
           // Lenient, as agents often indent a nested list less than CommonMark asks for.
           // Inside a fence only the indent of the fence counts.
           const indented = open ? cut : Math.min(content, column + 2);
