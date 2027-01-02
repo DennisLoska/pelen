@@ -2,6 +2,7 @@
 
 :root {
   --pelen-chat-inset: 0px;
+  --pelen-sidebar-inset: 0px;
   --pelen-chat-transition-duration: 200ms;
   --pelen-sidebar-transition-duration: 200ms;
 }

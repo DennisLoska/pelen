@@ -322,10 +322,13 @@ describe("OpenCode Go structured MissingSessionID diagnostics", () => {
     });
 
     it(`keeps generic status semantics for exact MissingSessionID on non-400 statuses over ${protocol}`, async () => {
-      for (const [status, code] of [[422, "invalid_request"], [404, "invalid_request"], [401, "auth"], [429, "rate_limited"], [503, "provider_unavailable"]] as const) {
+      for (const [status, code] of [[422, "invalid_request"], [401, "auth"], [429, "rate_limited"], [503, "provider_unavailable"]] as const) {
         const fetch = createRecordingFetch([{ json: nested("type"), status }]);
         await expect(goRouter(model, fetch.fetch, [], true).complete(REQUEST)).rejects.toMatchObject({ code, status });
       }
+      // A 404 moves to the next step, so a one-step ladder ends exhausted.
+      const gone = createRecordingFetch([{ json: nested("type"), status: 404 }]);
+      await expect(goRouter(model, gone.fetch, [], true).complete(REQUEST)).rejects.toMatchObject({ code: "routes_exhausted" });
     });
   }
 

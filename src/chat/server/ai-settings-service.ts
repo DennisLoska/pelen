@@ -116,7 +116,8 @@ export interface AiSettingsService<Ctx = undefined> {
   setModelEnabled(ctx: Ctx, input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
   /**
    * Resolves the saved ladder of a capability, or `undefined` to use the deployment ladder because
-   * nothing valid is saved or the capability is not exposed. Pass it as `ladder` for chat and as
+   * no saved step is usable or the capability is not exposed. Saved steps that deployment policy
+   * rejects are left out. Pass it as `ladder` for chat and as
    * `routes` for the other capabilities. For embedding, compare `EmbeddingResult.space` with the space
    * of your index.
    * @throws {@link AiSettingsError} Rejects with `code` `"unavailable"` when the store cannot be read.
@@ -222,16 +223,26 @@ function usableLadder(stored: StoredAiLadder): StoredAiLadder {
   return { revision: stored.revision, routes: usable ? (routes as AiRoute[]).map(copyRoute) : [] };
 }
 
-/** Copies the saved ladder when current deployment policy still accepts it. */
-function validRoutes(source: CapabilitySource, routes: StoredAiLadder["routes"]): AiRoute[] | undefined {
-  if (routes === null) return undefined;
+/** Whether current deployment policy accepts these steps. */
+function accepts(source: CapabilitySource, routes: readonly AiRoute[]): boolean {
   try {
     source.validate(routes);
+    return true;
   } catch (error) {
     if (!(error instanceof PelenError)) throw error;
-    return undefined;
+    return false;
   }
-  return routes.map(copyRoute);
+}
+
+/**
+ * The saved steps to use: those deployment policy still accepts, in the saved order. A step it
+ * rejects (its provider left the deployment) stays saved and is skipped. `undefined` when no
+ * step is usable or the usable ones do not form a ladder, so that the deployment ladder applies.
+ */
+function validRoutes(source: CapabilitySource, routes: StoredAiLadder["routes"]): AiRoute[] | undefined {
+  if (routes === null) return undefined;
+  const usable = routes.filter((route) => accepts(source, [route]));
+  return usable.length > 0 && accepts(source, usable) ? usable.map(copyRoute) : undefined;
 }
 
 function modelSettingsUnavailable(cause: unknown): AiSettingsError {
@@ -374,12 +385,17 @@ export function createAiSettingsService<Ctx = undefined>(
       return { capability, editable: false, effective: null, providers: [], catalog: [], routes: [] };
     }
     const active = activeRoutes(source, loaded) ?? [];
-    const saved = stored && validRoutes(source, stored.routes);
-    const routes = active.map((route): AiLadderRouteStatus => {
+    // Skipped steps are listed too, as unavailable.
+    const usable = stored && validRoutes(source, stored.routes);
+    const saved = usable === undefined ? undefined : stored!.routes!;
+    const routes = (saved ?? active).map((route): AiLadderRouteStatus => {
       const model = status.catalog.find((entry) => entry.provider === route.provider && entry.model === route.model);
       return {
         ...copyRoute(route),
-        ...status.availability(route, saved !== undefined),
+        // A skipped step cannot answer, whatever its provider says.
+        ...(usable !== undefined && !includesRoute(usable, route)
+          ? { state: "unconfigured" as const }
+          : status.availability(route, usable !== undefined)),
         ...(model?.loaded !== undefined ? { loaded: model.loaded } : {}),
       };
     });
@@ -405,8 +421,8 @@ export function createAiSettingsService<Ctx = undefined>(
             ladder: {
               revision: stored.revision,
               deployment: status.deployment.map(copyRoute),
-              saved: saved ?? stored.routes,
-              invalid: stored.routes !== null && saved === undefined,
+              saved: stored.routes,
+              invalid: stored.routes !== null && usable === undefined,
             },
           }
         : {}),
@@ -475,8 +491,16 @@ export function createAiSettingsService<Ctx = undefined>(
       if (current.revision !== expectedRevision) throw ladderConflict();
       signal?.throwIfAborted();
       if (routes !== null) {
+        // Skipped steps that are already saved may stay; everything else must be accepted.
+        const added = routes.filter((route) => !includesRoute(current.routes ?? [], route) || accepts(source, [route]));
         try {
-          source.validate(routes);
+          source.validate(added);
+          // A skipped step returns with its provider: only a usable saved step proves its Embedding Space.
+          if (capability === "embedding" && added.length < routes.length) {
+            const usable = (current.routes ?? []).filter((route) => accepts(source, [route]));
+            if (usable.length === 0) throw new PelenError("invalid_request", { hint: MIXED_SPACE_HINT });
+            source.validate([...added, ...usable.filter((route) => !includesRoute(added, route))]);
+          }
         } catch (error) {
           if (!(error instanceof PelenError)) throw error;
           throw error.hint === MIXED_SPACE_HINT

@@ -6,6 +6,9 @@ import type { ExecFileLike, ExecFileOptions } from "./types.js";
 export const SAFE_EXEC_TIMEOUT_MS = 1500;
 export const SAFE_EXEC_MAX_BUFFER = 512 * 1024;
 export const ENOENT_CACHE_TTL_MS = 60_000;
+/** `nvidia-smi` and `rocm-smi` regularly need seconds on a loaded host. */
+export const GPU_EXEC_TIMEOUT_MS = 4000;
+export const GPU_STALE_TTL_MS = 30_000;
 
 const MIB = 1024 * 1024;
 
@@ -24,6 +27,9 @@ const ROCM_SMI_ARGS = [
   "--showproductname",
   "--json",
 ] as const;
+
+/** Last successful output per binary, scoped to the probe that owns the ENOENT cache. */
+const lastOutputs = new WeakMap<Map<string, number>, Map<string, { stdout: string; atMs: number }>>();
 
 const defaultEnoentCaches = new WeakMap<ExecFileLike, Map<string, number>>();
 
@@ -232,10 +238,16 @@ async function execWithNegativeCache(
     return undefined;
   }
 
+  let recent = lastOutputs.get(negativeCache);
+  if (recent === undefined) {
+    recent = new Map();
+    lastOutputs.set(negativeCache, recent);
+  }
   try {
-    const { stdout } = await execFile(binary, args, buildSafeExecOptions(signal));
+    const { stdout } = await execFile(binary, args, { ...buildSafeExecOptions(signal), timeout: GPU_EXEC_TIMEOUT_MS });
     throwIfAborted(signal);
     negativeCache.delete(binary);
+    recent.set(binary, { stdout, atMs: nowMs });
     return stdout;
   } catch (err) {
     if (signal?.aborted) {
@@ -243,14 +255,19 @@ async function execWithNegativeCache(
     }
     if (isEnoentError(err)) {
       negativeCache.set(binary, nowMs + ENOENT_CACHE_TTL_MS);
+      recent.delete(binary);
+      return undefined;
     }
-    return undefined;
+    // A timeout or driver hiccup must not make the GPU disappear: reuse a recent reading.
+    const last = recent.get(binary);
+    return last !== undefined && nowMs - last.atMs <= GPU_STALE_TTL_MS ? last.stdout : undefined;
   }
 }
 
 /**
  * Probes NVIDIA and AMD GPUs using `nvidia-smi` and `rocm-smi` with strict `shell: false`,
- * bounded timeouts/buffers, and a 60-second per-binary `ENOENT` negative cache.
+ * bounded timeouts/buffers, and a 60-second per-binary `ENOENT` negative cache. A run that fails for any other
+ * reason (such as a timeout under load) repeats the last successful reading for up to 30 seconds.
  */
 export async function probeGpus(
   execFile: ExecFileLike = defaultExecFile,

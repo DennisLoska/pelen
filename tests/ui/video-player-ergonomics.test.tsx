@@ -375,3 +375,34 @@ describe("VideoPlayer idle controls", () => {
     expect(bar()).toHaveClass("pointer-events-auto");
   });
 });
+
+describe("VideoPlayer skip interval", () => {
+  const pick = async (name: string) => {
+    await fireEvent.click(screen.getByRole("button", { name: "Video settings" }));
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name }));
+  };
+
+  it("lets the user choose 5 or 10 seconds for the buttons and arrow keys", async () => {
+    render(() => <VideoPlayer src="/a.mp4" data-testid="clip" durationSec={60} />);
+    await pick("5 seconds");
+    expect(screen.getByRole("button", { name: "5 seconds" })).toHaveAttribute("aria-pressed", "true");
+    clip().currentTime = 20;
+    await fireEvent.click(screen.getByRole("button", { name: "Skip forward 5 seconds" }));
+    expect(clip().currentTime).toBe(25);
+    await fireEvent.keyDown(screen.getByRole("group", { name: "Video player" }), { key: "ArrowLeft" });
+    expect(clip().currentTime).toBe(20);
+  });
+
+  it("offers a custom skipSeconds next to 5 and 10, and follows later prop changes", async () => {
+    const [seconds, setSeconds] = createSignal(30);
+    render(() => <VideoPlayer src="/a.mp4" skipSeconds={seconds()} />);
+    await fireEvent.click(screen.getByRole("button", { name: "Video settings" }));
+    await flush();
+    const group = screen.getByRole("group", { name: "Skip interval" });
+    expect([...group.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["5s", "10s", "30s"]);
+    await fireEvent.click(screen.getByRole("button", { name: "5 seconds" }));
+    setSeconds(15);
+    expect(screen.getByRole("button", { name: "Skip forward 15 seconds" })).toBeInTheDocument();
+  });
+});

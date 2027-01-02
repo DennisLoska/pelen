@@ -643,6 +643,10 @@ export interface PelenUiMediaMessages {
   readonly videoSettingsMenu: string;
   /** Heading for the playback speed controls in {@link VideoPlayer}. */
   readonly playbackSpeed: string;
+  /** Heading of the video player's skip interval choice. */
+  readonly skipInterval: string;
+  /** Accessible name of one skip interval option. */
+  readonly skipIntervalOption: (seconds: number) => string;
   /** Toggle label for looping playback in {@link VideoPlayer}. */
   readonly loopVideo: string;
   /** Formats the download clip `aria-label` in {@link VideoPlayer}. */

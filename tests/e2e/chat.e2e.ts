@@ -393,3 +393,14 @@ test("anchors scroll at the user prompt during long streaming and shows Jump to 
   await expect(jumpBtn).toHaveCount(0);
   await expect(sideLog.getByText("Start of long answer")).toBeInViewport();
 });
+
+test("keeps the composer clear of the floating VAD button on narrow screens", async ({ page, open }) => {
+  await page.addInitScript(() => localStorage.setItem("pelen-chat-preferences", JSON.stringify({ vadEnabled: true })));
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await open("chat");
+    await expect(page.locator("[data-floating-vad-button]")).toBeVisible();
+    // A trial click fails when another element would receive it.
+    await page.getByRole("button", { name: /^Attach/ }).click({ trial: true, timeout: 5_000 });
+  }
+});

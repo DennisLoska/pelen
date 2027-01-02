@@ -79,9 +79,10 @@ function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
  * @param deps - Optional host seams (platform, clock, file system and command runner) for tests.
  * @returns A stateful {@link SystemProbe}.
  * @remarks Node, Bun and Deno only (Node APIs: `node:os`, `node:fs/promises`, `node:child_process`).
- * Commands run through native `execFile` with `shell: false`, a 1.5 s timeout and a bounded
- * output buffer; a missing binary (`ENOENT`) is skipped for 60 seconds and failed commands
- * yield partial data rather than errors. `sample()` rejects only with the abort reason when
+ * Commands run through native `execFile` with `shell: false`, a 1.5 s timeout (4 s for the GPU tools) and a
+ * bounded output buffer; a missing binary (`ENOENT`) is skipped for 60 seconds and failed commands
+ * yield partial data rather than errors, except that a failing GPU tool repeats its last reading for
+ * up to 30 seconds. `sample()` rejects only with the abort reason when
  * its `signal` is aborted. Prefer wrapping the probe in {@link createSystemSampler} to coalesce
  * concurrent requests.
  * @example

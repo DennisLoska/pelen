@@ -1,11 +1,12 @@
 import { createEffect, createResource, createSignal, on, onCleanup } from "solid-js";
 import type { ChatAttachmentRef, ChatSessionSummary, UiMessage } from "@pelen/kit/chat";
 import {
-  Button, ChatPanel, ChatSessionList, IconDownload, IconPlus, IconSparkles, toast,
+  Button, ChatPanel, ChatSessionList, IconDownload, IconPlus, toast,
   type ChatRendererProps, type ChatSessionAction, type ComposerVoice, type PelenChat,
 } from "@pelen/kit/ui";
 import { chatToMarkdown, downloadMarkdown, markdownFilename } from "../lib/export-chat.ts";
 import { attempt, trpc } from "../lib/trpc.ts";
+import { ChatEmpty } from "../components/ChatEmpty.tsx";
 
 type LoadedChat = NonNullable<Awaited<ReturnType<typeof trpc.chat.getSession.query>>>;
 
@@ -122,11 +123,7 @@ export function ChatView(props: ChatRendererProps & {
         <ChatPanel chat={chat} variant="page" showUsage title={<h1>Pelenloth AI</h1>}
           renderers={props.renderers} onAction={props.onAction}
           onSend={props.onSend}
-          emptyState={<div class="grid justify-items-center gap-3">
-            <IconSparkles size={32} class="text-primary" />
-            <p class="text-xl font-semibold">What would you like to work on?</p>
-            <p class="text-sm text-muted-foreground">Ask a question or describe a task below.</p>
-          </div>}
+          emptyState={<ChatEmpty />}
           composer={{
             value: props.draft,
             onInput: props.onDraftChange,

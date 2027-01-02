@@ -336,7 +336,8 @@ const { embeddings, space } = await router.embed({ input: "Hello", routes });
 console.log(embeddings.length, space);
 ```
 
-- **Embedding Space:** a ladder that mixes Embedding Spaces is rejected (`400`). Saving a ladder in another space requires re-indexing, so store `space` next to your index and compare it. An invalid saved ladder (`ladder.invalid`) falls back to the deployment ladder.
+- **Embedding Space:** a ladder that mixes Embedding Spaces is rejected (`400`). Saving a ladder in another space requires re-indexing, so store `space` next to your index and compare it. 
+- **Steps that left the deployment:** a saved step whose provider is gone (key removed, local endpoint unset) stays saved, is listed as `unconfigured` and is skipped. The other steps keep the saved order. Only when no saved step is usable is the ladder `invalid` and the deployment ladder applies. An embedding ladder that keeps such a step cannot change its Embedding Space: remove the step first.
 - **Isolated failures:** when the ladder of one capability cannot be read, only that capability becomes read-only and `onCapabilityError` receives the error.
 - **Images:** the Router validates and reports the image ladder; your application generates the images with `service.routes(ctx, "image")`.
 

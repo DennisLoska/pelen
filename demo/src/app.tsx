@@ -11,6 +11,7 @@ import { createPelenlothRenderers } from "./components/ChatRenderers.tsx";
 import { createWorkspaceStore } from "./lib/trpc.ts";
 import { TasksView } from "./views/TasksView.tsx";
 import { ChatView } from "./views/ChatView.tsx";
+import { ChatEmpty } from "./components/ChatEmpty.tsx";
 
 const InsightsView = lazy(() => import("./views/InsightsView.tsx").then(m => ({ default: m.InsightsView })));
 const EvalView = lazy(() => import("./views/EvalView.tsx").then(m => ({ default: m.EvalView })));
@@ -215,6 +216,7 @@ function Workspace() {
         expandHref="/chat" link={Link} onNewChat={() => { voice.cancel(); setDraft(""); chat.reset(); }}>
         <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}
           onSend={sendChat}
+          emptyState={<ChatEmpty />}
           composer={{ value: draft(), onInput: setDraft, voice: voice.composerVoice(), placeholder: "Ask about your tasks…" }} />
       </ChatSidebar>
     </AppShell>

@@ -32,6 +32,13 @@ describe("extractApi", () => {
     expect(api.ButtonProps!.props.map((prop) => prop.name)).not.toContain("onClick");
   });
 
+  it("renders inline link tags as plain text", () => {
+    const docs = Object.values(api).flatMap((entry) => entry.props.flatMap((p) => [p.description, p.default ?? ""]));
+    expect(docs.filter((text) => text.includes("{@link"))).toEqual([]);
+    const snapshot = api.SystemStatusStripProps!.props.find((p) => p.name === "snapshot");
+    expect(snapshot?.description).toContain("`SystemSnapshot`");
+  });
+
   it("extracts every component props interface listed by the docs", () => {
     const components = JSON.parse(
       readFileSync(resolve(repoRoot, "site/content/components.json"), "utf8"),

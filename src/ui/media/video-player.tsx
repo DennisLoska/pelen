@@ -29,6 +29,9 @@ import { formatMediaTime } from "./media-utils.js";
 
 const PLAYBACK_RATES = [0.5, 1, 1.25, 1.5, 2] as const;
 const DEFAULT_SKIP_SECONDS = 10;
+const SKIP_CHOICES = [5, 10] as const;
+const SETTINGS_OPTION_CLASS =
+  "inline-flex cursor-pointer items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 const CONTROLS_IDLE_MS = 2500;
 const HAVE_METADATA = 1;
 const BLOB_SCHEME_RE = /^\s*blob:/i;
@@ -47,7 +50,11 @@ export interface VideoPlayerProps {
   title?: string;
   /** Optional secondary subtitle shown beneath the hover title. */
   subtitle?: string;
-  /** Seconds the back and forward buttons and the arrow keys jump. @default 10 */
+  /**
+   * Seconds the back and forward buttons and the arrow keys jump at first. The settings menu offers 5 and 10
+   * seconds (plus this value) and a later change of this prop replaces the user's choice.
+   * @default 10
+   */
   skipSeconds?: number;
   /** Optional known duration in seconds used before media metadata loads. */
   durationSec?: number;
@@ -157,11 +164,15 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
 
   const safeSrc = createMemo(() => sanitizeVideoSrc(props.src));
   const safePoster = createMemo(() => sanitizePosterUrl(props.poster));
-  const skipSeconds = createMemo(() =>
+  const propSkipSeconds = createMemo(() =>
     props.skipSeconds !== undefined && Number.isFinite(props.skipSeconds) && props.skipSeconds > 0
       ? props.skipSeconds
       : DEFAULT_SKIP_SECONDS,
   );
+  const [chosenSkip, setChosenSkip] = createSignal<number>();
+  createEffect(on(propSkipSeconds, () => setChosenSkip(undefined), { defer: true }));
+  const skipSeconds = (): number => chosenSkip() ?? propSkipSeconds();
+  const skipChoices = createMemo(() => [...new Set([...SKIP_CHOICES, propSkipSeconds()])].sort((a, b) => a - b));
 
   const effectiveDuration = createMemo(() => {
     const loaded = loadedDuration();
@@ -773,7 +784,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                     aria-pressed={playbackRate() === rate}
                                     onClick={() => setRate(rate)}
                                     class={cn(
-                                      "inline-flex cursor-pointer items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                      SETTINGS_OPTION_CLASS,
                                       SETTINGS_ROW_CLASS,
                                       playbackRate() === rate
                                         ? "bg-primary font-semibold text-primary-foreground"
@@ -781,6 +792,31 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                     )}
                                   >
                                     {`${rate}x`}
+                                  </button>
+                                )}
+                              </For>
+                            </div>
+                          </div>
+
+                          <div role="group" aria-label={t().skipInterval} class="flex flex-col gap-1.5">
+                            <span class="px-1 text-[11px] font-medium text-white/65">{t().skipInterval}</span>
+                            <div class="grid auto-cols-fr grid-flow-col gap-1">
+                              <For each={skipChoices()}>
+                                {(seconds) => (
+                                  <button
+                                    type="button"
+                                    aria-label={t().skipIntervalOption(seconds)}
+                                    aria-pressed={skipSeconds() === seconds}
+                                    onClick={() => setChosenSkip(seconds)}
+                                    class={cn(
+                                      SETTINGS_OPTION_CLASS,
+                                      SETTINGS_ROW_CLASS,
+                                      skipSeconds() === seconds
+                                        ? "bg-primary font-semibold text-primary-foreground"
+                                        : "bg-white/8 text-white/85 hover:bg-white/15",
+                                    )}
+                                  >
+                                    {`${seconds}s`}
                                   </button>
                                 )}
                               </For>

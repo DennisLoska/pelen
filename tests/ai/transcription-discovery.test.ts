@@ -406,7 +406,7 @@ describe("automated API-backed STT model discovery", () => {
 
     const liveStatus = await liveRouter.transcriptionSettings!.status();
     expect(liveStatus.providers.map((p) => [p.provider, p.defaultModel])).toEqual([
-      ["gemini", "gemini-2.5-flash"],
+      ["gemini", "gemini-3.8-flash"],
     ]);
     expect(liveStatus.catalog.map((m) => m.id)).toEqual([
       "gemini-2.5-flash",
@@ -424,8 +424,8 @@ describe("automated API-backed STT model discovery", () => {
       env: {},
     });
     const offlineStatus = await offlineRouter.transcriptionSettings!.status();
-    expect(offlineStatus.catalog.map((m) => m.id)).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite"]);
-    expect(offlineStatus.routes).toEqual([{ provider: "gemini", model: "gemini-2.5-flash" }]);
+    expect(offlineStatus.catalog.map((m) => m.id)).toEqual(["gemini-3.8-flash"]);
+    expect(offlineStatus.routes).toEqual([{ provider: "gemini", model: "gemini-3.8-flash" }]);
   });
 
   it("keeps explicit transcription.models and transcription.routes working as an opt-in escape hatch", async () => {
@@ -854,7 +854,7 @@ describe("automated API-backed STT model discovery", () => {
     const rescued = await middleRouter.transcribe({ audio: SAMPLE_AUDIO, mimeType: "audio/wav" });
     expect(rescued).toEqual({
       text: "from gemini",
-      route: { provider: "gemini", model: "gemini-2.5-flash" },
+      route: { provider: "gemini", model: "gemini-3.8-flash" },
     });
   });
 

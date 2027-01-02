@@ -7,6 +7,7 @@ import { Spinner } from "../primitives/spinner.js";
 import { prefersReducedMotion, sampleSimulatedLevels } from "../voice/audio-levels.js";
 import type { VoiceVadState } from "../voice/types.js";
 import { AttachmentStrip, type ComposerAttachment } from "./attachment-strip.js";
+import { registerComposer } from "./composer-registry.js";
 
 /** Continuous Voice Activity Detection (VAD) control state for {@link ChatComposer}. */
 export interface ComposerVoiceVad {
@@ -264,7 +265,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   };
 
   return (
-    <div class={cn("relative flex flex-col", props.class)}>
+    <div
+      ref={(el) => onCleanup(registerComposer(el))}
+      data-chat-composer=""
+      class={cn("relative flex flex-col", props.class)}
+    >
       <Show when={activeRecordingVoice()}>
         {(voice) => (
           <div

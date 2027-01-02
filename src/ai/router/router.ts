@@ -58,6 +58,8 @@ import { selectRoutes, validateLadder } from "./selection.js";
 type SkipReason = "unconfigured" | "cooldown" | "budget";
 type TransitionReason = ErrorCode | SkipReason;
 
+const isModelNotFound = (error: PelenError): boolean => error.code === "invalid_request" && error.status === 404;
+
 class CooldownSkip {}
 
 function safeRoute(route: Route): Route {
@@ -401,8 +403,13 @@ class RequestRun {
 
   canFallback(error: unknown, route?: Route): boolean {
     this.check(route);
+    if (!(error instanceof PelenError)) return false;
+    // A Provider answers 404 for a retired or unknown Model, which the next step can still serve.
+    if (isModelNotFound(error)) {
+      this.reason = error.code;
+      return true;
+    }
     if (
-      !(error instanceof PelenError) ||
       error.code === "aborted" ||
       error.code === "model_not_allowed" ||
       error.code === "routes_exhausted" ||
@@ -851,7 +858,7 @@ export function createRouter(input: RouterConfig): Router & TextEmbedder {
         try { return await operation(run, candidate); }
         catch (error) {
           if (error instanceof CooldownSkip) continue;
-          if (structured && error instanceof PelenError && error.code === "invalid_request") throw error;
+          if (structured && error instanceof PelenError && error.code === "invalid_request" && !isModelNotFound(error)) throw error;
           if (!run.canFallback(error, candidate.route)) throw error;
         }
       }

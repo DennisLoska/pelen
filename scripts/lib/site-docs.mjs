@@ -10,6 +10,15 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 
 import { dirname, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
+/**
+ * Site prop tables render plain text with code spans, so `{@link X}` becomes `X` and `{@link X | text}` its text.
+ * @param {string} text
+ */
+const plainLinks = (text) =>
+  text.replace(/\{@link(?:code|plain)?\s+([^\s|}]+)(?:\s*\|\s*|\s+)?([^}]*)\}/g, (_, target, label) =>
+    label.trim() || `\`${target}\``,
+  );
+
 /** @typedef {import("./site-docs.d.mts").ApiProp} ApiProp */
 /** @typedef {import("./site-docs.d.mts").ApiJson} ApiJson */
 /** @typedef {import("./site-docs.d.mts").ComponentEntry} ComponentEntry */
@@ -100,10 +109,10 @@ export function extractApi(entryFile) {
           ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope,
         ),
         required: !(property.flags & ts.SymbolFlags.Optional),
-        description: ts.displayPartsToString(property.getDocumentationComment(checker)).trim(),
+        description: plainLinks(ts.displayPartsToString(property.getDocumentationComment(checker))).trim(),
       };
       const defaultValue = defaultTagOf(property, checker);
-      if (defaultValue !== undefined) prop.default = defaultValue;
+      if (defaultValue !== undefined) prop.default = plainLinks(defaultValue);
       props.push(prop);
     }
     api[exportSymbol.getName()] = { props };

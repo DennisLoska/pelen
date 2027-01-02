@@ -847,3 +847,34 @@ describe("AppShell collapsible icon-only desktop sidebar", () => {
     }
   });
 });
+
+describe("App Shell sidebar inset", () => {
+  const inset = () => document.documentElement.style.getPropertyValue("--pelen-sidebar-inset");
+
+  it("publishes the desktop rail width for left-anchored floating controls", () => {
+    const media = mockDesktopMediaQuery(true);
+    const [collapsed, setCollapsed] = createSignal(false);
+    const view = render(() => (
+      <AppShell brand="Acme" nav={[{ href: "/", label: "Home" }]} currentPath="/" collapsible collapsed={collapsed()}>
+        content
+      </AppShell>
+    ));
+    expect(inset()).toBe("15rem");
+    setCollapsed(true);
+    expect(inset()).toBe("4rem");
+    view.unmount();
+    expect(inset()).toBe("");
+    media.restore();
+  });
+
+  it("publishes nothing on mobile or with the header layout", () => {
+    const mobile = mockDesktopMediaQuery(false);
+    render(() => <AppShell brand="Acme" nav={[]} currentPath="/">content</AppShell>);
+    expect(inset()).toBe("");
+    mobile.restore();
+    const desktop = mockDesktopMediaQuery(true);
+    render(() => <AppShell brand="Acme" nav={[]} currentPath="/" layout="header">content</AppShell>);
+    expect(inset()).toBe("");
+    desktop.restore();
+  });
+});

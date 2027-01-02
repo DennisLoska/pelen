@@ -4,6 +4,7 @@ import {
   createMemo,
   createSignal,
   on,
+  onCleanup,
   Show,
   splitProps,
   type JSX,
@@ -22,6 +23,8 @@ import { MobileTopbar } from "./mobile-topbar.js";
 import { hasResolvedContent, isPropOmitted, useIsDesktop } from "./nav-utils.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 import type { TopNavVariant } from "./top-nav.js";
+
+const SIDEBAR_INSET_PROP = "--pelen-sidebar-inset";
 
 /** Desktop navigation layout mode for {@link AppShell}. */
 export type AppShellLayout = "sidebar" | "header";
@@ -201,7 +204,7 @@ function ShellFooter(props: {
  * Below `48rem`, `mobileNav="drawer"` moves navigation into a {@link Sheet} drawer that closes when
  * `currentPath` changes or the viewport grows to desktop width; `mobileNav="bottom-bar"` renders
  * {@link MobileBottomNav} and publishes `--pelen-bottom-nav-inset` automatically.
- * On desktop (`>= 48rem`), the shell automatically reserves `--pelen-chat-inset` on its right edge
+ * On desktop (`>= 48rem`), the sidebar layout publishes its rail width as `--pelen-sidebar-inset`, and the shell automatically reserves `--pelen-chat-inset` on its right edge
  * (in both `"sidebar"` and `"header"` layouts) when a {@link ChatSidebar} opens with `mode="push"`.
  * @example
  * ```tsx
@@ -267,6 +270,13 @@ export function AppShell(props: AppShellProps): JSX.Element {
   const isCollapsed = () =>
     isCollapsible() &&
     (local.collapsed !== undefined ? local.collapsed : internalCollapsed());
+  // Floating controls anchored on the left (FloatingVadButton) stay clear of the desktop rail.
+  createEffect(() => {
+    if (typeof document === "undefined" || layout() !== "sidebar" || !isDesktop()) return;
+    const root = document.documentElement;
+    root.style.setProperty(SIDEBAR_INSET_PROP, isCollapsed() ? "4rem" : "15rem");
+    onCleanup(() => root.style.removeProperty(SIDEBAR_INSET_PROP));
+  });
   const updateCollapsed = (next: boolean): void => {
     if (local.collapsed === undefined) {
       setInternalCollapsed(next);

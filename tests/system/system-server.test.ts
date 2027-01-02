@@ -248,7 +248,7 @@ describe("pelen/system/server parsers", () => {
 });
 
 describe("pelen/system/server GPU probe, native probe privacy, and sampler", () => {
-  it("enforces shell: false, 1500ms timeout, 512KB maxBuffer, and 60s ENOENT negative cache", async () => {
+  it("enforces shell: false, GPU timeout, 512KB maxBuffer, and 60s ENOENT negative cache", async () => {
     const clock = testClock({ start: 1_000_000 });
     const execFileMock = vi
       .fn()
@@ -270,7 +270,7 @@ describe("pelen/system/server GPU probe, native probe privacy, and sampler", () 
       const opts = call[2] as { shell?: boolean; timeout?: number; maxBuffer?: number } | undefined;
       expect(opts).toMatchObject({
         shell: false,
-        timeout: 1500,
+        timeout: 4000,
         maxBuffer: 512 * 1024,
       });
     }
@@ -305,10 +305,30 @@ describe("pelen/system/server GPU probe, native probe privacy, and sampler", () 
       expect.any(Array),
       expect.objectContaining({
         shell: false,
-        timeout: 1500,
+        timeout: 4000,
         maxBuffer: 512 * 1024,
       }),
     );
+  });
+
+  it("keeps the last GPU reading through a transient probe failure, but not a missing binary", async () => {
+    let failure: Error | undefined;
+    const execFileMock = vi.fn(async (file: string) => {
+      if (file !== "nvidia-smi") throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+      if (failure) throw failure;
+      return { stdout: "0, NVIDIA RTX 4090, 50, 8192, 24576, 61, 220.0, 450.0, 45\n", stderr: "" };
+    });
+    const cache = new Map<string, number>();
+    const probe = (nowMs: number) => probeGpus(execFileMock as never, nowMs, cache);
+
+    expect(await probe(1_000)).toHaveLength(1);
+    failure = new Error("timed out");
+    expect(await probe(2_000)).toHaveLength(1);
+    expect(await probe(40_000)).toEqual([]);
+    failure = undefined;
+    expect(await probe(41_000)).toHaveLength(1);
+    failure = Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+    expect(await probe(42_000)).toEqual([]);
   });
 
   it("omits hostname by default and includes it only when includeHostname is true", async () => {

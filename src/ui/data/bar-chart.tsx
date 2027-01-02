@@ -329,10 +329,12 @@ export function BarChart(props: BarChartProps): JSX.Element {
     const barGap = seriesCount > 1 ? Math.max(4, valuePitch - barWidth) : 4;
     const clusterWidth = seriesCount * barWidth + Math.max(0, seriesCount - 1) * barGap;
     const longestLabel = Math.max(0, ...props.data.map((item) => Array.from(item.label).length));
-    const groupMinWidth = Math.max(
-      Math.min(96, longestLabel * LABEL_CHAR_WIDTH) + 8,
-      Math.ceil(clusterWidth + Math.max(16, barGap)),
-      valuePitch,
+    const labelWidth = Math.min(96, longestLabel * LABEL_CHAR_WIDTH);
+    // Single bars only need their own text to stay apart, so many short categories (such as days) fit a phone.
+    const groupMinWidth = Math.ceil(
+      seriesCount > 1
+        ? Math.max(labelWidth + 8, clusterWidth + Math.max(16, barGap), valuePitch)
+        : Math.max(labelWidth + 4, longestValueChars(1) * 6.5 + 4, barWidth + 8),
     );
     const leftPad = 8;
     const rightPad = 8;

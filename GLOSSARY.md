@@ -56,7 +56,7 @@ _Considered_: Global ladder, mini-ladder, modality chain.
 
 ### Saved Ladder
 
-A principal's own Capability Ladder for one AI Capability, kept in the AI Settings Store. It replaces the deployment ladder until it is reset, and its first step is the model that answers. Saving a ladder is the only way to choose a model in AI settings.
+A principal's own Capability Ladder for one AI Capability, kept in the AI Settings Store. It replaces the deployment ladder until it is reset, and its first step is the model that answers. Saving a ladder is the only way to choose a model in AI settings. A step the deployment no longer accepts (its provider left) stays saved, shows as unavailable and is skipped; the deployment ladder applies only when no saved step is usable.
 
 _Considered_: Ladder override, model override, default-model override.
 
