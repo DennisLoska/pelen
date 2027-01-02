@@ -112,19 +112,29 @@ function openFence(open: string | undefined, line: string): string | undefined {
 }
 
 /**
- * The last line of a list item or footnote whose fence is open, when a line at `from` is indented less
- * than its content. As in CommonMark the item ends before the next one (`null`). Other than there, a
- * fence that does close keeps its unindented lines, as agents write them, and one that never closes
- * runs to the end.
+ * The closing line of a fence that runs on in lines indented less than the fence itself, as agents
+ * write them. `null` ends the list item or footnote before such a line, as in CommonMark: when the
+ * next one starts first, when another fence with a language does, or when the fence never closes.
  */
-function fenceEnd(lines: string[], from: number, marker: string, content: number): number | null {
+function fenceEnd(
+  lines: string[],
+  from: number,
+  marker: string,
+  indent: number,
+  footnote: boolean,
+): number | null {
   for (let j = from; j < lines.length; j += 1) {
     const line = lines[j] ?? "";
-    const outdented = !isBlank(line) && indentOf(line).columns < content;
-    if (outdented && (LIST_RE.test(line) || FOOTNOTE_DEFINITION_RE.test(line))) return null;
     if (isClosingFence(line, marker)) return j;
+    // A footnote may start up to three columns in. Stopping at each one also keeps this linear.
+    if (footnote && FOOTNOTE_DEFINITION_RE.test(line)) return null;
+    if (isBlank(line) || indentOf(line).columns >= indent) continue;
+    if (LIST_RE.test(line) || FOOTNOTE_DEFINITION_RE.test(line)) return null;
+    const opening = FENCE_RE.exec(line);
+    const info = opening?.[2] ?? opening?.[4];
+    if ((opening?.[1] ?? opening?.[3])?.startsWith(marker) && info?.trim()) return null;
   }
-  return lines.length - 1;
+  return null;
 }
 
 /** Splits a GFM table row into trimmed cells, preserving `\\` pairs before `\|` escapes. */
@@ -278,22 +288,26 @@ function parseLines(
     if (footnote && nested) {
       const body = [footnote[2] ?? ""];
       let open = openFence(undefined, body[0] ?? "");
+      /** The columns cut from the line that opened the fence, and so from the lines inside it. */
+      let cut = 4;
       i += 1;
       while (i < lines.length) {
         let next = i;
         while (next < lines.length && isBlank(at(next))) next += 1;
         if (next === lines.length) break;
         if (indentOf(at(next)).columns < 2) {
-          const end = open ? fenceEnd(lines, next, open, 2) : null;
+          const end = open ? fenceEnd(lines, next, open, 2, true) : null;
           if (end === null) break;
-          for (; i <= end; i += 1) body.push(stripColumns(at(i), 4));
+          for (; i <= end; i += 1) body.push(stripColumns(at(i), cut));
           open = undefined;
           continue;
         }
         for (; i < next; i += 1) body.push("");
-        const text = stripColumns(at(i), 4);
+        const text = stripColumns(at(i), open ? cut : 4);
         body.push(text);
+        const opened = !open;
         open = openFence(open, text);
+        if (opened && open) cut = indentOf(at(i), 4).columns;
         i += 1;
       }
       const label = footnote[1] ?? "";
@@ -360,23 +374,27 @@ function parseLines(
         const task = TASK_RE.exec(first);
         const body = [task ? first.slice(task[0].length) : first];
         let open = openFence(undefined, body[0] ?? "");
+        /** The columns cut from the line that opened the fence, and so from the lines inside it. */
+        let cut = content;
         i += 1;
         while (i < lines.length) {
           let next = i;
           while (next < lines.length && isBlank(at(next))) next += 1;
           if (next === lines.length) break;
           // Lenient, as agents often indent a nested list less than CommonMark asks for.
-          // Inside a fence only the indent of the content counts.
-          const indented = open ? content : Math.min(content, column + 2);
+          // Inside a fence only the indent of the fence counts.
+          const indented = open ? cut : Math.min(content, column + 2);
           if (indentOf(at(next)).columns >= indented) {
             for (; i < next; i += 1) body.push("");
-            const text = stripColumns(at(i), content);
+            const text = stripColumns(at(i), open ? cut : content);
             body.push(text);
+            const opened = !open;
             open = openFence(open, text);
+            if (opened && open) cut = indentOf(at(i), content).columns;
           } else if (open) {
-            const end = fenceEnd(lines, next, open, content);
+            const end = fenceEnd(lines, next, open, cut, false);
             if (end === null) break;
-            for (; i <= end; i += 1) body.push(stripColumns(at(i), content));
+            for (; i <= end; i += 1) body.push(stripColumns(at(i), cut));
             open = undefined;
             continue;
           } else {

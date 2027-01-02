@@ -440,18 +440,27 @@ function flanking(
   const after = code === undefined ? "" : String.fromCodePoint(code);
   const spaceBefore = before === "" || SPACE_RE.test(before);
   const spaceAfter = after === "" || SPACE_RE.test(after);
+  const punctuationBefore = PUNCTUATION_RE.test(before);
+  const punctuationAfter = PUNCTUATION_RE.test(after);
+  // Chinese, Japanese and Korean text has no space that would let punctuation open or close. A run
+  // next to their script or their punctuation may, as well as where the rules for Latin text allow it.
   const cjk = ch !== "_";
-  const counts = (side: string): boolean =>
-    PUNCTUATION_RE.test(side) && !(cjk && CJK_PUNCTUATION_RE.test(side));
-  const punctuationBefore = counts(before);
-  const punctuationAfter = counts(after);
-  // Chinese, Japanese and Korean text has no space that would let other punctuation open or close.
+  const beside = (side: string): boolean =>
+    cjk && (CJK_RE.test(side) || CJK_PUNCTUATION_RE.test(side));
   const left =
     !spaceAfter &&
-    (!punctuationAfter || spaceBefore || punctuationBefore || (cjk && CJK_RE.test(before)));
+    (!punctuationAfter ||
+      spaceBefore ||
+      punctuationBefore ||
+      beside(before) ||
+      (cjk && CJK_PUNCTUATION_RE.test(after)));
   const right =
     !spaceBefore &&
-    (!punctuationBefore || spaceAfter || punctuationAfter || (cjk && CJK_RE.test(after)));
+    (!punctuationBefore ||
+      spaceAfter ||
+      punctuationAfter ||
+      beside(after) ||
+      (cjk && CJK_PUNCTUATION_RE.test(before)));
   if (ch === "_") {
     return {
       canOpen: left && (!right || punctuationBefore),
@@ -615,7 +624,7 @@ export function parseInline(src: string, refs: InlineRefs = NO_REFS): Inline[] {
       replace(bracket, {
         type: "video",
         src: video,
-        label: textOf(children),
+        label: textOf(children).slice(0, MAX_LABEL),
         ...(poster ? { poster } : {}),
       });
     } else {

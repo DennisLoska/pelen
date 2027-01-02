@@ -450,8 +450,8 @@ describe("Markdown review findings", () => {
     expect(texts(root, "p")).toContain("after");
   });
 
-  it("keeps an image inside an unclosed fence of a list item as code", () => {
-    const root = md("1. Step\n   ```py\n   a = 1\n\n![x](https://other.example.com/a.png)");
+  it("keeps an image inside an unclosed fence of a list item as code while it is indented", () => {
+    const root = md("1. Step\n   ```py\n   a = 1\n\n   ![x](https://other.example.com/a.png)");
     expect(root.querySelector("img")).toBeNull();
     expect(root.querySelector("pre code")!.textContent).toContain("![x]");
   });
@@ -511,4 +511,68 @@ describe("Markdown review findings, round 2", () => {
     parseDocument(text);
     expect(performance.now() - start).toBeLessThan(1_500);
   });
+});
+
+describe("Markdown review findings, round 3", () => {
+  it.each([
+    ["请运行 **`npm install`**。", "请运行 <strong><code>npm install</code></strong>。"],
+    ["增长了 **50%**，很好", "增长了 <strong>50%</strong>，很好"],
+    ['注意：**"key"** 是必填', '注意：<strong>"key"</strong> 是必填'],
+    ["（**`id`**）", "（<strong><code>id</code></strong>）"],
+    ["使用**(可选)**的值", "使用<strong>(可选)</strong>的值"],
+  ])("renders %s", (source, expected) => {
+    expect(html(source)).toBe(expected);
+  });
+
+  it("renders a bold link before a full stop", () => {
+    expect(md("参见 **[文档](https://a.dev)**。").querySelector("strong a")).toHaveTextContent("文档");
+  });
+
+  it.each([
+    ["10. Create config:\n   ```yaml\n   items:\n   - one\n   - two\n   ```\n11. Next step", "items:\n- one\n- two"],
+    ["1. Create config:\n  ```yaml\n  items:\n  - one\n  ```\n2. Next step", "items:\n- one"],
+    ["1. Patch:\n  ```diff\n  - old\n  + new\n  ```\n2. Next step", "- old\n+ new"],
+  ])("keeps list-like lines of a fence indented less than its item: %s", (source, code) => {
+    const root = md(`${source}\n\n## Done\n\nAll done.`);
+    expect(texts(root, "pre code")).toEqual([code]);
+    expect(root.querySelectorAll("ol > li")).toHaveLength(2);
+    expect(texts(root, "p")).toContain("All done.");
+  });
+
+  it.each([
+    "1. Run: ```bash\n   npm i\n   ```\n\n## Done\n\nAll done.",
+    "1. Run: ```bash\n   npm i\n   ```\n\nThen do:\n\n```js\nfoo\n```\n\n## Done\n\nAll done.",
+    "- a\n  ```\n  forgotten\n\n## Done\n\nAll done.",
+  ])("does not swallow the text after a fence that a list item never closes: %s", (source) => {
+    const root = md(source);
+    expect(texts(root, "h4")).toEqual(["Done"]);
+    expect(texts(root, "p")).toContain("All done.");
+    expect(texts(root, "pre code").join()).not.toMatch(/Done/);
+  });
+
+  it("stays fast for nested video labels", () => {
+    const text = `${"[aaaa ".repeat(40_000)}${"](/a.mp4)".repeat(40_000)}`;
+    const start = performance.now();
+    parseInline(text);
+    expect(performance.now() - start).toBeLessThan(1_500);
+  });
+});
+
+describe("Markdown fences in list items and footnotes", () => {
+  it.each([
+    "10. Create config:\n   ```yaml\n   a:\n     b: 1\n   ```",
+    "1. Create config:\n  ```yaml\n  a:\n    b: 1\n  ```",
+    "[^n]: Config:\n\n  ```yaml\n  a:\n    b: 1\n  ```\n\nSee[^n]",
+  ])("keeps the indentation inside a fence indented less than its container: %s", (source) => {
+    expect(texts(md(source), "pre code")).toEqual(["a:\n  b: 1"]);
+  });
+
+  it.each(["  [^a]: ```\nx\n", "- ```\nx\n", "  - ```\nx\n"])(
+    "stays fast for many fences that never close: %s",
+    (unit) => {
+      const start = performance.now();
+      parseDocument(unit.repeat(20_000));
+      expect(performance.now() - start).toBeLessThan(1_500);
+    },
+  );
 });
