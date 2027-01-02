@@ -625,7 +625,7 @@
     "name": "FloatingVadButton",
     "export": "FloatingVadButton",
     "category": "chat",
-    "description": "Floating Voice Activity Detection (VAD) toggle button with global keyboard shortcut support (Alt+V by default). Anchors in the bottom-left corner or above ChatLauncher, honors ChatSettingsProvider (sttEnabled, vadEnabled, showFloatingVadButton, floatingVadPosition, vadShortcut), and keeps its keyboard shortcut active even when visually hidden.",
+    "description": "Floating Voice Activity Detection (VAD) toggle button with global keyboard shortcut support (Alt+V by default). Anchors in the bottom-left corner (clear of the AppShell sidebar via --pelen-sidebar-inset) or above ChatLauncher, honors ChatSettingsProvider (sttEnabled, vadEnabled, showFloatingVadButton, floatingVadPosition, vadShortcut), and keeps its keyboard shortcut active even when visually hidden.",
     "usage": "import { ChatSettingsProvider, FloatingVadButton, createVoiceController } from \"@pelen/kit/ui\";\n\nfunction VadButton() {\n  // Below the provider, so the controller follows the settings.\n  const voice = createVoiceController({ apiBase: \"/api\" });\n  return <FloatingVadButton controller={voice} />;\n}\n\nexport function VoiceOverlay() {\n  return (\n    <ChatSettingsProvider defaults={{ vadEnabled: true }}>\n      <VadButton />\n    </ChatSettingsProvider>\n  );\n}",
     "propsInterface": "FloatingVadButtonProps"
   },
@@ -841,7 +841,7 @@
     "name": "VideoPlayer",
     "export": "VideoPlayer",
     "category": "media",
-    "description": "Theater-style HTML5 video player with floating controls that hide while idle, back and forward buttons (skipSeconds), scrub preview, volume slider, fullscreen, and a settings popover for playback speed (0.5x–2x), loop, and download.",
+    "description": "Theater-style HTML5 video player with floating controls that hide while idle, back and forward buttons (skipSeconds), scrub preview, volume slider, fullscreen, and a settings popover for playback speed (0.5x–2x), skip interval (5 or 10 s), loop, and download.",
     "usage": "import { VideoPlayer } from \"@pelen/kit/ui\";\n\nexport function TransitionClip() {\n  return (\n    <VideoPlayer\n      src=\"/media/transition-clip.mp4\"\n      poster=\"/media/transition-poster.png\"\n      title=\"Scene 04 transition\"\n      subtitle=\"24 fps · 1080p\"\n      skipSeconds={5}\n      durationSec={6}\n    />\n  );\n}",
     "propsInterface": "VideoPlayerProps"
   },

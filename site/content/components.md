@@ -89,7 +89,7 @@ export function WorkspaceApp() {
 
 - **`mode="overlay"` (default):** fixed right drawer floating above content with `shadow-xl`.
 - **`mode="push"`:** docks alongside page content with a crisp left border (no desktop shadow) and publishes `--pelen-chat-inset` on `document.documentElement` equal to the active clamped width while open on `md+` (`0px` when closed or below `md`, where it falls back to a full-width overlay drawer). While pointer-dragging the resize handle, `data-pelen-chat-resizing="true"` sets `--pelen-chat-transition-duration` to `0ms` so the layout tracks the cursor without lag.
-- **Automatic `<AppShell>` and `<Toaster>` coordination:** `<AppShell>` (in both `"sidebar"` and `"header"` desktop layouts, including sticky `<AppHeader>`, status strips, and `<main>`) and right-anchored `<Toaster>` placements automatically clear `--pelen-chat-inset`.
+- **Automatic `<AppShell>` and `<Toaster>` coordination:** `<AppShell>` (in both `"sidebar"` and `"header"` desktop layouts, including sticky `<AppHeader>`, status strips, and `<main>`) and right-anchored `<Toaster>` placements automatically clear `--pelen-chat-inset`. The `"sidebar"` layout also publishes `--pelen-sidebar-inset` (its desktop rail width), which `<FloatingVadButton>` clears.
 - **Standalone full-screen views:** views outside `<AppShell>` (such as a full-screen reader with its own fixed or sticky header) can consume `--pelen-chat-inset` directly, and read live pixel widths via `onWidthChange` (or opt out of document-root updates with `publishInset={false}` in embedded previews):
 
 ```tsx
