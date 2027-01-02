@@ -1,6 +1,6 @@
 # System telemetry
 
-`@pelen/kit/system` streams live CPU, memory, GPU, and disk telemetry over Fetch-standard HTTP and SSE handlers with matching SolidJS hardware cards.
+`@pelen/kit/system` streams live CPU, memory, GPU, and disk telemetry over Fetch-standard HTTP and SSE handlers with matching SolidJS metric cards and a status strip.
 
 ## Entry Points
 
@@ -99,7 +99,7 @@ export function HostMonitor() {
 }
 ```
 
-`SystemMetricCard` takes `metric` (`"cpu"`, `"gpu"`, `"ram"`, `"disk"`), `telemetry` or `snapshot`, `history`, `title` and `class`. The disk card headlines the fullest mount and plots total read and write throughput. `SystemStatusStrip` takes `metrics` to choose what it shows and in which order, for example `metrics={["gpu", "cpu"]}`; its tone covers only those.
+`SystemMetricCard` takes `metric` (`"cpu"`, `"gpu"`, `"ram"`, `"disk"`), `telemetry` or `snapshot`, `history`, `title` and `class`. The disk card headlines the fullest mount and plots total read and write throughput. `SystemStatusStrip` takes `metrics` to choose what it shows and in which order, for example `metrics={["gpu", "cpu"]}`; its tone covers only those. With several GPUs, the strip and the GPU card both show the busiest one.
 
 To stream over tRPC instead of SSE, pass `client: trpcSystemTelemetryClient(trpc)` from `@pelen/kit/rpc` to `createSystemTelemetry({ client })` (see [RPC](rpc.md)).
 

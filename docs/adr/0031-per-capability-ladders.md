@@ -2,7 +2,7 @@
 
 `@pelen/kit/ai` gives every AI Capability (`"chat" | "embedding" | "image" | "transcription"`) its own ladder, model catalog, validation and Cooldown scope on one shared Router, and adds `router.embed()` on the embedding ladder.
 
-**Status:** accepted
+**Status:** accepted. The settings contract around these ladders is defined by [ADR-0032](0032-one-ladder-per-capability-and-composable-settings-blocks.md).
 
 **Considered Options:**
 - **One global ladder for every capability:** Smallest configuration, but chat steps such as Anthropic cannot embed text, and falling from one embedding model to another writes vectors that cannot be compared into the same index.

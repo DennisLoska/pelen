@@ -282,9 +282,11 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
   const selectedReview = createMemo<EvalHumanReview | undefined>(() => {
     const res = selectedResult();
     if (!res) return undefined;
+    // A shared workspace holds the reviews of several people; the form edits only the caller's own.
+    const own = props.controller.reviewerId();
     return props.controller
       .reviews()
-      .find((r) => r.caseId === res.caseId && r.runId === res.runId);
+      .find((r) => r.caseId === res.caseId && r.runId === res.runId && (own === undefined || r.reviewerId === own));
   });
 
   const handlePinBaseline = async (): Promise<void> => {

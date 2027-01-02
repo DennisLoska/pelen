@@ -598,6 +598,34 @@ describe("Hardware Telemetry UI Components", () => {
     expect(screen.getByText("40°C")).toBeInTheDocument();
   });
 
+  it("shows the same busiest GPU on the strip and the card", () => {
+    const base = makeSnapshot().gpus[0]!;
+    const snap = makeSnapshot({
+      gpus: [
+        { ...base, index: 0, name: "Hot idle GPU", utilizationPercent: 3, temperatureC: 88 },
+        { ...base, index: 1, name: "Busy GPU", utilizationPercent: 91, temperatureC: 62 },
+      ],
+    });
+
+    const strip = render(() => <SystemStatusStrip snapshot={snap} metrics={["gpu"]} />);
+    const segment = strip.container.querySelector('[data-metric="gpu"]');
+    expect(segment?.textContent).toContain("91.0%");
+    expect(segment?.textContent).toContain("62°C");
+    expect(segment).toHaveAttribute("data-tone", "critical");
+
+    const card = render(() => <SystemMetricCard metric="gpu" snapshot={snap} />);
+    // The badge belongs to the GPU the header names.
+    expect(card.container.querySelector('[data-slot="badge"]')?.textContent).toBe("62°C");
+  });
+
+  it("keeps the strip background untinted so its threshold text stays readable", () => {
+    const snap = makeSnapshot({ cpu: { ...makeSnapshot().cpu, usagePercent: 97 } });
+    const { container } = render(() => <SystemStatusStrip snapshot={snap} />);
+    const strip = container.querySelector('[data-tone="critical"][data-variant]');
+    expect(strip).toHaveClass("border-destructive/50", "bg-card");
+    expect(strip?.className).not.toMatch(/bg-destructive/);
+  });
+
   it("accepts a custom title and class", () => {
     const { container } = render(() => (
       <SystemMetricCard metric="cpu" snapshot={makeSnapshot()} title="Host CPU" class="col-span-2" />

@@ -982,6 +982,11 @@ export interface EvalRunDetail {
   concordance?: EvalConcordanceMetrics;
   /** Identifiers of applied Eval Scorers whose source changed since the run started; absent when none did. */
   changedScorerIds?: readonly string[];
+  /**
+   * Reviewer id recorded on the Human Reviews of the caller. Eval Workspaces set it, so a shared workspace can
+   * tell the caller's own reviews from those of others.
+   */
+  reviewerId?: string;
 }
 
 /**

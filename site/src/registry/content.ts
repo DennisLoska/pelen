@@ -18,7 +18,7 @@ export const CATEGORIES = [
   { id: "media", label: "Media", description: "Waveform audio player, lightbox image viewer, media cards, and asset grids." },
   { id: "layout", label: "Layout", description: "Stacks, grids, dividers, application shell, navigation, headers, and theme switching." },
   { id: "chat", label: "Chat", description: "Streaming chat surfaces: composer, thread, activity indicator, panel, launcher, and sidebar." },
-  { id: "ai", label: "AI Settings", description: "Model picker, provider status, and the composed settings panel." },
+  { id: "ai", label: "AI Settings", description: "Composable blocks for models, fallback order, providers and usage." },
   { id: "system", label: "System Telemetry", description: "Live hardware status strip and CPU, GPU, RAM, and disk cards." },
   { id: "eval", label: "Evaluation Lab", description: "Multimodal evaluation workspace, dataset curation, live runs, baseline comparison, and human review." },
   { id: "api", label: "API & Context", description: "Shared API base URL context and endpoint helpers for pelen UI controllers." },

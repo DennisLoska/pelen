@@ -99,8 +99,8 @@ for (const { key, targetId, cases, ...input } of await loadDatasetDir({ dir: new
 - **Source in the lab:** the Scorers tab and every run result have a read-only **Source** view. It shows the exact file that runs, and the real code of built-in scorers. No route can change it.
 - **Your decision:** `exposeSource` is required. With `true`, everyone who can open the lab can read these files. With `false`, the lab shows no code for them.
 - **Safety checks:** loading fails for symlinks, files over 128 KiB, and text shaped like an API key. The key check is a tripwire, not a guarantee.
-- **Changed scorers:** each run records a hash per scorer in `scorerVersions`. The lab marks results with **Source changed since this run** when the code differs now.
-- **Scorers per dataset:** a run applies the `scorerIds` of its request, then the enabled ones of the dataset, then every enabled scorer.
+- **Changed scorers:** each run records a hash per scorer in `scorerVersions`. The lab marks results with **Source changed since this run** when the code differs now. The hash covers the scorer file, not the `_shared` helpers it imports.
+- **Scorers per dataset:** a run applies the `scorerIds` of its request, then the enabled ones of the dataset, then every enabled scorer. Every id names a saved scorer spec; save one per scorer file, with the file name as its `id` ([recipe](recipes.md#evaluation-lab-per-user-with-scorer-files)).
 - **TypeScript files:** Bun and Deno import them directly. Node needs 22.18, or `--experimental-strip-types` before that.
 - **Bundled and edge servers:** keep the scorer files on disk, or import the scorers yourself and pass `sources` generated at build time to `createDefaultScorerRegistry`.
 - **API:** `engine.getScorerSource(key)`, `GET /scorer-sources/:key`, tRPC `eval.getScorerSource`, and `client.getScorerSource(key)`. `scorerSourceKey(spec, descriptors)` returns the key for a scorer spec.
@@ -240,7 +240,7 @@ export const userCopilot = createEvalCopilotAgent({ workspaces }); // for create
 
 - **Scope:** `scopeOf` names the owner of the data. Return a team id to share a workspace within a team. A missing or blank id fails with `unauthorized`.
 - **Isolation:** each scope has its own datasets, cases, scorer specs, runs, streams, baselines and reviews. The id of another scope's record answers `404`, like an unknown id. Targets, adapters, Custom Scorers and their source code are shared, because they are your code.
-- **Reviewer:** reviews record `reviewerIdOf(principal)`, or the scope. The reviewer id from the client is ignored.
+- **Reviewer:** reviews record `reviewerIdOf(principal)`, or the scope. The reviewer id from the client is ignored. A run tells the caller their id (`EvalRunDetail.reviewerId`), so in a team workspace the review form edits only their own review.
 - **Store:** `store(scope)` must return the same data each time. It is called again after an idle workspace was closed, so keep in-memory stores in a `Map`. A database store filters every statement by `scope`.
 - **Limits:** `maxActiveRunsTotal` (16) caps running evaluations across all workspaces, `maxActiveRuns` (4) caps each one. Beyond `maxOpenWorkspaces` (100), the least recently used idle workspaces are closed.
 - **Standalone handlers:** `createEvalHandler` and `createEvalSSEHandler` accept a function: `engine: async (req) => workspaces.for(await userOf(req))`.

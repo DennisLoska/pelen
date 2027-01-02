@@ -4,22 +4,35 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
-### Breaking changes
+Upgrading from 0.15. Removed names have no aliases, so TypeScript reports every place that needs a change.
 
-AI settings now have one mechanism: every AI Capability (chat, embedding, image, transcription) has one fallback ladder, and the first step is the chosen model. Pinned models, Quick Picks and settings `defaults` are gone. There are no aliases for the old names. Old saved overrides are not read; choose the model again as the first ladder step.
+### Before you upgrade
+
+- **Saved model choices:** AI settings no longer read saved model or voice overrides. Each user chooses the model again, as the first step of a fallback ladder. To keep the choices, save each override once as the first step of that user's ladder, followed by your other deployment steps. Do not repeat a model: a ladder with the same step twice is refused.
+- **Saved chat settings:** they are stored under the new key `pelen-chat-preferences`. Users start from your `defaults` again; nothing reads `pelen-chat-settings`.
+- **Settings screens:** the ready-made panels are gone. Build each screen from blocks, as in the [recipes](https://pelen.dev/recipes).
+- **Node before 22.18:** importing `.ts` scorer files needs `--experimental-strip-types`.
+
+### Breaking changes: AI settings
+
+AI settings now have one mechanism: every AI Capability (chat, embedding, image, transcription) has one fallback ladder, and the first step is the chosen model. Pinned models, Quick Picks and settings `defaults` are gone.
 
 **Server (`@pelen/kit/server`, `@pelen/kit/chat/server`)**
 
 | Removed | Replacement |
 | --- | --- |
 | `aiSettingsFeature({ ladder, models, voice })` | `aiSettingsFeature()`; all three are on by default |
-| `capabilities: { embedding: true \| { store } }` | `capabilities: ["chat", "embedding"]` with one shared `store` (default `["chat", "transcription"]`) |
+| `capabilities: { embedding: true \| { store } }` | `capabilities: ["chat", "transcription", "embedding"]` with one shared `store`. The list replaces the default `["chat", "transcription"]`, so keep `transcription` for voice |
 | `getOverride`, `setOverride`, `getVoiceOverride`, `setVoiceOverride` | `store: AiSettingsStore` |
 | `AiLadderStore`, `AiDisabledModelStore`, `ladderStore`, `disabledModelStore`, `capabilityLadders` | `AiSettingsStore` |
 | `memoryLadderStore()`, `memoryDisabledModelStore()` | `memoryAiSettingsStore()` |
 | `defaults`, `quickPicks` | The Router's deployment ladder |
 | `service.ladder.resolveRouting`, chat option `resolveRouting` | `resolveLadder: (ctx) => service.routes(ctx, "chat")` |
 | `service.capabilities.resolveRoutes(ctx, capability)` | `service.routes(ctx, capability)` |
+| `AiChatRouting` | The `RouteLadder` that `resolveLadder` returns |
+| `AiCapabilityLadderStores` | `AiSettingsStore` with `capabilities` |
+| `AiCapabilitiesService`, `AiLadderService`, `AiModelsService`, `AiVoiceService` | `AiSettingsService` |
+| `AiSettingsLadderHandlers`, `BuildAiSettingsSnapshotOptions`, `CreateAiSettingsServiceHandlerOptions` | `AiSettingsHandler`, `CreateAiSettingsServiceOptions`, `CreateAiSettingsHandlerOptions` |
 | `service.setOverride`, `service.resetOverride`, and the nested `ladder`, `models`, `voice`, `capabilities` services | `service.saveLadder`, `service.models`, `service.setModelEnabled` |
 | `createAiSettingsLadderHandlers`, `createAiSettingsModelsHandler`, `createAiSettingsVoiceHandler`, `createAiSettingsCapabilitiesHandler` | `createAiSettingsHandler({ service })` serves every route; pass `basePath` when it is not mounted at `/api/ai/settings`, because other paths get a 404 |
 | `buildAiSettingsSnapshot` | `service.get(ctx)` |
@@ -42,6 +55,16 @@ AI settings now have one mechanism: every AI Capability (chat, embedding, image,
 | `snapshot.source`, `override`, `quickPicks` | None; compare `capabilities.chat.ladder.saved` with `null` |
 | `capabilityState(snapshot, capability)` | `snapshot.capabilities[capability]` |
 | `AiModelOverride`, `AiVoiceOverride` | `AiRoute` |
+| `AiCapabilityLadderWrite` | `AiLadderWrite`, which now names its `capability` |
+| `AiCatalogModel`, `AiVoiceCatalogModel`, `AiCapabilityModelOption` | `AiCapabilityModel`, `AiProviderModelOption` |
+| `AiCapabilityModels` | `AiProviderModels` |
+| `AiModelInUse.usedBy` | `AiModelInUse.capability` |
+| `AiLadderCapability` | `AiCapability` |
+| `AiVoiceProviderStatus` | `AiCapabilityProviderStatus` |
+| `AiVoiceSettingsSnapshot` | `AiCapabilityState` |
+| `AiQuickPick` | None |
+| `AiCapabilitiesClient`, `AiLadderClient`, `AiModelsClient`, `AiVoiceSettingsClient`, `CreateVoiceSettingsClientOptions` | `AiSettingsClient` |
+| `AiSettingsLadderEndpoints` | `AiSettingsEndpoints` |
 | `AiSettingsClient.save`, `reset`, `ladder`, `voice`, `capabilities`; `createVoiceSettingsClient` | `AiSettingsClient.saveLadder`, `models`, `setModelEnabled` |
 | `aiSettingsLadderEndpoints`, `aiSettingsModelsEndpoint`, `aiSettingsVoiceEndpoint`, `aiSettingsCapabilitiesEndpoint` | `aiSettingsEndpoints` |
 
@@ -52,19 +75,88 @@ AI settings now have one mechanism: every AI Capability (chat, embedding, image,
 | `aiSettings.setOverride`, `resetOverride`, `ladder.*`, `voice.*`, `capabilities.*`, `models.*` | `aiSettings.saveLadder`, `aiSettings.models`, `aiSettings.setModelEnabled` |
 | `AiModelOverrideSchema` | `AiRouteSchema` |
 | `AiCapabilityLadderWriteSchema`, `AiVoiceOverrideWriteSchema` | `AiLadderWriteSchema` |
+| `AiVoiceOverrideSchema` | `AiRouteSchema` |
+| `AiLadderCapabilitySchema` | The `capability` field of `AiLadderWriteSchema` and `AiModelsQuerySchema` |
+| `AiProviderModelsInputSchema`, `AiCapabilityModelsInputSchema` | `AiModelsQuerySchema` |
+| `AiCapabilityModelOptionSchema`, `AiCapabilityModelsSchema`, `AiVoiceCatalogModelSchema` | `AiProviderModelOptionSchema`, `AiProviderModelsSchema` |
+| `AiVoiceProviderStatusSchema`, `AiVoiceSettingsSnapshotSchema` | `AiCapabilityStateSchema` |
 
-**UI (`@pelen/kit/ui`)**
+### Breaking changes: UI (`@pelen/kit/ui`)
+
+**AI settings.** Blocks read `<AiSettingsProvider>` or a `settings` prop, draw no card of their own and take a `capability` where one applies.
 
 | Removed | Replacement |
 | --- | --- |
-| `AiSettingsPanel` props `snapshot`, `onSaveOverride`, `onResetOverride`, `ladderClient`, `modelsClient`, `onLadderSaved`, `onModelsSaved`, `fallbackLadderProps`, `modelManagerProps`, and the sections `activeModel`, `modelOverride`, `fallbackLadder` | `controller`, `client`, `endpoint` or `apiBase`, and `onSaved`; one `AiCapabilityCard` per capability, adjusted with `capabilityCards`; `cards.modelManager` for the model manager |
-| `AiCapabilityCard` props `snapshot`, `onReload` | `controller` |
-| `createAiSettings()`: `save`, `reset`, `saving`, `ladder`, `voice`, `capabilities` | `client.saveLadder`, `client.models`, `models` |
-| `FallbackLadderEditor` prop `activeOverride` | `capability` |
-| `ModelPicker` props `quickPicks`, `source` | None |
-| The server settings props of `VoiceSettingsCard` (`voiceSettings`, `voiceClient`, `voiceEndpoint`, `capabilitiesClient`, `allProviders` and their callbacks); `ChatSettingsPanel` prop `voiceSettings` | `settings` on `VoiceSettingsCard`, `voiceCardProps.settings` on `ChatSettingsPanel` |
-| UI message keys for model overrides, voice overrides and Quick Picks (`PelenUiProvider messages`) | The `aiCapabilities` messages |
+| `AiSettingsPanel`, `AiSettingsPanelProps`, `AiSettingsPanelSections` | `<AiSettingsProvider>` with `AiSettingsAlert`, `CapabilityLabel`, `ActiveRoute`, `ModelPicker`, `FallbackLadderEditor`, `ProviderStatusList` and `ModelManager` |
+| `AiCapabilityCard`, `AiCapabilityCardProps`, `AiCapabilityCardSections` | Your own `<Card>` around `CapabilityLabel`, `ActiveRoute` and `ModelPicker` |
+| `SettingsCardConfig` (`title`, `description`, `headerActions`, `collapsible`, `defaultOpen`, `open`, `onOpenChange`, `contentClass`) | Your own `<Card>` or `<Collapsible>` around the blocks |
+| `FallbackLadderEditor` props `state`, `routes`, `providers`, `activeOverride`, `client`, `models`, `disabled`, `onSaved`, `onReload` | `capability`, and optionally `settings` and `readOnly` |
+| `ModelPicker` props `catalog`, `quickPicks`, `current`, `source`, `onSave`, `onReset`, `saving`, `discovering` | `capability`; `value` and `onSelect` to handle the choice yourself |
+| `ModelManager` props `providers`, `catalog`, `modelSettings`, `models`, `showRefreshButton` | `settings` or the provider |
+| `ProviderStatusList` props `providers`, `ladder`, `onRefresh`, `refreshing` | `capability`, `fields`, `settings`; refresh with `settings.refresh()` |
+| `createAiSettings()`: `saving`, `save(route)`, `reset()` | `capability("chat")`: `saving()`, `use(route)`, `reset()` |
+| `createAiSettings()`: `ladder`, `models`, `voice`, `capabilities`, `applySnapshot`; `AiModelsController` | `capability(id)` (`steps`, `add`, `move`, `save`, `models`, `refreshModels`) and `setModelEnabled`; writes update the snapshot |
+| `createAiSettings()` options `ladderEndpoints`, `modelsEndpoint`, `voiceEndpoint`, `capabilitiesEndpoint` | `apiBase`, or `endpoint` for another mount; a `client` is passed alone |
+| Message keys of `aiSettings` and `aiCapabilities` for overrides, Quick Picks, status notes and cards | The new keys of `PelenUiAiSettingsMessages` and `PelenUiAiCapabilityMessages` |
 
+**Chat and voice settings.** The blocks follow `<ChatSettingsProvider>` or a `settings` prop, and the voice blocks take a `controller`.
+
+| Removed | Replacement |
+| --- | --- |
+| `ChatSettingsPanel`, `ChatSettingsPanelProps`, `ChatSettingsPanelSections` | `ChatPreferences` (`fields`: `floatingButton`, `attachments`, `speechToText`) and the voice blocks |
+| `VoiceSettingsCard`, `VoiceSettingsCardProps` | `VoiceModeSelect`, `BrowserSpeechSettings`, `LocalVoiceModels`, `VadSettings` |
+| Card props `defaultMode`, `storageKey`, `persistMode`, `language`, `processLocally`, `browserEnv` | The same `createVoiceController()` options |
+| Card props `mode`, `onModeChange`, `localModelId`, `onLocalModelChange`, `onLanguageChange`, `onProcessLocallyChange` | `requestedMode()`, `setMode()`, `localModelId()`, `setLocalModelId()`, `language()`, `processLocally()` on the controller |
+| Card props `localModels`, `modelStore`, `downloadModel`, `detectLocalRuntime` | `createVoiceController({ localModels: { models, store, download } })`. For `detectLocalRuntime` add `localEngine: createLocalWebGpuEngine({ store, detectRuntime })`; an engine of your own must get the same `store` |
+| Card prop `languages` | `BrowserSpeechSettings` prop `languages` |
+| Card props `showVadSettings`, `vadEnabled`, `onVadEnabledChange`, `showFloatingVadButton`, `onShowFloatingVadButtonChange` and the other VAD props | `<VadSettings fields={...}>` and the chat settings controller |
+| Card and panel server props (`voiceSettings`, `allProviders`, `voiceClient`, `voiceEndpoint`, `capabilitiesClient`, override callbacks) | `ActiveRoute`, `ModelPicker` and `FallbackLadderEditor` with `capability="transcription"` |
+| Message keys `voice.title`, `voice.description` and the `voice` keys for server models and providers, and `chatSettings.description` | The `aiSettings` and `aiCapabilities` messages |
+
+**Usage, system telemetry, media and charts.**
+
+| Removed or changed | Replacement |
+| --- | --- |
+| `UsageCostPanel`, `UsageCostPanelProps` | `createUsageCost()` with `UsageRangeSelect`, `UsageAlert`, `UsageSummary`, `UsageBudget` and `UsageBreakdown`, each with `usage={usage}` |
+| Message keys `usage.description`, `breakdownDescription`, `refresh`, `refreshing` | Your own heading and refresh button around `usage.refresh()` |
+| `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `CpuCardProps`, `GpuCardProps`, `RamCardProps`, `DiskCardProps` | `<SystemMetricCard metric="cpu" \| "gpu" \| "ram" \| "disk">` with `telemetry`, `snapshot`, `history`, `title` |
+| `HardwareCard`, `HardwareCardProps` | `SystemMetricCard`, or your own `<Card>` |
+| `VideoPlayer` prop `fps`, frame stepping, and the `media` message keys `frameStep`, `previousFrameLabel`, `previousFrameTitle`, `nextFrameLabel`, `nextFrameTitle` | Back and forward buttons with `skipSeconds` (default 10) |
+| `BarChart` `barWidth` and `height` in units of a scaled 440-wide view | CSS pixels; bars are 8 px thick by default |
+
+**Your own controllers and locales.** A hand-written object that implements one of these interfaces needs the new members: `ChatSettingsController.defaults`, `VoiceController.localModels` and `browserEnv`, `EvalLabController.changedScorerIds`, `getScorerSource` and `reviewerId`. A complete custom locale (`PelenUiMessages`) needs the new keys in `aiSettings`, `aiCapabilities`, `eval`, `media`, `system` (`throughput`) and `usage` (`budgetNone`).
+
+### Breaking changes: evaluation
+
+| Before | After |
+| --- | --- |
+| `defineCustomScorer({ source: { code, language } })` | One scorer per file, loaded with `loadScorerDir({ dir, exposeSource: true })` from `@pelen/kit/eval/fs`; or pass `sources` to `createDefaultScorerRegistry` |
+| `EvalCustomScorerDescriptor.source` with `code` | Metadata only (`EvalScorerSourceInfo`); read the code with `getScorerSource(key)` |
+| Your own `EvalClient` or `EvalEngine` | Also implements `getScorerSource(key)` |
+| `interface X extends CreateEvalCopilotToolsOptions` (also `CreateEvalCopilotAgentOptions`, `CreateEvalTrpcRouterOptions`, `EvalFeatureOptions`) | These are now types that take `engine` or `workspaces`; use `type X = Options & { ... }` |
+| An `authorize` that lists every `EvalTrpcAction` | Also covers `"getScorerSource"` |
+
+### Added
+
+- **Composable settings blocks (`@pelen/kit/ui`):** AI settings, voice, chat preferences and usage. Blocks for the same capability share one ladder draft.
+- **`SystemMetricCard` and `SystemStatusStrip` `metrics`:** one card layout for CPU, memory, GPU and disk; the strip shows the metrics you name, in your order.
+- **Real scorer source:** the Eval Lab shows the code of every scorer, read-only. New `loadScorerDir`, `loadDatasetDir`, `defineEvalDataset`, `EvalDataset.scorerIds` and `scorerVersions` on runs.
+- **Eval Workspaces:** `createEvalWorkspaces` keeps eval data apart per user or team; `evalFeature`, `createEvalTrpcRouter` and the Eval Copilot take `{ workspaces }`.
+- **Icons:** `IconBrain` and `IconCoins`.
+- **Rates:** `DEFAULT_MODEL_PRICING` prices `muse-ember-1.1`, `deepseek-v4.1-flash` and `claude-haiku-5-5`, so their calls now count against cost budgets.
+
+### Changed
+
+- `SystemStatusStrip` shows the busiest GPU, not the first one, and no longer tints its background at a threshold. The GPU card badge is the temperature of that GPU.
+- `VideoPlayer` hides its controls after 2.5 seconds without input, unless it is paused or a control is in use.
+- `TabsList` is as wide as its tabs; add `w-full` to stretch it. The outline `Badge` has a fill, and `SheetContent` spaces its children.
+
+### Fixed
+
+- A microphone for Voice Activity Detection that was allowed only after it was turned off stays closed.
+- `createVoiceRecorder()` starts again after `cancel()` while the permission prompt is still open.
+- The VAD shortcut **Reset** returns to the shortcut in your `defaults`.
+- In a shared Eval Workspace the review form shows your own review, not a colleague's.
 
 ## 0.4.0 (2026-12-25)
 

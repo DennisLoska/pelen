@@ -12,6 +12,7 @@ import {
   createEvalWorkspaces,
   memoryEvalStore,
   type EvalEngine,
+  type EvalWorkspaces,
 } from "../../src/eval/server/index.js";
 import {
   ALICE,
@@ -88,6 +89,34 @@ describe("createEvalWorkspaces", () => {
     const reviews = await team.for(ALICE).listReviews(shared.doneId);
     expect(reviews.map((item) => [item.reviewerId, item.verdict])).toEqual([["alice", "pass"], ["bob", "fail"]]);
     await team.for(ALICE).cancelRun(shared.activeId);
+  });
+
+  it("names the reviewer id of the caller on a run", async () => {
+    const team = makeWorkspaces({ scopeOf: () => "team", reviewerIdOf: (user) => user.userId }).workspaces;
+    const shared = await seedRuns(team.for(ALICE));
+    expect((await team.for(ALICE).getRun(shared.doneId)).reviewerId).toBe("alice");
+    expect((await team.for(BOB).getRun(shared.doneId)).reviewerId).toBe("bob");
+    await team.for(ALICE).cancelRun(shared.activeId);
+  });
+
+  it("answers unauthorized for a missing principal, unless the scope does not depend on one", () => {
+    const missing = undefined as unknown as TestUser;
+    expect(() => makeWorkspaces().workspaces.for(missing)).toThrow(
+      expect.objectContaining({ code: "unauthorized", status: 401 }),
+    );
+    expect(() => makeWorkspaces({ scopeOf: () => "local" }).workspaces.for(missing)).not.toThrow();
+  });
+
+  it("works with a host class that implements EvalWorkspaces", async () => {
+    class Wrapped implements EvalWorkspaces<TestUser> {
+      constructor(private readonly inner: EvalWorkspaces<TestUser>) {}
+      for(user: TestUser): EvalEngine {
+        return this.inner.for(user);
+      }
+    }
+    const agent = createEvalCopilotAgent({ workspaces: new Wrapped(makeWorkspaces().workspaces) });
+    const list = agent.tools.find((tool) => tool.name === "eval_list_datasets")!;
+    expect(await list.run({}, ALICE)).toEqual({ datasets: [] });
   });
 
   it.each([undefined, "", "  ", 7, Promise.resolve("alice")])("refuses %s as a scope", (scope) => {

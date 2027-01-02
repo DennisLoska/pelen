@@ -35,7 +35,7 @@ export function evalEngineLookup<Ctx>(source: EvalEngineSource<Ctx>, caller: str
     return () => engine as EvalEngine;
   }
   if (engine === undefined && typeof (workspaces as EvalWorkspaces<Ctx> | null | undefined)?.for === "function") {
-    return (workspaces as EvalWorkspaces<Ctx>).for;
+    return (ctx) => (workspaces as EvalWorkspaces<Ctx>).for(ctx);
   }
   throw new TypeError(
     `${caller} requires either an engine from createEvalEngine() or workspaces from createEvalWorkspaces().`,

@@ -7,7 +7,7 @@ import { Button } from "../primitives/button.js";
 import { Kbd } from "../primitives/kbd.js";
 import { Select } from "../primitives/select.js";
 import type { FloatingVadPosition } from "./types.js";
-import { DEFAULT_VAD_SHORTCUT, vadShortcutFromEvent } from "./vad-shortcut.js";
+import { vadShortcutFromEvent } from "./vad-shortcut.js";
 
 /** Setting that {@link VadSettings} can show. */
 export type VadSettingsField = "enabled" | "floatingButton" | "position" | "shortcut";
@@ -34,6 +34,7 @@ function ShortcutRow(props: { settings: ChatSettingsController }): JSX.Element {
   const descriptionId = createUniqueId();
   const [recording, setRecording] = createSignal(false);
   const shortcut = () => props.settings.vadShortcut();
+  const standard = () => props.settings.defaults().vadShortcut;
   const save = (next: string): void => {
     setRecording(false);
     props.settings.setVadShortcut(next);
@@ -69,8 +70,8 @@ function ShortcutRow(props: { settings: ChatSettingsController }): JSX.Element {
       <Show when={shortcut() !== ""}>
         <Button size="sm" variant="ghost" onClick={() => save("")}>{t().vadShortcutClear}</Button>
       </Show>
-      <Show when={shortcut() !== DEFAULT_VAD_SHORTCUT}>
-        <Button size="sm" variant="ghost" onClick={() => save(DEFAULT_VAD_SHORTCUT)}>{t().vadShortcutReset}</Button>
+      <Show when={shortcut() !== standard()}>
+        <Button size="sm" variant="ghost" onClick={() => save(standard())}>{t().vadShortcutReset}</Button>
       </Show>
     </SettingRow>
   );
